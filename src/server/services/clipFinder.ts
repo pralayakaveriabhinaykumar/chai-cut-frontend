@@ -52,7 +52,19 @@ export interface FoundClip {
 export type FinderMode = { kind: 'best' } | { kind: 'search'; criteria: string }
 
 /** Sends one prompt to the model and returns its raw text answer (`opts.temperature`: 0 for the same answer every time) */
-export type AskModel = (system: string, user: string, opts?: { temperature?: number; thinkingBudget?: number }) => Promise<string>
+export type AskModel = (system: string, user: string, opts?: { temperature?: number; thinkingBudget?: number; strong?: boolean }) => Promise<string>
+// (`strong`: the last try of a window whose answers could not be read: a stronger, dearer model, if the caller has one)
+
+/**
+ * Tries per transcript window: the same model twice, then the strong one. Flash-Lite now and then answers
+ * with no clip list at all (user, 2026-11-29: four runs in a row on a 4-minute song of repeated lyrics gave
+ * numbers, HTML scraps or 65k tokens of nothing; the same request had worked on 18 Nov), and a short video
+ * is one window, so one bad answer used to end the whole run.
+ */
+export const WINDOW_TRIES = 3
+
+/** What the user is told when no window gave clips even after its tries (shown as it is: friendlyError keeps it) */
+export const FINDER_FAILED = 'The AI couldn’t pick clips from this video. This can happen with songs and music videos.'
 
 /**
  * Gemini's thinking (paid as output) per call, as in the worker's lib/clipFinder.ts: it was most of
@@ -259,7 +271,9 @@ const sub = (v: unknown) => {
 export function parseCandidates(text: string, window: TranscriptLine[], lines: TranscriptLine[], windowIndex = 0): FoundClip[] {
   const match = text.match(/\[[\s\S]*\]/)
   if (!match) throw new Error(`No JSON array in model response: ${text.slice(0, 200)}`)
-  const parsed: unknown = JSON.parse(match[0])
+  // (a raw line break inside a title is not allowed in JSON: seen 2026-11-29. Any control character is
+  // read as a space, which JSON allows between its parts and which reads the same inside a string)
+  const parsed: unknown = JSON.parse(match[0].replace(/[\u0000-\u001F]/g, ' '))
   if (!Array.isArray(parsed)) throw new Error('Model response is not an array')
   const first = window[0].index, last = window[window.length - 1].index
   const out: FoundClip[] = []
@@ -473,16 +487,28 @@ export async function findClips(opts: {
   const perWindow = await mapLimit(windows, MAX_PARALLEL, async (window, i) => {
     try {
       const { system, user } = buildPrompt(opts.mode, window, opts.durationMs, opts.perWindow, opts.exclude)
-      return parseCandidates(await opts.ask(system, user, { thinkingBudget: THINKING.find }), window, lines, i)
+      for (let attempt = 1; ; attempt++) {
+        const strong = attempt === WINDOW_TRIES
+        try {
+          return parseCandidates(await opts.ask(system, user, { thinkingBudget: THINKING.find, ...(strong ? { strong } : {}) }), window, lines, i)
+        } catch (e) {
+          const why = e instanceof Error ? e.message : String(e)
+          if (attempt >= WINDOW_TRIES) throw e
+          log(`window ${i + 1}/${windows.length} try ${attempt} failed (${why.slice(0, 160)}): asking again${attempt + 1 === WINDOW_TRIES ? ' with the strong model' : ''}`)
+        }
+      }
     } catch (e) {
       failures++
-      log(`window ${i + 1}/${windows.length} failed: ${e instanceof Error ? e.message : String(e)}`)
+      log(`window ${i + 1}/${windows.length} failed after ${WINDOW_TRIES} tries: ${e instanceof Error ? e.message : String(e)}`)
       return []
     } finally {
       opts.onProgress?.('read', ++read, windows.length)
     }
   })
-  if (failures === windows.length) throw new Error(`All ${windows.length} clip-finder windows failed`)
+  if (failures === windows.length) {
+    log(`all ${windows.length} clip-finder windows failed`)
+    throw new Error(FINDER_FAILED)
+  }
 
   // Anything overlapping an existing clip by more than half (of the shorter one) is a repeat
   const repeats = (c: FoundClip) => (opts.exclude ?? []).some(([a, b]) => {

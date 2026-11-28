@@ -1,5 +1,6 @@
 'use client'
 
+import { friendlyError } from '@/lib/friendlyError'
 import { Spinner } from '@/components/ui/spinner'
 import { preloadMascot } from '@/components/ui/mascot'
 import { useEffect, useMemo, useState } from 'react'
@@ -236,7 +237,7 @@ export function ClipsGallery({ video, videoUrl, videoKey = null, needsProxy, sto
         {job?.status === 'failed' && job.error !== 'Cancelled by you' && (
           <div className="ag-banner ag-banner-red" role="alert">
             {/* (a video with no sound can't be tried again: its message says what to do) */}
-            {/no sound/i.test(job.error ?? '') ? job.error : <>Making clips failed{job.error ? `: ${job.error}` : ''}. Try again from the clip board.</>}
+            {/no sound/i.test(job.error ?? '') ? job.error : <>Making clips didn’t finish. {friendlyError(job.error)} Try again from the clip board.</>}
           </div>
         )}
         {exportError && <div className="ag-banner ag-banner-red" role="alert">{exportError}</div>}
