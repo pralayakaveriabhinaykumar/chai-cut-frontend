@@ -73,7 +73,7 @@ import { setBrandFonts, ensureBrandFont } from '@/components/editor/brandFonts'
 import { EditorTour, hasSeenEditorTour } from '@/components/editor/EditorTour'
 import { FrameAddMenu, addChoices, type AddChoice } from '@/components/editor/FrameAddMenu'
 import { createFrameMediaPool } from '@/modules/editor/frameMedia'
-import { FRAME_TEMPLATES, isMainHold, sameLayer, newHoldAt, MIN_ITEM_MS as MIN_FREEZE_MS, isMediaFrame, isFrameLayout, frameOf, mainAudioVolume, mainSlotSound, frameLanes, frameSlotLabels, emptySlotStretches, slotOffers, laneInRowKey, newItemCorners, frameSlotCount, itemAt, isTextLane, textLaneLook, type TextLane } from '@/modules/editor/frames'
+import { FRAME_TEMPLATES, isMainHold, sameLayer, newHoldAt, MIN_ITEM_MS as MIN_FREEZE_MS, isMediaFrame, isFrameLayout, frameOf, mainAudioVolume, withoutMainSlot, mainSlotSound, frameLanes, frameSlotLabels, emptySlotStretches, slotOffers, laneInRowKey, newItemCorners, frameSlotCount, itemAt, isTextLane, textLaneLook, type TextLane } from '@/modules/editor/frames'
 import { signOut } from 'next-auth/react'
 import { PlatformOverlay, PLATFORM_SAFE, type Platform } from '@/components/editor/PlatformOverlay'
 // ── Domain stores ──────────────────────────────────────────────────────────────
@@ -3484,10 +3484,14 @@ export function EditorShell({
       // "Same video" is the same sound as the slot already showing it, so this slot starts muted
       // (its own sound setting; unmute it to hear both)
       if (typeof lane === 'number' && !main.includes(lane)) {
+        // (the slots already showing it keep the sound they have now, written down: a new slot
+        // that comes first would otherwise change which one takes the frame's own setting —
+        // user, 2026-11-29: Screen + face cam went silent)
+        const now = Object.fromEntries(main.map(s => [String(s), mainSlotSound(f, s)]))
         updateFrame(segId, {
           main_slots: [...main, lane].sort(),
-          main_mutes: { ...f.main_mutes, [String(lane)]: main.length > 0 },
-          main_volumes: { ...f.main_volumes, [String(lane)]: 1 },
+          main_mutes: { ...Object.fromEntries(Object.entries(now).map(([k, v]) => [k, v.muted])), ...f.main_mutes, [String(lane)]: main.length > 0 },
+          main_volumes: { ...Object.fromEntries(Object.entries(now).map(([k, v]) => [k, v.volume])), ...f.main_volumes, [String(lane)]: 1 },
         })
       }
       selectFrameItem(`main:${lane}`)
@@ -5204,7 +5208,8 @@ export function EditorShell({
     const seg = segments.find(x => x.id === segId)
     if (!seg || !isFrameLayout(seg.layout)) return
     // (straight away, no question: Ctrl+Z brings it back)
-    updateFrame(segId, { main_slots: (frameOf(seg).main_slots ?? [0]).filter(i => i !== slot) })
+    // (the copy left takes the sound when the one heard is taken out: withoutMainSlot)
+    updateFrame(segId, withoutMainSlot(frameOf(seg), slot))
     setActiveFrameItemId(cur => cur === `main:${slot}` ? null : cur)
   }
 
