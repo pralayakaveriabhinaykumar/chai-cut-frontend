@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mainSlotSound, mainAudioVolume, defaultFrame } from './frames'
+import { mainSlotSound, mainAudioVolume, defaultFrame, withoutMainSlot } from './frames'
 import type { FrameSettings } from '@/lib/shared/types'
 
 const frame = (f: Partial<FrameSettings>) => ({ ...defaultFrame('frame_screen_face'), main_volumes: {}, main_mutes: {}, ...f }) as FrameSettings
@@ -50,4 +50,23 @@ test('the slot that takes the frame setting also takes its volume', () => {
   const f = frame({ main_slots: [0, 1], main_mutes: { '0': true }, main_volume: 0.4 })
   assert.equal(mainSlotSound(f, 1).volume, 0.4)
   assert.equal(mainAudioVolume(f), 0.4)
+})
+
+test('taking the heard copy out: the copy left takes its sound', () => {
+  // slot 0 heard (no setting), slot 1 added later (muted as the same sound); slot 0 taken out
+  const f = frame({ main_slots: [0, 1], main_mutes: { '1': true }, main_volume: 0.7 })
+  const g = { ...f, ...withoutMainSlot(f, 0) } as FrameSettings
+  assert.deepEqual(g.main_slots, [1])
+  assert.equal(heard(g, 1), true)
+  assert.equal(mainAudioVolume(g), 0.7)
+})
+
+test('taking a muted copy out, or one when another is heard, changes no sound', () => {
+  const f = frame({ main_slots: [0, 1], main_mutes: { '1': true } })
+  assert.deepEqual(withoutMainSlot(f, 1), { main_slots: [0] })
+  const both = frame({ main_slots: [0, 1], main_mutes: { '1': false } })
+  assert.deepEqual(withoutMainSlot(both, 0), { main_slots: [1] })
+  // a frame muted by hand stays quiet
+  const quiet = frame({ main_slots: [0, 1], main_mutes: { '1': true }, main_muted: true })
+  assert.deepEqual(withoutMainSlot(quiet, 0), { main_slots: [1] })
 })

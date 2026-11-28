@@ -798,6 +798,23 @@ export function mainSoundSlot(frame: FrameSettings): number {
   return unset.length ? Math.min(...unset) : first
 }
 
+/**
+ * The frame after the main video is taken out of `slot`. When that slot was what was heard and no
+ * other slot showing it is, the first one left takes its sound (it was muted only because it was the
+ * same sound — user, 2026-11-29: Screen + face cam lost its sound the same way when a slot came first).
+ */
+export function withoutMainSlot(frame: FrameSettings, slot: number): Pick<FrameSettings, 'main_slots'> & Partial<Pick<FrameSettings, 'main_mutes' | 'main_volumes'>> {
+  const left = (frame.main_slots ?? [0]).filter(i => i !== slot)
+  const gone = mainSlotSound(frame, slot)
+  if (!left.length || gone.muted || left.some(i => !mainSlotSound(frame, i).muted)) return { main_slots: left }
+  const key = String(Math.min(...left))
+  return {
+    main_slots: left,
+    main_mutes: { ...frame.main_mutes, [key]: false },
+    main_volumes: { ...frame.main_volumes, [key]: gone.volume },
+  }
+}
+
 /** How loud the main video plays in a frame: every slot showing it adds its own sound */
 export function mainAudioVolume(frame: FrameSettings): number {
   // Heard under a frame no slot shows it in (Photo Story)
