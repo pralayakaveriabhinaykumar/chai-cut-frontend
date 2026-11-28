@@ -3281,18 +3281,19 @@ html.lenis, html.lenis body { height: auto; }
 @keyframes lx-over-pulse { 50% { box-shadow: 0 0 26px 2px rgba(239,68,68,.75); } }
 @media (prefers-reduced-motion: reduce) { .lp-root .lx-grind-total[data-over] .lx-grind-over { animation: none; } }
 
+/* (also the Pricing page's cards, .pp-plans — user 2026-11-28: the same card style on both) */
 /* ── Pricing: the Trial as a special pass (user, 2026-11-21: creative, then "premium, not loud") — champagne gold,
    used with restraint: a hairline gold edge with a light slowly travelling round it, a quiet outlined badge, the price
    in a soft metal tone with "Paid once" in spaced small caps, a fine dotted tear line with clean notches, and one
    solid gold button. (Gold, not lime: lime stays Creator's "Most popular".) ── */
 @property --ps-a { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
-.lp-root .price-special {
+:is(.lp-root, .pp-plans) .price-special {
   border-color: transparent !important;
   background: linear-gradient(180deg, rgba(232,199,128,.07), transparent 42%), var(--card);
   box-shadow: 0 30px 70px -38px rgba(232,199,128,.35);
 }
 /* the edge: a gradient hairline (bright at the corners) plus a travelling point of light */
-.lp-root .ps-edge {
+:is(.lp-root, .pp-plans) .ps-edge {
   position: absolute; inset: -1px; border-radius: inherit; padding: 1px; pointer-events: none;
   background:
     conic-gradient(from var(--ps-a), transparent 0deg, rgba(255,236,190,.95) 18deg, transparent 46deg, transparent 360deg),
@@ -3302,47 +3303,47 @@ html.lenis, html.lenis body { height: auto; }
   animation: ps-orbit 7s linear infinite;
 }
 @keyframes ps-orbit { to { --ps-a: 360deg; } }
-.lp-root .price-special .ps-badge {
+:is(.lp-root, .pp-plans) .price-special .ps-badge {
   background: rgba(232,199,128,.06); color: #f0d496; box-shadow: inset 0 0 0 1px rgba(240,212,150,.55);
   letter-spacing: .16em; font-weight: 700;
 }
 /* the price in a soft champagne tone (a solid colour: the animated number can't take a clipped gradient) */
-.lp-root .price-special .text-4xl { color: #f4dfaa; text-shadow: 0 0 28px rgba(232,199,128,.25); }
-.lp-root .price-special .ps-paid {
+:is(.lp-root, .pp-plans) .price-special .text-4xl { color: #f4dfaa; text-shadow: 0 0 28px rgba(232,199,128,.25); }
+:is(.lp-root, .pp-plans) .price-special .ps-paid {
   color: #e9c987; font-size: 11px; font-weight: 700; letter-spacing: .2em; text-transform: uppercase;
 }
 /* the tear line: fine and dotted, with two clean notches the colour of the page */
-.lp-root .ps-perf { position: relative; margin: 20px -24px 0; height: 0; border-top: 1px dashed rgba(240,212,150,.4); }
-.lp-root .ps-perf::before, .lp-root .ps-perf::after {
+:is(.lp-root, .pp-plans) .ps-perf { position: relative; margin: 20px -24px 0; height: 0; border-top: 1px dashed rgba(240,212,150,.4); }
+:is(.lp-root, .pp-plans) .ps-perf::before, :is(.lp-root, .pp-plans) .ps-perf::after {
   content: ""; position: absolute; top: -8px; width: 16px; height: 16px; border-radius: 50%; background: var(--bg, #0a0a0a);
   box-shadow: inset 0 0 0 1px rgba(240,212,150,.45);
 }
-.lp-root .ps-perf::before { left: -9px; clip-path: inset(0 0 0 50%); }
-.lp-root .ps-perf::after { right: -9px; clip-path: inset(0 50% 0 0); }
+:is(.lp-root, .pp-plans) .ps-perf::before { left: -9px; clip-path: inset(0 0 0 50%); }
+:is(.lp-root, .pp-plans) .ps-perf::after { right: -9px; clip-path: inset(0 50% 0 0); }
 /* the one solid gold thing: the button */
-.lp-root .ps-btn {
+:is(.lp-root, .pp-plans) .ps-btn {
   color: #241a06; font-weight: 700;
   background: linear-gradient(180deg, #f6e2b0, #ddb768);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.55), 0 10px 26px -12px rgba(221,183,104,.7);
 }
-.lp-root .ps-btn:hover { filter: brightness(1.06); }
-@media (prefers-reduced-motion: reduce) { .lp-root .ps-edge { animation: none; } }
+:is(.lp-root, .pp-plans) .ps-btn:hover { filter: brightness(1.06); }
+@media (prefers-reduced-motion: reduce) { :is(.lp-root, .pp-plans) .ps-edge { animation: none; } }
 
 /* Pricing: each plan's own symbol (the profile menu's: Trial a sprout, Starter a bolt, Creator sparkles, Agency a
    crown), in a small tile tinted to its card — gold on the Trial, lime on Creator, white on the others */
-.lp-root .price-sym {
+:is(.lp-root, .pp-plans) .price-sym {
   display: grid; place-items: center; flex: 0 0 auto; width: 30px; height: 30px; border-radius: 9px;
   color: var(--text); background: rgba(255,255,255,.06); box-shadow: inset 0 0 0 1px rgba(255,255,255,.1);
 }
-.lp-root .price-sym-gold { color: #f0d496; background: rgba(232,199,128,.1); box-shadow: inset 0 0 0 1px rgba(240,212,150,.4); }
-.lp-root .price-sym-lime { color: var(--logo, #c8ff00); background: color-mix(in srgb, var(--logo, #c8ff00) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--logo, #c8ff00) 35%, transparent); }
-.lp-root .price-sym-svg { display: block; }
+:is(.lp-root, .pp-plans) .price-sym-gold { color: #f0d496; background: rgba(232,199,128,.1); box-shadow: inset 0 0 0 1px rgba(240,212,150,.4); }
+:is(.lp-root, .pp-plans) .price-sym-lime { color: var(--logo, #c8ff00); background: color-mix(in srgb, var(--logo, #c8ff00) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--logo, #c8ff00) 35%, transparent); }
+:is(.lp-root, .pp-plans) .price-sym-svg { display: block; }
 
 /* ── Pricing: Creator, the popular plan (user, 2026-11-21: no lime background — animate it instead). The same dark
    card as the others; a bright lime arc travelling round its edge (faster and brighter than the Trial's slow gold
    light), a soft lime glow breathing behind it, lifted a little forward on a wide screen, a shimmer across its badge ── */
 @property --pc-a { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
-.lp-root .price-popular {
+:is(.lp-root, .pp-plans) .price-popular {
   border-color: rgba(255,255,255,.1) !important; background: var(--card);
   animation: pc-breathe 3.6s ease-in-out infinite;
 }
@@ -3350,8 +3351,8 @@ html.lenis, html.lenis body { height: auto; }
   0%, 100% { box-shadow: 0 26px 70px -36px color-mix(in srgb, var(--logo, #c8ff00) 35%, transparent); }
   50% { box-shadow: 0 30px 90px -30px color-mix(in srgb, var(--logo, #c8ff00) 55%, transparent); }
 }
-@media (min-width: 1280px) { .lp-root .price-popular { top: -10px; } }
-.lp-root .pc-edge {
+@media (min-width: 1280px) { :is(.lp-root, .pp-plans) .price-popular { top: -10px; } }
+:is(.lp-root, .pp-plans) .pc-edge {
   position: absolute; inset: -1px; border-radius: inherit; padding: 1.5px; pointer-events: none;
   background:
     conic-gradient(from var(--pc-a), transparent 0deg, color-mix(in srgb, var(--logo, #c8ff00) 15%, transparent) 40deg,
@@ -3363,18 +3364,18 @@ html.lenis, html.lenis body { height: auto; }
   animation: pc-orbit 4s linear infinite;
 }
 @keyframes pc-orbit { to { --pc-a: 360deg; } }
-.lp-root .price-popular .pc-badge {
+:is(.lp-root, .pp-plans) .price-popular .pc-badge {
   position: relative; overflow: hidden; color: #0a0a0a; background: var(--logo, #c8ff00);
   box-shadow: 0 0 18px -4px color-mix(in srgb, var(--logo, #c8ff00) 80%, transparent);
 }
-.lp-root .price-popular .pc-badge::after {
+:is(.lp-root, .pp-plans) .price-popular .pc-badge::after {
   content: ""; position: absolute; top: 0; bottom: 0; left: -60%; width: 45%;
   background: linear-gradient(100deg, transparent, rgba(255,255,255,.75), transparent); transform: skewX(-15deg);
   animation: pc-shimmer 3.2s ease-in-out 1s infinite;
 }
 @keyframes pc-shimmer { 0% { left: -60%; } 40%, 100% { left: 130%; } }
 @media (prefers-reduced-motion: reduce) {
-  .lp-root .price-popular, .lp-root .pc-edge, .lp-root .price-popular .pc-badge::after { animation: none; }
+  :is(.lp-root, .pp-plans) .price-popular, :is(.lp-root, .pp-plans) .pc-edge, :is(.lp-root, .pp-plans) .price-popular .pc-badge::after { animation: none; }
 }
 
 /* "10× faster.": only the 10× is the highlight (lime, underlined); "faster." reads like the rest of the line
