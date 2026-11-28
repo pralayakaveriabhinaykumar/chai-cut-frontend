@@ -1408,7 +1408,8 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
       setAskSaved(next)
       writeSaved(askKey, next)
     } catch (e) {
-      if (!isAbort(e)) setAiError(e instanceof Error ? e.message : 'Could not find clips')
+      // (plain words, never the server's raw text: user, 2026-11-29)
+      if (!isAbort(e)) setAiError(friendlyError(e instanceof Error ? e : 'Could not find clips'))
     } finally {
       if (askAbort.current === ctl) { askAbort.current = null; setLoadingAi(false) }
     }
