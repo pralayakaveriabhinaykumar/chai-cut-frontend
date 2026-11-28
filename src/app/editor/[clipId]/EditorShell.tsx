@@ -3484,10 +3484,14 @@ export function EditorShell({
       // "Same video" is the same sound as the slot already showing it, so this slot starts muted
       // (its own sound setting; unmute it to hear both)
       if (typeof lane === 'number' && !main.includes(lane)) {
+        // (the slots already showing it keep the sound they have now, written down: a new slot
+        // that comes first would otherwise change which one takes the frame's own setting —
+        // user, 2026-11-29: Screen + face cam went silent)
+        const now = Object.fromEntries(main.map(s => [String(s), mainSlotSound(f, s)]))
         updateFrame(segId, {
           main_slots: [...main, lane].sort(),
-          main_mutes: { ...f.main_mutes, [String(lane)]: main.length > 0 },
-          main_volumes: { ...f.main_volumes, [String(lane)]: 1 },
+          main_mutes: { ...Object.fromEntries(Object.entries(now).map(([k, v]) => [k, v.muted])), ...f.main_mutes, [String(lane)]: main.length > 0 },
+          main_volumes: { ...Object.fromEntries(Object.entries(now).map(([k, v]) => [k, v.volume])), ...f.main_volumes, [String(lane)]: 1 },
         })
       }
       selectFrameItem(`main:${lane}`)

@@ -776,10 +776,26 @@ export function slotOffers(layout: FrameLayout, slot: number): { video: boolean;
  */
 export function mainSlotSound(frame: FrameSettings, slot: number): { volume: number; muted: boolean } {
   const key = String(slot)
-  const first = Math.min(...(frame.main_slots ?? [0]))
-  const volume = frame.main_volumes?.[key] ?? (slot === first ? frame.main_volume ?? 1 : 1)
-  const muted = frame.main_mutes?.[key] ?? (slot === first ? !!frame.main_muted : true)
+  const volume = frame.main_volumes?.[key] ?? (slot === mainSoundSlot(frame) ? frame.main_volume ?? 1 : 1)
+  const muted = frame.main_mutes?.[key] ?? (slot === mainSoundSlot(frame) ? !!frame.main_muted : true)
   return { volume, muted }
+}
+
+/**
+ * The slot that takes the frame's own (older) main sound setting: the first slot showing the main
+ * video — but when that slot has its own setting and no slot is heard, the first slot without one.
+ * (User, 2026-11-29: Screen + face cam had no sound. Its template puts the main video in the face
+ * circle; "Same video" in the Screen slot muted the Screen, as meant, but the Screen became the
+ * first slot, so the face circle — no setting of its own — went quiet too.) render.py's frames.py
+ * main_slot_sound mirrors this.
+ */
+export function mainSoundSlot(frame: FrameSettings): number {
+  const slots = frame.main_slots ?? [0]
+  const own = (s: number) => frame.main_mutes?.[String(s)]
+  const first = Math.min(...slots)
+  if (own(first) === undefined || slots.some(s => own(s) === false)) return first
+  const unset = slots.filter(s => own(s) === undefined)
+  return unset.length ? Math.min(...unset) : first
 }
 
 /** How loud the main video plays in a frame: every slot showing it adds its own sound */
