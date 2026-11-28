@@ -9,7 +9,10 @@ import {
 } from '@/lib/credits'
 import { planCompareRows, everyPlanIncludes, creditPrices } from '@/lib/planFeatures'
 import { SAFETY_PER_DAY, CLIP_CREDITS } from '@/lib/aiLimits'
+import { motion } from 'framer-motion'
+import { LogIn } from 'lucide-react'
 import { BrandLogo } from '@/components/ui/brand-logo'
+import { PlanSymbol, type Tier } from '@/components/ui/account-menu'
 import { CreditsBadge } from '@/components/ui/credits-badge'
 import { useCredits } from '@/lib/useCredits'
 import { buyCreditPack, loadCheckoutScript, CHECKOUT_SCRIPT } from '@/lib/razorpayCheckout'
@@ -148,8 +151,10 @@ export default function PricingPage() {
         </a>
         {/* Open signed out too (Razorpay's website review): a way in instead of the credits */}
         {!session && (
-          <a href="/login" className="text-xs px-3 py-1.5 rounded-lg" style={{ color: '#000', background: '#c8ff00' }}>
-            Sign in
+          // (the landing page's Log in, the same look and hover — user 2026-11-29)
+          <a href="/login" className="pp-login">
+            <span className="pp-login-icon" aria-hidden><span className="pp-login-bob"><LogIn /></span></span>
+            <span className="pp-login-label">Log in</span>
           </a>
         )}
         {session && (
@@ -198,8 +203,8 @@ export default function PricingPage() {
         {error && <AlertCard className="max-w-xl w-full mx-auto" title="That didn’t go through" detail={error} onClose={() => setError(null)} />}
 
         <section className="st-card">
-          <div className={`st-plans${shown.length > 3 ? ' has-4' : ''}`}>
-            {shown.map(key => {
+          <div className={`st-plans pp-plans${shown.length > 3 ? ' has-4' : ''}`}>
+            {shown.map((key, i) => {
               const plan = PLANS[key]
               const once = plan.oneTime
               const credits = once ? TRIAL_PACK.credits : plan.monthlyCredits
@@ -209,35 +214,62 @@ export default function PricingPage() {
               const busy = loading === key || (once && topupBusy === 'trial')
               const n = (x: number) => x.toLocaleString('en-IN')
               return (
-                <div key={key} className={`st-pack st-plan${popular ? ' is-popular' : ''}${current ? ' is-current' : ''}`}>
-                  {current ? <span className="st-pack-badge is-mine">Your plan</span> : popular && <span className="st-pack-badge">Most popular</span>}
-                  <span className="st-plan-name">{plan.name}</span>
-                  <span className="st-pack-price">{price(key)}<span className="st-plan-per">{once ? ' once' : '/month'}</span></span>
-                  <span className="st-pack-credits">{n(credits)} credits {once ? `for ${TRIAL_DAYS} days` : 'every month'}</span>
-                  <ul className="st-pack-uses">
-                    <li><b>{n(uses.aiClips)}</b> AI clips</li>
-                    <li className="st-pack-or">or</li>
-                    <li><b>{n(uses.captionedMinutes)}</b> manual exports with captions</li>
-                  </ul>
-                  <dl className="st-plan-rows">
+                <motion.div
+                  key={key}
+                  initial={{ y: 40, opacity: 0 }}
+                  whileInView={{ y: 0, opacity: 1 }}
+                  viewport={{ once: true }}
+                  transition={{ duration: 0.6, type: 'spring', stiffness: 100, damping: 20, delay: i * 0.12 }}
+                  className={`pp-card relative flex flex-col rounded-2xl border p-6 text-left transition-colors ${once ? 'price-special' : popular ? 'price-popular' : 'border-[var(--border)] bg-[var(--card)] hover:border-[var(--border-strong)]'}${current ? ' is-current' : ''}`}
+                >
+                  {/* (the landing card's look — user 2026-11-28 — with this page's details: the edge light, the plan's
+                      symbol, the price, the credits, what they make, the rows, the button) */}
+                  {popular && <span className="pc-edge" aria-hidden="true" />}
+                  {once && <span className="ps-edge" aria-hidden="true" />}
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="flex items-center gap-2.5 text-xl font-bold tracking-[-0.02em] text-[var(--text)]">
+                      <span className={`price-sym${once ? ' price-sym-gold' : ''}${popular ? ' price-sym-lime' : ''}`} aria-hidden="true">
+                        <PlanSymbol tier={key as Tier} size={15} className="price-sym-svg" />
+                      </span>
+                      {plan.name}
+                    </h3>
+                    {current ? <span className="pp-badge pp-badge-mine">Your plan</span>
+                      : popular && <span className="pp-badge pc-badge">Most popular</span>}
+                  </div>
+
+                  <div className="mt-4 flex items-baseline gap-1.5">
+                    <span className="text-4xl font-extrabold tracking-[-0.045em] text-[var(--text)] tabular-nums">{price(key)}</span>
+                    <span className="text-base font-semibold text-[var(--muted)]">{once ? ' once' : '/month'}</span>
+                  </div>
+
+                  <div className="mt-5">
+                    <p className="text-[15.5px] font-bold leading-snug text-[var(--text)]">{n(credits)} credits {once ? `for ${TRIAL_DAYS} days` : 'every month'}</p>
+                    <p className="mt-1 text-sm text-[var(--muted)]"><b className="text-[var(--text)]">{n(uses.aiClips)}</b> AI clips <span className="text-[var(--dim)]">or</span> <b className="text-[var(--text)]">{n(uses.captionedMinutes)}</b> manual exports with captions</p>
+                  </div>
+                  {once && <div className="ps-perf" aria-hidden="true" />}
+
+                  <dl className="pp-rows">
                     {planCompareRows(plan).map(r => (
                       <div key={r.label} className={r.value === false ? 'is-off' : r.strong ? 'is-strong' : undefined}>
                         <dt>{r.label}</dt><dd>{r.value === false ? '—' : r.value}</dd>
                       </div>
                     ))}
                   </dl>
+
+                  <div className="mt-auto pt-6">
                   {once ? (
-                    current ? <span className="st-plan-state">Ends {mine?.trial?.endsAt ? new Date(mine.trial.endsAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : 'soon'}</span>
-                      : mine && (mine.plan !== 'free' || mine.trial?.used) ? <span className="st-plan-state">{mine.plan !== 'free' ? 'You have a plan' : 'Trial used'}</span>
-                      : <button type="button" className="st-btn st-btn-ghost st-pack-buy" disabled={!!loading || !!topupBusy} onClick={() => handleSubscribe(key)}>
+                    current ? <span className="pp-state">Ends {mine?.trial?.endsAt ? new Date(mine.trial.endsAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : 'soon'}</span>
+                      : mine && (mine.plan !== 'free' || mine.trial?.used) ? <span className="pp-state">{mine.plan !== 'free' ? 'You have a plan' : 'Trial used'}</span>
+                      : <button type="button" className="pp-btn ps-btn" disabled={!!loading || !!topupBusy} onClick={() => handleSubscribe(key)}>
                           {busy ? 'Opening payment…' : `Start trial for ${price(key)}`}</button>
                   ) : current ? (
-                    <span className="st-plan-state">{price(key)} a month</span>
+                    <span className="pp-state">{price(key)} a month</span>
                   ) : !plan.sold ? null : (
-                    <button type="button" className={`st-btn ${popular ? 'st-btn-lime' : 'st-btn-ghost'} st-pack-buy`} disabled={!!loading || !!topupBusy} onClick={() => handleSubscribe(key)}>
+                    <button type="button" className={`pp-btn ${popular ? 'pp-btn-main' : 'pp-btn-ghost'}`} disabled={!!loading || !!topupBusy} onClick={() => handleSubscribe(key)}>
                       {busy ? 'Opening payment…' : `Choose ${plan.name}`}</button>
                   )}
-                </div>
+                  </div>
+                </motion.div>
               )
             })}
           </div>
