@@ -720,38 +720,38 @@ a.auth-back, a.auth-submit { text-decoration: none; }
 @media (min-width: 900px) {
   .auth-root[data-panda] {
     /* the panda's height (follows the window's, up to 470 px, so the card fits without scrolling) and its side's width */
-    --ap-h: clamp(300px, 100vh - 330px, 470px);
+    --ap-h: clamp(287px, (100vh - 330px) * .957, 450px);   /* (8% smaller, then 4% back: user 2026-11-28) */
     --ap-w: calc(var(--ap-h) * 640 / 720 + 45px);
     background: radial-gradient(ellipse 60% 80% at 50% 45%, #070707, #000 75%);
   }
   /* the card: the panda's side, then the form's (a little more compact than the form alone) */
   .auth-root[data-panda] .auth-card {
     grid-template-columns: var(--ap-w) minmax(0, 1fr);
-    width: min(calc(var(--ap-w) + 400px), calc(100% - 48px));
+    width: min(calc(var(--ap-w) + 383px), calc(100% - 48px));
     /* the same size for sign in and sign up (user, 2026-11-24): sign-up's height, as much as the window
        allows; sign-in's shorter form sits in the middle of its side */
-    height: min(calc(100% - clamp(12px, 4.5vh, 56px) - 10px), 660px);
+    height: min(calc((100% - clamp(12px, 4.5vh, 56px) - 10px) * .957), 631px);
   }
-  .auth-root[data-panda] .auth-side { padding: clamp(12px, 2.4vh, 26px) 34px; }
-  .auth-root[data-panda] .auth-panel { max-width: 324px; }
+  .auth-root[data-panda] .auth-side { padding: clamp(11.5px, 2.3vh, 25px) 32.5px; }
+  .auth-root[data-panda] .auth-panel { max-width: 310px; }
   /* compact (user, 2026-11-24: the whole sign-up form in view, no scrolling): smaller words, boxes and
      gaps, following the window's height */
-  .auth-root[data-panda] { --auth-gap: clamp(6px, 1.05vh, 10px); --auth-box-h: clamp(36px, 4.4vh, 42px); }
-  .auth-root[data-panda] .auth-tabs { margin-bottom: clamp(8px, 1.5vh, 14px); }
-  .auth-root[data-panda] .auth-tabs button { min-height: clamp(30px, 3.8vh, 34px); font-size: 13.5px; }
-  .auth-root[data-panda] .auth-form h1 { font-size: clamp(20px, 2.8vh, 25px); }
-  .auth-root[data-panda] .auth-sub { margin: -3px 0 2px; font-size: 13px; }
+  .auth-root[data-panda] { --auth-gap: clamp(5.7px, 1vh, 9.6px); --auth-box-h: clamp(34.5px, 4.2vh, 40px); }
+  .auth-root[data-panda] .auth-tabs { margin-bottom: clamp(7.5px, 1.45vh, 13.5px); }
+  .auth-root[data-panda] .auth-tabs button { min-height: clamp(29px, 3.65vh, 32.5px); font-size: 13px; }
+  .auth-root[data-panda] .auth-form h1 { font-size: clamp(19px, 2.7vh, 24px); }
+  .auth-root[data-panda] .auth-sub { margin: -3px 0 2px; font-size: 12.5px; }
   .auth-root[data-panda] .auth-field { gap: 5px; }
-  .auth-root[data-panda] .auth-field-head label, .auth-root[data-panda] .auth-link { font-size: 12.5px; }
-  .auth-root[data-panda] .auth-form .auth-box input { font-size: 14px; }
-  .auth-root[data-panda] .auth-google { font-size: 14px; }
-  .auth-root[data-panda] .auth-google svg { width: 18px; height: 18px; }
-  .auth-root[data-panda] .auth-or { font-size: 11.5px; }
-  .auth-root[data-panda] .auth-rules li { font-size: 12px; }
-  .auth-root[data-panda] .auth-agree { font-size: 12.5px; line-height: 1.4; }
-  .auth-root[data-panda] .auth-agree input { width: 16px; height: 16px; }
-  .auth-root[data-panda] .auth-submit { margin-top: 2px; font-size: 14.5px; }
-  .auth-root[data-panda] .auth-legal { font-size: 11.5px; }
+  .auth-root[data-panda] .auth-field-head label, .auth-root[data-panda] .auth-link { font-size: 12px; }
+  .auth-root[data-panda] .auth-form .auth-box input { font-size: 13.5px; }
+  .auth-root[data-panda] .auth-google { font-size: 13.5px; }
+  .auth-root[data-panda] .auth-google svg { width: 17px; height: 17px; }
+  .auth-root[data-panda] .auth-or { font-size: 11px; }
+  .auth-root[data-panda] .auth-rules li { font-size: 11.5px; }
+  .auth-root[data-panda] .auth-agree { font-size: 12px; line-height: 1.4; }
+  .auth-root[data-panda] .auth-agree input { width: 15.5px; height: 15.5px; }
+  .auth-root[data-panda] .auth-submit { margin-top: 2px; font-size: 14px; }
+  .auth-root[data-panda] .auth-legal { font-size: 11px; }
 
   /* The panda's side: black, a spotlight from the top, the panda standing at the bottom */
   .ap-stage {
