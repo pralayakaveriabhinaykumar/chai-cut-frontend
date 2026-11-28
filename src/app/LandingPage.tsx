@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import Link from 'next/link'
-import { Flame, Languages, LogIn, Mail, MapPin, Menu, MousePointerClick, Move, Phone, ScanFace, Send, Upload, WandSparkles, X } from 'lucide-react'
+import { Flame, Languages, LogIn, Mail, MapPin, Menu, MousePointerClick, Move, ScanFace, Send, Upload, WandSparkles, X } from 'lucide-react'
 import { motion, useReducedMotion, useScroll } from 'framer-motion'
 import { PricingSection, type PricingPlan } from '@/components/ui/pricing'
 import { DotField } from '@/components/ui/dot-field'
@@ -862,7 +862,6 @@ export function LandingPage() {
             <h4 className="footer-heading">Contact</h4>
             <ul className="footer-list footer-contact">
               <li><Mail aria-hidden /><a href={GMAIL_COMPOSE} target="_blank" rel="noopener noreferrer" onClick={openMailAppOnPhones}>{CONTACT.email}</a></li>
-              <li><Phone aria-hidden /><a href={`tel:${CONTACT.phone.replace(/\s/g, '')}`}>{CONTACT.phone}</a></li>
               <li><MapPin aria-hidden /><address>{CONTACT.address.map(line => <span key={line}>{line}</span>)}</address></li>
             </ul>
           </FooterReveal>
