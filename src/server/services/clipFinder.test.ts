@@ -35,3 +35,10 @@ test('every try failing gives plain words, and old runs\' "All 1 clip-finder win
   assert.equal(friendlyError('All 1 clip-finder windows failed'), FINDER_FAILED)
   assert.equal(friendlyError(new Error('All 3 clip-finder windows failed')), FINDER_FAILED)
 })
+
+test('a looped word from the speech reader is cut short before Ask AI sees it (user, 2026-11-29: 14,928 ல in one word)', async () => {
+  const { tidyWord } = await import('./clipFinder')
+  assert.equal(tidyWord('ல'.repeat(14928)), 'லலல')
+  for (const w of ['ஹேங்கோவர்.', '100000', 'అమ్మమ్మ']) assert.equal(tidyWord(w), w)
+  assert.equal(buildLines([{ word: 'லா', start_ms: 0, end_ms: 200 }, { word: 'ல'.repeat(5000), start_ms: 300, end_ms: 9000 }])[0].text, 'லா லலல')
+})

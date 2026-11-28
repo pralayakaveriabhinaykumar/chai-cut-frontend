@@ -109,6 +109,22 @@ const SEARCH_MIN_SCORE = 40
 // Sentence-ending punctuation in English and Indian scripts (danda, double danda, pipe)
 const SENTENCE_END = /[.?!।॥|]["'”’)]*$/
 
+/**
+ * A word as the AI is shown it: a run of one sign or a short piece said again and again is cut to three,
+ * and a word is at most TIDY_WORD_MAX characters. The speech reader sometimes loops (user, 2026-11-29: a
+ * song's "லா லா" came back as one "word" of 14,928 ல, 94% of its transcript) and Flash-Lite and 3.6 Flash
+ * both answered that with nonsense, every time. Only what is sent to the AI changes, never the captions.
+ */
+export function tidyWord(word: string): string {
+  // (not digits: 100000 stays 100000)
+  let w = word.replace(/(\D)\1{4,}/gsu, '$1$1$1').replace(/(\D{2,6}?)\1{4,}/gsu, '$1$1$1')
+  if ([...w].length > TIDY_WORD_MAX) w = `${[...w].slice(0, TIDY_WORD_MAX).join('')}…`
+  return w
+}
+const TIDY_WORD_MAX = 40
+/** The words with tidyWord applied (same times): for text that goes into an AI prompt */
+export const tidyWords = <T extends { word: string }>(words: T[]): T[] => words.map(w => ({ ...w, word: tidyWord(w.word) }))
+
 // ── Lines ───────────────────────────────────────────────────────────────────────
 
 /**
@@ -127,7 +143,7 @@ export function buildLines(words: FinderWord[]): TranscriptLine[] {
       index: lines.length,
       start_ms: cur[0].start_ms,
       end_ms: cur[cur.length - 1].end_ms,
-      text: cur.map(w => w.word).join(' '),
+      text: cur.map(w => tidyWord(w.word)).join(' '),
       first_word: first, last_word: last,
     })
     cur = []
@@ -166,7 +182,7 @@ export function buildPhrases(words: FinderWord[], lines: TranscriptLine[], from:
       const next = k < l.last_word ? words[k + 1] : null
       const pause = next ? next.start_ms - w.end_ms : Infinity
       if (!next || (SENTENCE_END.test(w.word.trim()) && cur.length >= 2) || (cur.length >= PHRASE_MIN_WORDS && pause >= PHRASE_PAUSE_MS) || cur.length >= PHRASE_MAX_WORDS) {
-        out.push({ index: out.length, line: li, start_ms: cur[0].start_ms, end_ms: cur[cur.length - 1].end_ms, text: cur.map(x => x.word).join(' ') })
+        out.push({ index: out.length, line: li, start_ms: cur[0].start_ms, end_ms: cur[cur.length - 1].end_ms, text: cur.map(x => tidyWord(x.word)).join(' ') })
         cur = []
       }
     }
