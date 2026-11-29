@@ -756,6 +756,10 @@ button.mmc-opt-box:focus-visible { outline: 2px solid rgba(200,255,0,0.6); outli
 .mmc-li-static { cursor: default; flex: 0 0 auto; }
 .mmc-li-icon { flex-shrink: 0; width: 16px; display: grid; place-items: center; color: rgb(var(--cb-fg) / 0.7); }
 .mmc-li-name { flex-shrink: 0; font-size: 12.5px; font-weight: 600; color: var(--cb-text); white-space: nowrap; }
+/* "Coming soon" on a Make my clips row (B-rolls, user 2026-11-29): the account menu's Soon pill */
+.mmc-soon { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 700; letter-spacing: .04em;
+  text-transform: uppercase; color: rgba(244,244,245,0.6); background: rgba(255,255,255,0.07); }
+[data-theme="light"] .mmc-soon { color: #3f3f46; background: rgba(24,24,27,0.08); }
 .mmc-li-value { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right;
   font-size: 11.5px; font-weight: 500; color: rgb(var(--cb-fg) / 0.5); }
 .mmc-li-chev { flex-shrink: 0; color: rgb(var(--cb-fg) / 0.35); transition: transform .15s, color .15s; }
