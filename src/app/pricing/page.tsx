@@ -249,7 +249,7 @@ export default function PricingPage() {
                   {once && <div className="ps-perf" aria-hidden="true" />}
 
                   <dl className="pp-rows">
-                    {planCompareRows(plan).map(r => (
+                    {planCompareRows(plan, currency).map(r => (
                       <div key={r.label} className={r.value === false ? 'is-off' : r.strong ? 'is-strong' : undefined}>
                         <dt>{r.label}</dt><dd>{r.value === false ? '—' : r.value}</dd>
                       </div>
