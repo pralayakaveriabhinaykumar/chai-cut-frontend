@@ -3,6 +3,7 @@
 import { startTransition, useEffect, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { BrandLogo } from '@/components/ui/brand-logo'
+import { reportClientError } from '@/lib/reportClientError'
 
 /**
  * The editor couldn't open (user, 2026-11-12; redone 2026-11-28 to match the other error pages, kept simple:
@@ -12,9 +13,10 @@ import { BrandLogo } from '@/components/ui/brand-logo'
  * Styles: .ed-crash* in globals.css.
  */
 export default function EditorError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
-  useEffect(() => { console.error(error) }, [error])
   const router = useRouter()
   const { clipId } = useParams<{ clipId: string }>()
+  // (to the console, and to us: api/client-errors — user, 2026-12-01)
+  useEffect(() => { console.error(error); reportClientError('editor', error, { clipId }) }, [error, clipId])
   const [back, setBack] = useState<{ href: string; label: string; short: string }>({ href: '/dashboard', label: 'Back to dashboard', short: 'Dashboard' })
   useEffect(() => {
     if (!clipId) return
