@@ -1,23 +1,26 @@
 'use client'
 
 import type { Currency } from '@/lib/currency'
+import { COMPANY } from '@/lib/company'
 
 /**
- * The ₹ / $ switch on the pricing pages (2026-11-22), for a wrong guess from the time zone. Once the account has
- * paid, its currency is fixed and the switch becomes a line saying which.
+ * Which currency the pricing pages are in. No switch (user, 2026-11-30: "Seeing only the currency of where you are,
+ * with no switch"): the time zone decides (useCurrency), because the rupee prices are lower than the dollar ones
+ * (₹49 against $1.99, ₹599 against $9) and a rupee payment is invoiced with Indian GST — a switch would let a
+ * customer abroad pick rupees. Shown dollars, a visitor is told who they are for and how to pay in rupees from India;
+ * shown rupees, nothing is said. Once the account has paid, a line says which currency it pays in.
  */
-export function CurrencySwitch({ currency, onChange, locked, available = true }: { currency: Currency; onChange: (c: Currency) => void; locked: boolean; available?: boolean }) {
+export function CurrencySwitch({ currency, locked, available = true }: { currency: Currency; onChange: (c: Currency) => void; locked: boolean; available?: boolean }) {
   // Dollars switched off (currency.ts usdPaymentsOn): nothing to choose, nothing said (an account paying in dollars still sees its line)
   if (!available && !(locked && currency !== 'INR')) return null
   if (locked) {
     return <p className="st-hint text-center" style={{ margin: 0 }}>Your account pays in {currency === 'INR' ? 'Indian rupees (₹)' : 'US dollars ($)'}.</p>
   }
+  if (currency === 'INR') return null
   return (
-    <div className="flex justify-center">
-      <div className="st-tabs" role="radiogroup" aria-label="Currency">
-        <button type="button" role="radio" className="st-tab" aria-selected={currency === 'INR'} aria-checked={currency === 'INR'} onClick={() => onChange('INR')}>₹ India</button>
-        <button type="button" role="radio" className="st-tab" aria-selected={currency === 'USD'} aria-checked={currency === 'USD'} onClick={() => onChange('USD')}>$ Outside India</button>
-      </div>
-    </div>
+    <p className="st-hint text-center" style={{ margin: 0 }}>
+      Prices in US dollars, for customers outside India. In India? Write to{' '}
+      <a href={`mailto:${COMPANY.email}`}>{COMPANY.email}</a> to pay in rupees.
+    </p>
   )
 }
