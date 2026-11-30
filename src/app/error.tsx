@@ -1,5 +1,6 @@
 'use client'
 
+import { reportClientError } from '@/lib/reportClientError'
 import { startTransition, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -16,7 +17,8 @@ import './not-found.css'
  * can quote it to Support (shown only when there is one — a crash in the browser has none).
  */
 export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
-  useEffect(() => { console.error(error) }, [error])
+  // (to the console, and to us: api/client-errors — user, 2026-12-01)
+  useEffect(() => { console.error(error); reportClientError('page', error) }, [error])
   const router = useRouter()
   const { status } = useSession()
   const signedIn = status === 'authenticated'
