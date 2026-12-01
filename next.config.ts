@@ -2,6 +2,9 @@ import type { NextConfig } from 'next'
 
 const nextConfig: NextConfig = {
   devIndicators: false,
+  // The code version a browser tab runs (Railway's commit at build time), sent with a crash report
+  // (lib/reportClientError.ts): a tab left open from before an update shows an older one
+  env: { NEXT_PUBLIC_APP_VERSION: (process.env.RAILWAY_GIT_COMMIT_SHA ?? 'local').slice(0, 12) },
   // React's compiler, only for components marked 'use memo' (the editor): it keeps the parts of the
   // editor that didn't change, so a drag no longer rebuilds the whole editor on every mouse move
   // (measured 2026-10-26: half the main-thread work per drag, the same saves)
