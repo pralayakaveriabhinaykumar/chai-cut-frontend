@@ -799,6 +799,8 @@
 .vcard-menu-label { flex: 1; min-width: 0; }
 .vcard-menu-n { min-width: 22px; padding: 1px 7px; border-radius: 999px; font-size: 11.5px; font-weight: 700; text-align: center;
   font-variant-numeric: tabular-nums; color: var(--text-muted); background: color-mix(in srgb, var(--text) 8%, transparent); }
+/* (none of that kind yet: the 0 greyed — the item still opens that board, to start there) */
+.vcard-menu-n[data-zero] { opacity: .45; }
 .vcard-menu-line { display: block; height: 1px; margin: 5px 6px; background: var(--border); }
 @media (prefers-reduced-motion: reduce) { .vcard-menu { animation: none; } }
 
