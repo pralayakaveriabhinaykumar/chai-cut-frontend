@@ -20,8 +20,9 @@ export function askPriceWords(durationMs: number | null | undefined, countsAs: n
     line: countsAs > 1
       ? `This video is ${len}, counted as ${countsAs} hours · ${countsAs} × ${perHour} = ${credits} credits a search`
       : `This video is ${len} · ${credits} credits a search (${perHour} for each started hour of video)`,
+    // (the popup, one short line — user, 2026-12-02: "this much message… make it simple"; the price is in its title)
     popup: countsAs > 1
-      ? `This video is ${len}. Ask AI costs ${perHour} credits for each started hour of video, so ${countsAs} × ${perHour} = ${credits} credits for this search.`
-      : `This video is ${len}. Ask AI costs ${perHour} credits for each started hour of video, so this search costs ${credits} credits.`,
+      ? `This ${len} video counts as ${countsAs} hours`
+      : `${perHour} credits per hour of video`,
   }
 }
