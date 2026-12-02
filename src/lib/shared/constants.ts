@@ -9,7 +9,29 @@ export const SPEED_MAX = 10
 
 export const MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024 // 2 GB
 export const ACCEPTED_VIDEO_TYPES = ['video/mp4', 'video/quicktime', 'video/x-matroska', 'video/webm']
-export const ACCEPTED_VIDEO_EXTENSIONS = ['.mp4', '.mov', '.mkv', '.webm']
+/** Videos used as they are: the editor plays them and the export cuts them straight from the file
+ *  (B-roll and the editor's own pickers take only these) */
+export const ACCEPTED_VIDEO_EXTENSIONS = ['.mp4', '.mov', '.m4v', '.mkv', '.webm']
+/** Every other video a phone, camera or computer makes (user, 2026-12-02: "we don't know which format the user
+ *  uploads"). Taken as a main video: the worker first turns it into an MP4 (chai-cut-backend jobs/normalise.ts —
+ *  keep the two lists in step), because a browser can't play most of them and the export can't cut some of them
+ *  (FLV and the camera MPEG-TS files, .mts / .m2ts / .ts, lose frames at a cut). A file whose name ends in
+ *  something else is still taken when the browser calls it a video, and converted the same way. */
+export const CONVERTED_VIDEO_EXTENSIONS = [
+  '.avi', '.wmv', '.asf', '.flv', '.f4v', '.ts', '.mts', '.m2ts', '.mpg', '.mpeg', '.m2v', '.vob', '.mod', '.tod',
+  '.3gp', '.3g2', '.mxf', '.dv', '.ogv', '.divx', '.rm', '.rmvb',
+]
+/** What a main video may be: the browser's file picker shows these (and any other video) */
+export const UPLOAD_VIDEO_EXTENSIONS = [...ACCEPTED_VIDEO_EXTENSIONS, ...CONVERTED_VIDEO_EXTENSIONS]
+/** The upload's file picker: every video, and the listed endings (some systems don't call .mts / .ts / .vob a video) */
+export const UPLOAD_VIDEO_ACCEPT = ['video/*', ...UPLOAD_VIDEO_EXTENSIONS].join(',')
+/** True when a main video with this name needs the worker's MP4 before it can be opened */
+export function needsConversion(filename: string): boolean {
+  const ext = '.' + (filename.split('.').pop() ?? '').toLowerCase()
+  return !filename.includes('.') || !ACCEPTED_VIDEO_EXTENSIONS.includes(ext)
+}
+/** The formats as people know them, for the upload box and help pages */
+export const UPLOAD_FORMATS_TEXT = 'MP4, MOV, MKV, WebM, AVI, WMV, FLV, MTS, 3GP, MPEG and more'
 
 export const STORAGE_BUCKET_RAW = 'raw-videos'
 export const STORAGE_BUCKET_CLIPS = 'clips'
@@ -43,3 +65,9 @@ export const VIDEO_CRF = 18 // near-lossless H.264
 export const VIDEO_CODEC = 'libx264'
 export const AUDIO_CODEC = 'aac'
 export const AUDIO_BITRATE = '192k'
+
+/** A video waiting for the worker (status 'uploaded'), or being turned into an MP4 — the worker counts its
+ *  download_progress up while it converts (dashboard card and clip board) */
+export function preparingLabel(pct?: number | null): string {
+  return pct && pct > 0 && pct < 100 ? `Preparing your video · ${Math.floor(pct)}%` : 'Preparing your video…'
+}

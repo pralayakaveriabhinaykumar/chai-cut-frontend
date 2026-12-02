@@ -19,7 +19,7 @@ import {
   TOPUP_CREDIT_DAYS, TRIAL_DAYS, TRIAL_PACK, readingCredits,
 } from '@/lib/credits'
 import { ASK_AI_CREDITS, CLIP_CREDITS, REWRITES_PER_CREDIT, clipCredits } from '@/lib/aiLimits'
-import { ACCEPTED_VIDEO_EXTENSIONS, SARVAM_LANGUAGES } from '@/lib/shared/constants'
+import { UPLOAD_FORMATS_TEXT, SARVAM_LANGUAGES } from '@/lib/shared/constants'
 import { SHORTCUT_GROUPS } from '@/lib/shortcuts'
 import { GuideToc } from './GuideToc'
 import { ToolGuidesSwitch } from './ToolGuidesSwitch'
@@ -41,7 +41,7 @@ export const metadata: Metadata = {
 }
 export const dynamic = 'force-dynamic'
 
-const formats = ACCEPTED_VIDEO_EXTENSIONS.map(e => e.slice(1).toUpperCase()).join(' · ')
+const formats = UPLOAD_FORMATS_TEXT
 const maxGb = Math.max(...Object.values(PLANS).map(p => p.maxFileSizeGb))
 const languages = SARVAM_LANGUAGES.map(l => l.label.split(' ')[0]).join(', ')
 

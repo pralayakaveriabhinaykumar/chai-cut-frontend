@@ -5,7 +5,7 @@ import {
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import sql from '@/lib/db'
-import { ACCEPTED_VIDEO_EXTENSIONS } from '@chai-cut/shared'
+import { ACCEPTED_VIDEO_EXTENSIONS, UPLOAD_VIDEO_EXTENSIONS, UPLOAD_FORMATS_TEXT, needsConversion } from '@chai-cut/shared'
 
 const err = (message: string, status: number) => Object.assign(new Error(message), { status })
 
@@ -146,19 +146,26 @@ export interface SignUploadRequest {
 
 const UPLOAD_URL_TTL_S = 3600
 
-function uploadExtension(filename: string) {
-  const ext = '.' + (filename.split('.').pop() ?? '').toLowerCase()
-  if (!ACCEPTED_VIDEO_EXTENSIONS.includes(ext as never)) {
-    throw err('That file type isn\'t supported. Please upload an MP4, MOV, MKV or WebM.', 415)
-  }
-  return ext
+/**
+ * The stored file's ending. A main video may be any video (user, 2026-12-02): a listed format, or a file the
+ * browser calls a video whatever its name ends in — the worker turns anything but MP4 / MOV / M4V / MKV / WebM
+ * into an MP4 first (jobs/normalise.ts). B-roll goes into the clip at once, so it must play as it is.
+ */
+export function uploadExtension(filename: string, type?: string, asset = false) {
+  const raw = filename.includes('.') ? (filename.split('.').pop() ?? '').toLowerCase() : ''
+  const ext = '.' + raw
+  if (ACCEPTED_VIDEO_EXTENSIONS.includes(ext as never)) return ext
+  if (asset) throw err('B-roll must be an MP4, MOV, M4V, MKV or WebM video.', 415)
+  if (UPLOAD_VIDEO_EXTENSIONS.includes(ext as never)) return ext
+  if (typeof type === 'string' && type.toLowerCase().startsWith('video/')) return /^[a-z0-9]{1,8}$/.test(raw) ? ext : '.video'
+  throw err(`That file isn't a video we can read. Please upload a video file (${UPLOAD_FORMATS_TEXT}).`, 415)
 }
 
 export async function signUploadRequest(userId: string, r: SignUploadRequest): Promise<{ url: string; key?: string; headers?: Record<string, string> } | { urls: Record<string, string> }> {
   const startsUpload = !r.uploadId && (r.method === 'POST' || r.method === 'PUT')
   if (startsUpload) {
     if (!r.file?.name || !(r.file.size > 0)) throw err('File details missing', 400)
-    const ext = uploadExtension(r.file.name)
+    const ext = uploadExtension(r.file.name, r.file.type, r.asset === true)
     const { checkFileSizeQuota, checkBrollSize } = await import('./quota')
     if (r.asset === true) {
       await checkBrollSize(userId, r.file.size)
@@ -251,9 +258,12 @@ export async function completeUpload(userId: string, storagePath: string, durati
   }
 
   await ensureStorageSchema()
+  // A format the worker turns into an MP4 first (AVI, WMV, MTS…): not opened until that's done — the worker's
+  // upload job marks it ready (the dashboard shows "Preparing your video" meanwhile)
+  const converted = !asset && needsConversion(storagePath)
   const [video] = await sql`
     INSERT INTO videos (user_id, source_type, storage_path, status, duration_ms, title, role, file_size)
-    VALUES (${userId}, 'upload', ${storagePath}, 'ready', ${durationMs ?? null}, ${title?.trim().slice(0, 120) || null},
+    VALUES (${userId}, 'upload', ${storagePath}, ${converted ? 'uploaded' : 'ready'}, ${durationMs ?? null}, ${title?.trim().slice(0, 120) || null},
       ${asset ? 'asset' : 'project'}, ${size})
     RETURNING id
   `

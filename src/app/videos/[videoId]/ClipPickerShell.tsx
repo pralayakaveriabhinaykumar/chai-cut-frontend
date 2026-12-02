@@ -31,6 +31,7 @@ import { BrandLoader, BrandLoaderScreen } from '@/components/ui/brand-loader'
 import { ClipPlayer } from '@/components/clips/ClipPlayer'
 import type { ClipPreviewData } from '@/server/services/clipPreview'
 import type { SegmentLocal } from '@chai-cut/shared'
+import { preparingLabel } from '@chai-cut/shared'
 import { defaultCropForSlot, makeBox } from '@/modules/editor/utils'
 import { insidePicture, pictureOrWhole, type PictureBox } from '@/modules/editor/pictureBox'
 import { askConfirm, showOnScreen, watchActivity } from '@/components/notices/store'
@@ -1578,7 +1579,7 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
       ) : (
         <>
           <BrandLoader size={40} />
-          <p className="text-sm font-medium text-white">{isProcessing ? stageLabel(video.download_progress ?? 0) : 'Loading video…'}</p>
+          <p className="text-sm font-medium text-white">{video.status === 'uploaded' ? preparingLabel(video.download_progress) : isProcessing ? stageLabel(video.download_progress ?? 0) : 'Loading video…'}</p>
           {isProcessing && (
             <div className="w-48 h-1.5 rounded-full overflow-hidden" style={{ background: 'rgb(var(--cb-fg) / 0.1)' }}>
               <div className="h-full rounded-full transition-all duration-500" style={{ width: `${Math.max(4, video.download_progress ?? 0)}%`, background: ACCENT }} />
