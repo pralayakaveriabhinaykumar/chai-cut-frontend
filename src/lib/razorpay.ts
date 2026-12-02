@@ -83,8 +83,12 @@ type SubEntity = { id?: string; status?: string; current_end?: number | null; no
  * A payment that went through, as the invoice needs it. amountPaise is in the smallest unit of `currency` (cents for
  * dollars); a payment in dollars also carries what Razorpay settled in rupees (`baseAmountPaise`), when it says.
  */
-export interface PaidPayment { id: string; amountPaise: number; currency: Currency; paidAt: Date; baseAmountPaise?: number }
-type PaymentEntity = { id?: string; amount?: number; currency?: string; status?: string; created_at?: number; base_amount?: number; base_currency?: string }
+export interface PaidPayment {
+  id: string; amountPaise: number; currency: Currency; paidAt: Date; baseAmountPaise?: number
+  /** Razorpay's word on the card or account it was paid from: true = issued outside India, false = in India (2026-12-02) */
+  international?: boolean
+}
+type PaymentEntity = { id?: string; amount?: number; currency?: string; status?: string; created_at?: number; base_amount?: number; base_currency?: string; international?: boolean }
 export type SubscriptionChange =
   | { kind: 'active'; subscriptionId: string; userId: string; plan: PaidPlanKey; expiresAt: Date | null; payment?: PaidPayment }
   | { kind: 'ended'; subscriptionId: string; userId: string | null; plan: string | null; expiresAt: Date | null }
@@ -100,7 +104,8 @@ export function paidPayment(p: PaymentEntity | undefined | null): PaidPayment | 
   const currency = p.currency === undefined ? 'INR' : p.currency
   if (!isCurrency(currency)) return undefined
   const base = currency !== 'INR' && p.base_currency === 'INR' && typeof p.base_amount === 'number' ? { baseAmountPaise: p.base_amount } : {}
-  return { id: p.id, amountPaise: p.amount, currency, paidAt: new Date((p.created_at ?? Math.floor(Date.now() / 1000)) * 1000), ...base }
+  const intl = typeof p.international === 'boolean' ? { international: p.international } : {}
+  return { id: p.id, amountPaise: p.amount, currency, paidAt: new Date((p.created_at ?? Math.floor(Date.now() / 1000)) * 1000), ...base, ...intl }
 }
 
 export function subscriptionChange(event: { event?: string; payload?: { subscription?: { entity?: SubEntity }; payment?: { entity?: PaymentEntity } } } | null): SubscriptionChange | null {

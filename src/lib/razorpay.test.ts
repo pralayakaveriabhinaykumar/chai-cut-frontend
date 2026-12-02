@@ -55,6 +55,13 @@ test('a payment in dollars carries its currency, in cents, and what Razorpay set
   assert.deepEqual(c && 'payment' in c ? c.payment : null, { id: 'pay_us', amountPaise: 900, currency: 'USD', paidAt: new Date(1787500000 * 1000), baseAmountPaise: 79200 })
 })
 
+test('where the card was issued (Razorpay\'s international) is kept when it says, left out when it does not (2026-12-02)', () => {
+  const base = { id: 'p', amount: 199, currency: 'USD', status: 'captured', created_at: 1 }
+  assert.equal(paidPayment({ ...base, international: false })?.international, false)
+  assert.equal(paidPayment({ ...base, international: true })?.international, true)
+  assert.equal('international' in (paidPayment(base) ?? {}), false)
+})
+
 test('a payment with no currency is rupees (as before); one in a currency we do not sell in is not taken as paid', () => {
   assert.equal(paidPayment({ id: 'p', amount: 100, status: 'captured', created_at: 1 })?.currency, 'INR')
   assert.equal(paidPayment({ id: 'p', amount: 100, currency: 'EUR', status: 'captured', created_at: 1 }), undefined)
