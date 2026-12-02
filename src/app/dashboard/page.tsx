@@ -16,7 +16,7 @@ import { isTopPlan } from '@/lib/plans'
 import { formatStorage } from '@/lib/storage'
 import { canKeep, expiresLabel, expiresSoon } from '@/lib/expiry'
 import type { Video } from '@chai-cut/shared'
-import { ACCEPTED_VIDEO_EXTENSIONS } from '@chai-cut/shared'
+import { UPLOAD_VIDEO_ACCEPT, UPLOAD_VIDEO_EXTENSIONS, UPLOAD_FORMATS_TEXT, preparingLabel, notAVideoMessage } from '@chai-cut/shared'
 import { Breadcrumbs } from '@/components/ui/breadcrumbs'
 import { AccountMenu } from '@/components/ui/account-menu'
 import { DashSkeleton } from './DashSkeleton'
@@ -196,8 +196,11 @@ export default function DashboardPage() {
     // The plan's limit, once it's loaded (the server checks it again either way)
     if (planInfo && f.size > planInfo.maxFileSizeBytes) return `This file is larger than your plan's ${planInfo.maxFileSizeGb} GB limit for one video.`
     if (planInfo && planInfo.storageBytes > 0 && f.size > storageFree) return `This file is ${formatStorage(f.size)}, and ${formatStorage(storageFree)} of your ${planInfo.storageGb} GB is free. ${moreSpace}`
+    // Any video (user, 2026-12-02): a known format, or a file the browser calls a video (the server checks it again)
     const ext = '.' + f.name.split('.').pop()?.toLowerCase()
-    if (!ACCEPTED_VIDEO_EXTENSIONS.includes(ext as never)) return `Unsupported format. Accepted: ${ACCEPTED_VIDEO_EXTENSIONS.join(', ')}`
+    const notVideo = notAVideoMessage(f.name)
+    if (notVideo) return notVideo
+    if (!UPLOAD_VIDEO_EXTENSIONS.includes(ext) && !f.type.startsWith('video/')) return `This doesn’t look like a video file. You can upload ${UPLOAD_FORMATS_TEXT}.`
     return null
   }
 
@@ -361,7 +364,7 @@ export default function DashboardPage() {
           <input
             ref={fileInputRef}
             type="file"
-            accept={ACCEPTED_VIDEO_EXTENSIONS.join(',')}
+            accept={UPLOAD_VIDEO_ACCEPT}
             style={{ display: 'none' }}
             onChange={e => {
               const f = e.target.files?.[0]
@@ -425,7 +428,7 @@ export default function DashboardPage() {
             ) : (
               <>
                 <p>{isEmpty ? 'Upload your first video' : 'Drag and drop a video anywhere on this page'}</p>
-                <p>MP4, MOV, MKV, WebM{planInfo ? ` · up to ${planInfo.maxFileSizeGb} GB` : ''}{isEmpty ? ' · we’ll transcribe it so you can cut clips' : ''}</p>
+                <p>{UPLOAD_FORMATS_TEXT}{planInfo ? ` · up to ${planInfo.maxFileSizeGb} GB` : ''}{isEmpty ? ' · we’ll transcribe it so you can cut clips' : ''}</p>
               </>
             )}
           </div>
@@ -957,8 +960,9 @@ function VideoCard({ video, title, selecting, selected, onToggle, onRename, onDe
           />
         )}
 
+        {/* Waiting for the worker — or being turned into an MP4 (an AVI, WMV, MTS… upload), its percent as it goes */}
         {video.status === 'uploaded' && (
-          <div className="vcard-overlay"><Spinner />Waiting to start…</div>
+          <div className="vcard-overlay"><Spinner />{preparingLabel(video.download_progress)}</div>
         )}
         {/* A link import that's in, waiting for the OK on its credits (asked on the upload strip above) */}
         {video.status === 'awaiting_ok' && (
@@ -1189,7 +1193,7 @@ function UploadChooser({ maxFileSizeGb, onClose, onDevice, onFile, onImported }:
         <div className="dash-sheet-head">
           <div>
             <h2 id="sheet-title">Add a video</h2>
-            <p>MP4, MOV, MKV or WebM{maxFileSizeGb ? ` · up to ${maxFileSizeGb} GB` : ''}</p>
+            <p>{UPLOAD_FORMATS_TEXT}{maxFileSizeGb ? ` · up to ${maxFileSizeGb} GB` : ''}</p>
           </div>
           <button type="button" className="dash-sheet-close" aria-label="Close" onClick={onClose} disabled={importing}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">

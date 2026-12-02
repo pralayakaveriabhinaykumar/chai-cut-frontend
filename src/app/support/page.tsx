@@ -5,7 +5,7 @@ import { LegalCardPage, type LegalCard } from '@/components/legal/LegalCardPage'
 import { COMPANY } from '@/lib/company'
 import { EmailLink } from '@/components/ui/email-link'
 import { PLANS } from '@/lib/plans'
-import { ACCEPTED_VIDEO_EXTENSIONS, SARVAM_LANGUAGES } from '@/lib/shared/constants'
+import { UPLOAD_FORMATS_TEXT, SARVAM_LANGUAGES } from '@/lib/shared/constants'
 
 export const metadata: Metadata = {
   title: 'Support — Shortcut',
@@ -18,7 +18,7 @@ const tel = COMPANY.phone.replace(/\s/g, '')
 const whatsapp = <a href={`https://wa.me/${tel.replace('+', '')}`} target="_blank" rel="noopener noreferrer">WhatsApp</a>
 const phone = <a href={`tel:${tel}`}>{COMPANY.phone}</a>
 
-const formats = ACCEPTED_VIDEO_EXTENSIONS.map(e => e.slice(1).toUpperCase()).join(', ')
+const formats = UPLOAD_FORMATS_TEXT
 const languages = SARVAM_LANGUAGES.map(l => l.label).join(', ')
 const maxSizes = Object.values(PLANS).map(p => `${p.maxFileSizeGb} GB on ${p.name}`).join(', ')
 
