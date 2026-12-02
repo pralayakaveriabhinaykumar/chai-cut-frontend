@@ -8,6 +8,7 @@ import { CreditsButton } from '@/components/ui/credits-badge'
 import { BrandLoaderScreen } from '@/components/ui/brand-loader'
 import { AlertCard, FieldMessage } from '@/components/notices/Notices'
 import { toast } from '@/components/notices/store'
+import { PhotoAdjust } from '@/components/settings/PhotoAdjust'
 
 type Account = { email: string; name: string | null; image: string | null; emailVerified: string | null; planName: string; hasPassword: boolean }
 
@@ -63,30 +64,6 @@ export default function SettingsPage() {
   )
 }
 
-/** A picked picture, cut to a centred square and shrunk to 256 px: small to send, sharp at any size we show it */
-async function squarePhoto(file: File): Promise<Blob> {
-  const url = URL.createObjectURL(file)
-  try {
-    const img = new Image()
-    await new Promise<void>((resolve, reject) => {
-      img.onload = () => resolve()
-      img.onerror = () => reject(new Error('That file could not be opened as a picture'))
-      img.src = url
-    })
-    const side = Math.min(img.naturalWidth, img.naturalHeight)
-    if (!side) throw new Error('That file could not be opened as a picture')
-    const canvas = document.createElement('canvas')
-    canvas.width = canvas.height = PHOTO_SIZE
-    const ctx = canvas.getContext('2d')
-    if (!ctx) throw new Error('Your browser could not prepare the photo')
-    ctx.imageSmoothingQuality = 'high'
-    ctx.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, PHOTO_SIZE, PHOTO_SIZE)
-    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9))
-    if (!blob) throw new Error('Your browser could not prepare the photo')
-    return blob
-  } finally { URL.revokeObjectURL(url) }
-}
-
 /** Profile photo: the picture (or the first letter), with Upload / Change and Remove */
 function PhotoRow({ account, onPhoto }: { account: Account; onPhoto: (image: string | null) => Promise<void> }) {
   const input = useRef<HTMLInputElement>(null)
@@ -94,20 +71,27 @@ function PhotoRow({ account, onPhoto }: { account: Account; onPhoto: (image: str
   const [error, setError] = useState<string | null>(null)
   const letter = (account.name || account.email).charAt(0).toUpperCase()
 
-  async function pick(e: React.ChangeEvent<HTMLInputElement>) {
+  // A picked picture opens the adjust step first (user, 2026-12-01: move and zoom it before it is saved)
+  const [adjusting, setAdjusting] = useState<File | null>(null)
+  function pick(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
     e.target.value = ''   // so choosing the same file again still fires
     if (!file || busy) return
+    setError(null)
+    setAdjusting(file)
+  }
+
+  /** The adjusted square, sent as before (POST /api/account/photo); a failure shows in the adjust window */
+  async function savePhoto(photo: Blob) {
     setBusy('saving'); setError(null)
     try {
       const form = new FormData()
-      form.append('file', await squarePhoto(file), 'photo.jpg')
+      form.append('file', photo, 'photo.jpg')
       const r = await fetch('/api/account/photo', { method: 'POST', body: form })
       const d = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(d.error ?? 'Could not save your photo')
       await onPhoto(d.image)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save your photo')
+      setAdjusting(null)
     } finally { setBusy(null) }
   }
 
@@ -171,6 +155,7 @@ function PhotoRow({ account, onPhoto }: { account: Account; onPhoto: (image: str
         {error && <AlertCard className="mt-2" title="Couldn’t change your photo" detail={error} onClose={() => setError(null)} />}
       </div>
       <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={pick} aria-label="Choose a profile photo" />
+      {adjusting && <PhotoAdjust file={adjusting} size={PHOTO_SIZE} onCancel={() => setAdjusting(null)} onSave={savePhoto} />}
     </div>
   )
 }

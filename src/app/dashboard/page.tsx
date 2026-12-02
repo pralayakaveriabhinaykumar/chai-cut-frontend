@@ -16,7 +16,7 @@ import { isTopPlan } from '@/lib/plans'
 import { formatStorage } from '@/lib/storage'
 import { canKeep, expiresLabel, expiresSoon } from '@/lib/expiry'
 import type { Video } from '@chai-cut/shared'
-import { ACCEPTED_VIDEO_EXTENSIONS } from '@chai-cut/shared'
+import { UPLOAD_VIDEO_ACCEPT, UPLOAD_VIDEO_EXTENSIONS, UPLOAD_FORMATS_TEXT, preparingLabel, notAVideoMessage } from '@chai-cut/shared'
 import { Breadcrumbs } from '@/components/ui/breadcrumbs'
 import { AccountMenu } from '@/components/ui/account-menu'
 import { DashSkeleton } from './DashSkeleton'
@@ -196,8 +196,11 @@ export default function DashboardPage() {
     // The plan's limit, once it's loaded (the server checks it again either way)
     if (planInfo && f.size > planInfo.maxFileSizeBytes) return `This file is larger than your plan's ${planInfo.maxFileSizeGb} GB limit for one video.`
     if (planInfo && planInfo.storageBytes > 0 && f.size > storageFree) return `This file is ${formatStorage(f.size)}, and ${formatStorage(storageFree)} of your ${planInfo.storageGb} GB is free. ${moreSpace}`
+    // Any video (user, 2026-12-02): a known format, or a file the browser calls a video (the server checks it again)
     const ext = '.' + f.name.split('.').pop()?.toLowerCase()
-    if (!ACCEPTED_VIDEO_EXTENSIONS.includes(ext as never)) return `Unsupported format. Accepted: ${ACCEPTED_VIDEO_EXTENSIONS.join(', ')}`
+    const notVideo = notAVideoMessage(f.name)
+    if (notVideo) return notVideo
+    if (!UPLOAD_VIDEO_EXTENSIONS.includes(ext) && !f.type.startsWith('video/')) return `This doesn’t look like a video file. You can upload ${UPLOAD_FORMATS_TEXT}.`
     return null
   }
 
@@ -361,7 +364,7 @@ export default function DashboardPage() {
           <input
             ref={fileInputRef}
             type="file"
-            accept={ACCEPTED_VIDEO_EXTENSIONS.join(',')}
+            accept={UPLOAD_VIDEO_ACCEPT}
             style={{ display: 'none' }}
             onChange={e => {
               const f = e.target.files?.[0]
@@ -425,7 +428,7 @@ export default function DashboardPage() {
             ) : (
               <>
                 <p>{isEmpty ? 'Upload your first video' : 'Drag and drop a video anywhere on this page'}</p>
-                <p>MP4, MOV, MKV, WebM{planInfo ? ` · up to ${planInfo.maxFileSizeGb} GB` : ''}{isEmpty ? ' · we’ll transcribe it so you can cut clips' : ''}</p>
+                <p>{UPLOAD_FORMATS_TEXT}{planInfo ? ` · up to ${planInfo.maxFileSizeGb} GB` : ''}{isEmpty ? ' · we’ll transcribe it so you can cut clips' : ''}</p>
               </>
             )}
           </div>
@@ -838,23 +841,22 @@ function VideoCard({ video, title, selecting, selected, onToggle, onRename, onDe
   // loses focus on the press, so by the click it's closed) only saves the name: it doesn't open the video too
   const ended = useRef(false)
   const canOpen = video.status === 'ready' && !selecting && !renaming
-  // "Open clips" (user, 2026-11-11: a video with clips opens them — no "AI or Manual?" question): only the AI's,
-  // or only ones cut by hand: straight to that board; both: a small menu (AI edits · n, Manual edits · n, + Make new
-  // clips). No clips yet — or how many of each isn't known — Make clips asks AI or Manual, as before
+  // "Open clips" (user, 2026-12-01: the menu every time a video has clips, even when one kind has none — it never
+  // jumps straight into a board): AI edits · n, Manual edits · n (0 shown greyed, still opens that board to start
+  // there), + Make new clips. Counts not known (an older video): the same menu without the numbers. A new video, no
+  // clips yet: Make clips asks AI or Manual, as before
   const total = video.clip_count ?? 0
   const manualN = video.manual_clip_count ?? null
   const known = total > 0 && manualN !== null
   const aiN = known ? Math.max(0, total - (manualN ?? 0)) : 0
-  const both = known && aiN > 0 && (manualN ?? 0) > 0
   const hasClips = total > 0
   const [menu, setMenu] = useState(false)
   const menuRef = useDismiss(menu, () => setMenu(false))
   // (Select turned on, or the video stops being ready: the menu closes — its button is gone)
   useEffect(() => { if (selecting || video.status !== 'ready') setMenu(false) }, [selecting, video.status])
   function open() {
-    if (!known) { onOpen(); return }
-    if (both) { setMenu(m => !m); return }
-    onGo(aiN > 0 ? 'ai' : 'manual')
+    if (!hasClips) { onOpen(); return }
+    setMenu(m => !m)
   }
   const openProps = video.status === 'ready' && !selecting ? {
     onPointerDown: () => { ended.current = renaming },
@@ -958,8 +960,9 @@ function VideoCard({ video, title, selecting, selected, onToggle, onRename, onDe
           />
         )}
 
+        {/* Waiting for the worker — or being turned into an MP4 (an AVI, WMV, MTS… upload), its percent as it goes */}
         {video.status === 'uploaded' && (
-          <div className="vcard-overlay"><Spinner />Waiting to start…</div>
+          <div className="vcard-overlay"><Spinner />{preparingLabel(video.download_progress)}</div>
         )}
         {/* A link import that's in, waiting for the OK on its credits (asked on the upload strip above) */}
         {video.status === 'awaiting_ok' && (
@@ -1076,7 +1079,7 @@ function VideoCard({ video, title, selecting, selected, onToggle, onRename, onDe
         {ready && !selecting && (
           <div ref={menuRef} className="vcard-open-wrap">
             <button type="button" onClick={open} className="vcard-open fill-btn fill-btn-sm"
-              aria-haspopup={both ? 'menu' : known ? undefined : 'dialog'} aria-expanded={both ? menu : undefined}
+              aria-haspopup={hasClips ? 'menu' : 'dialog'} aria-expanded={hasClips ? menu : undefined}
               aria-label={hasClips ? `Open the clips of ${title}` : `Make clips from ${title}`}>
               {hasClips ? <FillButtonContent>Open clips</FillButtonContent> : <FillButtonContent icon="scissors">Make clips</FillButtonContent>}
             </button>
@@ -1092,11 +1095,11 @@ function VideoCard({ video, title, selecting, selected, onToggle, onRename, onDe
                 }}>
                 <button type="button" role="menuitem" className="dash-menu-item" autoFocus onClick={() => { setMenu(false); onGo('ai') }}>
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9z" /></svg>
-                  <span className="vcard-menu-label">AI edits</span><span className="vcard-menu-n">{aiN}</span>
+                  <span className="vcard-menu-label">AI edits</span>{known && <span className="vcard-menu-n" data-zero={aiN === 0 || undefined}>{aiN}</span>}
                 </button>
                 <button type="button" role="menuitem" className="dash-menu-item" onClick={() => { setMenu(false); onGo('manual') }}>
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M20 4L8.12 15.88M14.47 14.48L20 20M8.12 8.12L12 12" /></svg>
-                  <span className="vcard-menu-label">Manual edits</span><span className="vcard-menu-n">{manualN}</span>
+                  <span className="vcard-menu-label">Manual edits</span>{known && <span className="vcard-menu-n" data-zero={manualN === 0 || undefined}>{manualN}</span>}
                 </button>
                 <span className="vcard-menu-line" aria-hidden="true" />
                 <button type="button" role="menuitem" className="dash-menu-item" onClick={() => { setMenu(false); onOpen() }}>
@@ -1190,7 +1193,7 @@ function UploadChooser({ maxFileSizeGb, onClose, onDevice, onFile, onImported }:
         <div className="dash-sheet-head">
           <div>
             <h2 id="sheet-title">Add a video</h2>
-            <p>MP4, MOV, MKV or WebM{maxFileSizeGb ? ` · up to ${maxFileSizeGb} GB` : ''}</p>
+            <p>{UPLOAD_FORMATS_TEXT}{maxFileSizeGb ? ` · up to ${maxFileSizeGb} GB` : ''}</p>
           </div>
           <button type="button" className="dash-sheet-close" aria-label="Close" onClick={onClose} disabled={importing}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">

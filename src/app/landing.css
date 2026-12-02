@@ -4268,6 +4268,22 @@ html.lenis, html.lenis body { height: auto; }
 }
 .lp-root .lx-in-sc.in .lx-in-mark path { stroke-dashoffset: 0; }
 @media (prefers-reduced-motion: reduce) { .lp-root .lx-in-mark path { stroke-dashoffset: 0; transition: none; } }
+/* Shortcut's part, desktop (user 2026-11-29: "add the symbols related to that text"): each chore's own icon in a small
+   tile (normal colours, as Your part's — user: no lime) (Crop, Resize, Frame, Captions, Export — the same icons the phones use) in place of the tick, the tiles
+   like Your part's; they pop in one after another as the ticks did. Phones untouched. */
+@media (min-width: 961px) {
+  .lp-root .lx-in-sc .lx-in-mark { display: none; }
+  .lp-root .lx-in-sc .lx-in-sc-ico {
+    display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 9px;
+    color: color-mix(in srgb, var(--text) 85%, transparent); background: rgba(255,255,255,.05);
+    border: 1px solid rgba(255,255,255,.09);
+    opacity: 0; transform: scale(.6);
+    transition: transform .45s cubic-bezier(.2,1.6,.4,1) calc(var(--d, 0s) + .85s + var(--i) * .26s), opacity .3s ease calc(var(--d, 0s) + .85s + var(--i) * .26s);
+  }
+  .lp-root .lx-in-sc .lx-in-sc-ico svg { width: 14px; height: 14px; }
+  .lp-root .lx-in-sc.in .lx-in-sc-ico { opacity: 1; transform: none; }
+}
+@media (min-width: 961px) and (prefers-reduced-motion: reduce) { .lp-root .lx-in-sc .lx-in-sc-ico { opacity: 1; transform: none; transition: none; } }
 
 /* Introducing Shortcut, closing on the way back up (data-closing, set by useDirectionalReveal): each piece fades down
    and out quickly; the two lists and the "No …" row close last item first, then the rest of their part */
@@ -4355,6 +4371,31 @@ html.lenis, html.lenis body { height: auto; }
 .lp-root #process .lx-loop { color: color-mix(in srgb, var(--text) 62%, transparent); }
 .lp-root #process .lx-loop svg { color: var(--logo, #c8ff00); }
 @media (prefers-reduced-motion: reduce) { .lp-root .hiw-head { display: none; } .lp-root .hiw-seg, .lp-root .hiw-desc, .lp-root .hiw-stem::after { animation: none; } }
+/* The step's icon under the playhead (user 2026-11-29, desktop): it lights with its clip — pops up a little bigger with
+   a small wobble, turns into a white tile with a dark icon and a soft glow, and its icon bobs while the playhead is on
+   it; then settles back. Same 2 s slot per step as the clip (hiw-clip-lit). Desktop only: phones untouched. */
+@media (min-width: 961px) and (prefers-reduced-motion: no-preference) {
+  .lp-root .hiw-ico { animation: hiw-ico-lit var(--cycle) linear infinite; animation-delay: calc(var(--i) * 2s); transform-origin: 50% 50%; }
+  .lp-root .hiw-ico svg { animation: hiw-ico-bob var(--cycle) ease-in-out infinite; animation-delay: calc(var(--i) * 2s); }
+  .lp-root .hiw-step-end .hiw-ico { animation-name: hiw-ico-lit-end; }
+}
+@keyframes hiw-ico-lit {
+  0%     { transform: scale(1) rotate(0); color: #fff; background: rgba(0,0,0,.3); box-shadow: none; }
+  2.5%   { transform: scale(1.28) rotate(-9deg); color: #0b0b0b; background: #fff; box-shadow: 0 0 0 3px rgba(255,255,255,.18), 0 4px 14px rgba(0,0,0,.45); }
+  5%     { transform: scale(1.12) rotate(5deg); }
+  7.5%   { transform: scale(1.18) rotate(0); }
+  18%    { transform: scale(1.18) rotate(0); color: #0b0b0b; background: #fff; box-shadow: 0 0 0 3px rgba(255,255,255,.14), 0 4px 14px rgba(0,0,0,.45); }
+  22%, 100% { transform: scale(1) rotate(0); color: #fff; background: rgba(0,0,0,.3); box-shadow: none; }
+}
+@keyframes hiw-ico-lit-end {
+  0%     { transform: scale(1) rotate(0); color: var(--logo, #c8ff00); background: rgba(0,0,0,.3); box-shadow: none; }
+  2.5%   { transform: scale(1.28) rotate(-9deg); color: #0b0b0b; background: var(--logo, #c8ff00); box-shadow: 0 0 14px -2px color-mix(in srgb, var(--logo, #c8ff00) 70%, transparent); }
+  5%     { transform: scale(1.12) rotate(5deg); }
+  7.5%   { transform: scale(1.18) rotate(0); }
+  18%    { transform: scale(1.18) rotate(0); color: #0b0b0b; background: var(--logo, #c8ff00); box-shadow: 0 0 14px -2px color-mix(in srgb, var(--logo, #c8ff00) 70%, transparent); }
+  22%, 100% { transform: scale(1) rotate(0); color: var(--logo, #c8ff00); background: rgba(0,0,0,.3); box-shadow: none; }
+}
+@keyframes hiw-ico-bob { 0%, 7.5% { transform: none; } 11% { transform: translateY(-1.5px); } 14.5% { transform: translateY(1px); } 18%, 100% { transform: none; } }
 /* (each clip above the one after it, so the "+" on its seam sits on top, whole) */
 .lp-root .hiw-step:nth-child(1) .hiw-seg { z-index: 5; } .lp-root .hiw-step:nth-child(2) .hiw-seg { z-index: 4; }
 .lp-root .hiw-step:nth-child(3) .hiw-seg { z-index: 3; } .lp-root .hiw-step:nth-child(4) .hiw-seg { z-index: 2; }
@@ -5246,6 +5287,9 @@ html.lenis, html.lenis body { height: auto; }
    two to a row (each pops in, one after another), then Exporting with its render bar → Ready ✓. The heading ("Shortcut
    does the rest."), the five-chore list and the line under it are left out on phones. Desktop: the five chores as before. */
 .lp-root .lx-in-feats { display: none; }
+/* (desktop only, user 2026-11-29: the rule above lost to `.lp-root .lx-in-card ul { display: flex }`, so the phones'
+   list — icons, the Exporting bar and its tick drawn as a black triangle — showed under the desktop list. Phones untouched.) */
+@media (min-width: 961px) { .lp-root .lx-in-card ul.lx-in-feats { display: none; } }
 @media (max-width: 960px) {
   .lp-root #intro .lx-in-sc h3, .lp-root #intro .lx-in-sc > ul:not(.lx-in-feats), .lp-root #intro .lx-in-sc .lx-in-foot-sc { display: none; }
   .lp-root #intro .lx-in-sc { gap: 8px; padding: 10px 10px 11px; border-radius: 14px; }
