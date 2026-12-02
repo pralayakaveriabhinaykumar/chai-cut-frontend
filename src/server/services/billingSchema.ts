@@ -63,6 +63,10 @@ export function ensureBillingSchema(): Promise<void> {
     // tax columns are then cents, and base_amount_paise is what Razorpay settled in rupees, when it said
     await sql`ALTER TABLE payments ADD COLUMN IF NOT EXISTS currency TEXT NOT NULL DEFAULT 'INR'`
     await sql`ALTER TABLE payments ADD COLUMN IF NOT EXISTS base_amount_paise INTEGER`
+    // (2026-12-02) Razorpay's word on where the card was issued: false = in India. A dollar payment from an Indian
+    // card still gets its export invoice, but the admin marks it and the admins are emailed to check it (the user's
+    // choice). NULL: not said (payments before this, or a method Razorpay doesn't mark)
+    await sql`ALTER TABLE payments ADD COLUMN IF NOT EXISTS card_international BOOLEAN`
     // The last invoice number of each financial year (numbers run 1, 2, 3 … with no gaps)
     await sql`CREATE TABLE IF NOT EXISTS billing_counters (fy TEXT PRIMARY KEY, last INTEGER NOT NULL)`
     // What a customer wants on their invoices
