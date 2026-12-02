@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { Flame, Languages, LogIn, Mail, MapPin, Menu, MousePointerClick, Move, ScanFace, Send, Upload, WandSparkles, X } from 'lucide-react'
 import { motion, useReducedMotion, useScroll } from 'framer-motion'
 import { PricingSection, type PricingPlan } from '@/components/ui/pricing'
+import { AGENCY_FEATURES, AGENCY_SIGNUP_HREF } from '@/lib/agencyRequest'
 import { DotField } from '@/components/ui/dot-field'
 import { FillButtonContent } from '@/components/ui/fill-button'
 import { BrandLogo } from '@/components/ui/brand-logo'
@@ -57,7 +58,7 @@ function planFeatures(plan: (typeof PLANS)[keyof typeof PLANS]) {
 }
 
 /** The plans for the landing page, in rupees or dollars (2026-11-22: dollars outside India) */
-const pricingPlans = (currency: Currency): PricingPlan[] => LANDING_PLANS.filter(key => planPriceMinor(key, currency) !== null).map(key => {
+const pricingPlans = (currency: Currency): PricingPlan[] => LANDING_PLANS.filter(key => planPriceMinor(key, currency) !== null).map((key): PricingPlan => {
   const plan = PLANS[key]
   const once = plan.oneTime
   const price = (planPriceMinor(key, currency) ?? 0) / 100
@@ -81,7 +82,28 @@ const pricingPlans = (currency: Currency): PricingPlan[] => LANDING_PLANS.filter
     // (user, 2026-11-21: the Trial is a special pack — a ticket, in gold)
     ...(key === 'trial' ? { badge: '✦ Try it first', special: true } : {}),
   }
-})
+}).concat(agencyCard())
+
+/**
+ * Agency (user, 2026-12-02): asked for, not bought — "Custom", what it is for, and Request Agency access (sign up
+ * or in, then the pricing page with the form open). The same words as the pricing page's (lib/agencyRequest.ts).
+ */
+function agencyCard(): PricingPlan {
+  return {
+    name: 'Agency',
+    price: 0,
+    yearlyPrice: 0,
+    priceLabel: 'Custom',
+    priceNote: 'Set up with you',
+    headline: 'Made for many clients.',
+    subline: 'Tell us what you need and we build a plan for you.',
+    features: AGENCY_FEATURES.map(([k, v]) => ({ text: v === 'Yes' ? k : `${k}: ${v.charAt(0).toLowerCase()}${v.slice(1)}`, included: true })),
+    buttonText: 'Request Agency access',
+    href: AGENCY_SIGNUP_HREF,
+    tier: 'agency',
+    badge: 'For teams',
+  }
+}
 
 // FAQ between Pricing and the closing section. Plan-by-plan differences live in Pricing, not here.
 const FAQS: FaqItem[] = [
@@ -890,9 +912,12 @@ export function LandingPage() {
  * Design guide (user 2026-11-28, mobile pass: "keep a border color for each section so it will be easy to design"):
  * only on the dev server (`next dev`), never on QA or the live site. Each section gets its own coloured outline (drawn
  * inside its edge, so nothing moves; styles: .lp-sections in landing.css) and a pill in the corner names the section
- * under the middle of the screen, in the same colour. Turn it off: set DESIGN_GUIDE to false.
+ * under the middle of the screen, in the same colour.
+ * OFF since 2026-12-02 (user): set DESIGN_GUIDE_ON to true to see it again while designing. Even then it shows only on
+ * the dev server: a built site (QA, live) never draws it, whatever this switch says.
  */
-const DESIGN_GUIDE = process.env.NODE_ENV === 'development'
+const DESIGN_GUIDE_ON = false
+const DESIGN_GUIDE = DESIGN_GUIDE_ON && process.env.NODE_ENV === 'development'
 const GUIDE_SECTIONS = [
   { sel: '.lp-nav', name: 'Top bar', color: '#ff3b30' },
   { sel: '.hero', name: '1 · Hero', color: '#ff9500', done: true },   // (finished: no outline, no pill — user 2026-11-28)
