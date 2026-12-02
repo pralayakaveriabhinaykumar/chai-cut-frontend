@@ -81,6 +81,31 @@ test('a payment in dollars is an export: no GST, place of supply outside India, 
   }
 })
 
+test('dollars from an Indian card (the 30 Nov $1.99 Trial): the export invoice as before, the card kept for the admin, the admins told', opts, async () => {
+  // which payments are marked: only dollars with Razorpay saying "issued in India"
+  assert.equal(invoices.indianCardInDollars({ currency: 'USD', international: false }), true)
+  assert.equal(invoices.indianCardInDollars({ currency: 'USD', international: true }), false)
+  assert.equal(invoices.indianCardInDollars({ currency: 'USD' }), false)
+  assert.equal(invoices.indianCardInDollars({ currency: 'INR', international: false }), false)
+  const p = { id: 'pay_U6LDF2A0BxyyKV', amountPaise: 199, currency: 'USD' as const, paidAt: new Date(), baseAmountPaise: 18008, international: false }
+  const mail = invoices.indianCardEmail({ email: 'buyer@example.test', what: 'Trial', p })
+  assert.equal(mail.subject, 'Paid in dollars with an Indian card: $1.99 (₹180.08 settled)')
+  assert.match(mail.text, /buyer@example\.test paid \$1\.99 \(₹180\.08 settled\) for Trial in US dollars/)
+  assert.match(mail.text, /pay_U6LDF2A0BxyyKV/)
+  assert.match(mail.text, /0% GST under the LUT/)
+
+  for (const [international, kept] of [[false, false], [true, true], [undefined, null]] as const) {
+    const u = await newUser('free')
+    const id = `pay_card_${Math.random().toString(36).slice(2)}`
+    const rowId = await invoices.recordPayment(u, null, 'topup:trial', { id, amountPaise: 199, currency: 'USD', paidAt: new Date(), baseAmountPaise: 18008, ...(international === undefined ? {} : { international }) })
+    assert.ok(rowId)
+    const [r] = await sql<{ card_international: boolean | null; gst_rate: string; place_of_supply: string }[]>`SELECT card_international, gst_rate, place_of_supply FROM payments WHERE id = ${rowId}`
+    assert.equal(r.card_international, kept, String(international))
+    // the invoice is the export one whatever the card (the user's choice: flag it, keep the invoice)
+    assert.deepEqual([Number(r.gst_rate), r.place_of_supply], [0, '96'])
+  }
+})
+
 test('a rupee payment is still taxed as before and is recorded as INR', opts, async () => {
   const u = await newUser('starter')
   const id = `pay_inr_${Math.random().toString(36).slice(2)}`

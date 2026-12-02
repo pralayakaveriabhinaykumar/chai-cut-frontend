@@ -6,7 +6,7 @@ import { COMPANY } from '@/lib/company'
 import { type PaidPayment, fetchRazorpayPayment, paidPayment } from '@/lib/razorpay'
 import { splitTax, fiscalYear, formatInvoiceNo, formatReceiptNo, receiptCounterKey, normalizeGstin, GST_STATES, stateName } from '@/lib/invoice'
 import { ensureBillingSchema } from '@/server/services/billingSchema'
-import { sendReceiptEmail } from '@/modules/auth/mailer'
+import { sendMail, sendReceiptEmail } from '@/modules/auth/mailer'
 import { describePurchase } from '@/lib/purchase'
 import { invoiceFileName, invoicePdf } from '@/server/services/invoicePdf'
 import { queuePurchase } from '@/server/analytics'
@@ -112,19 +112,45 @@ export async function recordPayment(userId: string, subscriptionId: string | nul
     const customer: Customer = { name: bp?.name || u?.name || null, email: u?.email ?? '', gstin: bp?.gstin ?? null, stateCode: bp?.state_code ?? null, address: bp?.address ?? null }
     const [row] = await tx<{ id: string }[]>`
       INSERT INTO payments (user_id, razorpay_payment_id, razorpay_subscription_id, plan, amount_paise, paid_at, invoice_no, receipt_no,
-        gst_rate, taxable_paise, cgst_paise, sgst_paise, igst_paise, place_of_supply, customer, seller, currency, base_amount_paise)
+        gst_rate, taxable_paise, cgst_paise, sgst_paise, igst_paise, place_of_supply, customer, seller, currency, base_amount_paise, card_international)
       VALUES (${userId}, ${p.id}, ${subscriptionId}, ${plan}, ${p.amountPaise}, ${p.paidAt}, ${invoiceNo}, ${receiptNo},
         ${gstRate}, ${tax.taxablePaise}, ${tax.cgstPaise}, ${tax.sgstPaise}, ${tax.igstPaise}, ${placeOfSupply}, ${tx.json(customer as never)}, ${tx.json(sellerSnapshot(seller) as never)},
-        ${currency}, ${p.baseAmountPaise ?? null})
+        ${currency}, ${p.baseAmountPaise ?? null}, ${p.international ?? null})
       RETURNING id`
     return row.id
   })
   if (paymentRowId) {
     await emailReceipt(paymentRowId).catch(e => console.error('[billing] receipt email failed:', e instanceof Error ? e.message : e))
+    if (indianCardInDollars(p)) await alertIndianCard(userId, plan, p).catch(e => console.error('[billing] Indian-card alert not sent:', e instanceof Error ? e.message : e))
     // Google Analytics: the purchase, once per payment like the invoice (server/analytics.ts; never throws)
     queuePurchase(userId, { transactionId: p.id, plan, itemName: PLANS[plan as keyof typeof PLANS]?.name ?? topupLabel(plan) ?? plan, amountPaise: p.amountPaise, currency: p.currency ?? 'INR' })
   }
   return paymentRowId
+}
+
+/**
+ * A payment in dollars from a card Razorpay says was issued in India (user, 2026-12-02). The site picks dollars from
+ * the browser's time zone, so someone in India with a device set elsewhere can pay the dollar price. Its invoice is
+ * still the export one (0% GST under the LUT); the admins are emailed and the admin marks it, so they can check it.
+ */
+export const indianCardInDollars = (p: Pick<PaidPayment, 'currency' | 'international'>) => p.currency !== 'INR' && p.international === false
+
+/** The admins' email about such a payment (ADMIN_ALERT_TO, else ADMIN_EMAILS, else the company's address) */
+export function indianCardEmail(x: { email: string | null; what: string; p: PaidPayment }): { subject: string; html: string; text: string } {
+  const amount = `$${(x.p.amountPaise / 100).toFixed(2)}${x.p.baseAmountPaise ? ` (₹${(x.p.baseAmountPaise / 100).toFixed(2)} settled)` : ''}`
+  const lines = [
+    `${x.email ?? 'An account'} paid ${amount} for ${x.what} in US dollars, from a card Razorpay says was issued in India (payment ${x.p.id}).`,
+    'Its invoice was made as usual for a dollar payment: an export of services, 0% GST under the LUT. If this customer is in India, check that invoice with your accountant. The admin marks this payment "Indian card".',
+  ]
+  const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  return { subject: `Paid in dollars with an Indian card: ${amount}`, text: lines.join('\n\n'), html: lines.map(l => `<p>${esc(l)}</p>`).join('') }
+}
+
+async function alertIndianCard(userId: string, plan: string, p: PaidPayment): Promise<void> {
+  const [u] = await sql<{ email: string }[]>`SELECT email FROM users WHERE id = ${userId}`
+  const admins = (process.env.ADMIN_ALERT_TO || process.env.ADMIN_EMAILS || COMPANY.email).split(',').map(s => s.trim()).filter(Boolean)
+  const what = PLANS[plan as keyof typeof PLANS]?.name ?? topupLabel(plan) ?? plan
+  await sendMail(admins, indianCardEmail({ email: u?.email ?? null, what, p }))
 }
 
 /** The next number of a series (billing_counters: an invoice's per financial year, a receipt's "R<fy>"): 1, 2, 3 … no gaps */
