@@ -2466,6 +2466,16 @@ button.mmc-opt-box:focus-visible { outline: 2px solid rgba(200,255,0,0.6); outli
 .st-plan-rows dd { margin: 0; text-align: right; font-weight: 600; color: #f4f4f5; }
 .st-plan-rows .is-strong dd { color: #c8ff00; }
 .st-plan-rows .is-off dd { color: rgba(244,244,245,0.28); }
+/* Plans page: Back, top left beside the tabs (user 2026-12-02) — a quiet outlined pill, the arrow nudging left on hover */
+.pp-back { position: absolute; left: 16px; top: 40px; z-index: 2; display: inline-flex; align-items: center; gap: 7px; height: 40px; padding: 0 16px 0 13px;
+  border-radius: 999px; border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.03); color: rgba(244,244,245,0.85);
+  font-size: 14px; font-weight: 600; cursor: pointer; transition: background-color .15s, border-color .15s, color .15s, transform .12s; }
+.pp-back svg { transition: transform .2s; }
+.pp-back:hover { color: #f4f4f5; background: rgba(255,255,255,0.07); border-color: rgba(255,255,255,0.28); }
+.pp-back:hover svg { transform: translateX(-2px); }
+.pp-back:active { transform: scale(.96); }
+.pp-back:focus-visible { outline: 2px solid #c8ff00; outline-offset: 2px; }
+@media (min-width: 640px) { .pp-back { left: 24px; } }
 /* Plans page bar: Log in, the landing bar's own (landing.css .nav-login-text — user 2026-11-29): a dark outlined pill,
    the door-arrow before the words; on hover the arrow flies to the middle and bobs while the words slide out */
 .pp-login { display: inline-flex; align-items: center; gap: 7px; position: relative; overflow: hidden; padding: 10.5px 20px 10.5px 15px; border-radius: 999px;
@@ -2489,6 +2499,13 @@ button.mmc-opt-box:focus-visible { outline: 2px solid rgba(200,255,0,0.6); outli
 /* Plans page cards in the landing card's look (user 2026-11-28; the card styles: landing.css, .pp-plans) */
 .pp-plans { --card: #050505; --bg: #0a0a0a; --dim: rgba(244,244,245,0.4); --hover: rgba(255,255,255,0.06); --border-strong: rgba(255,255,255,0.16); gap: 16px; padding-top: 14px; }
 .pp-card.is-current:not(.price-special):not(.price-popular) { border-color: rgba(255,255,255,0.35); }
+/* the card to start with, glowing a few seconds when sent here from Upload without a plan (gold: the Trial's own colour) */
+.pp-card.is-spot { animation: pp-spot 1.4s ease-in-out 3; }
+@keyframes pp-spot {
+  0%, 100% { box-shadow: 0 30px 70px -38px rgba(232,199,128,.35); }
+  50% { box-shadow: 0 0 0 3px rgba(240,212,150,.85), 0 0 60px -4px rgba(232,199,128,.7); }
+}
+@media (prefers-reduced-motion: reduce) { .pp-card.is-spot { animation: none; box-shadow: 0 0 0 3px rgba(240,212,150,.55); } }
 .pp-badge { white-space: nowrap; border-radius: 999px; padding: 5px 10px; font-size: 10px; font-weight: 700; line-height: 1; letter-spacing: .07em; text-transform: uppercase; }
 .pp-badge-mine { color: #0a0a0a; background: #f4f4f5; }
 .pp-rows { width: 100%; margin: 20px 0 0; padding-top: 16px; border-top: 1px solid rgba(255,255,255,0.08); display: flex; flex-direction: column; gap: 10px; font-size: 13.5px; line-height: 1.35; }
