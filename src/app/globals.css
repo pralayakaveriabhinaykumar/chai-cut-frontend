@@ -2363,6 +2363,18 @@ button.mmc-opt-box:focus-visible { outline: 2px solid rgba(200,255,0,0.6); outli
   background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.1); transition: border-color .15s, box-shadow .15s;
 }
 .st-input:focus { border-color: rgba(200,255,0,0.6); box-shadow: 0 0 0 3px rgba(200,255,0,0.15); }
+/* Dropdowns (user, 2026-12-02: "the drag downs are not proper"): the browser drew its own light list with our white
+   text (only the editor said the page is dark), and its own arrow. Now: a dark list, the text boxes' look with our
+   chevron, "Choose…" grey until picked (data-empty). Still the browser's own dropdown, so phones open their picker. */
+select.st-input {
+  color-scheme: dark; appearance: none; -webkit-appearance: none; cursor: pointer; padding-right: 38px; text-overflow: ellipsis;
+  background: rgba(255,255,255,0.04) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a1a1aa' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 13px center / 14px 14px;
+}
+select.st-input:hover { border-color: rgba(255,255,255,0.2); }
+select.st-input[data-empty] { color: rgba(244,244,245,0.45); }
+select.st-input option { color: #f4f4f5; background: #1b1b1f; }
+select.st-input option[value=""] { color: rgba(244,244,245,0.5); }
+select.st-input:disabled { cursor: not-allowed; opacity: .6; }
 .st-readonly {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; height: 42px; padding: 0 13px; border-radius: 11px;
   font-size: 14px; color: rgba(244,244,245,0.85); background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.06);

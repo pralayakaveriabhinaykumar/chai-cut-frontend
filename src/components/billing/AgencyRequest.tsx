@@ -115,8 +115,8 @@ function AgencyForm({ onClose, onSent }: { onClose: () => void; onSent: (s: Sent
     </label>
   )
   const choice = (k: 'teamSize' | 'clients' | 'videoHours' | 'startWhen', list: readonly string[]) => (
-    <select className="st-input" value={v[k]} onChange={set(k)} aria-invalid={!!errors[k]}>
-      <option value="">Choose…</option>
+    <select className="st-input" value={v[k]} onChange={set(k)} aria-invalid={!!errors[k]} data-empty={v[k] ? undefined : ''}>
+      <option value="" disabled={!!v[k]}>Choose…</option>
       {list.map(o => <option key={o} value={o}>{o}</option>)}
     </select>
   )

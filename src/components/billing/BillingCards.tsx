@@ -171,7 +171,7 @@ export function PaymentsCards({ reloadKey = 0 }: { reloadKey?: number }) {
             <label className="st-field"><span className="st-label">GSTIN (optional)</span>
               <input className="st-input" value={details.gstin ?? ''} onChange={set('gstin')} maxLength={15} placeholder="36AABCS1234A1Z5" style={{ textTransform: 'uppercase' }} /></label>
             <label className="st-field"><span className="st-label">State</span>
-              <select className="st-input" value={details.stateCode ?? ''} onChange={set('stateCode')}>
+              <select className="st-input" value={details.stateCode ?? ''} onChange={set('stateCode')} data-empty={details.stateCode ? undefined : ''}>
                 <option value="">Not set</option>
                 {info.states.map(s => <option key={s.code} value={s.code}>{s.name}</option>)}
               </select></label>
