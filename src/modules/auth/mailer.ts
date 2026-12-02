@@ -104,8 +104,9 @@ export async function sendExpiryEmail(r: Omit<ExpiryEmailInput, 'base'> & { to: 
 }
 
 /** An email already built (lib/accountEmails.ts): to one address or several */
-export async function sendMail(to: string | string[], m: { subject: string; html: string; text: string }): Promise<void> {
-  const { error } = await getResend().emails.send({ from: FROM, to, replyTo: COMPANY.email, subject: m.subject, html: m.html, text: m.text })
+export async function sendMail(to: string | string[], m: { subject: string; html: string; text: string }, opts: { replyTo?: string } = {}): Promise<void> {
+  // (replyTo: who answering it reaches — support@ by default; a request to support@ sets the person who sent it)
+  const { error } = await getResend().emails.send({ from: FROM, to, replyTo: opts.replyTo ?? COMPANY.email, subject: m.subject, html: m.html, text: m.text })
   if (error) {
     console.error('[mailer] Resend rejected an email:', error)
     throw new Error(`Failed to send email: ${error.message}`)

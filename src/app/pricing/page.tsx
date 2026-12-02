@@ -8,6 +8,7 @@ import {
   TOPUP_PACKS, TRIAL_PACK, TRIAL_DAYS, TOPUP_CREDIT_DAYS, READING_CREDITS, CAPTION_CREDITS_PER_MINUTE, EXPORT_CREDITS_PER_MINUTE, packUses,
 } from '@/lib/credits'
 import { planCompareRows, everyPlanIncludes, creditPrices } from '@/lib/planFeatures'
+import { AgencyCard } from '@/components/billing/AgencyRequest'
 import { SAFETY_PER_DAY, CLIP_CREDITS } from '@/lib/aiLimits'
 import { motion } from 'framer-motion'
 import { LogIn } from 'lucide-react'
@@ -233,7 +234,8 @@ export default function PricingPage() {
         {error && <AlertCard className="max-w-xl w-full mx-auto" title="That didn’t go through" detail={error} onClose={() => setError(null)} />}
 
         <section className="st-card">
-          <div className={`st-plans pp-plans${shown.length > 3 ? ' has-4' : ''}`}>
+          {/* (user, 2026-12-02) Agency is asked for, not bought: its own column, unless the account is on it already */}
+          <div className={`st-plans pp-plans${shown.length + (shown.includes('agency') ? 0 : 1) > 3 ? ' has-4' : ''}`}>
             {shown.map((key, i) => {
               const plan = PLANS[key]
               const once = plan.oneTime
@@ -302,6 +304,7 @@ export default function PricingPage() {
                 </motion.div>
               )
             })}
+            {!shown.includes('agency') && <AgencyCard signedIn={!!session} />}
           </div>
           <p className="st-hint" style={{ margin: 0 }}>
             An AI clip is {CLIP_CREDITS} credits, from a video already read (reading is {READING_CREDITS} credits per 10 minutes of video). A manual export is a clip of up to a minute
