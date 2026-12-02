@@ -27,8 +27,7 @@ import { AlertCard, FieldMessage } from '@/components/notices/Notices'
 import { AccountBanner } from '@/components/notices/AccountBanner'
 import { watchActivity } from '@/components/notices/store'
 import { friendlyError } from '@/lib/friendlyError'
-import { trialPriceText, type Currency } from '@/lib/currency'
-import { useCurrency } from '@/lib/useCurrency'
+import type { Currency } from '@/lib/currency'
 
 type DashVideo = Video & { video_url?: string | null; clip_count?: number; error?: string | null
   /** Its picture (the worker's jobs/poster.ts), when it has one: shown instead of loading the video */
@@ -87,8 +86,6 @@ export default function DashboardPage() {
   const [videos, setVideos] = useState<DashVideo[]>([])
   const [loading, setLoading] = useState(true)
   const [planInfo, setPlanInfo] = useState<PlanInfo | null>(null)
-  // The Trial's price in the visitor's currency (rupees, or dollars outside India once they are on)
-  const { currency } = useCurrency(planInfo?.currency ?? null)
 
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<SortKey>('newest')
@@ -204,9 +201,12 @@ export default function DashboardPage() {
     return null
   }
 
+  // No plan yet (a new account): uploading needs one, so Upload — and a video dropped on the page — goes straight to
+  // the Plans page, the Trial shown first (user, 2026-12-02: no file picker, then "can't upload"). The server still checks.
+  const toPlans = () => router.push('/pricing?start=trial')
   function startUpload(f: File) {
     if (uploading) return
-    if (noPlan) { setUploadError(`Uploading needs a plan. Start with the ${trialPriceText(currency)} Trial pack (Start trial, top right) or choose a plan.`); return }
+    if (noPlan) { toPlans(); return }
     if (atLimit) { setUploadError(`Your ${planInfo?.storageGb} GB of storage is full. ${moreSpace}`); return }
     const error = validateFile(f)
     if (error) { setUploadError(error); return }
@@ -449,7 +449,7 @@ export default function DashboardPage() {
           ) : null}
           </>)}
           {!atLimit && upload.state.phase === 'idle' && !linkJob && (
-            <button className="dash-upload-btn" disabled={uploading} aria-haspopup="dialog" onClick={() => { setUploadError(null); setChooserOpen(true) }}>
+            <button className="dash-upload-btn" disabled={uploading} aria-haspopup="dialog" onClick={() => { setUploadError(null); if (noPlan) { toPlans(); return } setChooserOpen(true) }}>
               {/* Arrow flies out to the top-right on hover while a copy slides in from the bottom-left */}
               <span className="dash-upload-icon" aria-hidden>
                 {uploading ? <Spinner /> : (

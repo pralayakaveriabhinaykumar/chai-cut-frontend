@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import { useRouter } from 'next/navigation'
 import { PLANS } from '@/lib/plans'
@@ -37,6 +37,23 @@ export default function PricingPage() {
   // payment history, and on Pro the company details for invoices
   const [tab, setTab] = useState<'plans' | 'billing'>('plans')
   const [paidKey, setPaidKey] = useState(0)
+  // Sent here from Upload without a plan (?start=trial — user, 2026-12-02): the Trial card is scrolled to and glows a
+  // few seconds, so it reads "start here"; the address is tidied (no ?start) so a reload doesn't do it again
+  const [spot, setSpot] = useState<string | null>(null)
+  // (once: React runs this twice in development, and the address is already tidied the second time — so its
+  // timers aren't cleared on that re-run; after a real leave, setting state is a no-op)
+  const spotRan = useRef(false)
+  useEffect(() => {
+    if (spotRan.current) return
+    spotRan.current = true
+    const q = new URLSearchParams(window.location.search)
+    if (q.get('start') !== 'trial') return
+    setSpot('trial')
+    q.delete('start')
+    window.history.replaceState(null, '', window.location.pathname + (q.toString() ? `?${q}` : '') + window.location.hash)
+    window.setTimeout(() => document.getElementById('plan-trial')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 350)
+    window.setTimeout(() => setSpot(null), 4200)
+  }, [])
   useEffect(() => {
     const read = () => setTab(window.location.hash === '#billing' ? 'billing' : 'plans')
     read()
@@ -133,6 +150,15 @@ export default function PricingPage() {
   // The plans on show: those sold, and Agency only to someone still on it (in rupees: it has no dollar price)
   const shown = PLAN_ORDER.filter(key => (PLANS[key].sold && planPriceMinor(key, currency) !== null) || mine?.plan === key)
 
+  // Back (user, 2026-12-02): to the page before (the dashboard, after Upload) when that was this site; opened straight
+  // here, or from another site: the dashboard when signed in, else the home page
+  function goBack() {
+    let fromHere = false
+    try { fromHere = !!document.referrer && new URL(document.referrer).origin === window.location.origin } catch { /* no referrer */ }
+    if (fromHere && window.history.length > 1) router.back()
+    else router.push(session ? '/dashboard' : '/')
+  }
+
   async function cancel() {
     if (!await askConfirm({ title: 'Stop renewing?', body: 'You keep your plan until the month you paid for ends.', confirmLabel: 'Stop renewing', cancelLabel: 'Keep it' })) return
     setError(null)
@@ -167,7 +193,11 @@ export default function PricingPage() {
         )}
       </nav>
 
-      <main className="max-w-5xl mx-auto px-4 sm:px-6 pt-10 pb-20">
+      <main className="relative max-w-5xl mx-auto px-4 sm:px-6 pt-10 pb-20">
+        <button type="button" className="pp-back" onClick={goBack}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6" /></svg>
+          Back
+        </button>
         {/* (open signed out too, for Razorpay's review: then only the plans, no tabs) */}
         {session && (
           <div className="flex justify-center mb-10">
@@ -215,12 +245,12 @@ export default function PricingPage() {
               const n = (x: number) => x.toLocaleString('en-IN')
               return (
                 <motion.div
-                  key={key}
+                  key={key} id={`plan-${key}`}
                   initial={{ y: 40, opacity: 0 }}
                   whileInView={{ y: 0, opacity: 1 }}
                   viewport={{ once: true }}
                   transition={{ duration: 0.6, type: 'spring', stiffness: 100, damping: 20, delay: i * 0.12 }}
-                  className={`pp-card relative flex flex-col rounded-2xl border p-6 text-left transition-colors ${once ? 'price-special' : popular ? 'price-popular' : 'border-[var(--border)] bg-[var(--card)] hover:border-[var(--border-strong)]'}${current ? ' is-current' : ''}`}
+                  className={`pp-card relative flex flex-col rounded-2xl border p-6 text-left transition-colors ${once ? 'price-special' : popular ? 'price-popular' : 'border-[var(--border)] bg-[var(--card)] hover:border-[var(--border-strong)]'}${current ? ' is-current' : ''}${spot === key ? ' is-spot' : ''}`}
                 >
                   {/* (the landing card's look — user 2026-11-28 — with this page's details: the edge light, the plan's
                       symbol, the price, the credits, what they make, the rows, the button) */}
