@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom'
 import {
   AGENCY_FEATURES, AGENCY_REPLY_WITHIN, AGENCY_SIGNIN_HREF, CLIENT_COUNTS, EMPTY_AGENCY_REQUEST, START_WHEN, TEAM_SIZES, VIDEO_HOURS, type AgencyRequestInput,
 } from '@/lib/agencyRequest'
+import { PlanSymbol } from '@/components/ui/account-menu'
 
 /**
  * The Agency column on the pricing page (user, 2026-12-02): Agency is asked for, not bought. "Custom" in place of a
@@ -16,35 +17,61 @@ import {
 type Sent = { status: string; createdAt: string }
 const day = (d: string) => new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
 
-export function AgencyCard({ signedIn }: { signedIn: boolean }) {
+export function AgencyCard({ signedIn, current = false }: { signedIn: boolean; current?: boolean }) {
   const [sent, setSent] = useState<Sent | null>(null)
   const [open, setOpen] = useState(false)
 
   useEffect(() => {
-    if (!signedIn) return
+    if (!signedIn || current) return
     fetch('/api/agency-request', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then(d => d && setSent(d.request)).catch(() => {})
-  }, [signedIn])
+  }, [signedIn, current])
   // Back from signing in (?agency=1): the form opens by itself, unless one is already sent
   useEffect(() => {
-    if (!signedIn) return
+    if (!signedIn || current) return
     const p = new URLSearchParams(window.location.search)
     if (p.get('agency') !== '1') return
     p.delete('agency')
     window.history.replaceState(null, '', `${window.location.pathname}${p.size ? `?${p}` : ''}${window.location.hash}`)
     setOpen(true)
-  }, [signedIn])
+  }, [signedIn, current])
 
   return (
     <div id="agency" className="st-pack st-plan ag-card">
-      <span className="st-pack-badge ag-badge">For teams</span>
-      <span className="st-plan-name">Agency</span>
-      <span className="st-pack-price">Custom</span>
-      <span className="st-pack-credits">Made for many clients</span>
-      <p className="ag-lead">For agencies and teams making clips for several brands. Tell us what you need and we set up a plan for you.</p>
+      <span className="pc-edge" aria-hidden="true" />
+      {/* the top on a wide screen (user, 2026-12-02): the home page's Agency card — the crown, the name and a grey tag in
+          one row, "Custom" big, "Set up with you", the bold line and the short lead (components/ui/pricing.tsx).
+          The phone keeps the centred top below (.ag-old). An account on Agency: still "Custom" (never the amount), its
+          tag "Your plan", no request. */}
+      <div className="ag-head">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="flex items-center gap-2.5 text-xl font-bold tracking-[-0.02em] text-[var(--text)]">
+            <span className="price-sym" aria-hidden="true"><PlanSymbol tier="agency" size={15} className="price-sym-svg" /></span>
+            Agency
+          </h3>
+          <span className="whitespace-nowrap rounded-full px-2.5 py-[5px] text-[10px] font-bold uppercase leading-none tracking-[0.07em] bg-[var(--hover)] text-[var(--muted)]">
+            {current ? 'Your plan' : 'For teams'}
+          </span>
+        </div>
+        <div className="mt-4 flex items-baseline gap-1.5">
+          <span className="text-4xl font-extrabold tracking-[-0.045em] text-[var(--text)]">Custom</span>
+        </div>
+        <p className="mt-1.5 text-sm text-[var(--muted)]">Set up with you</p>
+        <div className="mt-5">
+          <p className="text-[15.5px] font-bold leading-snug text-[var(--text)]">Made for many clients.</p>
+          <p className="mt-1 text-sm text-[var(--muted)]">Tell us what you need and we build a plan for you.</p>
+        </div>
+      </div>
+      <span className="st-pack-badge ag-badge ag-old">{current ? 'Your plan' : 'For teams'}</span>
+      <span className="st-plan-name ag-old">Agency</span>
+      <span className="st-pack-price ag-old">Custom</span>
+      <span className="st-pack-credits ag-old">Made for many clients</span>
+      <p className="ag-lead ag-old">For agencies and teams making clips for several brands. Tell us what you need and we set up a plan for you.</p>
       <dl className="st-plan-rows">
         {AGENCY_FEATURES.map(([k, v]) => <div key={k} className="is-strong"><dt>{k}</dt><dd>{v}</dd></div>)}
       </dl>
-      {sent ? (
+      {current ? (
+        <span className="st-plan-state">You&apos;re on Agency</span>
+      ) : sent ? (
         <>
           <span className="st-plan-state">Request sent on {day(sent.createdAt)}</span>
           <p className="ag-note">We&apos;ll get in touch {AGENCY_REPLY_WITHIN}.</p>

@@ -148,8 +148,9 @@ export default function PricingPage() {
     }
   }
 
-  // The plans on show: those sold, and Agency only to someone still on it (in rupees: it has no dollar price)
-  const shown = PLAN_ORDER.filter(key => (PLANS[key].sold && planPriceMinor(key, currency) !== null) || mine?.plan === key)
+  // The plans on show: those sold (or the one the account is on). Agency is never among them: it always has its own
+  // "Custom" card, also for an account on it (user, 2026-12-02: never its amount)
+  const shown = PLAN_ORDER.filter(key => key !== 'agency' && ((PLANS[key].sold && planPriceMinor(key, currency) !== null) || mine?.plan === key))
 
   // Back (user, 2026-12-02): to the page before (the dashboard, after Upload) when that was this site; opened straight
   // here, or from another site: the dashboard when signed in, else the home page
@@ -231,11 +232,11 @@ export default function PricingPage() {
         )}
         <CurrencySwitch currency={currency} onChange={setCurrency} locked={locked} available={available} />
         {notice && <p className="st-ok text-center" role="status">{notice}</p>}
-        {error && <AlertCard className="max-w-xl w-full mx-auto" title="That didn’t go through" detail={error} onClose={() => setError(null)} />}
+        {error && <AlertCard className="max-w-xl w-full mx-auto" symbol="card" title="That didn’t go through" detail={error} onClose={() => setError(null)} />}
 
         <section className="st-card">
-          {/* (user, 2026-12-02) Agency is asked for, not bought: its own column, unless the account is on it already */}
-          <div className={`st-plans pp-plans${shown.length + (shown.includes('agency') ? 0 : 1) > 3 ? ' has-4' : ''}`}>
+          {/* (user, 2026-12-02) Agency is asked for, not bought: always its own "Custom" column */}
+          <div className={`st-plans pp-plans${shown.length + 1 > 3 ? ' has-4' : ''}`}>
             {shown.map((key, i) => {
               const plan = PLANS[key]
               const once = plan.oneTime
@@ -256,7 +257,8 @@ export default function PricingPage() {
                 >
                   {/* (the landing card's look — user 2026-11-28 — with this page's details: the edge light, the plan's
                       symbol, the price, the credits, what they make, the rows, the button) */}
-                  {popular && <span className="pc-edge" aria-hidden="true" />}
+                  {/* (user, 2026-12-02) every plan has the edge light; it runs only while the card is pointed at (globals.css) */}
+                  {!once && <span className="pc-edge" aria-hidden="true" />}
                   {once && <span className="ps-edge" aria-hidden="true" />}
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="flex items-center gap-2.5 text-xl font-bold tracking-[-0.02em] text-[var(--text)]">
@@ -304,7 +306,7 @@ export default function PricingPage() {
                 </motion.div>
               )
             })}
-            {!shown.includes('agency') && <AgencyCard signedIn={!!session} />}
+            <AgencyCard signedIn={!!session} current={mine?.plan === 'agency'} />
           </div>
           <p className="st-hint" style={{ margin: 0 }}>
             An AI clip is {CLIP_CREDITS} credits, from a video already read (reading is {READING_CREDITS} credits per 10 minutes of video). A manual export is a clip of up to a minute

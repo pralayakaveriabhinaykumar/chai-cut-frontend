@@ -275,12 +275,62 @@ export function logoColors(px: Uint8Array | Buffer, channels: number): { main: s
   return { main: hex(main.c), accent: accent ? hex(accent.c) : null }
 }
 
-/** An uploaded logo's brand colours (a PNG, JPG or WebP file); null when they can't be read */
-export async function pictureColours(body: Buffer): Promise<{ main: string; accent: string | null } | null> {
+/**
+ * A logo's real brand colours, up to `max`, the most telling first (user, 2026-12-02: the kit's colours should
+ * match the logo). See-through parts, and the near-black, near-white and grey of backgrounds and outlines, are
+ * left out while the logo has colour; each counts by how colourful it is and how much of the logo it covers, and
+ * none is close to another. A logo that is all black, white and grey gives those (its darkest and lightest).
+ */
+export function logoPalette(px: Uint8Array | Buffer, channels: number, max = 5): string[] {
+  const buckets = new Map<number, { n: number; r: number; g: number; b: number }>()
+  for (let i = 0; i + channels - 1 < px.length; i += channels) {
+    if (channels === 4 && px[i + 3] < 160) continue
+    const r = px[i], g = px[i + 1], b = px[i + 2]
+    const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4)
+    const k = buckets.get(key) ?? { n: 0, r: 0, g: 0, b: 0 }
+    k.n++; k.r += r; k.g += g; k.b += b
+    buckets.set(key, k)
+  }
+  const total = [...buckets.values()].reduce((s, k) => s + k.n, 0)
+  if (!total) return []
+  const all = [...buckets.values()].map(k => ({ n: k.n / total, c: [k.r / k.n, k.g / k.n, k.b / k.n] as Rgb }))
+  // (neighbouring buckets of one colour count together, so a shaded red is one red)
+  const apart = (a: Rgb, b: Rgb) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
+  const vivid = all.filter(x => sat(x.c) >= 0.22 && lum(x.c) > 0.07 && lum(x.c) < 0.93)
+  const pick = (list: typeof all, score: (x: { n: number; c: Rgb; share: number }) => number, minShare: number, gap: number) => {
+    const grouped = list.map(x => ({ ...x, share: list.reduce((s, y) => s + (apart(x.c, y.c) < 48 ? y.n : 0), 0) }))
+      .filter(x => x.share >= minShare)
+      .sort((a, b) => score(b) - score(a))
+    const out: Rgb[] = []
+    for (const x of grouped) {
+      if (out.length >= max) break
+      if (out.every(c => apart(c, x.c) > gap)) out.push(x.c)
+    }
+    return out
+  }
+  if (vivid.length) {
+    // (how strong a colour is — its chroma, 0–1 — weighs more than how much of the logo it covers: a bright red
+    // beats the dull dark red of its shading)
+    const chroma = ([r, g, b]: Rgb) => (Math.max(r, g, b) - Math.min(r, g, b)) / 255
+    const out = pick(vivid, x => Math.sqrt(x.share) * (0.15 + chroma(x.c)) ** 1.5, 0.004, 70)
+    if (out.length) return out.map(hex)
+  }
+  // No colour in it: its dark and light, as they are
+  return pick(all, x => x.share, 0.02, 90).map(hex)
+}
+
+/**
+ * An uploaded logo's brand colours (a PNG, JPG or WebP file): `palette` up to five (logoPalette), `main` and
+ * `accent` its first two; null when they can't be read
+ */
+export async function pictureColours(body: Buffer): Promise<{ main: string; accent: string | null; palette: string[] } | null> {
   const sharp = await loadSharp()
   if (!sharp) return null
   try {
-    const { data, info } = await sharp(body).resize(48, 48, { fit: 'inside' }).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
-    return logoColors(data, info.channels)
+    const { data, info } = await sharp(body).resize(64, 64, { fit: 'inside' }).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+    const palette = logoPalette(data, info.channels)
+    if (palette.length) return { main: palette[0], accent: palette[1] ?? null, palette }
+    const old = logoColors(data, info.channels)
+    return old ? { ...old, palette: [old.main, ...(old.accent ? [old.accent] : [])] } : null
   } catch { return null }
 }

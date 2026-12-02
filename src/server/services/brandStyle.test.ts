@@ -3,7 +3,7 @@
 // Run: npm run test:brand-style
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readSiteStyle, nearestFont, googleFontFamilies, coloursIn, mergePalette } from './brandStyle'
+import { readSiteStyle, nearestFont, googleFontFamilies, coloursIn, mergePalette, logoPalette } from './brandStyle'
 
 test('a font set through a variable is found (font-family: var(--brand-font))', () => {
   const s = readSiteStyle([':root{--hds-font-family: sohne-var, "Helvetica Neue", sans-serif} body{font-family: var(--hds-font-family)}'])
@@ -68,4 +68,43 @@ test('the kit palette: the logo first, then the site; no white theme colour, not
   assert.deepEqual(p, { main: '#111111', accent: '#635bff', extra: ['#ff5a1f'] })
   assert.equal(mergePalette(null, [], '#ffffff')?.main, '#ffffff')
   assert.equal(mergePalette(null, [], null), null)
+})
+
+// A logo's own colours (user, 2026-12-02: the kit's colours should match the uploaded logo)
+const picture = (parts: [number, [number, number, number, number?]][]) => {
+  const px: number[] = []
+  for (const [count, [r, g, b, a = 255]] of parts) for (let i = 0; i < count; i++) px.push(r, g, b, a)
+  return Uint8Array.from(px)
+}
+const reddish = (c: string) => { const [r, g, b] = [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)); return r > 150 && g < 90 && b < 90 }
+
+test('logo colours: a dark picture with red gives the red, not the dark background', () => {
+  const p = logoPalette(picture([[3000, [20, 20, 24]], [600, [200, 30, 40]], [300, [235, 235, 235]], [200, [90, 90, 95]]]), 4)
+  assert.ok(p.length >= 1)
+  assert.ok(reddish(p[0]), `first is ${p[0]}`)
+  assert.ok(!p.some(c => c === '#141418'), 'no dark background')
+})
+
+test('logo colours: a white logo background is left out; its colours, most telling first, none alike', () => {
+  const p = logoPalette(picture([[4000, [255, 255, 255]], [900, [30, 90, 220]], [400, [245, 140, 20]], [380, [32, 92, 224]]]), 4)
+  assert.equal(p.length, 2)
+  assert.ok(p[0].startsWith('#1') || p[0].startsWith('#2'), `blue first: ${p[0]}`)
+  assert.ok(!p.includes('#ffffff'))
+})
+
+test('logo colours: see-through parts are left out; at most five', () => {
+  const parts: [number, [number, number, number, number?]][] = [[5000, [255, 0, 0, 0]]]
+  const hues: [number, number, number][] = [[220, 30, 30], [30, 160, 60], [30, 70, 220], [240, 200, 20], [160, 40, 200], [20, 200, 210], [250, 120, 20]]
+  for (const c of hues) parts.push([300, [...c, 255] as [number, number, number, number]])
+  const p = logoPalette(picture(parts), 4)
+  assert.equal(p.length, 5)
+})
+
+test('logo colours: a black and white logo gives its black and white', () => {
+  const p = logoPalette(picture([[3000, [255, 255, 255]], [1500, [10, 10, 10]]]), 4)
+  assert.deepEqual(p.sort(), ['#0a0a0a', '#ffffff'])
+})
+
+test('logo colours: nothing to read gives none', () => {
+  assert.deepEqual(logoPalette(picture([[100, [0, 0, 0, 0]]]), 4), [])
 })

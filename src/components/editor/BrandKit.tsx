@@ -67,7 +67,7 @@ export interface BrandKits {
   /** Accept an invite (the kit is added and picked) or decline it */
   answerInvite: (id: string, accept: boolean) => Promise<BrandKit | null>
   /** A logo for a kit, stored; `colors`: its own brand colours, read from it (null: they couldn't be) */
-  uploadLogo: (file: File) => Promise<{ path: string; url: string | null; ratio: number; colors: { main: string; accent: string | null } | null }>
+  uploadLogo: (file: File) => Promise<{ path: string; url: string | null; ratio: number; colors: { main: string; accent: string | null; palette: string[] } | null }>
   /** A brand read from a website or profile link (server services/brandFromLink.ts) */
   fromLink: (url: string) => Promise<LinkBrand>
   saveState: SaveState
@@ -332,8 +332,9 @@ export function useBrandKits(initial?: BrandKitsLoad): BrandKits {
     const ratio = await pictureRatio(file)
     const form = new FormData()
     form.append('file', file)
-    const d = await fetch('/api/brand-kits/logo', { method: 'POST', body: form }).then(r => json<{ path: string; url: string | null; colors?: { main: string; accent: string | null } | null }>(r))
-    return { ...d, colors: d.colors ?? null, ratio }
+    const d = await fetch('/api/brand-kits/logo', { method: 'POST', body: form }).then(r => json<{ path: string; url: string | null; colors?: { main: string; accent: string | null; palette?: string[] } | null }>(r))
+    const c = d.colors
+    return { ...d, colors: c ? { main: c.main, accent: c.accent, palette: c.palette?.length ? c.palette : [c.main, ...(c.accent ? [c.accent] : [])] } : null, ratio }
   }, [])
 
   const fromLink = useCallback((url: string) => fetch('/api/brand-kits/from-link', {

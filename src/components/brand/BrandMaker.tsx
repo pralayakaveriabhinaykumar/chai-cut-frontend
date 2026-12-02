@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react'
 import { urlRatio, type BrandKits } from '@/components/editor/BrandKit'
-import { foundFromLink, foundList, withFoundBrand, MAX_EXTRA_COLORS, type BrandKit, type BrandKitData, type FoundBrand } from '@/lib/shared/brandKit'
+import { foundFromLink, foundList, withFoundBrand, MAX_EXTRA_COLORS, DEFAULT_BRAND_KIT, type BrandKit, type BrandKitData, type FoundBrand } from '@/lib/shared/brandKit'
 
 /**
  * Making a brand in a minute (brand kit rebuild, Phase 1, 2026-10-27), in the kit's workshop
@@ -79,7 +79,7 @@ export function BrandStart({ kit, brand, now, set, onFound }: KitEdit & {
       const up = await brand.uploadLogo(file)
       const colours = up.colors ? [up.colors.main, up.colors.accent].filter((c): c is string => !!c) : []
       // (a logo's colours become the kit's main and accent; the extra ones stay as they were)
-      put({ logo: { path: up.path, ratio: up.ratio }, colors: up.colors ? { main: up.colors.main, accent: up.colors.accent, extra: [] } : null }, { logo_url: up.url })
+      put({ logo: { path: up.path, ratio: up.ratio, colours: up.colors?.palette ?? [] }, colors: up.colors ? { main: up.colors.main, accent: up.colors.accent, extra: [] } : null }, { logo_url: up.url })
       onFound({ via: 'logo', colours, note: up.colors ? 'Your logo, and its colours' : 'Your logo (its colours couldn’t be read: pick them below)' })
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -149,8 +149,10 @@ export function BrandCard({ kit, brand, now, set, found, readOnly = false, start
   const [slot, setSlot] = useState<Slot>('main')
   const [uploading, setUploading] = useState(false)
   const [logoError, setLogoError] = useState<string | null>(null)
-  const [logoColours, setLogoColours] = useState<string[]>([])
+  /** Just put on from the logo (user, 2026-12-02): the note, and the colours from before for its Undo */
+  const [tookColours, setTookColours] = useState<BrandKitData['colors'] | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  const logoColours = d.logo.path ? d.logo.colours : []
 
   const colourOf = (s: Slot) => (s === 'main' ? d.colors.main : s === 'accent' ? d.colors.accent : d.colors.extra[s] ?? '#ffffff')
   function setColour(s: Slot, c: string) {
@@ -176,8 +178,18 @@ export function BrandCard({ kit, brand, now, set, found, readOnly = false, start
     try {
       const up = await brand.uploadLogo(file)
       const cur = now()
-      set({ ...cur, logo: { ...cur.logo, path: up.path, ratio: up.ratio } }, { logo_url: up.url })
-      setLogoColours(up.colors ? [up.colors.main, up.colors.accent].filter((c): c is string => !!c) : [])
+      const palette = up.colors?.palette ?? []
+      const logo = { ...cur.logo, path: up.path, ratio: up.ratio, colours: palette }
+      // The kit's colours still the starting ones (never chosen): the logo's take their place; chosen ones stay
+      const untouched = cur.colors.main === DEFAULT_BRAND_KIT.colors.main && cur.colors.accent === DEFAULT_BRAND_KIT.colors.accent && !cur.colors.extra.length
+      if (untouched && palette.length) {
+        set({ ...cur, logo, colors: { main: palette[0], accent: palette[1] ?? cur.colors.accent, extra: [] } }, { logo_url: up.url })
+        setTookColours(cur.colors)
+        setSlot('main')
+      } else {
+        set({ ...cur, logo }, { logo_url: up.url })
+        setTookColours(null)
+      }
     } catch (e) {
       setLogoError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -188,7 +200,21 @@ export function BrandCard({ kit, brand, now, set, found, readOnly = false, start
 
   // The colours to pick from: the logo's (just uploaded) and what the way in found, none twice, none the kit has
   const have = new Set([d.colors.main, d.colors.accent, ...d.colors.extra])
-  const offers = [...new Set([...logoColours, ...(found?.colours ?? [])])].filter(c => !have.has(c)).slice(0, 6)
+  const offers = [...new Set(found?.colours ?? [])].filter(c => !have.has(c) && !logoColours.includes(c)).slice(0, 6)
+  // (the logo's first two are the kit's Primary and Secondary already: nothing to put on)
+  const logoInUse = logoColours.length > 0 && d.colors.main === logoColours[0] && (logoColours.length < 2 || d.colors.accent === logoColours[1])
+  function useLogoColours() {
+    const cur = now()
+    if (!logoColours.length) return
+    setTookColours(cur.colors)
+    set({ ...cur, colors: { ...cur.colors, main: logoColours[0], accent: logoColours[1] ?? cur.colors.accent } })
+    setSlot('main')
+  }
+  function undoLogoColours() {
+    if (!tookColours) return
+    set({ ...now(), colors: tookColours })
+    setTookColours(null)
+  }
   const slots: Slot[] = ['main', 'accent', ...d.colors.extra.map((_, i) => i)]
   const slotName = (s: Slot) => (s === 'main' ? 'Primary' : s === 'accent' ? 'Secondary' : `Colour ${s + 3}`)
   const current = colourOf(slot)
@@ -224,7 +250,7 @@ export function BrandCard({ kit, brand, now, set, found, readOnly = false, start
               {uploading ? 'Uploading…' : d.logo.path ? 'Change' : 'Upload'}
             </button>
             {d.logo.path && (
-              <button type="button" className="bm-btn" data-danger onClick={() => set({ ...now(), logo: { ...now().logo, path: null, ratio: null } })}>
+              <button type="button" className="bm-btn" data-danger onClick={() => { set({ ...now(), logo: { ...now().logo, path: null, ratio: null, colours: [] } }); setTookColours(null) }}>
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 002 2h8a2 2 0 002-2l1-12M9 7V4h6v3" /></svg>
                 Remove
               </button>
@@ -274,7 +300,7 @@ export function BrandCard({ kit, brand, now, set, found, readOnly = false, start
           <HexInput value={current} onChange={c => setColour(slot, c)} label={`${slotName(slot)} colour (hex)`} />
           {offers.length > 0 && (
             <span className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-[11px]" style={{ color: 'rgb(var(--ed-fg) / 0.5)' }}>{logoColours.length ? 'From your logo:' : 'Found:'}</span>
+              <span className="text-[11px]" style={{ color: 'rgb(var(--ed-fg) / 0.5)' }}>Found:</span>
               {offers.map(c => (
                 <button key={c} type="button" className="bm-offer" style={{ background: c }} aria-label={`Use ${c} as the ${slotName(slot).toLowerCase()} colour`}
                   title={`Use ${c}`} onClick={() => setColour(slot, c)} />
@@ -282,6 +308,29 @@ export function BrandCard({ kit, brand, now, set, found, readOnly = false, start
             </span>
           )}
         </div>
+        {/* The logo's own colours (user, 2026-12-02), kept with the kit while it has the logo: a tap puts one in the
+            picked slot; "Use logo colours" makes its first two the Primary and Secondary */}
+        {logoColours.length > 0 && (
+          <div className="bm-logo-colours">
+            <span className="bm-logo-colours-label">From your logo</span>
+            <span className="flex items-center gap-1.5 flex-wrap">
+              {logoColours.map(c => (
+                <button key={c} type="button" className="bm-offer" data-on={colourOf(slot) === c || undefined} style={{ background: c }}
+                  aria-label={`Use ${c} as the ${slotName(slot).toLowerCase()} colour`} title={`Use ${c} as ${slotName(slot)}`} onClick={() => setColour(slot, c)} />
+              ))}
+            </span>
+            {!logoInUse && !tookColours && (
+              <button type="button" className="bm-logo-use" onClick={useLogoColours}>Use logo colours</button>
+            )}
+          </div>
+        )}
+        {tookColours && (
+          <p role="status" className="bm-logo-note">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+            Colours taken from your logo
+            <button type="button" className="bm-logo-undo" onClick={undoLogoColours}>Undo</button>
+          </p>
+        )}
         <span className="text-[11px]" style={{ color: 'rgb(var(--ed-fg) / 0.45)' }}>
           Primary fills frame title bands. All of them are offered first for your text and captions.
         </span>

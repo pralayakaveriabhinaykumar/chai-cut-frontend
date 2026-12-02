@@ -20,17 +20,34 @@
 /* ── Toasts: bottom centre, stacked, the newest at the bottom ── */
 .nt-toasts { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 380; display: flex; flex-direction: column; align-items: center; gap: 8px;
   width: max-content; max-width: calc(100vw - 24px); pointer-events: none; }
-.nt-toast { pointer-events: auto; display: flex; align-items: center; gap: 9px; min-height: 38px; max-width: min(560px, calc(100vw - 24px)); padding: 6px 8px 6px 13px;
-  border-radius: 999px; background: #1a1a1a; color: var(--nt-text); font-size: 12.5px; font-weight: 600; line-height: 1.35;
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--nt-c) 38%, transparent), 0 14px 34px -10px rgba(0, 0, 0, 0.75);
+/* (user, 2026-12-02: "more black, only a little red where it highlights"; then 8% smaller, the symbol its own and
+   the colour only on a small part of it) a near-black card with a thin grey edge; the symbol soft grey in a dark
+   square, one small part of it in the tone's colour (.nt-ico-hi), lit once as it comes in. The button is neutral */
+.nt-toast { pointer-events: auto; position: relative; display: flex; align-items: center; gap: 9px; min-height: 42px; max-width: min(534px, calc(100vw - 24px));
+  padding: 6px 6px 6px 7px; border-radius: 13px; color: var(--nt-text); font-size: 11.5px; font-weight: 600; line-height: 1.35;
+  background: linear-gradient(180deg, #151517 0%, #0b0b0c 100%);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 17px 38px -11px rgba(0, 0, 0, 0.9), 0 4px 11px -4px rgba(0, 0, 0, 0.6);
   animation: nt-up .24s cubic-bezier(.2, .8, .3, 1); }
+.nt-toast .nt-ico { position: relative; width: 28px; height: 28px; border-radius: 9px; color: rgba(244, 244, 245, 0.78);
+  background: rgba(255, 255, 255, 0.05); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09); }
+.nt-toast[data-tone="info"] .nt-ico { color: rgba(244, 244, 245, 0.62); }
+.nt-toast .nt-ico-hi { color: var(--nt-c); stroke: var(--nt-c); }
+.nt-toast circle.nt-ico-hi { fill: var(--nt-c); stroke: none; transform-box: fill-box; transform-origin: center; animation: nt-hi .9s cubic-bezier(.3, .7, .3, 1) .15s both; }
+.nt-toast path.nt-ico-hi { stroke-dasharray: 5; stroke-dashoffset: 5; animation: nt-tick .35s ease-out .18s forwards; }
+@keyframes nt-hi { 0% { transform: scale(.2); opacity: 0; } 45% { transform: scale(1.45); opacity: 1; filter: drop-shadow(0 0 3px var(--nt-c)); } 100% { transform: scale(1); opacity: 1; filter: drop-shadow(0 0 1.5px var(--nt-c)); } }
+@keyframes nt-tick { to { stroke-dashoffset: 0; } }
 .nt-toast[data-live] { padding-right: 15px; }
-.nt-toast-text { min-width: 0; padding: 3px 0; }
-.nt-act { flex-shrink: 0; height: 26px; padding: 0 10px; border-radius: 999px; border: 0; cursor: pointer; font: inherit; font-size: 12px; font-weight: 700;
-  color: var(--nt-c); background: color-mix(in srgb, var(--nt-c) 12%, transparent); text-decoration: none; display: inline-flex; align-items: center;
-  transition: background-color .15s; }
-.nt-toast[data-tone="info"] .nt-act { color: var(--nt-ok); background: rgba(200, 255, 0, 0.1); }
-.nt-act:hover { background: color-mix(in srgb, var(--nt-c) 22%, transparent); }
+.nt-toast-text { min-width: 0; padding: 3px 2px 3px 0; }
+.nt-act { flex-shrink: 0; height: 28px; padding: 0 12px; border-radius: 8px; border: 0; cursor: pointer; font: inherit; font-size: 11px; font-weight: 700;
+  color: var(--nt-text); background: rgba(255, 255, 255, 0.07); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09);
+  text-decoration: none; display: inline-flex; align-items: center; gap: 5px; transition: background-color .15s, box-shadow .15s, transform .1s; }
+.nt-act::after { content: ''; width: 5.5px; height: 5.5px; border-top: 1.7px solid currentColor; border-right: 1.7px solid currentColor; transform: rotate(45deg); opacity: .55; margin-left: 1px;
+  transition: transform .15s, opacity .15s; }
+.nt-act:hover { background: rgba(255, 255, 255, 0.12); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16); }
+.nt-act:hover::after { transform: translateX(2px) rotate(45deg); opacity: .9; }
+.nt-act:active { transform: scale(.97); }
+.nt-toast .nt-x { width: 26px; height: 26px; border-radius: 8px; }
+@media (prefers-reduced-motion: reduce) { .nt-toast .nt-ico-hi { animation: none; stroke-dashoffset: 0; } }
 @keyframes nt-up { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
 
 /* ── Alert card: an action that failed (or needs a look), next to what was pressed ── */
@@ -69,3 +86,25 @@
 @media (max-width: 640px) { .nt-banner { flex-wrap: wrap; } .nt-banner p { flex-basis: calc(100% - 60px); } }
 
 @media (prefers-reduced-motion: reduce) { .nt-toast, .nt-card, .nt-banner { animation: none; } }
+
+/* Alert cards on a wide screen (user, 2026-12-02: "decrease the red and make it look perfect", tried on Make my clips,
+   then "design the remaining alerts also"): the bottom alerts' near-black and thin grey edge, no coloured edge or
+   stripe; a symbol for what it's about, soft grey in a dark square, only its small dot in the tone's colour, lit once
+   as it comes in; the title white, the words grey. The phone keeps its look (.nt-ico-was). */
+.nt-card .nt-ico-now { display: none; }
+@media (min-width: 961px) {
+  .nt-card .nt-ico-was { display: none; }
+  .nt-card .nt-ico-now { display: grid; }
+  .nt-card { gap: 11px; padding: 11px 10px 12px 11px; border-radius: 13px;
+    background: linear-gradient(180deg, #151517 0%, #0b0b0c 100%);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 14px 30px -16px rgba(0, 0, 0, 0.85); }
+  .nt-card[data-float] { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 18px 40px -14px rgba(0, 0, 0, 0.9); }
+  .nt-card .nt-ico { position: relative; width: 28px; height: 28px; border-radius: 9px; color: rgba(244, 244, 245, 0.78);
+    background: rgba(255, 255, 255, 0.05); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09); }
+  .nt-card .nt-ico-hi { color: var(--nt-c); stroke: var(--nt-c); }
+  .nt-card circle.nt-ico-hi { fill: var(--nt-c); stroke: none; transform-box: fill-box; transform-origin: center; animation: nt-hi .9s cubic-bezier(.3, .7, .3, 1) .15s both; }
+  .nt-card path.nt-ico-hi { stroke-dasharray: 5; stroke-dashoffset: 5; animation: nt-tick .35s ease-out .18s forwards; }
+  .nt-card .nt-card-title { padding-top: 1px; font-size: 12.5px; font-weight: 650; letter-spacing: -0.005em; color: #f4f4f5; }
+  .nt-card .nt-card-text { margin-top: 3px; font-size: 11.5px; line-height: 1.5; color: rgba(244, 244, 245, 0.55); }
+}
+@media (min-width: 961px) and (prefers-reduced-motion: reduce) { .nt-card .nt-ico-hi { animation: none; stroke-dashoffset: 0; } }

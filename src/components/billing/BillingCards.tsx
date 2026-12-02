@@ -117,7 +117,7 @@ export function PaymentsCards({ reloadKey = 0 }: { reloadKey?: number }) {
 
   return (
     <div className="st-billing flex flex-col gap-6">
-      {error && <AlertCard title="Couldn’t load your billing" detail={error} />}
+      {error && <AlertCard symbol="receipt" title="Couldn’t load your billing" detail={error} />}
       {/* Pro: Payment history | Details on your invoices, side by side; other plans: Payment history alone */}
       <div className="st-grid">
         <section className={`st-card${info?.invoiceDetails ? '' : ' st-wide'}`}>

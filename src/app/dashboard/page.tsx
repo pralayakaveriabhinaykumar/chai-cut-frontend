@@ -7,6 +7,7 @@ import { preloadMascot } from '@/components/ui/mascot'
 import './dashboard.css'
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
+import { SPOT_VIDEO } from '@/lib/notices'
 import { usePolling } from '@/lib/usePolling'
 import { useCredits, type CreditsInfo } from '@/lib/useCredits'
 import { CreditsBadge } from '@/components/ui/credits-badge'
@@ -88,6 +89,21 @@ export default function DashboardPage() {
   const [planInfo, setPlanInfo] = useState<PlanInfo | null>(null)
 
   const [query, setQuery] = useState('')
+  // A video picked out ("See why" on an alert, or /dashboard?video=…): scrolled to and glowing a moment
+  const [spotId, setSpotId] = useState<string | null>(null)
+  useEffect(() => {
+    const take = (id: string | null) => {
+      if (!id) return
+      setSpotId(id)
+      // (the address tidied, so a reload doesn't pick it out again)
+      const q = new URLSearchParams(window.location.search)
+      if (q.has('video')) { q.delete('video'); window.history.replaceState(window.history.state, '', window.location.pathname + (q.toString() ? `?${q}` : '')) }
+    }
+    take(new URLSearchParams(window.location.search).get('video'))
+    const onSpot = (e: Event) => take((e as CustomEvent<string>).detail ?? null)
+    window.addEventListener(SPOT_VIDEO, onSpot)
+    return () => window.removeEventListener(SPOT_VIDEO, onSpot)
+  }, [])
   const [sort, setSort] = useState<SortKey>('newest')
   // Videos waiting for the delete confirmation (one from a card, or several from Select)
   const [pendingDelete, setPendingDelete] = useState<{ video: DashVideo; title: string }[] | null>(null)
@@ -188,6 +204,18 @@ export default function DashboardPage() {
     if (sort === 'name') list.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }))
     return list
   }, [videos, indexById, query, sort])
+  // (once per pick: the list is checked again every few seconds, which mustn't scroll or restart the glow)
+  const spotDone = useRef<string | null>(null)
+  useEffect(() => {
+    if (!spotId) { spotDone.current = null; return }
+    if (loading || spotDone.current === spotId) return
+    if (!videos.some(v => v.id === spotId)) { setSpotId(null); return }
+    if (!visible.some(x => x.video.id === spotId)) { setQuery(''); return }
+    spotDone.current = spotId
+    const id = spotId
+    window.setTimeout(() => document.getElementById(`vcard-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60)
+    window.setTimeout(() => setSpotId(cur => (cur === id ? null : cur)), 2600)
+  }, [spotId, loading, videos, visible])
 
   function validateFile(f: File): string | null {
     // The plan's limit, once it's loaded (the server checks it again either way)
@@ -464,7 +492,7 @@ export default function DashboardPage() {
           )}
         </div>
 
-        {uploadError && <AlertCard className="dash-error-card" title="Can’t upload this video" detail={uploadError} onClose={() => setUploadError(null)} />}
+        {uploadError && <AlertCard className="dash-error-card" symbol="upload" title="Can’t upload this video" detail={uploadError} onClose={() => setUploadError(null)} />}
 
         {!isEmpty && (visible.length > 0 ? (
           <div className="dash-grid">
@@ -472,6 +500,8 @@ export default function DashboardPage() {
               <VideoCard
                 key={video.id}
                 video={video}
+                inStrip={linkJob?.id === video.id}
+                spot={spotId === video.id}
                 title={title}
                 selecting={selecting}
                 selected={selected.has(video.id)}
@@ -774,9 +804,14 @@ function LinkImportStrip({ video, onChanged }: { video: DashVideo; onChanged: ()
   )
 }
 
-function VideoCard({ video, title, selecting, selected, onToggle, onRename, onDelete, onOpen, onGo, onRetry, plan, onKeep }: {
+function VideoCard({ video, title, selecting, selected, onToggle, onRename, onDelete, onOpen, onGo, onRetry, plan, onKeep, inStrip = false, spot = false }: {
   video: DashVideo
   title: string
+  /** Its import is the one shown on the upload strip above, with its bar: the card says so, without a second bar
+      (user, 2026-12-02: "do we really need 2 loading bars? keep the top one") */
+  inStrip?: boolean
+  /** Picked out ("See why"): a short glow */
+  spot?: boolean
   /** The account's plan: the Trial is flagged in its last 2 days, the plans in their last 3; Pro can ★ Keep */
   plan: string | null
   /** ★ Keep on or off (null: done; else what went wrong) */
@@ -912,7 +947,8 @@ function VideoCard({ video, title, selecting, selected, onToggle, onRename, onDe
 
   return (
     <div
-      className={`vcard${ready ? ' is-ready' : ''}${selecting ? ' is-selecting' : ''}${selected ? ' is-selected' : ''}${menu ? ' has-menu' : ''}`}
+      id={`vcard-${video.id}`}
+      className={`vcard${ready ? ' is-ready' : ''}${selecting ? ' is-selecting' : ''}${selected ? ' is-selected' : ''}${menu ? ' has-menu' : ''}${spot ? ` is-spot${video.status === 'failed' ? ' is-spot-failed' : ''}` : ''}`}
       {...(selecting ? {
         role: 'checkbox',
         'aria-checked': selected,
@@ -961,14 +997,17 @@ function VideoCard({ video, title, selecting, selected, onToggle, onRename, onDe
         )}
 
         {/* Waiting for the worker — or being turned into an MP4 (an AVI, WMV, MTS… upload), its percent as it goes */}
-        {video.status === 'uploaded' && (
+        {video.status === 'uploaded' && !inStrip && (
           <div className="vcard-overlay"><Spinner />{preparingLabel(video.download_progress)}</div>
+        )}
+        {inStrip && (video.status === 'uploaded' || video.status === 'transcribing') && (
+          <div className="vcard-overlay vcard-overlay-quiet"><Spinner />Importing…</div>
         )}
         {/* A link import that's in, waiting for the OK on its credits (asked on the upload strip above) */}
         {video.status === 'awaiting_ok' && (
           <div className="vcard-overlay">Imported · confirm the credits above to start</div>
         )}
-        {video.status === 'transcribing' && (
+        {video.status === 'transcribing' && !inStrip && (
           <div className="vcard-overlay">
             {stageLabel}
             <div className="dash-progress"><div style={{ width: `${Math.max(4, pct)}%` }} /></div>
@@ -979,7 +1018,7 @@ function VideoCard({ video, title, selecting, selected, onToggle, onRename, onDe
         {video.status === 'failed' && (
           <div className="vcard-overlay is-failed" onClick={selecting ? undefined : e => e.stopPropagation()}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7.5v5.5M12 16.5h.01" /></svg>
-            <span className="vcard-failed-text" role="status">{retryError || video.error || 'We couldn’t process this video.'}</span>
+            <span className="vcard-failed-text" role="status">{retryError || video.error || 'Something went wrong on our side while reading it. Try again, or remove it.'}</span>
             {!selecting && (
               <span className="vcard-failed-actions">
                 <button type="button" className="vcard-failed-btn" data-tone="primary" onClick={retry} disabled={retrying}>
@@ -1313,7 +1352,7 @@ function DeleteDialog({ items, onClose, onDeleted }: {
           {clipCount > 0 ? ` and ${one ? 'its' : 'their'} ${clipCount} clip${clipCount === 1 ? '' : 's'}` : ''}.
           This can&apos;t be undone.
         </p>
-        {error && <AlertCard className="mb-4" title="Couldn’t delete" detail={friendlyError(error)} />}
+        {error && <AlertCard className="mb-4" symbol="trash" title="Couldn’t delete" detail={friendlyError(error)} />}
         <div className="dash-modal-actions">
           <button className="dash-btn" onClick={onClose} disabled={deleting} autoFocus>Cancel</button>
           <button className="dash-btn dash-btn-danger" onClick={confirm} disabled={deleting}>
@@ -1368,16 +1407,17 @@ function EditModeDialog({ videoId, title, videoUrl, posterUrl, durationMs, credi
     if (picked) return
     setPicked(mode); onPick(mode)
   }
+  // (user, 2026-12-02: smaller, less text — a line each, two ticks, the price in one line; only the AI is tagged)
   const options = [
     {
-      mode: 'ai' as const, name: 'AI edit', tag: 'Recommended', cta: 'AI editing',
-      desc: 'AI watches your video and turns its best moments into ready-to-post clips.',
-      points: ['Top moments picked for you', 'Captions and titles added', 'Ready in a few minutes'],
+      mode: 'ai' as const, name: 'AI edit', tag: 'Recommended' as string | null, cta: 'AI editing',
+      desc: 'AI picks the best moments and makes them into clips.',
+      points: ['Best moments found for you', 'Captions and titles added'],
     },
     {
-      mode: 'manual' as const, name: 'Manual edit', tag: 'Full control', cta: 'Manual editing',
-      desc: 'Play through the video and choose exactly where each clip starts and ends.',
-      points: ['Scrub to any moment', 'Set each start and end', 'Fine-tune in the editor'],
+      mode: 'manual' as const, name: 'Manual edit', tag: null as string | null, cta: 'Manual editing',
+      desc: 'Choose exactly where each clip starts and ends.',
+      points: ['Scrub to any moment', 'Fine-tune in the editor'],
     },
   ]
   return (
@@ -1397,7 +1437,7 @@ function EditModeDialog({ videoId, title, videoUrl, posterUrl, durationMs, credi
           </div>
           <div className="emd-head-text">
             <h2 id="emd-title">How do you want to make clips?</h2>
-            <p id="emd-sub" className="emd-sub">From <b title={title}>{title}</b></p>
+            <p id="emd-sub" className="emd-sub"><b title={title}>{title}</b></p>
           </div>
           <button type="button" className="emd-close" onClick={onClose} disabled={!!picked} aria-label="Close">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
@@ -1434,7 +1474,7 @@ function EditModeDialog({ videoId, title, videoUrl, posterUrl, durationMs, credi
                 )}
               </span>
               <span className="emd-body">
-                <span className="emd-name">{o.name}<span className="emd-tag">{o.tag}</span></span>
+                <span className="emd-name">{o.name}{o.tag && <span className="emd-tag">{o.tag}</span>}</span>
                 <span className="emd-desc">{o.desc}</span>
                 <span className="emd-points">
                   {o.points.map(p => (
@@ -1445,14 +1485,12 @@ function EditModeDialog({ videoId, title, videoUrl, posterUrl, durationMs, credi
                   ))}
                 </span>
                 {credits && (o.mode === 'ai' ? (
-                  <span className="emd-cost">
-                    {reading === 'paid'
-                      ? <>This video is <b>already read</b>. AI clips: <b>{CLIP_CREDITS} credits</b> each, export included. Ask AI: <b>{ASK_AI_CREDITS} credits</b> a search.</>
-                      : <>AI clips: <b>{CLIP_CREDITS} credits</b> each, export included. Ask AI: <b>{ASK_AI_CREDITS} credits</b> a search.</>}
+                  <span className="emd-cost" title={reading === 'paid' ? 'This video is already read. Each AI clip includes its export.' : 'Each AI clip includes its export.'}>
+                    <b>{CLIP_CREDITS} credits</b> a clip · Ask AI <b>{ASK_AI_CREDITS}</b> a search
                   </span>
                 ) : (
-                  <span className="emd-cost">
-                    Cutting and editing are free. Captions: <b>{CAPTION_CREDITS_PER_MINUTE} credits</b> per clip minute. Export: <b>{EXPORT_CREDITS_PER_MINUTE} credit</b> per clip minute.
+                  <span className="emd-cost" title="Cutting and editing are free. Captions and export are counted per minute of the clip.">
+                    Cutting <b>free</b> · Captions <b>{CAPTION_CREDITS_PER_MINUTE}</b> · Export <b>{EXPORT_CREDITS_PER_MINUTE}</b> a min
                   </span>
                 ))}
               </span>
@@ -1465,8 +1503,8 @@ function EditModeDialog({ videoId, title, videoUrl, posterUrl, durationMs, credi
         </div>
 
         <p className="emd-foot">
-          {credits && <><b>{credits.balance} credits</b> left. </>}
-          Not sure? You can switch between AI edit and Manual edit any time at the top of the clip board{credits ? ' (switching to AI later reads the video then)' : ''}.
+          {credits && <><b>{credits.balance.toLocaleString('en-IN')} credits</b> left · </>}
+          You can switch any time on the clip board
         </p>
       </div>
     </div>

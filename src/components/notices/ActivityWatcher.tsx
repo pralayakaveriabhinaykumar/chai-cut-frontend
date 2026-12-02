@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from 'react'
 import { useSession } from 'next-auth/react'
-import { finishedNote, plainTitle, readyTitle, shownAlready, type FinishedJob } from '@/lib/notices'
+import { finishedNote, plainTitle, readyTitle, shownAlready, dashboardFor, SPOT_VIDEO, type FinishedJob } from '@/lib/notices'
 import { onScreenNow, toast, useNotices } from './store'
 import { accountChanged } from './AccountBanner'
 
@@ -63,7 +63,10 @@ export function ActivityWatcher() {
         // (the editor shows its own export, with its own "✓ Ready" tab name)
         const ownClip = !!j.clipId && on.clipIds.includes(j.clipId)
         if (!shownAlready(j, on)) {
-          toast({ id: `job-${j.id}`, tone: note.tone, text: note.text, action: note.action })
+          // ("See why": also tells a dashboard that's already open to pick the video out)
+          const spot = note.action?.href === dashboardFor(j.videoId)
+          toast({ id: `job-${j.id}`, tone: note.tone, text: note.text,
+            action: note.action && spot ? { ...note.action, onClick: () => window.dispatchEvent(new CustomEvent(SPOT_VIDEO, { detail: j.videoId })) } : note.action })
           toasted = true
         }
         if (hidden && !ownClip) {

@@ -16,7 +16,7 @@ import { useLocalVideo } from '@/modules/clips/localVideo'
 import { usePolling } from '@/lib/usePolling'
 import { useCredits } from '@/lib/useCredits'
 import { exportCredits, MAX_CLIP_MS } from '@/lib/credits'
-import { useState, useRef, useEffect, useCallback, useSyncExternalStore } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { AiScan } from '@/components/clips/AiScan'
 import { MmcProgress, stepScene } from '@/components/clips/MmcProgress'
@@ -1516,6 +1516,14 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
   // height. mmcH: Make my clips' height (null = the usual MMC_H, Ask AI takes the rest)
   const [mmcH, setMmcH] = useState<number | null>(null)
   const mmcRef = useRef<HTMLElement>(null)
+  // While Make my clips runs (wide; user, 2026-12-02: "the Ask AI card goes down"): its progress card takes the
+  // place of its options — locked during a run anyway — and the card keeps the height it had before the run, so
+  // Ask AI under it stays where it was. mmcIdleH: its height when last seen with its options (read each render)
+  const mmcOptsHidden = wide && autoRunning && !!autoJob
+  const mmcIdleH = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    if (!mmcOptsHidden && mmcRef.current) mmcIdleH.current = mmcRef.current.offsetHeight
+  })
   // The lock over the AI tools while the transcript isn't read (only there while locked), and a short
   // glow on it when the empty board's Make my clips points at it
   const lockRef = useRef<HTMLDivElement>(null)
@@ -1956,7 +1964,15 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
         // (user, 2026-11-17: everything in Make my clips seen, no scroll in it — it never shrinks: as tall as what it
         // holds, unless the bar under it was dragged; on a short window Ask AI gives way, scrolling inside itself)
         // (open: as tall as what it holds — not stretched with empty room inside)
-        style={wide ? { flex: mmcH && openPanel !== 'mmc' ? `0 1 ${mmcH}px` : '0 0 auto' } : undefined}
+        // (user, 2026-12-02: "Make my clips takes all the place, Ask AI has to show at least a minimal") it shrinks to
+        // leave Ask AI its room — the slim bar while Make my clips is open, else the card's least — and what doesn't
+        // fit scrolls inside it, its Make clips button held at its bottom (.mmc-foot)
+        style={wide ? {
+          flex: mmcH && openPanel !== 'mmc' ? `0 1 ${mmcH}px` : '0 1 auto',
+          minHeight: mmcOptsHidden && !mmcH && mmcIdleH.current
+            ? Math.min(mmcIdleH.current, Math.max(MMC_MIN, (aiColRef.current?.clientHeight ?? 0) - 24 - 12 - (openPanel === 'mmc' ? 44 : 120)))
+            : undefined,
+        } : undefined}
         onClickCapture={openOnClick('mmc')}>
         {/* Header: a spark badge (glass, the spark lime), the title and its ⓘ; on the right, the way to the clips already made.
             A click on it pops Make my clips up */}
@@ -2010,7 +2026,7 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
         )}
 
         {/* How many clips: type a number or step it with − / + */}
-        <div className="mmc-block flex items-center justify-between gap-3 pl-3 pr-1.5 py-1.5">
+        <div className="mmc-block flex items-center justify-between gap-3 pl-3 pr-1.5 py-1.5" style={mmcOptsHidden ? { display: 'none' } : undefined}>
           <label htmlFor={`clip-count-${video.id}`} className="flex flex-col leading-tight">
             <span className="text-xs font-medium" style={{ color: 'rgb(var(--cb-fg) / 0.8)' }}>How many clips?</span>
             <span className="text-[10px]" style={{ color: countOver ? '#fbbf24' : 'rgb(var(--cb-fg) / 0.5)' }}>
@@ -2078,7 +2094,7 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
             </div>
           )
           return (
-            <div className="flex flex-col gap-2.5" data-off={autoRunning || undefined}>
+            <div className="flex flex-col gap-2.5" data-off={autoRunning || undefined} style={mmcOptsHidden ? { display: 'none' } : undefined}>
               <div className="flex flex-col gap-1.5">
                 <p id={`mmc-gets-${video.id}`} className="mmc-heading">Each clip gets</p>
                 <div className="mmc-list" role="group" aria-labelledby={`mmc-gets-${video.id}`}>
@@ -2204,14 +2220,15 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
         {autoJob?.status === 'failed' && autoJob.error !== 'Cancelled by you' && (
           // (a video with no sound can't be tried again: its message says what to do. Anything else in plain
           // words — never the worker's raw text — and the credits for clips it didn't make come back: credits.ts sweep)
-          <AlertCard title="Make my clips didn’t finish"
+          <AlertCard title="Make my clips didn’t finish" symbol="spark"
             detail={/no sound/i.test(autoJob.error ?? '')
               ? `${autoJob.error} You can still make clips by hand below.`
               : `${friendlyError(autoJob.error)} Try again, or make clips by hand below.${credits ? ' Credits for clips it didn’t make come back.' : ''}`} />
         )}
         {/* Main action last: solid lime, black words (.mmc-go — user, 2026-11-12: the quiet tint wasn't seen). Wide: it
             stays at the card's bottom however small the card is dragged (user, 2026-11-09: it was cut off) */}
-        <div className={wide ? 'mmc-foot' : 'contents'}>
+        {/* (during a run the card keeps its height: the button stays at its bottom, where it was) */}
+        <div className={wide ? 'mmc-foot' : 'contents'} style={mmcOptsHidden ? { marginTop: 'auto' } : undefined}>
           <button type="button" onClick={() => { setMakePulse(n => n + 1); makeClips() }} disabled={autoRunning || autoStarting}
             data-busy={autoRunning || autoStarting || undefined}
             className="ai-btn ai-make mmc-go w-full flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg text-xs font-semibold disabled:opacity-40">
@@ -2796,7 +2813,7 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
           </div>
           {clipError && (
             // (user, 2026-11-12) calm, not alarming: what failed, then why in plain words — the site's alert card
-            <AlertCard className="mx-4 mb-2" title={clipError.title} detail={clipError.detail} onClose={() => setClipError(null)}>
+            <AlertCard className="mx-4 mb-2" symbol="scissors" title={clipError.title} detail={clipError.detail} onClose={() => setClipError(null)}>
               <TopUpLink message={clipError.detail} />
             </AlertCard>
           )}

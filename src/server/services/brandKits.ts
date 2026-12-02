@@ -506,7 +506,7 @@ const MAX_LOGO_BYTES = 5 * 1024 * 1024
  * A logo uploaded for a kit: kept under brand/<user>/ (a PNG keeps its see-through background), with
  * its brand colours read from it (brandStyle.ts pictureColours: on our server, no paid service)
  */
-export async function uploadBrandLogo(userId: string, file: File): Promise<{ path: string; url: string | null; colors: { main: string; accent: string | null } | null }> {
+export async function uploadBrandLogo(userId: string, file: File): Promise<{ path: string; url: string | null; colors: { main: string; accent: string | null; palette: string[] } | null }> {
   const ext = LOGO_TYPES[file.type]
   if (!ext) throw err('Use a PNG, JPG or WebP picture for the logo', 400)
   if (file.size > MAX_LOGO_BYTES) throw err('The logo can be at most 5 MB', 400)

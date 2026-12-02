@@ -68,6 +68,8 @@ export interface BrandKitData {
     path: string | null
     /** Its height ÷ width, so its box keeps its shape */
     ratio: number | null
+    /** The logo's own colours, read when it was uploaded (up to 5): offered under the kit's colours; [] = none read */
+    colours: string[]
     corner: LogoCorner
     /** Placed anywhere (dragged on the kit's preview): its top-left as shares of the frame; null = in its corner */
     x: number | null
@@ -194,7 +196,7 @@ export const DEFAULT_BRAND_CAPTIONS: BrandCaptions = {
 
 export const DEFAULT_BRAND_KIT: BrandKitData = {
   colors: { main: '#1c1c22', accent: '#c8ff00', extra: [] },
-  logo: { path: null, ratio: null, corner: 'tr', x: null, y: null, size: 0.18, opacity: 0.9, show: 'all', seconds: 3, safe: true, smart: true },
+  logo: { path: null, ratio: null, colours: [], corner: 'tr', x: null, y: null, size: 0.18, opacity: 0.9, show: 'all', seconds: 3, safe: true, smart: true },
   captions: DEFAULT_BRAND_CAPTIONS,
   frames: { corners: null },
   lock: false,
@@ -249,6 +251,9 @@ export function cleanBrandKitData(raw: unknown, userId?: string): BrandKitData {
     logo: {
       path,
       ratio: path ? num(logo.ratio, 0.05, 20, 1) : null,
+      colours: path && Array.isArray(logo.colours)
+        ? [...new Set((logo.colours as unknown[]).filter((c): c is string => typeof c === 'string' && HEX.test(c)).map(c => c.toLowerCase()))].slice(0, 5)
+        : [],
       corner: (['tl', 'tr', 'bl', 'br'] as const).includes(logo.corner as LogoCorner) ? logo.corner as LogoCorner : def.logo.corner,
       x: placed ? num(logo.x, 0, 1, 0) : null,
       y: placed ? num(logo.y, 0, 1, 0) : null,
@@ -511,7 +516,7 @@ export interface LinkBrand {
 export interface FoundBrand {
   name?: string | null
   handle?: string | null
-  logo?: { path: string; ratio: number | null } | null
+  logo?: { path: string; ratio: number | null; colours?: string[] } | null
   colors?: { main: string; accent: string | null; extra: string[] } | null
   /** The title font */
   font?: string | null
@@ -536,7 +541,7 @@ export function withFoundBrand(cur: BrandKitData, f: FoundBrand): BrandKitData {
     colors: f.colors
       ? { main: f.colors.main, accent: f.colors.accent ?? cur.colors.accent, extra: f.colors.extra.length ? f.colors.extra.slice(0, MAX_EXTRA_COLORS) : cur.colors.extra }
       : cur.colors,
-    logo: f.logo ? { ...cur.logo, path: f.logo.path, ratio: f.logo.ratio ?? cur.logo.ratio ?? 1 } : cur.logo,
+    logo: f.logo ? { ...cur.logo, path: f.logo.path, ratio: f.logo.ratio ?? cur.logo.ratio ?? 1, colours: f.logo.colours ?? [] } : cur.logo,
     title: f.font ? { ...cur.title, font: f.font } : cur.title,
   }
 }

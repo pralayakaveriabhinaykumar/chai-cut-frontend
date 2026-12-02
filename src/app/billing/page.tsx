@@ -126,7 +126,7 @@ function PurchaseCard({ c, plan, testPack, accountCurrency, onBought }: { c: Cre
           </>
         )}
         {notice && <p className="st-ok" role="status" style={{ marginTop: 8 }}>{notice}</p>}
-        {error && <AlertCard className="mt-2" title="Couldn’t buy the credits" detail={error} onClose={() => setError(null)} />}
+        {error && <AlertCard className="mt-2" symbol="coin" title="Couldn’t buy the credits" detail={error} onClose={() => setError(null)} />}
       </div>
       <p className="st-hint" style={{ margin: 0 }}>
         <a href="/pricing#billing" className="st-link">Payments &amp; invoices</a>
@@ -168,7 +168,7 @@ export default function BillingPage() {
       <main className="st-billing flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 py-10 flex flex-col gap-6">
         {/* The account's most urgent thing (a failed renewal, credits low or expiring…): components/notices */}
         <AccountBanner />
-        {error && <AlertCard title="Couldn’t load your credits" detail={error} />}
+        {error && <AlertCard symbol="coin" title="Couldn’t load your credits" detail={error} />}
         {credits && <PurchaseCard c={credits} plan={plan?.plan ?? null} testPack={!!plan?.testPack} accountCurrency={plan?.currency ?? null} onBought={() => { loadCredits(); accountChanged() }} />}
       </main>
     </div>

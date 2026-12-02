@@ -8026,7 +8026,7 @@ export function EditorShell({
       {/* The export's problem (user, 2026-11-12): a calm card under the Export button — what failed, why in
           plain words, Try again — not a red strip of raw server text across the screen (styles: .ed-alert) */}
       {exportError && (
-        <AlertCard float title={exportError.title}
+        <AlertCard float symbol="export" title={exportError.title}
           detail={<>{exportError.detail}{exportRefund > 0 ? ` Your ${exportRefund} credit${exportRefund === 1 ? '' : 's'} came back.` : ''}</>}
           onRetry={() => {
             const what = exportError.retry

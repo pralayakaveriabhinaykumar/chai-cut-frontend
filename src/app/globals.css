@@ -2423,13 +2423,14 @@ select.st-input:disabled { cursor: not-allowed; opacity: .6; }
 .st-packs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; padding-top: 10px; }
 @media (max-width: 640px) { .st-packs { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 22px; } }
 /* Tabs on Account settings (Profile | Credit history) and Plans & billing (Plans | Payments & invoices) */
-.st-tabs { display: inline-flex; gap: 4px; padding: 4px; border-radius: 13px; background: rgba(255,255,255,0.04); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.08); align-self: flex-start; max-width: 100%; overflow-x: auto; }
+.st-tabs { display: inline-flex; gap: 4px; padding: 4px; border-radius: 999px; background: rgba(255,255,255,0.04); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.08); align-self: flex-start; max-width: 100%; overflow-x: auto; }
+/* (user, 2026-12-02: cylindrical) the bar and each tab fully round; the picked one a white pill with a soft lift */
 .st-tab {
-  height: 38px; padding: 0 16px; border: 0; border-radius: 10px; cursor: pointer; white-space: nowrap;
-  font: inherit; font-size: 14px; font-weight: 700; color: rgba(244,244,245,0.6); background: none; transition: color .15s, background-color .15s;
+  height: 38px; padding: 0 20px; border: 0; border-radius: 999px; cursor: pointer; white-space: nowrap;
+  font: inherit; font-size: 14px; font-weight: 700; color: rgba(244,244,245,0.6); background: none; transition: color .15s, background-color .15s, box-shadow .15s;
 }
-.st-tab:hover { color: #fff; }
-.st-tab[aria-selected="true"] { color: #0a0a0a; background: #f4f4f5; }
+.st-tab:hover { color: #fff; background: rgba(255,255,255,0.05); }
+.st-tab[aria-selected="true"] { color: #0a0a0a; background: #f4f4f5; box-shadow: 0 1px 0 rgba(255,255,255,0.6) inset, 0 4px 12px -4px rgba(0,0,0,0.6); }
 .st-tab:focus-visible { outline: 2px solid rgba(255,255,255,0.7); outline-offset: 2px; }
 /* Purchase credits (user, 2026-11-19): "450 / 599 credits left", then when they expire */
 .st-balance { margin: 0; display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 2px; color: #F4F4F5; }
@@ -2489,6 +2490,17 @@ a.ag-signin { text-decoration: none; }
    like a credit pack (price, credits, what they make), then only what differs, the same rows on every card */
 .st-plans { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; padding-top: 12px; }
 .st-plans.has-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+/* Four plans (user, 2026-12-02: "increase the size of the card… keep it properly"; desktop): the page widens so each
+   card has room — no "every / month", "Up to / 3" breaks — and the badge (Most popular, Your plan) sits on the card's
+   top edge, centred, so it's never cut off or pushed past the card by the plan's name */
+@media (min-width: 1100px) {
+  main:has(.st-plans.has-4) { max-width: 1240px; }
+  .st-plans.has-4 { gap: 14px; padding-top: 18px; }
+  .st-plans.has-4 .pp-card { padding: 22px 20px; }
+  /* "Most popular" stays inside the card, beside "Pro" (user, 2026-12-02: as the old card); "Your plan" — beside a
+     longer name such as Agency it would run past the card — sits on the card's top edge, centred */
+  .st-plans.has-4.pp-plans .pp-card .pp-badge-mine { position: absolute; top: 0; left: 50%; transform: translate(-50%, -50%); z-index: 3; box-shadow: 0 0 0 4px #0a0a0a; }
+}
 @media (max-width: 860px) { .st-plans, .st-plans.has-4 { grid-template-columns: minmax(0, 1fr); row-gap: 26px; } }
 .st-plan { padding: 26px 16px 16px; gap: 4px; }
 .st-plan.is-current { border-color: rgba(255,255,255,0.35); }
@@ -2794,6 +2806,22 @@ html[data-theme="light"] .bs-step-line[data-on] { color: rgba(15, 15, 17, 0.35);
 .bm-picker { width: 28px; height: 28px; padding: 0; border: none; background: transparent; cursor: pointer; }
 .bm-offer { width: 24px; height: 24px; border-radius: 7px; box-shadow: inset 0 0 0 1px rgb(var(--ed-fg) / 0.25); transition: transform .12s; }
 .bm-offer:hover { transform: scale(1.12); }
+.bm-offer[data-on] { box-shadow: 0 0 0 2px #18181b, 0 0 0 3.5px rgb(var(--ed-fg) / 0.85); }
+/* The logo's own colours under the kit's (user 2026-12-02): kept with the kit; "Use logo colours"; the note with Undo */
+.bm-logo-colours { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 10px; border-radius: 10px;
+  background: rgb(var(--ed-fg) / 0.03); border: 1px solid rgb(var(--ed-fg) / 0.08); }
+.bm-logo-colours-label { font-size: 11px; font-weight: 600; color: rgb(var(--ed-fg) / 0.55); white-space: nowrap; }
+.bm-logo-use { margin-left: auto; height: 26px; padding: 0 10px; border-radius: 7px; font-size: 11.5px; font-weight: 700; white-space: nowrap;
+  color: var(--ed-text); background: rgb(var(--ed-fg) / 0.07); box-shadow: inset 0 0 0 1px rgb(var(--ed-fg) / 0.16); transition: background-color .15s, transform .1s; }
+.bm-logo-use:hover { background: rgb(var(--ed-fg) / 0.13); }
+.bm-logo-use:active { transform: scale(.96); }
+.bm-logo-note { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600; color: rgb(var(--ed-fg) / 0.75); animation: bm-note-in .25s ease-out; }
+.bm-logo-undo { margin-left: 2px; padding: 1px 4px; border-radius: 5px; font-weight: 700; color: var(--ed-text); text-decoration: underline; text-underline-offset: 3px;
+  text-decoration-color: rgb(var(--ed-fg) / 0.35); }
+.bm-logo-undo:hover { text-decoration-color: currentColor; }
+.bm-logo-use:focus-visible, .bm-logo-undo:focus-visible { outline: 2px solid rgba(200,255,0,0.7); outline-offset: 2px; }
+@keyframes bm-note-in { from { opacity: 0; transform: translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) { .bm-logo-note { animation: none; } }
 @media (prefers-reduced-motion: reduce) { .bm-swatch, .bm-offer, .bm-way { transition: none; } }
 /* The kit's name as wide as it is (a hidden copy sizes the box), its rename and delete beside it */
 .kit-name { display: inline-grid; grid-template-columns: minmax(0, max-content); min-width: 0; }
@@ -5510,3 +5538,72 @@ html[data-theme="light"] .sp-mode-pill { background: linear-gradient(135deg, rgb
 .pa-actions .st-btn { height: 38px; padding: 0 16px; }
 .pa-gap { flex: 1; }
 @media (prefers-reduced-motion: reduce) { .pa-backdrop, .pa-dialog { animation: none; } }
+
+/* Plan cards — the Plans page and the home page's prices (user, 2026-12-02: "the lime animation for the border should come only when a user hovers on any plan
+   card"). Nothing runs on its own: Pro keeps a still, thin lime edge; pointing at any card (Trial, Starter, Pro,
+   Agency) fades its edge light in and sets it running — gold on the Trial, lime on the rest. Desktop only; on a
+   phone only Pro shows its light, as before. (Beats landing.css's :is(.lp-root, .pp-plans) rules on specificity.) */
+:is(.pp-plans, .lp-plans) .pp-card:not(.price-popular) > .pc-edge, .pp-plans .ag-card > .pc-edge { display: none; }
+@media (min-width: 961px) {
+  :is(.pp-plans, .lp-plans) .pp-card:not(.price-popular) > .pc-edge, .pp-plans .ag-card > .pc-edge { display: block; }
+  :is(.pp-plans, .lp-plans) .pp-card > .pc-edge, .pp-plans .ag-card > .pc-edge {
+    opacity: 0; animation-play-state: paused; transition: opacity .35s ease;
+  }
+  :is(.pp-plans, .lp-plans) .pp-card:hover > .pc-edge, .pp-plans .ag-card:hover > .pc-edge { opacity: 1; animation-play-state: running; }
+  .pp-plans .ag-card > .pc-edge { border-radius: inherit; }
+
+  /* Pro at rest: a still, thin lime edge and no breathing glow */
+  :is(.pp-plans, .lp-plans) .pp-card.price-popular {
+    animation: none; border-color: color-mix(in srgb, var(--logo, #c8ff00) 40%, transparent) !important;
+    box-shadow: 0 26px 70px -40px color-mix(in srgb, var(--logo, #c8ff00) 30%, transparent);
+    transition: border-color .35s ease, box-shadow .35s ease;
+  }
+  :is(.pp-plans, .lp-plans) .pp-card.price-popular:hover {
+    border-color: transparent !important;
+    box-shadow: 0 30px 80px -34px color-mix(in srgb, var(--logo, #c8ff00) 45%, transparent);
+  }
+
+  /* the Trial at rest: only its still gold hairline; pointed at, the gold light travels round it */
+  :is(.pp-plans, .lp-plans) .pp-card.price-special > .ps-edge {
+    animation: none;
+    background: linear-gradient(155deg, rgba(240,212,150,.85), rgba(240,212,150,.18) 35%, rgba(240,212,150,.1) 65%, rgba(240,212,150,.6));
+  }
+  :is(.pp-plans, .lp-plans) .pp-card.price-special:hover > .ps-edge {
+    animation: ps-orbit 4.5s linear infinite;
+    background:
+      conic-gradient(from var(--ps-a), transparent 0deg, rgba(255,236,190,.95) 18deg, transparent 46deg, transparent 360deg),
+      linear-gradient(155deg, rgba(240,212,150,.85), rgba(240,212,150,.18) 35%, rgba(240,212,150,.1) 65%, rgba(240,212,150,.6));
+  }
+}
+@media (min-width: 961px) and (prefers-reduced-motion: reduce) {
+  :is(.pp-plans, .lp-plans) .pp-card:hover > .pc-edge, .pp-plans .ag-card:hover > .pc-edge, :is(.pp-plans, .lp-plans) .pp-card.price-special:hover > .ps-edge { animation: none; }
+}
+
+/* Plans page Agency card (user, 2026-12-02: "the same colour as the home page's Agency card" — colours only, the
+   shape, dashed edge, layout and text unchanged): the dark card and thin edge of the home page's cards, its grey
+   "For teams" tag (solid here, as it sits on the edge), white text and values, the outlined button. Desktop. */
+@media (min-width: 961px) {
+  .st-plans.pp-plans .ag-card { background: var(--card, #050505); border-color: rgba(255,255,255,0.08); box-shadow: none; }
+  .st-plans.pp-plans .ag-card:hover { border-color: rgba(255,255,255,0.16); box-shadow: none; }
+  .st-plans.pp-plans .ag-card .ag-badge { color: rgba(244,244,245,0.58); background: #141415; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.08); }
+  .st-plans.pp-plans .ag-card .st-plan-name { color: #f4f4f5; }
+  .st-plans.pp-plans .ag-card .st-pack-price { color: #f4f4f5; }
+  .st-plans.pp-plans .ag-card .st-pack-credits { color: #f4f4f5; background: rgba(255,255,255,0.06); }
+  .st-plans.pp-plans .ag-card .ag-lead { color: rgba(244,244,245,0.58); }
+  .st-plans.pp-plans .ag-card .st-plan-rows dt { color: rgba(244,244,245,0.58); }
+  .st-plans.pp-plans .ag-card .st-plan-rows .is-strong dd { color: #f4f4f5; }
+  .st-plans.pp-plans .ag-card .st-pack-buy { color: #f4f4f5; background: transparent; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.16); }
+  .st-plans.pp-plans .ag-card .st-pack-buy:hover { background: rgba(255,255,255,0.06); }
+  .st-plans.pp-plans .ag-card .ag-note, .st-plans.pp-plans .ag-card .st-plan-state { color: rgba(244,244,245,0.58); }
+}
+
+/* Plans page Agency card, its top (user, 2026-12-02: "same like the home page's Agency card, only this part"): on a
+   wide screen the home page's top (.ag-head) in place of the centred one (.ag-old), and the card's inside spaced like
+   its neighbours' so the tops line up. The phone keeps the centred top. */
+.ag-card .ag-head { display: none; }
+@media (min-width: 961px) {
+  .st-plans.pp-plans .ag-card .ag-head { display: block; align-self: stretch; text-align: left; }
+  .st-plans.pp-plans .ag-card .ag-old { display: none; }
+  .st-plans.pp-plans .ag-card { padding: 24px; }
+}
+@media (min-width: 1100px) { .st-plans.pp-plans.has-4 .ag-card { padding: 22px 20px; } }

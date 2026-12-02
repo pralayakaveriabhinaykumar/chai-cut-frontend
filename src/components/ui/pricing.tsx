@@ -214,7 +214,7 @@ export function PricingSection({
           {/* (a size smaller, user 2026-11-21: narrower row, tighter cards) */}
           {/* (three plans since Agency left: a narrower row so each card keeps the size it had among four — user 2026-11-23;
               Agency back as a request card, 2026-12-02: four again) */}
-          <div className={cn('mx-auto mt-8 grid grid-cols-1 items-stretch gap-4', plans.length === 3 ? 'max-w-[1000px]' : 'max-w-6xl', cols)}>
+          <div className={cn('lp-plans mx-auto mt-8 grid grid-cols-1 items-stretch gap-4', plans.length === 3 ? 'max-w-[1000px]' : 'max-w-6xl', cols)}>
             {plans.map((plan, index) => (
               <PricingCard key={plan.name} plan={plan} index={index} />
             ))}
@@ -335,7 +335,7 @@ function PricingCard({ plan, index }: { plan: PricingPlan; index: number }) {
       viewport={{ once: true }}
       transition={{ duration: 0.6, type: 'spring', stiffness: 100, damping: 20, delay: index * 0.12 }}
       className={cn(
-        'relative flex flex-col rounded-2xl border p-6 text-left transition-colors',
+        'pp-card relative flex flex-col rounded-2xl border p-6 text-left transition-colors',
         plan.special
           ? 'price-special'
           : plan.isPopular
@@ -343,8 +343,9 @@ function PricingCard({ plan, index }: { plan: PricingPlan; index: number }) {
           : 'border-[var(--border)] bg-[var(--card)] hover:border-[var(--border-strong)]',
       )}
     >
-      {/* the popular plan: a lime light travelling round its edge, a breathing glow (styles .price-popular in app/landing.css) */}
-      {plan.isPopular && <span className="pc-edge" aria-hidden="true" />}
+      {/* the edge light (styles .pc-edge in app/landing.css): on every card but the Trial's (its own gold one below);
+          on a wide screen it runs only while the card is pointed at (user, 2026-12-02; globals.css) */}
+      {!plan.special && <span className="pc-edge" aria-hidden="true" />}
       {/* the special pack's fine gold edge, a light slowly travelling round it (styles .price-special in app/landing.css) */}
       {plan.special && <span className="ps-edge" aria-hidden="true" />}
       <div className="flex items-center justify-between gap-2">

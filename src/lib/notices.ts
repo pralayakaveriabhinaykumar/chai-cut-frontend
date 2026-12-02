@@ -200,6 +200,14 @@ export function quoted(name: string | null | undefined, max = 32): string {
   return `“${n.length > max ? `${n.slice(0, max - 1).trimEnd()}…` : n}”`
 }
 
+/**
+ * "See why" on a video that couldn't be read (user, 2026-12-02: on the dashboard it only closed the alert): the
+ * dashboard with that video picked out — scrolled to and glowing. Already on the dashboard, the toast's button
+ * also sends SPOT_VIDEO (the page doesn't load again), with the video's id
+ */
+export const SPOT_VIDEO = 'shortcut:spot-video'
+export const dashboardFor = (videoId: string) => `/dashboard?video=${encodeURIComponent(videoId)}`
+
 function back(n: number): string {
   return n > 0 ? ` · ${n} credit${n === 1 ? '' : 's'} came back` : ''
 }
@@ -211,7 +219,7 @@ export function finishedNote(j: FinishedJob): FinishedNote {
   if (j.kind === 'reading') {
     return j.ok
       ? { tone: 'ok', text: `${video} is read`, action: { label: 'Make clips', href: board }, title: 'Your video is read', body: `${video} is ready for clips.` }
-      : { tone: 'error', text: `Couldn’t read ${video}${back(j.refunded)}`, action: { label: 'See why', href: '/dashboard' }, title: 'Your video couldn’t be read', body: `${video}: open the dashboard to see why.` }
+      : { tone: 'error', text: `Couldn’t read ${video}${back(j.refunded)}`, action: { label: 'See why', href: dashboardFor(j.videoId) }, title: 'Your video couldn’t be read', body: `${video}: open the dashboard to see why.` }
   }
   if (j.kind === 'clips') {
     if (!j.ok) {

@@ -101,6 +101,8 @@ test('what a finished job says', () => {
   assert.deepEqual(finishedNote(job({})), { tone: 'ok', text: '“Podcast ep 12” is read', action: { label: 'Make clips', href: '/videos/v1' }, title: 'Your video is read', body: '“Podcast ep 12” is ready for clips.' })
   assert.equal(finishedNote(job({ ok: false, refunded: 15 })).text, 'Couldn’t read “Podcast ep 12” · 15 credits came back')
   assert.equal(finishedNote(job({ ok: false })).tone, 'error')
+  // ("See why" picks that video out on the dashboard — user, 2026-12-02: it only closed the alert)
+  assert.deepEqual(finishedNote(job({ ok: false })).action, { label: 'See why', href: '/dashboard?video=v1' })
   assert.equal(finishedNote(job({ kind: 'clips', made: 10 })).text, '10 clips are ready')
   assert.equal(finishedNote(job({ kind: 'clips', made: 1 })).text, '1 clip is ready')
   assert.equal(finishedNote(job({ kind: 'clips', made: 3, refunded: 14 })).text, '3 clips are ready · 14 credits came back')

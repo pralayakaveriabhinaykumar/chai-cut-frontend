@@ -49,7 +49,7 @@ export default function SettingsPage() {
           <p className="st-sub">Your photo, name, password and account. Changes save straight away.</p>
         </header>
 
-        {loadError && <AlertCard title="Couldn’t open your account" detail={loadError} />}
+        {loadError && <AlertCard symbol="user" title="Couldn’t open your account" detail={loadError} />}
 
         {account && (
           <>
@@ -152,7 +152,7 @@ function PhotoRow({ account, onPhoto }: { account: Account; onPhoto: (image: str
           )}
         </div>
         <span className="st-hint">JPG, PNG or WebP</span>
-        {error && <AlertCard className="mt-2" title="Couldn’t change your photo" detail={error} onClose={() => setError(null)} />}
+        {error && <AlertCard className="mt-2" symbol="photo" title="Couldn’t change your photo" detail={error} onClose={() => setError(null)} />}
       </div>
       <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={pick} aria-label="Choose a profile photo" />
       {adjusting && <PhotoAdjust file={adjusting} size={PHOTO_SIZE} onCancel={() => setAdjusting(null)} onSave={savePhoto} />}
