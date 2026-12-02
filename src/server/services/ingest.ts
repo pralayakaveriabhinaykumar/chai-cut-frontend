@@ -5,7 +5,7 @@ import {
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import sql from '@/lib/db'
-import { ACCEPTED_VIDEO_EXTENSIONS, UPLOAD_VIDEO_EXTENSIONS, UPLOAD_FORMATS_TEXT, needsConversion } from '@chai-cut/shared'
+import { ACCEPTED_VIDEO_EXTENSIONS, UPLOAD_VIDEO_EXTENSIONS, UPLOAD_FORMATS_TEXT, needsConversion, notAVideoMessage } from '@chai-cut/shared'
 
 const err = (message: string, status: number) => Object.assign(new Error(message), { status })
 
@@ -157,6 +157,8 @@ export function uploadExtension(filename: string, type?: string, asset = false) 
   if (ACCEPTED_VIDEO_EXTENSIONS.includes(ext as never)) return ext
   if (asset) throw err('B-roll must be an MP4, MOV, M4V, MKV or WebM video.', 415)
   if (UPLOAD_VIDEO_EXTENSIONS.includes(ext as never)) return ext
+  const notVideo = notAVideoMessage(filename)
+  if (notVideo) throw err(notVideo, 415)
   if (typeof type === 'string' && type.toLowerCase().startsWith('video/')) return /^[a-z0-9]{1,8}$/.test(raw) ? ext : '.video'
   throw err(`That file isn't a video we can read. Please upload a video file (${UPLOAD_FORMATS_TEXT}).`, 415)
 }

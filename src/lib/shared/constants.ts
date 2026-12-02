@@ -30,6 +30,15 @@ export function needsConversion(filename: string): boolean {
   const ext = '.' + (filename.split('.').pop() ?? '').toLowerCase()
   return !filename.includes('.') || !ACCEPTED_VIDEO_EXTENSIONS.includes(ext)
 }
+/** Not a video, though picked as one: a camera's notes file (Sony writes C0001M01.XML beside C0001.MP4), an edit
+ *  list from Premiere / Final Cut / DaVinci, a streaming playlist. Said plainly what to upload instead (user, 2026-12-02) */
+export function notAVideoMessage(filename: string): string | null {
+  const ext = (filename.split('.').pop() ?? '').toLowerCase()
+  if (['xml', 'fcpxml', 'xmeml', 'drp', 'prproj', 'mpd', 'm3u8', 'smil'].includes(ext)) {
+    return `“${filename}” isn't a video: it's a ${ext === 'mpd' || ext === 'm3u8' || ext === 'smil' ? 'playlist' : 'notes or project'} file, with no picture or sound in it. Upload the video itself — on a camera card, the .MP4 or .MXF file with the same name.`
+  }
+  return null
+}
 /** The formats as people know them, for the upload box and help pages */
 export const UPLOAD_FORMATS_TEXT = 'MP4, MOV, MKV, WebM, AVI, WMV, FLV, MTS, 3GP, MPEG and more'
 

@@ -16,7 +16,7 @@ import { isTopPlan } from '@/lib/plans'
 import { formatStorage } from '@/lib/storage'
 import { canKeep, expiresLabel, expiresSoon } from '@/lib/expiry'
 import type { Video } from '@chai-cut/shared'
-import { UPLOAD_VIDEO_ACCEPT, UPLOAD_VIDEO_EXTENSIONS, UPLOAD_FORMATS_TEXT, preparingLabel } from '@chai-cut/shared'
+import { UPLOAD_VIDEO_ACCEPT, UPLOAD_VIDEO_EXTENSIONS, UPLOAD_FORMATS_TEXT, preparingLabel, notAVideoMessage } from '@chai-cut/shared'
 import { Breadcrumbs } from '@/components/ui/breadcrumbs'
 import { AccountMenu } from '@/components/ui/account-menu'
 import { DashSkeleton } from './DashSkeleton'
@@ -198,6 +198,8 @@ export default function DashboardPage() {
     if (planInfo && planInfo.storageBytes > 0 && f.size > storageFree) return `This file is ${formatStorage(f.size)}, and ${formatStorage(storageFree)} of your ${planInfo.storageGb} GB is free. ${moreSpace}`
     // Any video (user, 2026-12-02): a known format, or a file the browser calls a video (the server checks it again)
     const ext = '.' + f.name.split('.').pop()?.toLowerCase()
+    const notVideo = notAVideoMessage(f.name)
+    if (notVideo) return notVideo
     if (!UPLOAD_VIDEO_EXTENSIONS.includes(ext) && !f.type.startsWith('video/')) return `This doesn’t look like a video file. You can upload ${UPLOAD_FORMATS_TEXT}.`
     return null
   }
