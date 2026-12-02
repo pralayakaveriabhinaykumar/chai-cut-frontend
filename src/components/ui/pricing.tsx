@@ -107,6 +107,11 @@ function InteractiveStarfield({
 }
 
 // --- PRICING COMPONENT LOGIC ---
+// The Monthly / Annual switch is hidden (user, 2026-11-30: "present hide the annual"): annual billing doesn't exist,
+// and the annual prices ("Billed annually · save …") promised a discount the Plans page can't sell. With it hidden
+// every card shows its monthly price. true brings the switch back as it was.
+const SHOW_ANNUAL = false
+
 // (user, 2026-11-14) Monthly / Annual switch back with its sliding pill and confetti, while the plans are still being
 // decided. NOTE: annual billing doesn't exist yet — the annual prices are for show; the buttons still lead to the
 // monthly plans. Up to 4 plans side by side on a desktop; a line under them for GST and the full list.
@@ -202,7 +207,7 @@ export function PricingSection({
             <h2 className="section-title">{title}</h2>
             <p className="mt-4 whitespace-pre-line text-lg text-[var(--muted)]">{description}</p>
           </div>
-          <PricingToggle />
+          {SHOW_ANNUAL && <PricingToggle />}
           {/* (a size smaller, user 2026-11-21: narrower row, tighter cards) */}
           {/* (three plans since Agency left: a narrower row so each card keeps the size it had among four — user 2026-11-23) */}
           <div className={cn('mx-auto mt-8 grid grid-cols-1 items-stretch gap-4', plans.length === 3 ? 'max-w-[1000px]' : 'max-w-6xl', cols)}>

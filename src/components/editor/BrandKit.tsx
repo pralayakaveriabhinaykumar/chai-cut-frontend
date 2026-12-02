@@ -1116,7 +1116,8 @@ function TextAndCaptions({ d, shown = d, onFontTry, now, set }: {
                 Brand title is off (Captions &amp; title tab): clips keep their own title look. This style is still used by &ldquo;+ Title&rdquo; in the Text tool.
               </p>
             )}
-            <FontPicker stayOpen value={d.title.font} onChange={font => set({ ...now(), title: { ...now().title, font: font === 'sans-serif' ? null : font } })}
+            {/* (closes on a pick, like the caption font's — user 2026-11-29: it stayed open) */}
+            <FontPicker value={d.title.font} onChange={font => set({ ...now(), title: { ...now().title, font: font === 'sans-serif' ? null : font } })}
               onTry={onFontTry ? t => onFontTry(t ? { of: 'title', font: t.family === 'sans-serif' ? null : t.family } : null) : undefined} />
             <ColorRow label="Colour" value={d.title.color} onChange={color => set({ ...now(), title: { ...now().title, color } })} suggest={suggest} />
             <RangeRow label="Size" min={24} max={160} step={2} value={d.title.size} text={`${d.title.size}`}

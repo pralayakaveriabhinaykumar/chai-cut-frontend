@@ -16,6 +16,11 @@ import { logSuggestionEvents, type SuggestionSource } from './suggestionEvents'
  * (Before: Claude Haiku, Gemini 3.1 Pro preview and Gemini 2.5 Flash, one each.)
  */
 export const CLIP_MODEL = GEMINI_MODEL
+/**
+ * The model for a transcript window's last try when its answers could not be read twice (clipFinder
+ * WINDOW_TRIES; user, 2026-11-29: Ask AI and Make my clips failed on a song). 'off' = the usual model.
+ */
+const FINDER_STRONG_MODEL = process.env.FINDER_STRONG_MODEL?.trim() || 'gemini-3.6-flash'
 
 /** 'shown' for each AI suggestion returned (plain fallback chunks are not AI picks) */
 function logShown(userId: string, videoId: string, source: SuggestionSource, model: string, suggestions: ClipSuggestion[]) {
@@ -514,7 +519,9 @@ function toSuggestion(c: FoundClip, id: string): ClipSuggestion {
 async function detectClipsByCriteria(
   words: Word[], durationMs: number, criteria: string, onUsage?: (u: GeminiUsage) => void,
 ): Promise<ClipSuggestion[]> {
-  const ask = (system: string, user: string, o?: { temperature?: number; thinkingBudget?: number }) => askGemini(user, { model: CLIP_MODEL, system, onUsage, ...o })
+  // (a window's last try, after two answers that could not be read, goes to the strong model: on the key and on Vertex)
+  const ask = (system: string, user: string, { strong, ...o }: { temperature?: number; thinkingBudget?: number; strong?: boolean } = {}) =>
+    askGemini(user, { model: CLIP_MODEL, system, onUsage, ...o, ...(strong && FINDER_STRONG_MODEL !== 'off' ? { keyModel: FINDER_STRONG_MODEL, model: FINDER_STRONG_MODEL } : {}) })
   const clips = await findClips({
     words, durationMs, mode: { kind: 'search', criteria }, ask,
     log: msg => console.error('[ai-detect]', msg),

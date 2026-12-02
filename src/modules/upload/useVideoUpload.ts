@@ -98,6 +98,8 @@ async function readDurationMs(file: File): Promise<number | undefined> {
       const url = URL.createObjectURL(file)
       v.onloadedmetadata = () => { URL.revokeObjectURL(url); resolve(Math.round(v.duration * 1000)) }
       v.onerror = () => { URL.revokeObjectURL(url); reject(new Error('metadata')) }
+      // (a format the browser neither plays nor refuses at once — an MTS, a VOB — mustn't hold the upload)
+      setTimeout(() => { URL.revokeObjectURL(url); reject(new Error('metadata timeout')) }, 8000)
       v.src = url
     })
   } catch {

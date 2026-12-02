@@ -5,7 +5,10 @@
  * all → a plain "something went wrong", never the raw text.
  */
 export function friendlyError(e: unknown): string {
-  const msg = (e instanceof Error ? e.message : typeof e === 'string' ? e : '').trim()
+  let msg = (e instanceof Error ? e.message : typeof e === 'string' ? e : '').trim()
+  // Runs that failed before 2026-11-29 kept the clip finder's own words (user: "that error need to be more
+  // understandable"); newer ones say this already (server/services/clipFinder.ts FINDER_FAILED)
+  if (/clip-finder windows failed/i.test(msg)) msg = 'The AI couldn’t pick clips from this video. This can happen with songs and music videos.'
   const offline = typeof navigator !== 'undefined' && navigator.onLine === false
   if (offline || /failed to fetch|networkerror|network request failed|load failed|err_internet/i.test(msg)) {
     return 'Check your connection and try again.'

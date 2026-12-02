@@ -776,10 +776,43 @@ export function slotOffers(layout: FrameLayout, slot: number): { video: boolean;
  */
 export function mainSlotSound(frame: FrameSettings, slot: number): { volume: number; muted: boolean } {
   const key = String(slot)
-  const first = Math.min(...(frame.main_slots ?? [0]))
-  const volume = frame.main_volumes?.[key] ?? (slot === first ? frame.main_volume ?? 1 : 1)
-  const muted = frame.main_mutes?.[key] ?? (slot === first ? !!frame.main_muted : true)
+  const volume = frame.main_volumes?.[key] ?? (slot === mainSoundSlot(frame) ? frame.main_volume ?? 1 : 1)
+  const muted = frame.main_mutes?.[key] ?? (slot === mainSoundSlot(frame) ? !!frame.main_muted : true)
   return { volume, muted }
+}
+
+/**
+ * The slot that takes the frame's own (older) main sound setting: the first slot showing the main
+ * video — but when that slot has its own setting and no slot is heard, the first slot without one.
+ * (User, 2026-11-29: Screen + face cam had no sound. Its template puts the main video in the face
+ * circle; "Same video" in the Screen slot muted the Screen, as meant, but the Screen became the
+ * first slot, so the face circle — no setting of its own — went quiet too.) render.py's frames.py
+ * main_slot_sound mirrors this.
+ */
+export function mainSoundSlot(frame: FrameSettings): number {
+  const slots = frame.main_slots ?? [0]
+  const own = (s: number) => frame.main_mutes?.[String(s)]
+  const first = Math.min(...slots)
+  if (own(first) === undefined || slots.some(s => own(s) === false)) return first
+  const unset = slots.filter(s => own(s) === undefined)
+  return unset.length ? Math.min(...unset) : first
+}
+
+/**
+ * The frame after the main video is taken out of `slot`. When that slot was what was heard and no
+ * other slot showing it is, the first one left takes its sound (it was muted only because it was the
+ * same sound — user, 2026-11-29: Screen + face cam lost its sound the same way when a slot came first).
+ */
+export function withoutMainSlot(frame: FrameSettings, slot: number): Pick<FrameSettings, 'main_slots'> & Partial<Pick<FrameSettings, 'main_mutes' | 'main_volumes'>> {
+  const left = (frame.main_slots ?? [0]).filter(i => i !== slot)
+  const gone = mainSlotSound(frame, slot)
+  if (!left.length || gone.muted || left.some(i => !mainSlotSound(frame, i).muted)) return { main_slots: left }
+  const key = String(Math.min(...left))
+  return {
+    main_slots: left,
+    main_mutes: { ...frame.main_mutes, [key]: false },
+    main_volumes: { ...frame.main_volumes, [key]: gone.volume },
+  }
 }
 
 /** How loud the main video plays in a frame: every slot showing it adds its own sound */

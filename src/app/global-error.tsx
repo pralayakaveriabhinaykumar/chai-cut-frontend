@@ -1,5 +1,6 @@
 'use client'
 
+import { reportClientError } from '@/lib/reportClientError'
 import { useEffect, useState } from 'react'
 
 /**
@@ -11,7 +12,8 @@ import { useEffect, useState } from 'react'
  * code is Next's digest (the same code sits next to the full error in the server log), shown only when there is one.
  */
 export default function GlobalError({ error }: { error: Error & { digest?: string } }) {
-  useEffect(() => { console.error(error) }, [error])
+  // (to the console, and to us: api/client-errors — user, 2026-12-01)
+  useEffect(() => { console.error(error); reportClientError('global', error) }, [error])
   const [copied, setCopied] = useState(false)
   const copy = () => {
     if (!error.digest) return

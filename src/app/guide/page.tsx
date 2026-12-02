@@ -19,13 +19,14 @@ import {
   TOPUP_CREDIT_DAYS, TRIAL_DAYS, TRIAL_PACK, readingCredits,
 } from '@/lib/credits'
 import { ASK_AI_CREDITS, CLIP_CREDITS, REWRITES_PER_CREDIT, clipCredits } from '@/lib/aiLimits'
-import { ACCEPTED_VIDEO_EXTENSIONS, SARVAM_LANGUAGES } from '@/lib/shared/constants'
+import { UPLOAD_FORMATS_TEXT, SARVAM_LANGUAGES } from '@/lib/shared/constants'
 import { SHORTCUT_GROUPS } from '@/lib/shortcuts'
 import { GuideToc } from './GuideToc'
 import { ToolGuidesSwitch } from './ToolGuidesSwitch'
 import { Demo } from './GuideDemos'
 import { Live } from './Live'
 import './guide.css'
+import { trialPriceText } from '@/lib/currency'
 
 /**
  * The Guide (user, 2026-11-19): every part of Shortcut, for signed-in users — shown more than told ("no normal
@@ -40,7 +41,7 @@ export const metadata: Metadata = {
 }
 export const dynamic = 'force-dynamic'
 
-const formats = ACCEPTED_VIDEO_EXTENSIONS.map(e => e.slice(1).toUpperCase()).join(' · ')
+const formats = UPLOAD_FORMATS_TEXT
 const maxGb = Math.max(...Object.values(PLANS).map(p => p.maxFileSizeGb))
 const languages = SARVAM_LANGUAGES.map(l => l.label.split(' ')[0]).join(', ')
 
@@ -207,7 +208,7 @@ export default async function GuidePage() {
               <a href="#editor"><span className="gd-flow-n">3</span><b>Edit</b><span>Open any clip to trim it, change the layout, style the captions, add music.</span></a>
               <a href="#export"><span className="gd-flow-n">4</span><b>Export</b><span>Make the video in 1080p, download it and post it.</span></a>
             </nav>
-            <p className="gd-note"><Sparkles aria-hidden="true" /><span>New here? The Trial pack: {TRIAL_PACK.credits} credits for ₹{TRIAL_PACK.price}, for {TRIAL_DAYS} days, to try everything. <Link href="/pricing">See plans</Link></span></p>
+            <p className="gd-note"><Sparkles aria-hidden="true" /><span>New here? The Trial pack: {TRIAL_PACK.credits} credits for {trialPriceText()}, for {TRIAL_DAYS} days, to try everything. <Link href="/pricing">See plans</Link></span></p>
           </section>
 
           {/* ── Credits ── */}

@@ -2,6 +2,7 @@
 
 // The brand on the clip board: a tag per clip, "Put on all" (brand kit Phase 2: components/brand/ClipBoardBrand.tsx)
 import { Spinner } from '@/components/ui/spinner'
+import { toast } from '@/components/notices/store'
 import { askPriceWords } from '@/lib/askPrice'
 import { BrandTagIcon, BRAND_TAG } from '@/components/brand/BrandTagIcon'
 import { useClipBrands, BrandAllBar, BrandTag } from '@/components/brand/ClipBoardBrand'
@@ -31,6 +32,7 @@ import { BrandLoader, BrandLoaderScreen } from '@/components/ui/brand-loader'
 import { ClipPlayer } from '@/components/clips/ClipPlayer'
 import type { ClipPreviewData } from '@/server/services/clipPreview'
 import type { SegmentLocal } from '@chai-cut/shared'
+import { preparingLabel } from '@chai-cut/shared'
 import { defaultCropForSlot, makeBox } from '@/modules/editor/utils'
 import { insidePicture, pictureOrWhole, type PictureBox } from '@/modules/editor/pictureBox'
 import { askConfirm, showOnScreen, watchActivity } from '@/components/notices/store'
@@ -218,6 +220,9 @@ const AUTO_OPTIONS_KEY = 'clipboard.makeOptions'
 // B-rolls (back on the card, user 2026-11-24; parked 2026-10-29): free stock footage on top while the speaker
 // talks below, only where it fits what is said (the worker: lib/broll.ts). Off by default; remembered per browser
 const AUTO_BROLL_KEY = 'clipboard.makeBroll'
+// Make my clips' B-rolls show "Coming soon" with no switch, and are never asked for (user, 2026-11-29).
+// false = the switch is back as before (the remembered choice too)
+const BROLL_SOON = true
 const BROLL_TIP = 'Free stock footage on top while the speaker talks below, only where it fits what they say. You can swap each one in the editor'
 // footage playing on top, the speaker below
 const BROLL_ICON = <><rect x="3.5" y="2" width="9" height="12" rx="2" /><path d="M3.5 8h9" /><path className="mmc-i-cut" d="M7 3.6v2.8L9.4 5z" fill="currentColor" stroke="none" /><circle cx="8" cy="11" r="1.3" /></>
@@ -921,7 +926,7 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
   }
   function confirmSearch(price: number): Promise<boolean> {
     const countsAs = Math.max(1, Math.ceil((video.duration_ms ?? 0) / 3_600_000))
-    const have = credits ? ` You have ${credits.balance} credits.` : ''
+    const have = credits ? ` · You have ${credits.balance.toLocaleString('en-IN')}` : ''
     return new Promise(resolve => confirm({
       title: `Ask AI for ${price} credits?`,
       body: `${askPriceWords(video.duration_ms, countsAs, price).popup}${have}`,
@@ -1085,7 +1090,7 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
     }).catch(() => {})
   }
 
-  async function createClip(startMs: number, endMs: number, key: string, title?: string, from?: { s: Suggestion; source: 'best_moments' | 'clip_search' }, open = true) {
+  async function createClip(startMs: number, endMs: number, key: string, title?: string, from?: { s: Suggestion; source: 'best_moments' | 'clip_search' }, open = true): Promise<boolean> {
     setBusy(key)
     setBusyAdding(!open)
     setClipError(null)
@@ -1117,14 +1122,16 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
         setBusy(null)
         focusClip(clip_id, from?.source === 'best_moments' ? 'best' : from?.source === 'clip_search' ? 'ask' : 'yours')
         router.refresh()
-        return
+        return true
       }
       // Every clip starts as one Vertical format over the whole clip
       router.push(editorHref(clip_id))
+      return true
     } catch (e) {
       console.error(e)
       setBusy(null)
       setClipError('Couldn’t create the clip', e)
+      return false
     }
   }
 
@@ -1195,7 +1202,7 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          clip_count: count, add_broll: autoBroll, ...autoOpts, motion: true,
+          clip_count: count, add_broll: autoBroll && !BROLL_SOON, ...autoOpts, motion: true,
           // (a kit bringing its captions / title: they're on, in its look — the own picks aren't sent)
           ...(capFromKit ? { captions: true } : {}), ...(titleFromKit ? { title: true } : {}),
           // (today's worker reads layouts as Split screen on / off: on when Split or Three may be used)
@@ -1352,6 +1359,67 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
     createClip(s.start_ms, s.end_ms, s.id, s.title, { s, source }, false)
   }
 
+  // Ask AI: several results to the board at once (user, 2026-12-02): "Add all", or Select → tick → "Add n to clips".
+  // All made at the same time (user: "it is adding each clip one by one — add them all at once"): one request per clip,
+  // sent together; then the list takes them in one update, the board refreshes once and shows the first. Any already in
+  // the clips are skipped; a note says how many were added, and an error how many couldn't be.
+  const [askPicking, setAskPicking] = useState(false)
+  const [askPicked, setAskPicked] = useState<Set<string>>(new Set())
+  const [addingMany, setAddingMany] = useState(false)
+  const [addingIds, setAddingIds] = useState<Set<string>>(new Set())
+  // (a new search, or results gone: select mode ends)
+  useEffect(() => { setAskPicking(false); setAskPicked(new Set()) }, [aiSuggestions])
+  function toggleAskPick(id: string) {
+    setAskPicked(prev => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next })
+  }
+  async function addManyToBoard(list: Suggestion[]) {
+    const todo = list.filter(s => !clipFor(s))
+    if (!todo.length || addingMany) return
+    setAddingMany(true); setAddingIds(new Set(todo.map(s => s.id))); setClipError(null)
+    const kit = brands.pick && brands.pick !== 'none' ? brands.pick : 'none'
+    try {
+      const results = await Promise.allSettled(todo.map(async s => {
+        const res = await fetch('/api/clips', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            video_id: video.id, start_ms: s.start_ms, end_ms: s.end_ms, layout: 'vertical', ...(s.title ? { title: s.title } : {}),
+            from: { source: 'clip_search', suggestion: suggestionLog(s) }, brand_kit: kit,
+          }),
+        })
+        const d = await res.json().catch(() => ({}))
+        if (!res.ok || !d.clip_id) throw new Error(d.error ?? '')
+        return { s, id: d.clip_id as string }
+      }))
+      const made = results.flatMap(r => (r.status === 'fulfilled' ? [r.value] : []))
+      const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')
+      if (made.length) {
+        // (in the results' order, numbered after the clips already there — one update, so the list draws once)
+        setClips(prev => {
+          const next = [...prev]
+          for (const { s, id } of made) {
+            if (next.some(c => c.id === id)) continue
+            next.push({
+              id, title: s.title ?? null, start_ms: s.start_ms, end_ms: s.end_ms, status: 'draft', output_url: null,
+              layout: null, created_at: new Date().toISOString(), index: next.length + 1, origin: 'ask' as const,
+            })
+          }
+          return next
+        })
+        focusClip(made[0].id, 'ask')
+        router.refresh()
+        toast({ tone: 'ok', text: made.length === 1 ? '1 clip added' : `${made.length} clips added` })
+      }
+      if (failed) {
+        const n = results.length - made.length
+        setClipError(n === results.length ? 'Couldn’t add the clips' : `${n} of ${results.length} clips couldn’t be added`, failed.reason)
+      }
+    } finally {
+      setAddingMany(false); setAddingIds(new Set())
+      setAskPicking(false); setAskPicked(new Set())
+    }
+  }
+
   // On demand — asks AI to find moments matching a specific, user-typed criteria
   async function findByCriteria(query?: string, fresh = false, pay = false) {
     askScrollNext.current = true
@@ -1405,7 +1473,8 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
       setAskSaved(next)
       writeSaved(askKey, next)
     } catch (e) {
-      if (!isAbort(e)) setAiError(e instanceof Error ? e.message : 'Could not find clips')
+      // (plain words, never the server's raw text: user, 2026-11-29)
+      if (!isAbort(e)) setAiError(friendlyError(e instanceof Error ? e : 'Could not find clips'))
     } finally {
       if (askAbort.current === ctl) { askAbort.current = null; setLoadingAi(false) }
     }
@@ -1574,7 +1643,7 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
       ) : (
         <>
           <BrandLoader size={40} />
-          <p className="text-sm font-medium text-white">{isProcessing ? stageLabel(video.download_progress ?? 0) : 'Loading video…'}</p>
+          <p className="text-sm font-medium text-white">{video.status === 'uploaded' ? preparingLabel(video.download_progress) : isProcessing ? stageLabel(video.download_progress ?? 0) : 'Loading video…'}</p>
           {isProcessing && (
             <div className="w-48 h-1.5 rounded-full overflow-hidden" style={{ background: 'rgb(var(--cb-fg) / 0.1)' }}>
               <div className="h-full rounded-full transition-all duration-500" style={{ width: `${Math.max(4, video.download_progress ?? 0)}%`, background: ACCENT }} />
@@ -1906,7 +1975,7 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
               {/* (user, 2026-11-12: no hover tooltips) what each option does, here instead of on the tiles */}
               <span className="mmc-tip-list">
                 {AUTO_TILES.map(o => <span key={o.id}><b>{o.label}:</b> {o.tip}{o.id === 'captions' ? '. Click it to pick their style' : ''}</span>)}
-                <span><b>B-rolls:</b> {BROLL_TIP}</span>
+                <span><b>B-rolls:</b> {BROLL_SOON ? 'coming soon. ' : ''}{BROLL_TIP}</span>
                 <span><b>Layout:</b> {LAYOUT_TIP}</span>
                 <span><b>Frame:</b> {FRAME_TIP}</span>
               </span>
@@ -2025,14 +2094,16 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
                     : opener('title', AUTO_ICONS.title, 'Title',
                       langOf(TITLE_LANGUAGES, titleLang),
                       { on: autoOpts.title, flip: () => toggleAutoOpt('title') })}
-                  {/* B-rolls: a switch only (nothing to pick) */}
-                  <div className="mmc-li" data-dim={!autoBroll || undefined}>
+                  {/* B-rolls: a switch only (nothing to pick); "Coming soon" and no switch while BROLL_SOON */}
+                  <div className="mmc-li" data-dim={BROLL_SOON || !autoBroll || undefined}>
                     <span className="mmc-li-main mmc-li-static" style={{ flex: '1 1 auto' }}>
                       {icon(BROLL_ICON)}
                       <span className="mmc-li-name">B-rolls</span>
-                      <span className="mmc-li-value">{autoBroll ? 'Stock footage on top' : 'Off'}</span>
+                      {BROLL_SOON
+                        ? <span className="mmc-li-value"><span className="mmc-soon">Coming soon</span></span>
+                        : <span className="mmc-li-value">{autoBroll ? 'Stock footage on top' : 'Off'}</span>}
                     </span>
-                    {sw(autoBroll, 'B-rolls on the clips', toggleBroll)}
+                    {!BROLL_SOON && sw(autoBroll, 'B-rolls on the clips', toggleBroll)}
                   </div>
                 </div>
               </div>
@@ -2364,11 +2435,48 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
         {!loadingAi && aiSuggestions && aiSuggestions.length === 0 && (
           <p className="text-xs" style={{ color: 'rgb(var(--cb-fg) / 0.45)' }}>Nothing matched that. Try a different description.</p>
         )}
+        {/* Several at once (user, 2026-12-02): Add all, or Select a few — over the results, when there are two or more */}
+        {!loadingAi && aiSuggestions && aiSuggestions.length > 1 && (() => {
+          const free = aiSuggestions.filter(s => !clipFor(s))
+          return (
+            <div className="ask-multi">
+              {askPicking ? (
+                <>
+                  <span className="ask-multi-count">{askPicked.size} selected</span>
+                  <button type="button" className="ask-multi-link" disabled={!free.length || addingMany}
+                    onClick={() => setAskPicked(askPicked.size === free.length ? new Set() : new Set(free.map(s => s.id)))}>
+                    {askPicked.size === free.length && free.length ? 'Clear' : 'Select all'}
+                  </button>
+                  <span className="flex-1" />
+                  <button type="button" className="ask-multi-btn" onClick={() => { setAskPicking(false); setAskPicked(new Set()) }} disabled={addingMany}>Cancel</button>
+                  <button type="button" className="ask-multi-btn ask-multi-main" disabled={!askPicked.size || addingMany || !!busy}
+                    onClick={() => addManyToBoard(aiSuggestions.filter(s => askPicked.has(s.id)))}>
+                    {addingMany ? <Spinner /> : <PlusIcon />}
+                    {addingMany ? 'Adding…' : `Add ${askPicked.size || ''} to clips`.replace('  ', ' ')}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span className="ask-multi-count">{aiSuggestions.length} results{free.length < aiSuggestions.length ? ` · ${aiSuggestions.length - free.length} in clips` : ''}</span>
+                  <span className="flex-1" />
+                  <button type="button" className="ask-multi-btn" onClick={() => setAskPicking(true)} disabled={!free.length || addingMany || !!busy}>
+                    <SelectIcon />Select
+                  </button>
+                  <button type="button" className="ask-multi-btn ask-multi-main" onClick={() => addManyToBoard(aiSuggestions)} disabled={!free.length || addingMany || !!busy}>
+                    {addingMany ? <Spinner /> : <PlusIcon />}
+                    {addingMany ? 'Adding…' : free.length ? 'Add all' : 'All in clips'}
+                  </button>
+                </>
+              )}
+            </div>
+          )
+        })()}
         {!loadingAi && aiSuggestions?.map(s => (
           <ResultCard key={s.id} s={s} videoUrl={videoUrl} busy={busy} inClips={!!clipFor(s)}
-            open={viewMode === 'preview' && momentPreview?.s.id === s.id}
+            open={!askPicking && viewMode === 'preview' && momentPreview?.s.id === s.id} busyAll={addingMany}
             onOpen={() => previewMoment(s, 'clip_search')} onClose={closeMoment}
-            onEdit={() => editMoment(s, 'clip_search')} onAdd={() => addMomentToBoard(s, 'clip_search')} />
+            onEdit={() => editMoment(s, 'clip_search')} onAdd={() => addMomentToBoard(s, 'clip_search')}
+            picking={askPicking && !addingMany} picked={askPicked.has(s.id)} onPick={() => toggleAskPick(s.id)} adding={addingIds.has(s.id)} />
         ))}
         </div>
         </>
@@ -3345,14 +3453,44 @@ function Heart({ on }: { on: boolean }) {
  * An Ask AI / Best moments result, like a clip card: slim (picture, title, length, +) until clicked;
  * clicked, it opens and plays in Preview with Preview · Edit · Add. Clicking it again closes it.
  */
-function ResultCard({ s, videoUrl, busy, inClips, open, onOpen, onClose, onEdit, onAdd }: {
+const PlusIcon = () => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+const SelectIcon = () => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4" /><path d="M8 12.5l3 3 5-6" /></svg>
+
+function ResultCard({ s, videoUrl, busy: busyOne, inClips, open, onOpen, onClose, onEdit, onAdd, picking = false, picked = false, onPick, adding = false, busyAll = false }: {
   s: Suggestion; videoUrl: string; busy: string | null
   /** Already a clip on the board (Add then shows it there) */
   inClips: boolean
   open: boolean
   onOpen: () => void; onClose: () => void; onEdit: () => void; onAdd: () => void
+  /** Select mode (Ask AI, several at once): the card ticks instead of opening; one already in the clips can't */
+  picking?: boolean; picked?: boolean; onPick?: () => void
+  /** Being added with others (Add all / Add n): its spinner, all at once */
+  adding?: boolean
+  /** Several are being added: its own buttons wait */
+  busyAll?: boolean
 }) {
-  const working = busy === s.id
+  if (picking) {
+    const pick = () => { if (!inClips) onPick?.() }
+    return (
+      <div role="checkbox" aria-checked={inClips || picked} aria-disabled={inClips || undefined} tabIndex={inClips ? -1 : 0}
+        onClick={pick} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick() } }}
+        className="ask-pick shrink-0 flex items-center gap-3 rounded-xl p-2 min-h-[68px]" data-picked={picked || undefined} data-in={inClips || undefined}>
+        <span className="ask-pick-box" aria-hidden="true">
+          {(picked || inClips) && <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>}
+        </span>
+        <ClipThumb videoUrl={videoUrl} atMs={s.start_ms} w={84} h={48} />
+        <span className="flex-1 min-w-0 flex flex-col gap-1">
+          <span className="text-sm font-semibold text-white leading-snug line-clamp-2 break-words">{s.title}</span>
+          <span className="flex items-center gap-1.5 text-[11px] tabular-nums" style={{ color: 'rgb(var(--cb-fg) / 0.5)' }}>
+            <ClockIcon />{durLabel(s.start_ms, s.end_ms)}
+            {inClips && <span className="ask-pick-in">In clips</span>}
+          </span>
+        </span>
+      </div>
+    )
+  }
+  const busy = busyOne ?? (busyAll ? 'many' : null)
+  const working = busyOne === s.id || adding
   const addIcon = inClips
     ? <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
     : <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
