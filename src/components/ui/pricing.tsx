@@ -140,6 +140,9 @@ export interface PricingPlan {
   special?: boolean
   /** Which plan (trial · starter · creator · agency): its symbol beside the name, the same as in the profile menu */
   tier?: Tier
+  /** A plan with no set price (Agency, asked for: user 2026-12-02): this word in place of the price ("Custom"), and `priceNote` under it */
+  priceLabel?: string
+  priceNote?: string
 }
 
 interface PricingSectionProps {
@@ -209,7 +212,8 @@ export function PricingSection({
           </div>
           {SHOW_ANNUAL && <PricingToggle />}
           {/* (a size smaller, user 2026-11-21: narrower row, tighter cards) */}
-          {/* (three plans since Agency left: a narrower row so each card keeps the size it had among four — user 2026-11-23) */}
+          {/* (three plans since Agency left: a narrower row so each card keeps the size it had among four — user 2026-11-23;
+              Agency back as a request card, 2026-12-02: four again) */}
           <div className={cn('mx-auto mt-8 grid grid-cols-1 items-stretch gap-4', plans.length === 3 ? 'max-w-[1000px]' : 'max-w-6xl', cols)}>
             {plans.map((plan, index) => (
               <PricingCard key={plan.name} plan={plan} index={index} />
@@ -312,7 +316,7 @@ function PricingCard({ plan, index }: { plan: PricingPlan; index: number }) {
   const { isMonthly, currency, locale } = useContext(PricingContext)
   const isFree = plan.price === 0
   // In the annual view the big number is the yearly total, with the full-price year struck through
-  const showAnnual = !isMonthly && !isFree && !plan.once
+  const showAnnual = !isMonthly && !isFree && !plan.once && !plan.priceLabel
   const annualTotal = plan.yearlyPrice * 12
   const fullYear = plan.price * 12
   const savings = fullYear - annualTotal
@@ -369,6 +373,11 @@ function PricingCard({ plan, index }: { plan: PricingPlan; index: number }) {
         )}
       </div>
 
+      {plan.priceLabel ? (
+        <div className="mt-4 flex items-baseline gap-1.5">
+          <span className="text-4xl font-extrabold tracking-[-0.045em] text-[var(--text)]">{plan.priceLabel}</span>
+        </div>
+      ) : (
       <div className="mt-4 flex items-baseline gap-1.5">
         <span className="text-base font-semibold text-[var(--muted)]">{symbol}</span>
         <span className="text-4xl font-extrabold tracking-[-0.045em] text-[var(--text)]">
@@ -382,8 +391,11 @@ function PricingCard({ plan, index }: { plan: PricingPlan; index: number }) {
           </span>
         )}
       </div>
+      )}
       <p className={cn('mt-1.5 text-sm text-[var(--muted)]', plan.special && 'ps-paid')}>
-        {isFree ? (
+        {plan.priceLabel ? (
+          plan.priceNote ?? ''
+        ) : isFree ? (
           "It's free"
         ) : plan.once ? (
           'Paid once'
