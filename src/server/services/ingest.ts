@@ -148,14 +148,14 @@ const UPLOAD_URL_TTL_S = 3600
 
 /**
  * The stored file's ending. A main video may be any video (user, 2026-12-02): a listed format, or a file the
- * browser calls a video whatever its name ends in — the worker turns anything but MP4 / MOV / M4V / MKV / WebM
+ * browser calls a video whatever its name ends in — the worker turns anything but MP4 / MOV / M4V / WebM
  * into an MP4 first (jobs/normalise.ts). B-roll goes into the clip at once, so it must play as it is.
  */
 export function uploadExtension(filename: string, type?: string, asset = false) {
   const raw = filename.includes('.') ? (filename.split('.').pop() ?? '').toLowerCase() : ''
   const ext = '.' + raw
   if (ACCEPTED_VIDEO_EXTENSIONS.includes(ext as never)) return ext
-  if (asset) throw err('B-roll must be an MP4, MOV, M4V, MKV or WebM video.', 415)
+  if (asset) throw err('B-roll must be an MP4, MOV, M4V or WebM video.', 415)
   if (UPLOAD_VIDEO_EXTENSIONS.includes(ext as never)) return ext
   const notVideo = notAVideoMessage(filename)
   if (notVideo) throw err(notVideo, 415)
