@@ -271,7 +271,7 @@ function UploadBroll({ currentTimeMs, onUploaded }: { currentTimeMs: number; onU
           style={{ border: `2px dashed ${muted(0.14)}` }}>
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" style={{ color: muted(0.7) }} aria-hidden="true"><path d="M12 16V8M8 12l4-4 4 4M4 20h16" /></svg>
           <span className="text-sm font-semibold text-[var(--ed-text)]">Upload B-roll from your device</span>
-          <span className="text-[11px]" style={{ color: muted(0.45) }}>MP4, MOV, WebM, MKV · added at {fmt(currentTimeMs)}</span>
+          <span className="text-[11px]" style={{ color: muted(0.45) }}>MP4, MOV, WebM · added at {fmt(currentTimeMs)}</span>
         </button>
       ) : (
         <div className="flex items-center gap-2.5 p-2.5 rounded-lg" style={{ background: muted(0.05), border: `1px solid ${muted(0.1)}` }}>
