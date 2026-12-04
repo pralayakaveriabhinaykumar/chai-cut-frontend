@@ -965,3 +965,66 @@ a.auth-back, a.auth-submit { text-decoration: none; }
 
 /* the reset page, while it reads its address (a moment): the loader alone on the dark page (reset-password) */
 .auth-wait { min-height: 100svh; display: grid; place-items: center; background: #050505; }
+
+/* ── Account screens: Forgot / Reset password, Verify your email, Restore account (user, 2026-12-04; AuthShell `simple`) ──
+   Like "The editor couldn't open" and "Shortcut couldn't load": no crowd, stage lights, reactions or lime header,
+   and no card — on a plain dark page with a soft light behind it, centred: the screen's icon (a rounded square), the
+   title, the grey line, then the form in a narrow column, and a small way back to sign in at the foot. Wide windows
+   and phones alike (the user asked for phones too, the same day: most people use the site on a phone). */
+.rc-wide { display: none; }
+.rc-phone { display: contents; }
+.auth-root[data-simple] .rc-phone { display: none; }
+.auth-root[data-simple] .rc-wide { display: revert; }
+.auth-root[data-simple] .auth-form > h1 {
+  text-align: center; font-weight: 800; letter-spacing: -0.035em; line-height: 1.08; text-wrap: balance;
+}
+.auth-root[data-simple] .auth-form > .auth-sub {
+  margin: -4px 0 10px; text-align: center; font-size: 15px; line-height: 1.55; color: rgb(244 244 245 / 0.6); text-wrap: balance;
+}
+.auth-root[data-simple] .rc-icon {
+  display: grid; place-items: center; align-self: center; width: 52px; height: 52px; margin-bottom: 6px; border-radius: 16px;
+  color: rgb(244 244 245 / 0.75); background: rgb(255 255 255 / 0.06); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1);
+}
+.auth-root[data-simple] .rc-icon svg { width: 24px; height: 24px; }
+.auth-root[data-simple] .auth-switch { text-align: center; }
+.auth-root[data-simple] .rc-alt { margin: 4px 0 0; text-align: center; font-size: 13px; color: var(--auth-dim); }
+.auth-root[data-simple] .rc-alt a { color: var(--text); font-weight: 600; text-decoration: none; }
+.auth-root[data-simple] .rc-alt a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.auth-root[data-simple] .rc-alt a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+
+/* wide windows: the bar and footer stay; the column sits in the middle of the window */
+@media (min-width: 900px) {
+  .auth-root[data-simple] {
+    background: radial-gradient(ellipse 50% 45% at 50% 42%, rgb(255 255 255 / 0.035), transparent 70%), var(--bg);
+    --auth-gap: 14px; --auth-box-h: 46px;
+  }
+  .auth-root[data-simple] .auth-card {
+    align-self: center; margin-top: 0; width: min(380px, calc(100% - 48px)); max-height: 100%; overflow: visible;
+    background: none; -webkit-backdrop-filter: none; backdrop-filter: none; border: 0; border-radius: 0; box-shadow: none;
+  }
+  .auth-root[data-simple] .auth-card > .auth-side { background: none; padding: 0 0 4vh; overflow: visible; }
+  .auth-root[data-simple] .auth-panel { max-width: none; }
+  .auth-root[data-simple] .auth-form > h1 { font-size: clamp(24px, 2.6vw, 30px); }
+}
+
+/* phones: no lime header and no card — the logo small at the top left, then the same centred column a little way
+   down the screen; the boxes keep their phone size (16px text, so the phone doesn't zoom in) */
+@media (max-width: 899px) {
+  .auth-root[data-simple] {
+    display: flex; flex-direction: column; padding: 18px 20px 28px;
+    background: radial-gradient(ellipse 90% 40% at 50% 36%, rgb(255 255 255 / 0.04), transparent 70%), var(--bg);
+    --auth-gap: 14px;
+  }
+  .auth-root[data-simple] .auth-card {
+    display: flex; flex-direction: column; flex: 1; background: none; border: 0; border-radius: 0; box-shadow: none; overflow: visible;
+  }
+  /* (the logo as on every other page: the lime mark — it was dark on the lime header — and the white word) */
+  .auth-root[data-simple] .auth-brand { padding: 0; background: none; --logo: var(--auth-lime); }
+  .auth-root[data-simple] .auth-brand .auth-home .brand-word { color: #f4f4f5; }
+  .auth-root[data-simple] .auth-brand .auth-stage { display: none; }
+  .auth-root[data-simple] .auth-side { padding: clamp(36px, 11svh, 96px) 0 8px; background: none; }
+  .auth-root[data-simple] .auth-panel { width: 100%; max-width: 380px; margin: 0 auto; }
+  .auth-root[data-simple] .auth-form > h1 { font-size: 26px; }
+  /* (16px in the boxes: an iPhone zooms the page in when a box's text is smaller) */
+  .auth-root[data-simple] .auth-form :is(input, textarea) { font-size: 16px; }
+}

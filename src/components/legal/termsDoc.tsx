@@ -6,7 +6,7 @@ import { EmailLink } from '@/components/ui/email-link'
 
 // Terms and Conditions: its words, shared by its page (app/terms) and the popup in the profile menu
 // (components/ui/account-menu.tsx) — one place to change them.
-const UPDATED = 'October 8, 2026'
+const UPDATED = 'December 4, 2026'
 const mail = <EmailLink />
 
 /** `privacy`: the link to the Privacy Policy (a page link, or in the popup a switch to it) */
@@ -29,7 +29,7 @@ export const termsCards = (privacy: React.ReactNode): LegalCard[] => [
   {
     icon: CreditCard,
     title: 'Plans and Payments',
-    body: <>Shortcut offers a one-time Trial pack and paid plans. The price, limits and features of each are shown before you buy, and prices are in Indian Rupees (₹) in India, including GST, or in US Dollars ($) outside India. Once your account has made a payment, it keeps paying in that currency. Your bank or card issuer may charge its own fees for a payment in a foreign currency. The Trial pack is paid once, can be bought once per account, and its credits and limits last 7 days. Paid plans are subscriptions that renew automatically each month or year until you cancel, and you will be charged at the start of each new billing period. If you subscribe in our iOS or Android app, payment is charged to your Apple or Google account, and billing, renewals and refunds follow the App Store or Google Play terms; you can manage or cancel your subscription in your App Store or Google Play account settings at least 24 hours before it renews, and deleting the app does not cancel it. When you cancel, you keep paid features until the end of the period you have paid for. Refunds for payments made on our website follow our <Link href="/refunds">Refund and Cancellation Policy</Link>; apart from those and refunds required by law or by the store’s refund policy, payments are non-refundable. Clips made on the free plan carry a Shortcut watermark, which you must not remove. These terms are between you and us, not Apple or Google, who are not responsible for the service.</>,
+    body: <>Shortcut offers a one-time Trial pack and paid plans. The price, limits and features of each are shown before you buy, and prices are in Indian Rupees (₹) in India, including GST, or in US Dollars ($) outside India. Once your account has made a payment, it keeps paying in that currency. Your bank or card issuer may charge its own fees for a payment in a foreign currency. The Trial pack is paid once, can be bought once per account, and its credits and limits last 7 days. Paid plans are subscriptions that renew automatically each month or year until you cancel, and you will be charged at the start of each new billing period. If you subscribe in our iOS or Android app, payment is charged to your Apple or Google account, and billing, renewals and refunds follow the App Store or Google Play terms; you can manage or cancel your subscription in your App Store or Google Play account settings at least 24 hours before it renews, and deleting the app does not cancel it. When you cancel, you keep paid features until the end of the period you have paid for. Refunds for payments made on our website follow our <Link href="/refunds">Refund and Cancellation Policy</Link>; apart from those and refunds required by law or by the store’s refund policy, payments are non-refundable. These terms are between you and us, not Apple or Google, who are not responsible for the service.</>,
   },
   {
     icon: Copyright,
@@ -39,7 +39,7 @@ export const termsCards = (privacy: React.ReactNode): LegalCard[] => [
   {
     icon: Ban,
     title: 'Prohibited Activities',
-    body: <>You may not use Shortcut to upload or create content you do not have the rights to, content that is illegal, sexually explicit, hateful, harassing or harmful to children, or deepfakes and misleading edits that make a real person appear to say or do something they did not. You may not hack, overload or reverse-engineer the service, use bots to access it, remove watermarks, get around plan limits, or violate any applicable Indian laws. Any such violation may result in removal of the content, suspension of your account, and reporting to the relevant authorities. To report content that infringes your copyright, email {mail}.</>,
+    body: <>You may not use Shortcut to upload or create content you do not have the rights to, content that is illegal, sexually explicit, hateful, harassing or harmful to children, or deepfakes and misleading edits that make a real person appear to say or do something they did not. You may not hack, overload or reverse-engineer the service, use bots to access it, get around plan limits, or violate any applicable Indian laws. Any such violation may result in removal of the content, suspension of your account, and reporting to the relevant authorities. To report content that infringes your copyright, email {mail}.</>,
   },
   {
     icon: ShieldAlert,

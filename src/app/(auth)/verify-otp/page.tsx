@@ -1,10 +1,12 @@
 'use client'
+// (wide windows: the simple look, like the editor's and the site's crash pages — no card, centred, with the screen's icon;
+//  phones as before — user, 2026-12-04; AuthShell `simple`, .rc-* in app/auth.css)
 
 import { useEffect, useRef, useState, Suspense } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { signIn } from 'next-auth/react'
-import { ArrowRight } from 'lucide-react'
+import { ArrowRight, MailCheck } from 'lucide-react'
 import { BrandLoader } from '@/components/ui/brand-loader'
 import { AuthShell } from '@/components/auth/AuthShell'
 import { BackToSignIn, CodeInput, Field, Messages, ResendLine, SubmitButton, useCooldown } from '@/components/auth/fields'
@@ -99,7 +101,8 @@ function VerifyOtpForm() {
 
   return (
     <form className="auth-form" onSubmit={handleSubmit}>
-      <BackToSignIn />
+      <span className="rc-icon rc-wide" aria-hidden="true"><MailCheck /></span>
+      <div className="rc-phone"><BackToSignIn /></div>
       <h1>{t.title}</h1>
       <p className="auth-sub">{AUTH.code.sentTo} <strong>{email}</strong>.</p>
       <Field id="verify-code" label={AUTH.fields.code} error={error}>
@@ -108,13 +111,14 @@ function VerifyOtpForm() {
       <Messages notice={notice} />
       <SubmitButton busy={loading} disabled={otp.length < 6} label={t.submit} busyLabel={t.busy} />
       <ResendLine cooldown={cooldown} onResend={handleResend} />
+      <p className="rc-alt rc-wide"><a href="/login">← Back to sign in</a></p>
     </form>
   )
 }
 
 export default function VerifyOtpPage() {
   return (
-    <AuthShell>
+    <AuthShell simple>
       <Suspense fallback={<BrandLoader size={36} />}>
         <VerifyOtpForm />
       </Suspense>

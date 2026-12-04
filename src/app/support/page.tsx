@@ -12,7 +12,7 @@ export const metadata: Metadata = {
   description: 'Get help with Shortcut: uploads, clips, captions, your account and billing.',
 }
 
-const UPDATED = 'October 8, 2026'
+const UPDATED = 'December 4, 2026'
 const mail = <EmailLink />
 const tel = COMPANY.phone.replace(/\s/g, '')
 const whatsapp = <a href={`https://wa.me/${tel.replace('+', '')}`} target="_blank" rel="noopener noreferrer">WhatsApp</a>
@@ -20,7 +20,9 @@ const phone = <a href={`tel:${tel}`}>{COMPANY.phone}</a>
 
 const formats = UPLOAD_FORMATS_TEXT
 const languages = SARVAM_LANGUAGES.map(l => l.label).join(', ')
-const maxSizes = Object.values(PLANS).map(p => `${p.maxFileSizeGb} GB on ${p.name}`).join(', ')
+// Only the plans on sale (Trial, Starter, Pro), not 'No plan', Agency or the test plan (user, 2026-12-04)
+const soldSizes = Object.values(PLANS).filter(p => p.sold).map(p => `${p.maxFileSizeGb} GB on ${p.name}`)
+const maxSizes = soldSizes.length > 1 ? `${soldSizes.slice(0, -1).join(', ')} and ${soldSizes[soldSizes.length - 1]}` : soldSizes.join('')
 
 const CARDS: LegalCard[] = [
   {
@@ -31,12 +33,12 @@ const CARDS: LegalCard[] = [
   {
     icon: Upload,
     title: 'Uploading Videos',
-    body: <>Shortcut accepts {formats} files, up to {maxSizes}. To import from Google Drive or Dropbox, copy the link to the video file itself (not a folder) and set sharing to ‘Anyone with the link’. If an upload stops halfway, keep the app open on a steady connection and try again. If you see a message about your plan’s video limit, delete an old video or upgrade your plan. Still stuck? Email {mail} with the file name and size.</>,
+    body: <>Shortcut accepts {formats} files, up to {maxSizes}. To import from Google Drive or Dropbox, copy the link to the video file itself (not a folder) and set sharing to ‘Anyone with the link’. If an upload stops halfway, keep the app open on a steady connection and try again. If you see a message that your storage is full, delete an old video to make room, or upgrade your plan for more space. Still stuck? Email {mail} with the file name and size.</>,
   },
   {
     icon: Clapperboard,
     title: 'Clips, Captions & Editing',
-    body: <>Captions are available in {languages}. If a word in the captions is wrong, open the clip in the editor and fix the text. If the AI picked the wrong moment or framing, drag the start and end of the clip on the timeline or move the crop box. Hooks, titles and hashtags are written by AI and can be wrong, so check and edit them before you post. Clips on the Free plan carry a Shortcut watermark, which paid plans remove.</>,
+    body: <>Captions are available in {languages}. If a word in the captions is wrong, open the clip in the editor and fix the text. If the AI picked the wrong moment or framing, drag the start and end of the clip on the timeline or move the crop box. Hooks, titles and hashtags are written by AI and can be wrong, so check and edit them before you post.</>,
   },
   {
     icon: Bug,

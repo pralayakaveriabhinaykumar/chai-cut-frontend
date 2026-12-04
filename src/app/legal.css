@@ -48,3 +48,15 @@
   .legal-card-row { gap: 16px; padding: 24px 20px; }
   .legal-card-icon { width: 38px; height: 38px; }
 }
+
+/* The top (user, 2026-12-04, "B — logo only", components/legal/LegalLogoBar): phones keep the back link and no bar;
+   wide screens show the logo where every other page has it (the login bar's height and side space, auth.css .auth-nav)
+   and drop the back link, the logo going home instead. */
+.legal-bar { display: none; }
+@media (min-width: 961px) {
+  .legal-bar { display: flex; align-items: center; width: 100%; height: clamp(56px, 8vh, 72px); padding-inline: clamp(24px, 3.4vw, 56px); }
+  .legal-bar-logo { display: inline-flex; align-items: center; color: inherit; text-decoration: none; border-radius: 8px; }
+  .legal-bar-logo:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+  .legal-card-root .legal-card-back { display: none; }
+  .legal-card-root .legal-card-wrap { padding-top: 16px; }
+}

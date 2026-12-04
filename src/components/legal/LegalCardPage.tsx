@@ -1,7 +1,9 @@
 import Link from 'next/link'
+import { SiteFootLine } from '@/components/ui/SiteFootLine'
 import { ArrowLeft, type LucideIcon } from 'lucide-react'
 import { COMPANY } from '@/lib/company'
 import { ScrollTopButton } from './ScrollTopButton'
+import { LegalLogoBar } from './LegalLogoBar'
 
 export interface LegalCard {
   icon: LucideIcon
@@ -22,6 +24,8 @@ export function LegalCardPage({ badge, badgeIcon: BadgeIcon, title, updated, car
 }) {
   return (
     <div className={`lp-root legal-card-root${danger ? ' legal-card-danger' : ''}`}>
+      {/* (wide screens: the logo at the top, the back link hidden — user, 2026-12-04; phones: as before) */}
+      <LegalLogoBar />
       <div className="legal-card-wrap">
         <Link href="/" className="legal-card-back"><ArrowLeft aria-hidden /> Back to Home</Link>
 
@@ -45,6 +49,8 @@ export function LegalCardPage({ badge, badgeIcon: BadgeIcon, title, updated, car
 
         <p className="legal-card-copy">© {new Date().getFullYear()} {COMPANY.legalName} · All rights reserved</p>
       </div>
+      {/* (wide screens: the site's slim footer in place of the centred line above — user, 2026-12-04) */}
+      <footer className="site-foot legal-foot"><SiteFootLine /></footer>
       <ScrollTopButton />
     </div>
   )

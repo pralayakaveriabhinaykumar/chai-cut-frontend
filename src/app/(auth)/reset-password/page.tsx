@@ -1,4 +1,7 @@
 'use client'
+// (wide windows: the simple look, like the editor's and the site's crash pages — no card, centred, with the screen's icon;
+//  phones as before — user, 2026-12-04; AuthShell `simple`, .rc-* in app/auth.css)
+import { LockKeyhole } from 'lucide-react'
 
 import { useEffect, useRef, useState, Suspense } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
@@ -94,9 +97,10 @@ function ResetPasswordForm() {
   }
 
   return (
-    <AuthShell brand={RECOVERY_BRAND}>
+    <AuthShell brand={RECOVERY_BRAND} simple>
     <form className="auth-form" onSubmit={handleSubmit}>
-      <BackToSignIn />
+      <span className="rc-icon rc-wide" aria-hidden="true"><LockKeyhole /></span>
+      <div className="rc-phone"><BackToSignIn /></div>
       <h1>{t.title}</h1>
       <p className="auth-sub">{prefillOtp ? t.subNoCode : t.sub} <strong>{email}</strong>.</p>
       {!prefillOtp && (
@@ -127,6 +131,7 @@ function ResetPasswordForm() {
           <Link href={`/forgot-password?email=${encodeURIComponent(email)}`}>{t.otherEmail}</Link>
         </p>
       )}
+      <p className="rc-alt rc-wide"><a href="/login">← Back to sign in</a></p>
     </form>
     </AuthShell>
   )

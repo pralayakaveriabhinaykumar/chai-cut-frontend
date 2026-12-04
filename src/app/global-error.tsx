@@ -1,6 +1,7 @@
 'use client'
 
 import { reportClientError } from '@/lib/reportClientError'
+import { COMPANY } from '@/lib/company'
 import { useEffect, useState } from 'react'
 
 /**
@@ -66,7 +67,7 @@ export default function GlobalError({ error }: { error: Error & { digest?: strin
             )}
           </main>
 
-          <footer className="ge-foot">© {new Date().getFullYear()} Shortcut · Stoory Marketing Pvt. Ltd.</footer>
+          <footer className="ge-foot">© {new Date().getFullYear()} Shortcut · {COMPANY.legalName}</footer>
         </div>
       </body>
     </html>

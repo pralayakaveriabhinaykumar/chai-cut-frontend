@@ -1,8 +1,10 @@
 'use client'
+// (wide windows: the simple look, like the editor's and the site's crash pages — no card, centred, with the screen's icon;
+//  phones as before — user, 2026-12-04; AuthShell `simple`, .rc-* in app/auth.css)
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { ArrowRight } from 'lucide-react'
+import { ArrowRight, KeyRound } from 'lucide-react'
 import { AuthShell, RECOVERY_BRAND } from '@/components/auth/AuthShell'
 import { BackToSignIn, EmailField, Messages, SubmitButton } from '@/components/auth/fields'
 import { AUTH } from '@/components/auth/strings'
@@ -39,9 +41,10 @@ export default function ForgotPasswordPage() {
 
   if (sent) {
     return (
-      <AuthShell brand={RECOVERY_BRAND}>
+      <AuthShell brand={RECOVERY_BRAND} simple>
         <div key="sent" className="auth-form">
-          <BackToSignIn />
+          <span className="rc-icon rc-wide" aria-hidden="true"><KeyRound /></span>
+      <div className="rc-phone"><BackToSignIn /></div>
           <h1>{t.sentTitle}</h1>
           <p className="auth-sub">{t.sentBody} <strong>{email}</strong>, {t.sentAfter}</p>
           <Link href={`/reset-password?email=${encodeURIComponent(email)}`} className="auth-submit">
@@ -57,15 +60,17 @@ export default function ForgotPasswordPage() {
   }
 
   return (
-    <AuthShell brand={RECOVERY_BRAND}>
+    <AuthShell brand={RECOVERY_BRAND} simple>
       <form key="ask" className="auth-form" onSubmit={handleSubmit}>
-        <BackToSignIn />
+        <span className="rc-icon rc-wide" aria-hidden="true"><KeyRound /></span>
+      <div className="rc-phone"><BackToSignIn /></div>
         <h1>{t.title}</h1>
         <p className="auth-sub">{t.sub}</p>
         <EmailField id="forgot-email" value={email} onChange={setEmail} />
         <Messages error={error} />
         <SubmitButton busy={loading} label={t.submit} busyLabel={t.busy} />
-      </form>
+        <p className="rc-alt rc-wide">Remembered it? <a href="/login">Sign in</a></p>
+    </form>
     </AuthShell>
   )
 }

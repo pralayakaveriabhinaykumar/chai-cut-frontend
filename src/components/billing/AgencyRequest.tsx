@@ -69,6 +69,9 @@ export function AgencyCard({ signedIn, current = false }: { signedIn: boolean; c
       <dl className="st-plan-rows">
         {AGENCY_FEATURES.map(([k, v]) => <div key={k} className="is-strong"><dt>{k}</dt><dd>{v}</dd></div>)}
       </dl>
+      {/* The card's foot (user, 2026-12-03): on a wide screen at the card's bottom, level with the other plans' buttons
+          (.ag-foot); the button with its crown and arrow, lit on hover (.ag-go). The phone keeps it as it was. */}
+      <div className="ag-foot">
       {current ? (
         <span className="st-plan-state">You&apos;re on Agency</span>
       ) : sent ? (
@@ -77,15 +80,29 @@ export function AgencyCard({ signedIn, current = false }: { signedIn: boolean; c
           <p className="ag-note">We&apos;ll get in touch {AGENCY_REPLY_WITHIN}.</p>
         </>
       ) : signedIn ? (
-        <button type="button" className="st-btn st-btn-ghost st-pack-buy" onClick={() => setOpen(true)}>Request Agency access</button>
+        <button type="button" className="st-btn st-btn-ghost st-pack-buy ag-go" onClick={() => setOpen(true)}><AgencyGoLabel /></button>
       ) : (
         <>
-          <a className="st-btn st-btn-ghost st-pack-buy ag-signin" href={AGENCY_SIGNIN_HREF}>Request Agency access</a>
+          <a className="st-btn st-btn-ghost st-pack-buy ag-signin ag-go" href={AGENCY_SIGNIN_HREF}><AgencyGoLabel /></a>
           <p className="ag-note">You&apos;ll sign in first.</p>
         </>
       )}
+      </div>
       {open && <AgencyForm onClose={() => setOpen(false)} onSent={s => setSent(s)} />}
     </div>
+  )
+}
+
+/** The request button's words, with the crown before them and an arrow after (both shown on a wide screen only) */
+function AgencyGoLabel() {
+  return (
+    <>
+      <span className="ag-go-crown" aria-hidden="true"><PlanSymbol tier="agency" size={14} className="ag-go-crown-svg" /></span>
+      <span className="ag-go-text">Request Agency access</span>
+      <span className="ag-go-arrow" aria-hidden="true">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
+      </span>
+    </>
   )
 }
 

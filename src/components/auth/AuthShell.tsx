@@ -1,10 +1,10 @@
 import Link from 'next/link'
+import { SiteFootLine } from '@/components/ui/SiteFootLine'
 import { Check } from 'lucide-react'
 import { BrandLogo } from '@/components/ui/brand-logo'
 import { TrialFine } from './TrialFine'
 import { CrowdCanvas } from '@/components/ui/crowd-canvas'
 import { AuthStage } from './AuthStage'
-import { COMPANY } from '@/lib/company'
 import { BrandScene } from './BrandScene'
 import { AUTH } from './strings'
 
@@ -35,7 +35,7 @@ export const RECOVERY_BRAND: AuthBrand = { title: AUTH.recovery.brand.title, lea
  * window (user, 2026-10-31) — the brand side on its left, the screen's form on its right. On phones
  * the brand side is a short header above the form.
  */
-export function AuthShell({ brand = DEFAULT_BRAND, navAction, panda, children }: {
+export function AuthShell({ brand = DEFAULT_BRAND, navAction, panda, simple = false, children }: {
   brand?: AuthBrand
   /** The nav's switch (Sign in ↔ Create account); by default a plain "Sign in" (the recovery screens) */
   navAction?: React.ReactNode
@@ -44,6 +44,12 @@ export function AuthShell({ brand = DEFAULT_BRAND, navAction, panda, children }:
    * place of the crowd, the stage lights and the floating reactions (user, 2026-11-24; wide windows only)
    */
   panda?: React.ReactNode
+  /**
+   * The account screens' simple look on wide windows (user, 2026-12-04: like "The editor couldn't open" and
+   * "Shortcut couldn't load"): no crowd, stage lights or reactions, no card — the screen's icon, title, line and
+   * form centred on a plain dark page. Phones keep these screens exactly as they were.
+   */
+  simple?: boolean
   children: React.ReactNode
 }) {
   const pitch = (
@@ -81,8 +87,8 @@ export function AuthShell({ brand = DEFAULT_BRAND, navAction, panda, children }:
     </div>
   )
   return (
-    <div className="auth-root" data-panda={panda ? '' : undefined}>
-      {!panda && <>
+    <div className="auth-root" data-panda={panda ? '' : undefined} data-simple={simple ? '' : undefined}>
+      {!panda && !simple && <>
         {/* the audience along the bottom, behind the card (wide windows; decorative): it rises into place once
             and stands still, low and dim — calm behind the form (user, 2026-11-19: it walked, bobbed and reacted) */}
         <CrowdCanvas src="/landing/crowd.png" className="auth-crowd" tone={0.26} fill={0.42} stand />
@@ -91,7 +97,8 @@ export function AuthShell({ brand = DEFAULT_BRAND, navAction, panda, children }:
       </>}
       {/* (wide windows: a slim bar above the card, a line below it — phones keep the card alone) */}
       <header className="auth-nav">
-        <Link href="/" aria-label={AUTH.brand.home} className="auth-nav-logo"><BrandLogo size="sm" /></Link>
+        {/* (the logo the landing page's size — user, 2026-12-04: one logo size on every page) */}
+        <Link href="/" aria-label={AUTH.brand.home} className="auth-nav-logo"><BrandLogo /></Link>
         <nav aria-label={AUTH.nav.label}>
           <Link href="/pricing">{AUTH.nav.pricing}</Link>
           {navAction ?? <NavSwitch prompt={AUTH.nav.haveAccount} label={AUTH.nav.toSignin} href="/login" />}
@@ -101,13 +108,7 @@ export function AuthShell({ brand = DEFAULT_BRAND, navAction, panda, children }:
       {card}
 
       <footer className="auth-foot">
-        <span>© {new Date().getFullYear()} {AUTH.footer.brand}<span className="auth-foot-co"> · {AUTH.footer.company}</span></span>
-        <nav aria-label={AUTH.footer.label}>
-          <Link href="/terms">{AUTH.footer.terms}</Link>
-          <Link href="/privacy">{AUTH.footer.privacy}</Link>
-          <Link href="/support">{AUTH.footer.support}</Link>
-          <a href={`mailto:${COMPANY.email}`}>{AUTH.footer.contact}</a>
-        </nav>
+        <SiteFootLine label={AUTH.footer.label} />
       </footer>
     </div>
   )

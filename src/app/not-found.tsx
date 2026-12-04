@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
+import { SiteFootLine } from '@/components/ui/SiteFootLine'
 import { useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import { BrandLogo } from '@/components/ui/brand-logo'
@@ -109,7 +110,9 @@ export default function NotFound() {
     <div className="nf">
       <header className="nf-head">
         <Link href={signedIn ? '/dashboard' : '/'} className="nf-logo" aria-label="Shortcut home"><BrandLogo /></Link>
-        {status === 'unauthenticated' && <Link href="/login" className="nf-login">Log in</Link>}
+        {status === 'unauthenticated' && <Link href="/login" className="nf-login">Sign in</Link>}
+        {/* (signed in, wide screens: a way back to work instead of an empty corner — user, 2026-12-04) */}
+        {signedIn && <Link href="/dashboard" className="nf-login nf-dash">Dashboard</Link>}
       </header>
 
       <main className="nf-main">
@@ -155,8 +158,7 @@ export default function NotFound() {
       </main>
 
       <footer className="nf-foot">
-        <span>© 2026 Shortcut · Stoory Marketing Pvt. Ltd.</span>
-        <nav aria-label="Legal"><Link href="/terms">Terms</Link><Link href="/privacy">Privacy</Link><Link href="/support">Support</Link></nav>
+        <SiteFootLine label="Legal" />
       </footer>
     </div>
   )

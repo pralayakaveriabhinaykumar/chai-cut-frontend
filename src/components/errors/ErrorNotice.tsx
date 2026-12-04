@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import { SiteFootLine } from '@/components/ui/SiteFootLine'
 import { BrandLogo } from '@/components/ui/brand-logo'
 import { CalmPanda } from './CalmPanda'
 import '@/app/not-found.css'
@@ -39,8 +40,7 @@ export function ErrorNotice({ title, lines, action, icon }: {
         </div>
       </main>
       <footer className="nf-foot">
-        <span>© {new Date().getFullYear()} Shortcut · Stoory Marketing Pvt. Ltd.</span>
-        <nav aria-label="Legal"><Link href="/terms">Terms</Link><Link href="/privacy">Privacy</Link><Link href="/support">Support</Link></nav>
+        <SiteFootLine label="Legal" />
       </footer>
     </div>
   )

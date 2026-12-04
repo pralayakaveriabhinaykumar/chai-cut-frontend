@@ -14,14 +14,14 @@ export const metadata: Metadata = {
 // was blocked because the site was not approved). It says what the billing code does: cancelling stops
 // the renewal and keeps the plan to the end of the paid month (api/billing/cancel), top-up credits last
 // 12 months, a job that fails gives its credits back.
-const UPDATED = 'November 12, 2026'
+const UPDATED = 'December 4, 2026'
 const mail = <EmailLink />
 
 const CARDS: LegalCard[] = [
   {
     icon: CalendarX,
     title: 'Cancelling Your Plan',
-    body: <>You can cancel a paid plan at any time from the <Link href="/pricing">Pricing</Link> page (Cancel subscription), or by emailing {mail}. Cancelling stops the next renewal: you are not charged again, and you keep your plan, its features and its credits until the end of the month you have paid for. After that your account moves to the free plan.</>,
+    body: <>You can cancel a paid plan at any time from the <Link href="/pricing">Pricing</Link> page (Cancel subscription), or by emailing {mail}. Cancelling stops the next renewal: you are not charged again, and you keep your plan, its features and its credits until the end of the month you have paid for. After that your account has no plan until you choose one again.</>,
   },
   {
     icon: CreditCard,

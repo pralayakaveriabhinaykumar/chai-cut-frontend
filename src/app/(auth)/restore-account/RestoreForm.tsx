@@ -1,8 +1,10 @@
 'use client'
+// (wide windows: the simple look, like the editor's and the site's crash pages — no card, centred, with the screen's icon;
+//  phones as before — user, 2026-12-04; AuthShell `simple`, .rc-* in app/auth.css)
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { ArrowRight } from 'lucide-react'
+import { ArrowRight, RotateCcw } from 'lucide-react'
 import { AuthShell, RECOVERY_BRAND } from '@/components/auth/AuthShell'
 import { ErrorNotice } from '@/components/errors/ErrorNotice'
 import { BackToSignIn, Field, Messages, SubmitButton } from '@/components/auth/fields'
@@ -38,7 +40,7 @@ export function RestoreForm({ token, email, restoreBy }: { token: string; email:
 
   if (done !== null) {
     return (
-      <AuthShell brand={RECOVERY_BRAND}>
+      <AuthShell brand={RECOVERY_BRAND} simple>
         <div key="done" className="auth-form">
           <h1>Your account is back</h1>
           <p className="auth-sub">{done ? <><strong>{done}</strong> is restored, with</> : 'It’s restored with'} its videos, clips and credits. Thank you for telling us what went wrong — we read every one.</p>
@@ -54,9 +56,10 @@ export function RestoreForm({ token, email, restoreBy }: { token: string; email:
   if (!email || !restoreBy) return <ExpiredLink />
 
   return (
-    <AuthShell brand={RECOVERY_BRAND}>
+    <AuthShell brand={RECOVERY_BRAND} simple>
       <form key="ask" className="auth-form" onSubmit={submit}>
-        <BackToSignIn />
+        <span className="rc-icon rc-wide" aria-hidden="true"><RotateCcw /></span>
+      <div className="rc-phone"><BackToSignIn /></div>
         <h1>Restore your account</h1>
         <p className="auth-sub"><strong>{email}</strong> was deleted. Everything in it is kept until {day(restoreBy)}.</p>
         <Field id="restore-feedback" label="What went wrong, or what could we do better?" error={null}>
@@ -67,7 +70,8 @@ export function RestoreForm({ token, email, restoreBy }: { token: string; email:
         </Field>
         <Messages error={error} />
         <SubmitButton busy={busy} disabled={letters < MIN} label="Restore my account" busyLabel="Restoring…" />
-      </form>
+        <p className="rc-alt rc-wide"><a href="/login">← Back to sign in</a></p>
+    </form>
     </AuthShell>
   )
 }

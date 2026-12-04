@@ -5607,3 +5607,108 @@ html[data-theme="light"] .sp-mode-pill { background: linear-gradient(135deg, rgb
   .st-plans.pp-plans .ag-card { padding: 24px; }
 }
 @media (min-width: 1100px) { .st-plans.pp-plans.has-4 .ag-card { padding: 22px 20px; } }
+
+/* Plans page Agency card, its foot and button (user, 2026-12-03: "the button should be down… creative, animate it").
+   Wide screens: the foot sits at the card's bottom, the button level with the other plans' (a 44px pill like theirs),
+   "You'll sign in first" just above it. The button: dark with a grey edge, a crown before the words; nothing moves at
+   rest. Pointed at: a white light runs once round its edge, the crown lifts and tilts as if put on, an arrow slides
+   in after the words, the button rises a little. White and grey only (lime stays Pro's). The phone keeps it as it was. */
+.ag-foot { display: contents; }
+.ag-go-crown, .ag-go-arrow { display: none; }
+@property --ag-go-a { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+@media (min-width: 961px) {
+  .st-plans.pp-plans .ag-card .ag-foot { display: flex; flex-direction: column; align-items: stretch; align-self: stretch; margin-top: auto; padding-top: 24px; text-align: center; }
+  .st-plans.pp-plans .ag-card .ag-foot .ag-note { order: -1; margin: 0 0 8px; font-size: 12px; }
+  .st-plans.pp-plans .ag-card .ag-foot .st-plan-state { display: grid; place-items: center; height: 44px; border-radius: 999px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.1); }
+
+  .st-plans.pp-plans .ag-card .ag-go {
+    position: relative; isolation: isolate; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    width: 100%; height: 44px; margin: 0; border-radius: 999px; font-size: 14px; font-weight: 650; letter-spacing: -0.005em;
+    color: #f4f4f5; background: linear-gradient(180deg, #141415, #0c0c0d);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,0.14), inset 0 1px 0 rgba(255,255,255,0.06);
+    transition: transform .25s cubic-bezier(.2,.8,.3,1), box-shadow .25s, background-color .25s;
+  }
+  /* the light round the edge: a short white arc on a 1px ring, run once each time it's pointed at */
+  .st-plans.pp-plans .ag-card .ag-go::before {
+    content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none; opacity: 0;
+    background: conic-gradient(from var(--ag-go-a), transparent 0deg, rgba(255,255,255,.95) 40deg, transparent 80deg, transparent 360deg);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  }
+  .st-plans.pp-plans .ag-card .ag-go:hover::before, .st-plans.pp-plans .ag-card .ag-go:focus-visible::before { animation: ag-go-run 1.1s cubic-bezier(.45,.1,.3,1) both; }
+  @keyframes ag-go-run { 0% { --ag-go-a: 0deg; opacity: 0; } 12% { opacity: 1; } 85% { opacity: 1; } 100% { --ag-go-a: 360deg; opacity: 0; } }
+  .st-plans.pp-plans .ag-card .ag-go:hover, .st-plans.pp-plans .ag-card .ag-go:focus-visible {
+    transform: translateY(-1.5px); background: linear-gradient(180deg, #19191b, #0e0e0f);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,0.24), inset 0 1px 0 rgba(255,255,255,0.08), 0 14px 28px -14px rgba(255,255,255,0.18);
+  }
+  .st-plans.pp-plans .ag-card .ag-go:active { transform: translateY(0) scale(.97); transition-duration: .1s; }
+
+  /* the crown: lifts and tilts, as if put on */
+  .st-plans.pp-plans .ag-card .ag-go-crown { display: inline-grid; place-items: center; color: rgba(244,244,245,0.75);
+    transition: transform .35s cubic-bezier(.3,1.6,.4,1), color .25s; }
+  .st-plans.pp-plans .ag-card .ag-go:hover .ag-go-crown, .st-plans.pp-plans .ag-card .ag-go:focus-visible .ag-go-crown { transform: translateY(-2.5px) rotate(-12deg); color: #fff; }
+  /* the arrow: slides in after the words */
+  .st-plans.pp-plans .ag-card .ag-go-text { white-space: nowrap; }
+  .st-plans.pp-plans .ag-card .ag-go-arrow { display: inline-grid; place-items: center; width: 0; opacity: 0; transform: translateX(-6px); overflow: hidden;
+    transition: width .3s cubic-bezier(.2,.8,.3,1), opacity .25s, transform .3s cubic-bezier(.2,.8,.3,1); }
+  .st-plans.pp-plans .ag-card .ag-go:hover .ag-go-arrow, .st-plans.pp-plans .ag-card .ag-go:focus-visible .ag-go-arrow { width: 14px; opacity: 1; transform: none; }
+}
+@media (min-width: 961px) and (prefers-reduced-motion: reduce) {
+  .st-plans.pp-plans .ag-card .ag-go, .st-plans.pp-plans .ag-card .ag-go-crown, .st-plans.pp-plans .ag-card .ag-go-arrow { transition: none; }
+  .st-plans.pp-plans .ag-card .ag-go:hover::before { animation: none; }
+}
+
+/* Log in clap (user, 2026-12-04: a clapperboard in place of the scissors; components/ui/ClapIcon): the landing bar's
+   Log in and the Plans page's. Pointed at: the clapper's open arm claps shut with a little bounce, and a "clap"
+   flashes at its tip; it stays shut until the pointer leaves. Wide screens only: the Plans page's phone layout keeps
+   its door-arrow (.pp-login-arrow). */
+.pp-login-clap { display: none; }
+@media (min-width: 961px) {
+  .pp-login .pp-login-arrow { display: none; }
+  .pp-login .pp-login-clap { display: block; }
+  .clap .clap-arm, .clap .clap-pop { transform-box: view-box; }
+  .clap .clap-arm { transform-origin: 3px 11px; }
+  .clap .clap-pop { transform-origin: 21px 6px; }
+  :is(.nav-login-text, .pp-login):is(:hover, :focus-visible) .clap .clap-arm { animation: clap-arm .7s .2s cubic-bezier(.5,0,.4,1) both; }
+  :is(.nav-login-text, .pp-login):is(:hover, :focus-visible) .clap .clap-pop { animation: clap-pop .7s .2s ease-out both; }
+  @keyframes clap-arm { 0% { transform: rotate(0); } 10% { transform: rotate(-6deg); } 34% { transform: rotate(26deg); } 46% { transform: rotate(19deg); } 58%, 100% { transform: rotate(26deg); } }
+  @keyframes clap-pop { 0%, 30% { opacity: 0; transform: scale(.6); } 40% { opacity: 1; transform: scale(1.1); } 75%, 100% { opacity: 0; transform: scale(1.3); } }
+}
+@media (min-width: 961px) and (prefers-reduced-motion: reduce) {
+  :is(.nav-login-text, .pp-login):is(:hover, :focus-visible) .clap :is(.clap-arm, .clap-pop) { animation: none; }
+}
+
+/* Plans page top bar (user, 2026-12-04: "one header style", change 4). Phones: the dark grey strip with a line under
+   it, as before. Wide screens: no strip, no line, the page's own dark behind it; the same height and side space as
+   the login bar (auth.css .auth-nav), so the logo sits where it does on every other page. */
+.pp-topbar { background: #111; border-bottom-color: rgba(255,255,255,0.07); }
+@media (min-width: 961px) {
+  .pp-topbar { background: transparent; border-bottom: 0; height: clamp(56px, 8vh, 72px); padding-block: 0; padding-inline: clamp(24px, 3.4vw, 56px); }
+  /* (the logo's link as a box, not a line of text: its centre then sits on the bar's, as the login bar's does) */
+  .pp-topbar > a:first-child { display: inline-flex; align-items: center; }
+}
+
+/* The slim footer (user, 2026-12-04, design audit point 8; components/ui/SiteFootLine): "© Shortcut · Stoory Marketing
+   Private Limited" and Terms · Privacy · Refunds · Support, one look on the sign-in screens (.auth-foot, auth.css),
+   the legal pages and Plans (.site-foot: wide screens only, phones as before). The error pages' footer (.nf-foot) shows
+   on phones too: there only the name changed, Refunds is wide screens only. */
+.site-foot { display: none; }
+.auth-foot .sf-co, .site-foot .sf-co { opacity: .78; }
+.nf-foot .sf-refunds { display: none; }
+@media (min-width: 961px) {
+  .nf-foot .sf-refunds { display: inline; }
+  .site-foot {
+    display: flex; align-items: center; justify-content: space-between; gap: 24px; width: 100%;
+    height: clamp(44px, 6.5vh, 60px); padding-inline: clamp(24px, 3.4vw, 56px);
+    font-size: 12.5px; color: var(--sf-text, rgb(244 244 245 / 0.72));
+  }
+  .site-foot nav { display: flex; align-items: center; gap: clamp(16px, 2vw, 28px); }
+  .site-foot a { color: var(--sf-link, rgb(244 244 245 / 0.6)); text-decoration: none; transition: color .15s; }
+  .site-foot a:hover { color: var(--sf-hover, #f4f4f5); }
+  .site-foot a:focus-visible { outline: 2px solid var(--accent, #c8ff00); outline-offset: 4px; border-radius: 4px; }
+  /* legal pages: their own colours (they follow the theme), and the slim footer replaces the centred line */
+  .legal-card-root .legal-foot { --sf-text: var(--muted); --sf-link: var(--muted); --sf-hover: var(--text); }
+  .legal-card-root .legal-card-copy { display: none; }
+  /* (the round scroll-to-top button sits above the footer line, not on its links) */
+  .legal-card-root .legal-card-top { bottom: calc(clamp(44px, 6.5vh, 60px) + 12px); }
+}

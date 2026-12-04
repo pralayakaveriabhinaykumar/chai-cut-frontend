@@ -12,6 +12,8 @@ import { AgencyCard } from '@/components/billing/AgencyRequest'
 import { SAFETY_PER_DAY, CLIP_CREDITS } from '@/lib/aiLimits'
 import { motion } from 'framer-motion'
 import { LogIn } from 'lucide-react'
+import { ClapIcon } from '@/components/ui/ClapIcon'
+import { SiteFootLine } from '@/components/ui/SiteFootLine'
 import { BrandLogo } from '@/components/ui/brand-logo'
 import { PlanSymbol, type Tier } from '@/components/ui/account-menu'
 import { CreditsBadge } from '@/components/ui/credits-badge'
@@ -172,7 +174,9 @@ export default function PricingPage() {
 
   return (
     <div className="min-h-screen" style={{ background: '#0d0d0d' }}>
-      <nav className="flex items-center justify-between px-6 py-3 border-b" style={{ background: '#111', borderColor: 'rgba(255,255,255,0.07)' }}>
+      {/* (wide screens: no grey strip or line, the logo where every other page's is, like the login bar — user,
+          2026-12-04; phones keep the strip: .pp-topbar in globals.css) */}
+      <nav className="pp-topbar flex items-center justify-between px-6 py-3 border-b">
         {/* Same animated logo as every other page; colours pinned because this header is always dark */}
         <a href={session ? '/dashboard' : '/'} aria-label={session ? 'Shortcut dashboard' : 'Shortcut home'} style={{ '--text': '#F4F4F5', '--logo': '#C8FF00', textDecoration: 'none' } as React.CSSProperties}>
           <BrandLogo shine />
@@ -181,8 +185,8 @@ export default function PricingPage() {
         {!session && (
           // (the landing page's Log in, the same look and hover — user 2026-11-29)
           <a href="/login" className="pp-login">
-            <span className="pp-login-icon" aria-hidden><span className="pp-login-bob"><LogIn /></span></span>
-            <span className="pp-login-label">Log in</span>
+            <span className="pp-login-icon" aria-hidden><span className="pp-login-bob"><LogIn className="pp-login-arrow" /><ClapIcon className="pp-login-clap" /></span></span>
+            <span className="pp-login-label">Sign in</span>
           </a>
         )}
         {session && (
@@ -342,6 +346,8 @@ export default function PricingPage() {
         </p>
         </div>}
       </main>
+      {/* (wide screens: the site's slim footer — user, 2026-12-04; phones as before) */}
+      <footer className="site-foot pp-foot"><SiteFootLine /></footer>
     </div>
   )
 }

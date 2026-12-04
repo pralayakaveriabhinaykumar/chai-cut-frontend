@@ -47,8 +47,6 @@ export const AUTH = {
   },
   footer: {
     label: 'Legal and help',
-    brand: 'Shortcut', company: 'Stoory Marketing Pvt. Ltd.',
-    terms: 'Terms', privacy: 'Privacy', support: 'Support', contact: 'Contact',
   },
 
   tabs: { label: 'Sign in or create an account', signin: 'Sign in', signup: 'Create account' },
