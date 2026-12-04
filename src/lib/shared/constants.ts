@@ -10,15 +10,17 @@ export const SPEED_MAX = 10
 export const MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024 // 2 GB
 export const ACCEPTED_VIDEO_TYPES = ['video/mp4', 'video/quicktime', 'video/x-matroska', 'video/webm']
 /** Videos used as they are: the editor plays them and the export cuts them straight from the file
- *  (B-roll and the editor's own pickers take only these) */
-export const ACCEPTED_VIDEO_EXTENSIONS = ['.mp4', '.mov', '.m4v', '.mkv', '.webm']
+ *  (B-roll and the editor's own pickers take only these). Not MKV (2026-12-04): Safari and iPhones can't play it,
+ *  and films in it often carry Dolby / DTS sound no browser plays — it is converted like the list below. (An MP4
+ *  or MOV whose sound or picture a browser can't play is caught by the worker, which looks inside the file.) */
+export const ACCEPTED_VIDEO_EXTENSIONS = ['.mp4', '.mov', '.m4v', '.webm']
 /** Every other video a phone, camera or computer makes (user, 2026-12-02: "we don't know which format the user
  *  uploads"). Taken as a main video: the worker first turns it into an MP4 (chai-cut-backend jobs/normalise.ts —
  *  keep the two lists in step), because a browser can't play most of them and the export can't cut some of them
  *  (FLV and the camera MPEG-TS files, .mts / .m2ts / .ts, lose frames at a cut). A file whose name ends in
  *  something else is still taken when the browser calls it a video, and converted the same way. */
 export const CONVERTED_VIDEO_EXTENSIONS = [
-  '.avi', '.wmv', '.asf', '.flv', '.f4v', '.ts', '.mts', '.m2ts', '.mpg', '.mpeg', '.m2v', '.vob', '.mod', '.tod',
+  '.mkv', '.avi', '.wmv', '.asf', '.flv', '.f4v', '.ts', '.mts', '.m2ts', '.mpg', '.mpeg', '.m2v', '.vob', '.mod', '.tod',
   '.3gp', '.3g2', '.mxf', '.dv', '.ogv', '.divx', '.rm', '.rmvb',
 ]
 /** What a main video may be: the browser's file picker shows these (and any other video) */

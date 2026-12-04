@@ -246,7 +246,7 @@ export function MediaPickerModal({ clipId, atMs, onInsertVideo, onInsertImage, o
                 </div>
                 <div className="text-center">
                   <p className="text-sm font-semibold text-white">Choose video from device</p>
-                  <p className="text-xs mt-1" style={{ color: 'rgba(255,255,255,0.3)' }}>MP4, MOV, WebM, MKV</p>
+                  <p className="text-xs mt-1" style={{ color: 'rgba(255,255,255,0.3)' }}>MP4, MOV, WebM</p>
                 </div>
               </button>
             ) : (
