@@ -10,7 +10,7 @@ export const metadata: Metadata = {
   description: 'How to delete your Shortcut account and what happens to your data.',
 }
 
-const UPDATED = 'October 8, 2026'
+const UPDATED = 'December 5, 2026'
 const mail = <EmailLink />
 
 // Steps match the Delete account card in app/settings/page.tsx, and "What Gets Deleted" matches
@@ -19,7 +19,7 @@ const CARDS: LegalCard[] = [
   {
     icon: UserX,
     title: 'How to Delete Your Account',
-    body: <>You can delete your account yourself at any time, on the Shortcut website or in our Android or iOS app: sign in, tap your profile picture or initial at the top of the screen, choose Account settings, scroll down to Delete account and choose Delete my account…, then enter your password, type DELETE, and choose Delete my account for good. If you can’t sign in or no longer have the app, email us at {mail} with the subject line ‘Account Deletion Request’ from the email address on your account. We may ask you to confirm the account is yours, and we will process your request within 7 business days.</>,
+    body: <>You can delete your account yourself at any time, on the Shortcut website or in our Android or iOS app: sign in, tap your profile picture or initial at the top of the screen, choose Account settings, scroll down to Delete account and choose Delete my account…, then enter your password (if your account has one), type DELETE, and choose Delete my account for good. If you can’t sign in or no longer have the app, email us at {mail} with the subject line ‘Account Deletion Request’ from the email address on your account. We may ask you to confirm the account is yours, and we will process your request within 7 business days.</>,
   },
   {
     icon: Trash2,
@@ -29,12 +29,12 @@ const CARDS: LegalCard[] = [
   {
     icon: Archive,
     title: 'Data We Retain',
-    body: <>We do not keep any copies of your videos, clips or transcripts after deletion. We only retain information where the law requires it or where we need it to protect our rights: payment and tax records for paid plans, kept by us, our payment partner, Apple or Google for as long as Indian tax and accounting laws require (usually up to 8 years), and records needed to resolve a dispute or legal claim that is open when you delete your account, until it is resolved.</>,
+    body: <>We do not keep any copies of your videos, clips or transcripts after deletion. We only retain information where the law requires it or where we need it to protect our rights: payment and tax records for paid plans, kept by us, our payment partner, Apple or Google for as long as Indian tax and accounting laws require (usually up to 8 years), and records needed to resolve a dispute or legal claim that is open when you delete your account, until it is resolved. If your account used the Trial pack or was blocked by us, we also keep a one-way code made from your email address (never the address itself), so the Trial can’t be claimed twice and a blocked account can’t come back by signing up again; the Trial part of it is removed after 2 years.</>,
   },
   {
     icon: Clock,
     title: 'Deletion Timeline',
-    body: <>When you delete your account in the app or on the website, your account, videos, clips and files are deleted immediately and you are signed out. When you ask us by email, we delete everything within 7 business days of confirming your request and email you when it’s done. Any remaining copies in our backups are permanently removed within 30 days.</>,
+    body: <>When you delete your account in the app or on the website, your account, videos, clips and files are deleted immediately, you are signed out, and we email you to confirm. When you ask us by email, we delete everything within 7 business days of confirming your request and email you when it’s done. Any remaining copies in our backups are permanently removed within 30 days.</>,
   },
   {
     icon: AlertTriangle,
@@ -49,7 +49,7 @@ const CARDS: LegalCard[] = [
   {
     icon: RotateCcw,
     title: 'Account Recovery',
-    body: <>Account deletion is permanent and cannot be undone. If you change your mind, you can sign up again with the same email address, but your past videos, clips, edits and plan will not be restored to the new account.</>,
+    body: <>Account deletion is permanent and cannot be undone. If you change your mind, you can sign up again with the same email address (unless the account was blocked by us), but your past videos, clips, edits and plan will not be restored to the new account, and the Trial pack can’t be bought again with that email for 2 years.</>,
   },
   {
     icon: Mail,

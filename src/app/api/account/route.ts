@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireUser } from '@/server/auth'
 import { deleteAccount, getAccount, updateName } from '@/server/services/account'
+import { sendMail, siteBase } from '@/modules/auth/mailer'
+import { accountClosedEmail } from '@/lib/accountEmails'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -31,7 +33,11 @@ export async function DELETE(req: NextRequest) {
   const user = await requireUser()
   try {
     const body = await req.json().catch(() => ({}))
-    await deleteAccount(user.id, body?.password)
+    const gone = await deleteAccount(user.id, body?.password)
+    // Deleted for good: tell them by email (user, 2026-12-05) — what went, what we keep, and whom to write to if it
+    // wasn't them. Only after the deletion worked; an email that fails doesn't undo it (it's just logged).
+    await sendMail(gone.email, accountClosedEmail({ name: gone.name, email: gone.email, deletedAt: new Date(), base: siteBase() }))
+      .catch(e => console.error('[account] the account-deleted email could not be sent:', e instanceof Error ? e.message : e))
     return NextResponse.json({ ok: true })
   } catch (err) { return fail(err) }
 }

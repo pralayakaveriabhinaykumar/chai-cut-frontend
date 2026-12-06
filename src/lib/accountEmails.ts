@@ -83,6 +83,44 @@ export function accountDeletedEmail(r: { name: string | null; purgeAt: Date; res
   }
 }
 
+/**
+ * "Your Shortcut account and data are deleted" (user, 2026-12-05): sent once someone has deleted their own account
+ * in Settings and it is gone for good (account.ts deleteAccount): what went, what we keep (the invoices, by law), that
+ * it can't be undone, and whom to write to if it wasn't them. No button: there is nothing left to open.
+ */
+export function accountClosedEmail(r: { name: string | null; email: string; deletedAt: Date; base: string }): MailParts {
+  const subject = 'Your Shortcut account and data are deleted'
+  const on = day(r.deletedAt)
+  const li = (s: string) => `<li style="margin:0 0 6px;">${s}</li>`
+  const box = (title: string, items: string[]) =>
+    `<div style="margin:4px 0 14px;padding:14px 16px;background:#fafafa;border:1px solid #e4e4e7;border-radius:12px;">` +
+    `<p style="margin:0 0 8px;font-size:13px;font-weight:700;color:#0a0a0a;">${esc(title)}</p>` +
+    `<ul style="margin:0;padding:0 0 0 18px;font-size:13.5px;line-height:1.55;color:#3f3f46;">${items.map(s => li(esc(s))).join('')}</ul></div>`
+  const body = [
+    p(esc(hello(r.name)), { muted: true }),
+    `<h1 style="margin:0 0 12px;font-size:24px;line-height:1.25;font-weight:700;color:#0a0a0a;letter-spacing:-0.02em;">Your account is deleted</h1>`,
+    p(`${esc('Your Shortcut account')} (<strong style="color:#0a0a0a;">${esc(r.email)}</strong>) ${esc(`was deleted on ${on}, as you asked.`)}`, { big: true }),
+    box('What we deleted', ['Your videos, clips and exports', 'Captions, edits, images and brand kits', 'Your credits, plan and account details']),
+    box('What we keep', ['Your invoices and payment records, for 8 years, because Indian tax law requires it']),
+    p(esc('This can’t be undone. If you’d like to use Shortcut again, you’re welcome to sign up any time.')),
+    p(`<strong style="color:#0a0a0a;">${esc('Didn’t do this?')}</strong> ${esc('Write to us straight away at')} <a href="mailto:${esc(COMPANY.email)}" style="color:#0a0a0a;">${esc(COMPANY.email)}</a>.`),
+  ].join('')
+  const text = [
+    hello(r.name), '',
+    `Your Shortcut account (${r.email}) was deleted on ${on}, as you asked.`, '',
+    'What we deleted:', '- Your videos, clips and exports', '- Captions, edits, images and brand kits', '- Your credits, plan and account details', '',
+    'What we keep:', '- Your invoices and payment records, for 8 years, because Indian tax law requires it', '',
+    'This can’t be undone. If you’d like to use Shortcut again, you’re welcome to sign up any time.', '',
+    `Didn’t do this? Write to us straight away at ${COMPANY.email}.`, '',
+    `${COMPANY.legalName}, ${COMPANY.address.join(', ')}`,
+  ].join('\n')
+  return {
+    subject, text,
+    html: page({ base: r.base, title: subject, preheader: `Deleted on ${on}. Didn’t do this? Write to ${COMPANY.email}.`, badge: 'ACCOUNT', body,
+      foot: 'You got this email because your Shortcut account was deleted.' }),
+  }
+}
+
 /** To Shortcut's admins: an account was restored by its owner, with what they wrote */
 export function accountRestoredAdminEmail(r: { email: string; feedback: string; deletedAt: Date | null; base: string }): MailParts {
   const subject = `Account restored: ${r.email}`

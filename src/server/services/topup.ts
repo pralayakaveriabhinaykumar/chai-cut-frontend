@@ -10,6 +10,7 @@ import { ensureCreditsSchema } from './creditsSchema'
 import { balance, grant } from './credits'
 import { getUserPlan } from './quota'
 import { accountCurrency, trialSummary } from './billing'
+import { trialUsedBefore } from './deletedAccounts'
 import { recordPayment } from './invoices'
 
 const fail = (message: string, status: number) => Object.assign(new Error(message), { status, expose: true })
@@ -29,6 +30,9 @@ export async function startTopup(userId: string, packKey: unknown, email?: strin
     if (plan === 'trial') throw fail('You are on the Trial already. Choose a plan to keep going after it.', 403)
     if (plan !== 'free') throw fail('The Trial pack is for new accounts. Your plan already includes more, and top-ups are below.', 403)
     if ((await trialSummary(userId)).used) throw fail('The Trial pack is once per account. Choose a plan to keep going.', 403)
+    // (an account with this email used it and was deleted: deletedAccounts.ts — the same answer)
+    const [me] = await sql<{ email: string }[]>`SELECT email FROM users WHERE id = ${userId}`
+    if (me && await trialUsedBefore(me.email)) throw fail('The Trial pack is once per account. Choose a plan to keep going.', 403)
   } else if (pack.key !== 'test' && (plan === 'free' || plan === 'trial')) {
     throw fail('Top-ups are for paid plans. Choose a plan to get more credits.', 403)
   }

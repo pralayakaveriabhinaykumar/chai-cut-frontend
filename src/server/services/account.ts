@@ -4,6 +4,8 @@ import { r2, R2_BUCKET } from '@/lib/r2'
 import { hashPassword, validatePassword, verifyPassword } from '@/modules/auth/password'
 import { deleteR2Keys, proxyKeyFor } from './videos'
 import { getUserPlanConfig } from './quota'
+import { ensureDeletionSchema } from './accountDeletion'
+import { ensureDeletedAccountsSchema, noteDeletedAccount } from './deletedAccounts'
 
 /**
  * Account settings: read the profile, change the name, the profile photo and the password, delete
@@ -131,8 +133,8 @@ export async function changePassword(userId: string, current: unknown, next: unk
  * audio, every clip's export), then every row that belongs to the user (videos with their clips,
  * subscriptions, logs…), then the user. Needs the password (when the account has one) as a check.
  */
-export async function deleteAccount(userId: string, password: unknown): Promise<void> {
-  const [row] = await sql<{ email: string; password_hash: string | null }[]>`SELECT email, password_hash FROM users WHERE id = ${userId}`
+export async function deleteAccount(userId: string, password: unknown): Promise<{ email: string; name: string | null }> {
+  const [row] = await sql<{ email: string; name: string | null; password_hash: string | null }[]>`SELECT email, name, password_hash FROM users WHERE id = ${userId}`
   if (!row) throw Object.assign(new Error('Account not found'), { status: 404 })
   if (row.password_hash) {
     if (typeof password !== 'string' || !(await verifyPassword(password, row.password_hash))) {
@@ -140,10 +142,23 @@ export async function deleteAccount(userId: string, password: unknown): Promise<
     }
   }
   await purgeAccount(userId)
+  // (who it was: for the "your account and data are deleted" email — app/api/account/route.ts; not kept anywhere)
+  return { email: row.email, name: row.name }
 }
 
 /**
- * The account and everything in it, deleted for good: its files, then every row pointing at it, then the user. Run by
+ * Rows that stay when an account is deleted, only their link to it cleared (user, 2026-12-05):
+ *   - payments: every payment with its receipt and invoice. Tax records (GST, the Companies Act: kept 8 years); each
+ *     row already holds its own frozen copy of the customer's and the seller's details (billingSchema.ts), so an
+ *     invoice still prints in full without the account. The Delete account page and Privacy policy promise this.
+ *   - ai_usage: what the AI cost us, for the company's own accounts (no personal details in it).
+ * Both tables were made to keep their rows (ON DELETE SET NULL); purgeAccount deleted them anyway until now.
+ */
+export const KEPT_UNLINKED = new Set(['payments', 'ai_usage'])
+
+/**
+ * The account and everything in it, deleted for good: its files, then every row pointing at it (except KEPT_UNLINKED:
+ * those are kept, unlinked), then the user. Run by
  * Delete account in Settings (after the password), and for an account Shortcut's admin deleted once its 30 days to
  * restore it are over (accountDeletion.ts).
  */
@@ -167,9 +182,21 @@ export async function purgeAccount(userId: string): Promise<void> {
   keys.push(...await listR2Keys(`overlays/${userId}/`), ...await listR2Keys(`avatars/${userId}/`))
   await deleteR2Keys(keys)
 
+  // (the tables the note below reads and writes)
+  await ensureDeletionSchema()
+  await ensureDeletedAccountsSchema()
+
   // Then every row pointing at the user, found from the database's own foreign keys (so a table
   // added later is covered too), then the user. One transaction: all of it or none of it.
   await sql.begin(async tx => {
+    // First the note that stays (deletedAccounts.ts): did this account use the Trial, was it blocked — so neither
+    // can be had again by deleting the account and signing up with the same email
+    const [orders] = await tx<{ t: string | null }[]>`SELECT to_regclass('topup_orders')::text AS t`
+    const trialUsed = !!orders?.t && (await tx`
+      SELECT 1 FROM topup_orders WHERE user_id = ${userId} AND pack = 'trial' AND status = 'paid' LIMIT 1`).length > 0
+    const [lock] = await tx<{ blocked_at: Date | null }[]>`SELECT blocked_at FROM users WHERE id = ${userId}`
+    await noteDeletedAccount(tx, row.email, { trialUsed, blocked: !!lock?.blocked_at })
+
     const refs = await tx<{ tbl: string; col: string }[]>`
       SELECT cl.relname AS tbl, att.attname AS col
       FROM pg_constraint c
@@ -179,7 +206,11 @@ export async function purgeAccount(userId: string): Promise<void> {
     `
     // Videos first: their clips, formats, captions… go with them (cascade)
     refs.sort((a, b) => (a.tbl === 'videos' ? -1 : b.tbl === 'videos' ? 1 : 0))
-    for (const r of refs) await tx`DELETE FROM ${tx(r.tbl)} WHERE ${tx(r.col)} = ${userId}`
+    for (const r of refs) {
+      // (kept, only no longer linked to the account: see KEPT_UNLINKED)
+      if (KEPT_UNLINKED.has(r.tbl)) await tx`UPDATE ${tx(r.tbl)} SET ${tx(r.col)} = NULL WHERE ${tx(r.col)} = ${userId}`
+      else await tx`DELETE FROM ${tx(r.tbl)} WHERE ${tx(r.col)} = ${userId}`
+    }
     // Tables that keep user_id without a foreign key
     await tx`DELETE FROM videos WHERE user_id = ${userId}`
     for (const t of ['subscriptions', 'suggestion_events']) {

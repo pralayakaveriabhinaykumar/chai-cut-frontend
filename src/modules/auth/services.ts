@@ -1,6 +1,8 @@
 import crypto from 'node:crypto'
 import sql from '@/lib/db'
 import { accountLock } from '@/server/services/accountDeletion'
+import { blockedBefore } from '@/server/services/deletedAccounts'
+import { AUTH } from '@/components/auth/strings'
 import { hashPassword, validatePassword } from './password'
 import { generateOtp, hashOtp, verifyOtpHash } from './otp'
 import { sendOtpEmail } from './mailer'
@@ -16,6 +18,8 @@ export async function signupUser(email: string, password: string, ip = 'unknown'
 
   const pwErr = validatePassword(password)
   if (pwErr) throw Object.assign(new Error(pwErr), { status: 400 })
+  // An account with this email that Shortcut blocked was deleted (deletedAccounts.ts): it can't sign up again
+  if (await blockedBefore(norm)) throw Object.assign(new Error(AUTH.errors.blocked), { status: 403 })
 
   const [existing] = await sql`
     SELECT id, "emailVerified", password_hash FROM users WHERE email = ${norm}
@@ -55,7 +59,8 @@ export async function signupUser(email: string, password: string, ip = 'unknown'
 export async function accountStatus(email: string): Promise<'password' | 'google' | 'none' | 'deleted' | 'blocked'> {
   const norm = email.toLowerCase().trim()
   const [u] = await sql`SELECT "emailVerified", password_hash FROM users WHERE email = ${norm}`
-  if (!u?.emailVerified) return 'none'
+  // (no account yet, but one with this email was blocked and deleted: the form says it's blocked, as for a blocked account)
+  if (!u?.emailVerified) return await blockedBefore(norm) ? 'blocked' : 'none'
   // Deleted or blocked by Shortcut's admin (accountDeletion.ts): the form says so instead of asking for the password
   const lock = await accountLock({ email: norm })
   if (lock.state !== 'ok') return lock.state

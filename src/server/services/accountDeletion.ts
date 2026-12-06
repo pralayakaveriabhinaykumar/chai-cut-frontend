@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import sql from '@/lib/db'
 import { COMPANY } from '@/lib/company'
 import { accountDeletedEmail, accountRestoredAdminEmail } from '@/lib/accountEmails'
+import { blockedBefore } from './deletedAccounts'
 
 // ── Accounts deleted by Shortcut's admin (user, 2026-11-24) ─────────────────
 // The admin's Delete account (Shortcut-Admin-f actions.ts) turns the account off at once: it can't sign in (auth.ts),
@@ -54,7 +55,8 @@ export async function accountLock(by: { email: string } | { id: string }): Promi
   const [u] = 'email' in by
     ? await sql<{ blocked_at: Date | null; deleted_at: Date | null; purge_at: Date | null }[]>`SELECT blocked_at, deleted_at, purge_at FROM users WHERE email = ${by.email.toLowerCase().trim()}`
     : await sql<{ blocked_at: Date | null; deleted_at: Date | null; purge_at: Date | null }[]>`SELECT blocked_at, deleted_at, purge_at FROM users WHERE id = ${by.id}`
-  if (!u) return { state: 'ok' }
+  // (no account: one with this email that Shortcut blocked was deleted — it can't come back by signing up again)
+  if (!u) return 'email' in by && await blockedBefore(by.email) ? { state: 'blocked' } : { state: 'ok' }
   if (u.deleted_at) return { state: 'deleted', restoreBy: u.purge_at }
   if (u.blocked_at) return { state: 'blocked' }
   return { state: 'ok' }

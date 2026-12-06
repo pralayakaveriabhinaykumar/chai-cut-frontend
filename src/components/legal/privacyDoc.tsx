@@ -6,7 +6,7 @@ import { EmailLink } from '@/components/ui/email-link'
 
 // Privacy Policy: its words, shared by its page (app/privacy) and the popup in the profile menu
 // (components/ui/account-menu.tsx) — one place to change them.
-const UPDATED = 'November 17, 2026'
+const UPDATED = 'December 5, 2026'
 const mail = <EmailLink />
 
 // The services named in "Sharing of Information" must stay in step with the code (src/lib, src/server/services).
@@ -44,7 +44,7 @@ export const privacyCards: LegalCard[] = [
   {
     icon: Clock,
     title: 'Data Retention',
-    body: <>We retain your account data for as long as your account is active. Your videos, with their clips and transcripts, are deleted automatically when your plan’s storage period ends (shown on our pricing page, counted from each upload); we email you a few days before, and on plans that offer it you can choose to keep a video. You can also delete them at any time. If your plan ends, your videos are deleted 7 days later. When you delete your account, we delete your account details, videos, audio, clips, transcripts and project data, and backup copies are removed within 30 days. We keep limited records, such as payment and tax records, only as long as the law requires.</>,
+    body: <>We retain your account data for as long as your account is active. Your videos, with their clips and transcripts, are deleted automatically when your plan’s storage period ends (shown on our pricing page, counted from each upload); we email you a few days before, and on plans that offer it you can choose to keep a video. You can also delete them at any time. If your plan ends, your videos are deleted 7 days later. When you delete your account, we delete your account details, videos, audio, clips, transcripts and project data, email you to confirm, and backup copies are removed within 30 days. We keep limited records, such as payment and tax records (invoices), only as long as the law requires, usually up to 8 years. If your account used the Trial pack or was blocked by us, we also keep a one-way code made from your email address (never the address itself), so the Trial can’t be claimed twice and a blocked account can’t return; the Trial part of it is removed after 2 years.</>,
   },
   {
     icon: RefreshCw,
