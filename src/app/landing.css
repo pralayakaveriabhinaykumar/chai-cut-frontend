@@ -782,6 +782,12 @@ a:hover > .brand .brand-bottom { translate: 12px 12px; }
 .lp-root .footer-logo { text-decoration: none; }
 .lp-root .footer-tagline { max-width: 320px; font-size: 14px; color: var(--muted); }
 .lp-root .footer-brand .socials { margin-top: -12px; margin-left: -10px; }   /* icons sit inside 50px faces */
+.lp-root .footer-badge {   /* "Featured on Creators Toolbox", under the icons and clear of their reflection */
+  display: inline-block; margin-top: 38px; border-radius: 12px; line-height: 0;
+  transition: transform .2s ease, opacity .2s ease; opacity: .9;
+}
+.lp-root .footer-badge:hover, .lp-root .footer-badge:focus-visible { opacity: 1; transform: translateY(-2px); }
+.lp-root .footer-badge img { display: block; width: 180px; height: auto; }
 .lp-root .footer-heading {
   margin-bottom: 18px;
   font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
@@ -1135,6 +1141,7 @@ a:hover > .brand .brand-bottom { translate: 12px 12px; }
   .lp-footer { padding: 48px 24px 28px; border-radius: 32px 32px 0 0; }
   .lp-root .footer-top { grid-template-columns: 1fr; gap: 36px; padding-bottom: 48px; }
   .lp-root .footer-brand .socials { margin-bottom: 40px; }   /* clear the icons' reflection */
+  .lp-root .footer-badge { margin-top: 0; }   /* the icons' 40px already clears it */
   /* Keep the gliding language chips to the top and bottom edges, clear of the text */
   .lp-root .lang-marquees {
     -webkit-mask-image: linear-gradient(#000 0 12%, transparent 22% 80%, #000 90%);
