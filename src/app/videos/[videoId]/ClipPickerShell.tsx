@@ -2944,7 +2944,9 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
         </aside>
       </div>
 
-      {thumbs && <ThumbnailDialog clips={thumbs} onClose={() => setThumbs(null)} videoReady={id => fresh(clips.find(c => c.id === id))} onVideo={saveFile} />}
+      {thumbs && <ThumbnailDialog clips={thumbs} onClose={() => setThumbs(null)} videoReady={id => fresh(clips.find(c => c.id === id))} onVideo={saveFile}
+        // (the phone editor has no Thumbnail tool: app/editor page.tsx tells phones the same way)
+        onCustomize={/Mobi|Android|iPhone|iPad|iPod|IEMobile|Opera Mini/i.test(navigator.userAgent) ? undefined : id => router.push(`${editorHref(id)}${startWith ? '&' : '?'}tool=thumbnail`)} />}
 
       {confirmDelete && (() => {
         const n = selected.size

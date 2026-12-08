@@ -1,0 +1,115 @@
+'use client'
+
+import { memo, useEffect, useRef, useState } from 'react'
+import { Spinner } from '@/components/ui/spinner'
+import { TopUpLink } from '@/components/ui/credits-badge'
+import { drawCover } from '@/modules/thumbnail/draw'
+import type { Cover } from '@/modules/thumbnail/pen'
+import { MAX_TEXT, styleOrder, type Custom, type Rows, type ThumbChoice, type ThumbReady, type ThumbState } from '@/modules/thumbnail/types'
+
+// What the clip board's Thumbnail window and the editor's Thumbnail tool share
+
+export interface ThumbClip { id: string; title: string }
+export const EMPTY: ThumbChoice = { style: null, photo: 0, texts: {}, sticker: null }
+/** The covers' lines and quiet text follow the editor's theme; on the window (always dark) they fall back to white */
+export const fg = (a: number) => `rgb(var(--ed-fg, 255 255 255) / ${a})`
+export const BTN = 'inline-flex items-center justify-center gap-2 rounded-lg font-semibold transition-colors hover:bg-[rgb(var(--ed-fg,255_255_255)/0.1)] disabled:opacity-40'
+
+export async function api<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init && { ...init, headers: { 'Content-Type': 'application/json', ...init.headers } })
+  const data = await res.json().catch(() => ({})) as T & { error?: string }
+  if (!res.ok) throw new Error(data.error ?? 'Something went wrong. Please try again.')
+  return data
+}
+export const why = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong. Please try again.')
+/** The Thumbnail button's call: starts the clips without one, gives back the others. `text`: typed words, for a clip with no captions */
+export const makeThumbs = (ids: string[], again = false, text?: Rows) => api<{ clips: ThumbState[] }>('/api/clips/thumbnails', { method: 'POST', body: JSON.stringify({ clip_ids: ids, again, text }) }).then(d => d.clips)
+export const readThumbs = (ids: string[]) => api<{ clips: ThumbState[] }>(`/api/clips/thumbnails?ids=${ids.join(',')}`).then(d => d.clips)
+export const keepChoice = (clipId: string, c: ThumbChoice) => fetch(`/api/clips/${clipId}/thumbnail`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(c), keepalive: JSON.stringify(c).length < 60_000 })
+
+export const fileName = (title: string) => `${title.replace(/[\\/:*?"<>|\n]+/g, ' ').trim().slice(0, 80) || 'Clip'} - cover.jpg`
+/** Saves pictures: phones get their share sheet (Save to Photos), computers a download each */
+export async function saveFiles(files: File[]) {
+  if (window.matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files })) {
+    try { await navigator.share({ files }); return } catch (e) { if ((e as Error).name === 'AbortError') return }
+  }
+  for (const f of files) {
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(f); a.download = f.name
+    document.body.appendChild(a); a.click(); a.remove()
+    setTimeout(() => URL.revokeObjectURL(a.href), 60_000)
+    if (files.length > 1) await new Promise(r => setTimeout(r, 350))   // (browsers drop downloads started together)
+  }
+}
+
+/** The cover a clip is saved with: the style picked, else the first that suits it */
+export const styleOf = (t: ThumbReady, c: ThumbChoice) => c.style ?? styleOrder(t.plan, t.photos[0])[0]
+export const isCustom = (c: Custom | undefined) => !!c && (c.items.length > 0 || Object.keys(c.o).length > 0)
+/** What the covers are drawn from, as text: a poll gives new links to the same files, which must not redraw them */
+export const drawnFrom = (id: string, t: ThumbReady, c: ThumbChoice) => {
+  const path = (u: string | null | undefined) => u?.split('?')[0]
+  return JSON.stringify([id, t.plan, path((t.photos[c.photo] ?? t.photos[0]).url), c.texts, c.sticker, c.photo, path(t.brand?.logo), t.brand?.name, t.brand?.colors,
+    Object.values(c.custom ?? {}).flatMap(x => x.items.map(i => [i.key && path(t.uploads[i.key]), i.sticker, i.text]))])
+}
+
+export const Card = memo(function Card({ cover, style, name, custom, on, first, width = 432, onPick }: {
+  cover: Cover | null; style: number; name: string; custom?: Custom; on: boolean; width?: number
+  /** Drawn before the others: the one being typed on */
+  first: boolean; onPick: (style: number) => void
+}) {
+  const ref = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    if (!cover) return
+    // One after another, off the typing: 20 pictures in one go would hold the page up
+    const t = setTimeout(() => { if (ref.current) drawCover(ref.current, cover, style, width, custom) }, first ? 0 : 120 + style * 12)
+    return () => clearTimeout(t)
+  }, [cover, style, first, custom, width])
+  return (
+    <button type="button" data-style={style} aria-pressed={on} onClick={() => onPick(style)} className="snap-center shrink-0 min-w-0 flex flex-col gap-1.5 text-left rounded-2xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#c8ff00]">
+      <canvas ref={ref} aria-label={name} className="w-full rounded-xl" style={{ aspectRatio: '9 / 16', background: fg(0.05), boxShadow: on ? '0 0 0 3px #c8ff00' : `0 0 0 1px ${fg(0.14)}` }} />
+      <span className="px-0.5 text-[12px] font-medium truncate" style={{ color: fg(on ? 1 : 0.6) }}>{name}{isCustom(custom) && <span style={{ color: fg(0.45) }}> · yours</span>}</span>
+    </button>
+  )
+})
+
+/** A clip with no captions: make them (with the price), or type the cover's words */
+export function NoWords({ state, onCaptions, onType }: { state: Extract<ThumbState, { status: 'no_words' }>; onCaptions: () => Promise<void>; onType: (t: Rows) => Promise<void> }) {
+  const [typing, setTyping] = useState(false)
+  const [t, setT] = useState<Rows>({ top: '', key: '', bottom: '' })
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const run = async (f: () => Promise<void>) => { setBusy(true); setError(null); try { await f() } catch (e) { setError(why(e)) } finally { setBusy(false) } }
+  const making = state.captions === 'making', silent = state.captions === 'silent', form = typing || silent
+  if (making) return (
+    <div role="status" className="flex flex-col items-center gap-3 text-center">
+      <Spinner />
+      <p className="text-sm font-semibold">Making this clip&rsquo;s captions</p>
+      <p className="text-[13px]" style={{ color: fg(0.6) }}>Your covers start by themselves when they are ready.</p>
+    </div>
+  )
+  return (
+    <div className="w-full max-w-[380px] flex flex-col gap-3 text-center">
+      <p className="text-sm font-semibold">{silent ? 'No speech was found in this clip' : state.captions === 'failed' ? 'The captions could not be made' : 'This clip has no captions yet'}</p>
+      <p className="text-[13px] leading-relaxed" style={{ color: fg(0.6) }}>{form ? 'Type the words for your cover.' : 'The cover’s words come from what is said in the clip, so it needs captions first.'}</p>
+      {form ? (
+        <form className="flex flex-col gap-2 text-left" onSubmit={e => { e.preventDefault(); void run(() => onType(t)) }}>
+          {([['top', 'First line (if you like)'], ['key', 'Big word'], ['bottom', 'Last line (if you like)']] as const).map(([k, label]) => (
+            <input key={k} aria-label={label} placeholder={label} value={t[k]} maxLength={MAX_TEXT} onChange={e => setT({ ...t, [k]: e.target.value })}
+              className="h-10 px-3 rounded-lg text-base sm:text-sm outline-none" style={{ background: fg(0.06), border: `1px solid ${fg(0.14)}`, color: fg(1) }} />
+          ))}
+          <button type="submit" disabled={busy || !t.key.trim()} className="h-10 rounded-lg text-[13px] font-bold text-black bg-[#c8ff00] disabled:opacity-50 inline-flex items-center justify-center gap-2">{busy && <Spinner />}Make covers</button>
+        </form>
+      ) : (
+        <button type="button" disabled={busy} onClick={() => run(onCaptions)} className="h-10 rounded-lg text-[13px] font-bold text-black bg-[#c8ff00] disabled:opacity-50 inline-flex items-center justify-center gap-2">
+          {busy && <Spinner />}Make captions{state.credits > 0 ? ` · ${state.credits} credits` : ''}
+        </button>
+      )}
+      {!silent && <button type="button" disabled={busy} onClick={() => setTyping(v => !v)} className="text-[13px] underline" style={{ color: fg(0.7) }}>{typing ? 'Use captions instead' : 'Type the words myself'}</button>}
+      {error && <p role="alert" className="text-[13px]" style={{ color: '#f87171' }}>{error}<TopUpLink message={error} /></p>}
+    </div>
+  )
+}
+
+export const ThumbnailIcon = ({ size = 13 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="5" y="2.5" width="14" height="19" rx="2.5" /><circle cx="12" cy="9.5" r="2.6" /><path d="M8.5 17.5h7" /></svg>
+)

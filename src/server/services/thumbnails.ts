@@ -1,9 +1,10 @@
-import { GetObjectCommand } from '@aws-sdk/client-s3'
+import { GetObjectCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import sql from '@/lib/db'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import { brandPalette, showHandle, type BrandKitData } from '@/lib/shared/brandKit'
-import { cleanChoice, type ThumbBrand, type ThumbChoice, type ThumbPhoto, type ThumbPlan, type ThumbState } from '@/modules/thumbnail/types'
+import { captionCredits, creditsMode } from '@/lib/credits'
+import { cleanChoice, uploadPrefix, type ThumbBrand, type ThumbChoice, type ThumbPhoto, type ThumbPlan, type ThumbState } from '@/modules/thumbnail/types'
 
 // ── Thumbnails of clips (clip board, editor Post tool) ────────────────────────
 // The worker writes the words and cuts out the photos (shortcut-b jobs/thumbnail.ts → clip_thumbnails); the
@@ -64,6 +65,8 @@ async function statesOf(userId: string, clips: Clip[]): Promise<ThumbState[]> {
     if (noTable(e)) return clips.map(c => ({ clip_id: c.id, status: 'unavailable' }))
     throw e
   }
+  // (a cover made from the clip's title, before captions were asked for: as if there were none)
+  rows = rows.filter(r => r.status !== 'done' || r.plan?.from !== 'title')
   const done = rows.filter(r => r.status === 'done' && r.plan && r.photos?.length)
   const brands = done.length ? await brandsOf(userId, clips.filter(c => done.some(r => r.clip_id === c.id)).map(c => c.kit)) : new Map()
   return Promise.all(clips.map(async (c): Promise<ThumbState> => {
@@ -73,6 +76,7 @@ async function statesOf(userId: string, clips: Clip[]): Promise<ThumbState[]> {
     return {
       clip_id: c.id, status: 'done', more: r.more && !r.stopped, plan: r.plan!, choice: r.choice, brand: brands.get(c.kit) ?? null,
       photos: await Promise.all(r.photos!.map(async ({ key, bg_key, ...p }) => ({ ...p, url: await sign(key), bg: await sign(bg_key) }))),
+      uploads: Object.fromEntries(await Promise.all([...new Set(Object.values(r.choice?.custom ?? {}).flatMap(x => x.items.flatMap(i => i.key ?? [])))].map(async k => [k, await sign(k)] as const))),
       // (the clip's start or end moved since: the cover stays, "Make again" is offered)
       changed: r.clip_start_ms !== c.start_ms || r.clip_end_ms !== c.end_ms,
     }
@@ -83,20 +87,41 @@ export async function getThumbnails(userId: string, rawIds: unknown): Promise<Th
   return statesOf(userId, await ownClips(userId, clipIdsOf(rawIds)))
 }
 
-/** Starts the clips that have no thumbnail yet (`again`: those that have one too); the others come back as saved */
-export async function makeThumbnails(userId: string, rawIds: unknown, again = false): Promise<ThumbState[]> {
+/** Clips with no captions: what making them costs, and whether they are being made or found nobody speaking */
+async function noWords(clips: Clip[]): Promise<ThumbState[]> {
+  if (!clips.length) return []
+  const rows = await sql<{ id: string; whole: boolean; job: string | null }[]>`
+    SELECT c.id, coalesce((SELECT whole_video FROM transcripts WHERE video_id = c.video_id ORDER BY created_at DESC LIMIT 1), false) AS whole,
+      (SELECT status FROM jobs WHERE type = 'transcribe' AND payload->>'clip_id' = c.id::text AND created_at > now() - interval '1 day' ORDER BY created_at DESC LIMIT 1) AS job
+    FROM clips c WHERE c.id = ANY(${clips.map(c => c.id)})`
+  return clips.map(c => {
+    const r = rows.find(x => x.id === c.id)
+    return {
+      clip_id: c.id, status: 'no_words', credits: r?.whole || creditsMode() === 'off' ? 0 : captionCredits(c.end_ms - c.start_ms),
+      // (a video read in full with no words here: nobody speaks in this clip)
+      captions: r?.job === 'queued' || r?.job === 'processing' ? 'making' : r?.whole || r?.job === 'done' ? 'silent' : r?.job === 'failed' ? 'failed' : null,
+    }
+  })
+}
+
+/**
+ * Starts the clips that have no thumbnail yet (`again`: those that have one too); the others come back as saved.
+ * The words come from the clip's captions: one without any comes back as no_words, never with its title (user,
+ * 2026-12-08: a clip named "2min" got covers saying "2min"). `text`: words the user typed instead, for one clip
+ */
+export async function makeThumbnails(userId: string, rawIds: unknown, again = false, rawText?: unknown): Promise<ThumbState[]> {
+  const typed = textOf(rawText)
   const clips = await ownClips(userId, clipIdsOf(rawIds))
   const now = await statesOf(userId, clips)
   if (now.some(s => s.status === 'unavailable')) return now
   const todo = clips.filter((_, i) => now[i].status === 'none' || now[i].status === 'failed' || (again && now[i].status === 'done' && !now[i].more))
   if (!todo.length) return now
 
-  // Its words come from its captions; a clip without any can still use its title
   const spoken = new Set((await sql<{ id: string }[]>`
     SELECT c.id FROM clips c WHERE c.id = ANY(${todo.map(c => c.id)}) AND EXISTS (
       SELECT 1 FROM transcript_words w WHERE w.start_ms >= c.start_ms AND w.start_ms < c.end_ms
         AND w.transcript_id = (SELECT id FROM transcripts WHERE video_id = c.video_id ORDER BY created_at DESC LIMIT 1))`).map(r => r.id))
-  const ready = todo.filter(c => spoken.has(c.id) || c.hook_text?.trim() || c.title?.trim())
+  const ready = todo.filter(c => spoken.has(c.id) || typed)
   const [{ n }] = await sql<{ n: number }[]>`
     SELECT count(*)::int AS n FROM jobs WHERE type = 'thumbnail' AND payload->>'user_id' = ${userId} AND created_at > now() - interval '24 hours'`
   if (ready.length && n + ready.length > PER_DAY) throw err(`You can make ${PER_DAY} new thumbnails a day. Try again tomorrow.`, 429)
@@ -109,28 +134,59 @@ export async function makeThumbnails(userId: string, rawIds: unknown, again = fa
         ON CONFLICT (clip_id) DO UPDATE SET status = 'queued', more = false, error = NULL, updated_at = now()
           WHERE clip_thumbnails.status NOT IN ('queued', 'running') OR ${now.find(s => s.clip_id === c.id)?.status === 'failed'}
         RETURNING clip_id`
-      if (row) await tx`INSERT INTO jobs (type, payload, status) VALUES ('thumbnail', ${tx.json({ clip_id: c.id, video_id: c.video_id, user_id: userId })}, 'queued')`
+      if (row) await tx`INSERT INTO jobs (type, payload, status) VALUES ('thumbnail', ${tx.json({ clip_id: c.id, video_id: c.video_id, user_id: userId, ...(typed ? { text: typed } : {}) })}, 'queued')`
     })
   }
   const after = ready.length ? await statesOf(userId, clips) : now
-  const silent = new Set(todo.filter(c => !ready.includes(c)).map(c => c.id))
-  return after.map(s => (silent.has(s.clip_id) ? { clip_id: s.clip_id, status: 'no_words' } : s))
+  const silent = await noWords(todo.filter(c => !ready.includes(c)))
+  return after.map(s => silent.find(x => x.clip_id === s.clip_id) ?? s)
 }
 
 /** Keeps what was chosen and typed for a clip's cover */
 export async function saveThumbnail(userId: string, clipId: string, body: unknown): Promise<{ ok: true }> {
   await ownClips(userId, clipIdsOf([clipId]))
-  const choice = cleanChoice(body)
+  const choice = cleanChoice(body, clipId)
   await sql`UPDATE clip_thumbnails SET choice = ${sql.json(choice as never)} WHERE clip_id = ${clipId} AND status = 'done'`
   return { ok: true }
+}
+
+const text1 = (v: unknown) => (typeof v === 'string' ? [...v.replace(/\s+/g, ' ').trim()].slice(0, 60).join('') : '')
+function textOf(raw: unknown) {
+  const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  const t = { top: text1(o.top), key: text1(o.key), bottom: text1(o.bottom) }
+  return t.key ? t : null
+}
+
+const UPLOAD_TYPES: Record<string, string> = { 'image/webp': 'webp', 'image/png': 'png', 'image/jpeg': 'jpg' }
+const MAX_UPLOAD = 4 * 1024 * 1024
+const MAX_UPLOADS = 40
+async function uploadsOf(clipId: string): Promise<string[]> {
+  const page = await r2.send(new ListObjectsV2Command({ Bucket: R2_BUCKET, Prefix: uploadPrefix(clipId) }))
+  return (page.Contents ?? []).flatMap(o => o.Key ?? [])
+}
+/** A photo the user puts on a cover (made small in the browser first) */
+export async function addThumbnailPhoto(userId: string, clipId: string, type: string, body: ArrayBuffer): Promise<{ key: string; url: string }> {
+  await ownClips(userId, clipIdsOf([clipId]))
+  const ext = UPLOAD_TYPES[type], b = new Uint8Array(body)
+  // (what it says it is, and is)
+  const real = b[0] === 0x89 && b[1] === 0x50 ? 'png' : b[0] === 0xff && b[1] === 0xd8 ? 'jpg' : b[0] === 0x52 && b[8] === 0x57 ? 'webp' : null
+  if (!ext || real !== ext) throw err('Add a JPG, PNG or WebP photo.', 400)
+  if (b.length > MAX_UPLOAD) throw err('This photo is too big.', 413)
+  if ((await uploadsOf(clipId)).length >= MAX_UPLOADS) throw err(`A clip's covers can have up to ${MAX_UPLOADS} added photos.`, 400)
+  const key = `${uploadPrefix(clipId)}${crypto.randomUUID()}.${ext}`
+  await r2.send(new PutObjectCommand({ Bucket: R2_BUCKET, Key: key, Body: b, ContentType: type }))
+  return { key, url: await sign(key) }
 }
 
 /** The stored files of these clips' thumbnails, to delete with them (read before the rows go) */
 export async function thumbnailKeys(clipIds: string[]): Promise<string[]> {
   if (!clipIds.length) return []
   try {
-    const rows = await sql<{ photos: Row['photos'] }[]>`SELECT photos FROM clip_thumbnails WHERE clip_id = ANY(${clipIds}) AND photos IS NOT NULL`
-    return rows.flatMap(r => (r.photos ?? []).flatMap(p => [p.key, p.bg_key]))
+    const rows = await sql<{ clip_id: string; photos: Row['photos'] }[]>`SELECT clip_id, photos FROM clip_thumbnails WHERE clip_id = ANY(${clipIds}) AND photos IS NOT NULL`
+    const keys = rows.flatMap(r => (r.photos ?? []).flatMap(p => [p.key, p.bg_key]))
+    // …and the photos the user added to them
+    for (let i = 0; i < rows.length; i += 10) keys.push(...(await Promise.all(rows.slice(i, i + 10).map(r => uploadsOf(r.clip_id).catch(() => [])))).flat())
+    return keys
   } catch (e) {
     if (!noTable(e)) console.error('[thumbnails] files not listed:', e)
     return []

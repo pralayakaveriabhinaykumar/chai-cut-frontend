@@ -1,77 +1,39 @@
 'use client'
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Spinner } from '@/components/ui/spinner'
 import { usePolling } from '@/lib/usePolling'
-import { coverFile, drawCover, freeLayers, loadCover, stickerUrl } from '@/modules/thumbnail/draw'
+import { coverFile, freeLayers, loadCover, stickerUrl } from '@/modules/thumbnail/draw'
 import type { Cover } from '@/modules/thumbnail/pen'
-import { FIRST_STYLES, MAX_TEXT, STICKERS, STYLES, styleOrder, TEXT_FIELDS, textsOf, type TextField, type ThumbChoice, type ThumbReady, type ThumbState } from '@/modules/thumbnail/types'
+import { FIRST_STYLES, MAX_TEXT, STICKERS, STYLES, styleOrder, TEXT_FIELDS, textsOf, type TextField, type ThumbChoice, type ThumbState } from '@/modules/thumbnail/types'
+import { api, Card, drawnFrom, EMPTY, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, ThumbnailIcon, why, type ThumbClip } from './shared'
+
+export { ThumbnailIcon, type ThumbClip } from './shared'
 
 // ── A clip's thumbnail: 6 covers to swipe, the other 14 under "More styles" ────
 // Opening it makes the clips' thumbnails (the saved ones come back as they are, with no new AI call). The covers
-// are drawn here, in the browser: changing the words, photo, sticker or style costs nothing.
+// are drawn here, in the browser: changing the words, photo, sticker or style costs nothing. Moving things about and
+// adding text and photos: the editor's Thumbnail tool (CoverStudio.tsx), which Customize opens.
 
-export interface ThumbClip { id: string; title: string }
-const EMPTY: ThumbChoice = { style: null, photo: 0, texts: {}, sticker: null }
 const line = 'rgba(255,255,255,0.14)'
 const quiet = 'h-9 px-3.5 inline-flex items-center justify-center gap-2 rounded-lg text-[13px] font-semibold text-white/85 transition-colors hover:bg-white/10 disabled:opacity-40'
 
-async function api<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init && { ...init, headers: { 'Content-Type': 'application/json' } })
-  const data = await res.json().catch(() => ({})) as T & { error?: string }
-  if (!res.ok) throw new Error(data.error ?? 'Something went wrong. Please try again.')
-  return data
-}
-/** The Thumbnail button's call: starts the clips without one, gives back the others */
-export const makeThumbs = (ids: string[], again = false) => api<{ clips: ThumbState[] }>('/api/clips/thumbnails', { method: 'POST', body: JSON.stringify({ clip_ids: ids, again }) }).then(d => d.clips)
-
-const fileName = (title: string) => `${title.replace(/[\\/:*?"<>|\n]+/g, ' ').trim().slice(0, 80) || 'Clip'} - cover.jpg`
-/** Saves pictures: phones get their share sheet (Save to Photos), computers a download each */
-async function saveFiles(files: File[]) {
-  if (window.matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files })) {
-    try { await navigator.share({ files }); return } catch (e) { if ((e as Error).name === 'AbortError') return }
-  }
-  for (const f of files) {
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(f); a.download = f.name
-    document.body.appendChild(a); a.click(); a.remove()
-    setTimeout(() => URL.revokeObjectURL(a.href), 60_000)
-    if (files.length > 1) await new Promise(r => setTimeout(r, 350))   // (browsers drop downloads started together)
-  }
-}
-
-/** The cover a clip is saved with: the style picked, else the first that suits it */
-const styleOf = (t: ThumbReady, c: ThumbChoice) => c.style ?? styleOrder(t.plan, t.photos[0])[0]
-
-const Card = memo(function Card({ cover, style, name, on, first, onPick }: { cover: Cover | null; style: number; name: string; on: boolean; /** Drawn before the others: the one being typed on */ first: boolean; onPick: (style: number) => void }) {
-  const ref = useRef<HTMLCanvasElement>(null)
-  useEffect(() => {
-    if (!cover) return
-    // One after another, off the typing: 20 pictures in one go would hold the page up
-    const t = setTimeout(() => { if (ref.current) drawCover(ref.current, cover, style, 432) }, first ? 0 : 120 + style * 12)
-    return () => clearTimeout(t)
-  }, [cover, style, first])
-  return (
-    <button type="button" data-style={style} aria-pressed={on} onClick={() => onPick(style)} className="snap-center shrink-0 flex flex-col gap-1.5 text-left rounded-2xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#c8ff00]">
-      <canvas ref={ref} aria-label={name} className="w-full rounded-xl bg-white/5" style={{ aspectRatio: '9 / 16', boxShadow: on ? '0 0 0 3px #c8ff00' : `0 0 0 1px ${line}` }} />
-      <span className="px-0.5 text-[12px] font-medium" style={{ color: on ? '#fff' : 'rgba(255,255,255,0.6)' }}>{name}</span>
-    </button>
-  )
-})
-
-export function ThumbnailDialog({ clips, onClose, videoReady, onVideo }: {
+export function ThumbnailDialog({ clips, onClose, videoReady, onVideo, onCustomize }: {
   clips: ThumbClip[]
   onClose: () => void
   /** The clip has an up-to-date export: "Cover + video" saves both (an export is never started from here) */
   videoReady?: (clipId: string) => boolean
   onVideo?: (clipId: string) => void
+  /** Opens the clip in the editor's Thumbnail tool (computers: the phone editor doesn't have it) */
+  onCustomize?: (clipId: string) => void
 }) {
   const [states, setStates] = useState<Record<string, ThumbState>>({})
   const [choices, setChoices] = useState<Record<string, ThumbChoice>>({})
   const [at, setAt] = useState(0)
   const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState<'save' | 'all' | 'again' | null>(null)
+  const [busy, setBusy] = useState<'save' | 'all' | 'again' | 'open' | null>(null)
+  const [sure, setSure] = useState(false)
   const [more, setMore] = useState(false)
   const [cover, setCover] = useState<Cover | null>(null)
   const root = useRef<HTMLDivElement>(null)
@@ -86,12 +48,15 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo }: {
   const take = useCallback((list: ThumbState[]) => setStates(old => ({ ...old, ...Object.fromEntries(list.map(s => [s.clip_id, s])) })), [])
   const start = useCallback(async (which: string[], again = false) => {
     setError(null)
-    try { take(await makeThumbs(which, again)) } catch (e) { setError(e instanceof Error ? e.message : 'Something went wrong. Please try again.') }
+    try { take(await makeThumbs(which, again)) } catch (e) { setError(why(e)) }
   }, [take])
   const begun = useRef(false)
   useEffect(() => { if (!begun.current) { begun.current = true; start(ids) } }, [start, ids])
   const waiting = ids.filter(id => { const s = states[id]; return s?.status === 'queued' || s?.status === 'running' || !!s?.more })
-  usePolling(async () => take((await api<{ clips: ThumbState[] }>(`/api/clips/thumbnails?ids=${waiting.join(',')}`)).clips), waiting.length > 0)
+  usePolling(async () => take(await readThumbs(waiting)), waiting.length > 0)
+  // Captions being made: asked again until they are there, which starts the clip's covers
+  const captioning = ids.filter(id => { const s = states[id]; return s?.status === 'no_words' && s.captions === 'making' })
+  usePolling(async () => take(await makeThumbs(captioning)), captioning.length > 0)
 
   // Keys stay in here (the editor behind plays, splits and deletes on them); Esc closes
   const close = useRef(onClose)
@@ -112,7 +77,7 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo }: {
 
   // The photo, fonts and words of the clip on screen, ready to draw. (A poll gives new links to the same files: only
   // what is drawn counts)
-  const drawn = ready && JSON.stringify([clip.id, ready.plan, ready.photos[choice.photo]?.url.split('?')[0] ?? ready.photos[0].url.split('?')[0], choice.texts, choice.sticker, choice.photo, ready.brand?.logo?.split('?')[0], ready.brand?.name, ready.brand?.colors])
+  const drawn = ready && drawnFrom(clip.id, ready, choice)
   const latest = useRef({ ready, choice })
   latest.current = { ready, choice }
   const shownFor = useRef<string | null>(null)
@@ -128,11 +93,12 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo }: {
   // Kept a moment after the last change
   const unsaved = useRef(new Map<string, ThumbChoice>())
   const flush = useCallback(() => {
-    for (const [id, c] of unsaved.current) fetch(`/api/clips/${id}/thumbnail`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(c), keepalive: true }).catch(() => {})
+    const all = [...unsaved.current].map(([id, c]) => keepChoice(id, c).catch(() => {}))
     unsaved.current.clear()
+    return Promise.all(all)
   }, [])
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); flush() }, [flush])
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); void flush() }, [flush])
   const change = useCallback((c: Partial<ThumbChoice>) => {
     const next = { ...latest.current.choice, ...c }
     setChoices(all => ({ ...all, [clip.id]: next }))
@@ -155,8 +121,18 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo }: {
     else change({ style })
   }, [change])
 
-  function go(i: number) { setAt(i); setMore(false); setError(null); strip.current?.scrollTo({ left: 0 }) }
+  function go(i: number) { setAt(i); setMore(false); setSure(false); setError(null); strip.current?.scrollTo({ left: 0 }) }
+  async function customize() {
+    setBusy('open')
+    if (timer.current) clearTimeout(timer.current)
+    await flush()   // (the editor reads what is saved)
+    onCustomize?.(clip.id)
+  }
+  const changed = Object.keys(choice.texts).length > 0 || Object.values(choice.custom ?? {}).some(isCustom)
   async function again() {
+    // (the user's words and changes go with the old covers: asked once)
+    if (changed && !sure) { setSure(true); return }
+    setSure(false)
     setBusy('again')
     // What was typed belongs to the old words
     unsaved.current.delete(clip.id)
@@ -168,7 +144,7 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo }: {
     if (!cover) return
     setBusy('save'); setError(null)
     try {
-      await saveFiles([new File([await coverFile(cover, picked)], fileName(clip.title), { type: 'image/jpeg' })])
+      await saveFiles([new File([await coverFile(cover, picked, choice.custom?.[picked])], fileName(clip.title), { type: 'image/jpeg' })])
       if (withVideo) onVideo?.(clip.id)
     } catch (e) { setError((e as Error).message) } finally { setBusy(null) }
   }
@@ -180,7 +156,7 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo }: {
         const t = states[c.id]
         if (t?.status !== 'done') continue
         const ch = choices[c.id] ?? t.choice ?? EMPTY
-        files.push(new File([await coverFile(await loadCover(t, ch), styleOf(t, ch))], fileName(c.title), { type: 'image/jpeg' }))
+        files.push(new File([await coverFile(await loadCover(t, ch), styleOf(t, ch), ch.custom?.[styleOf(t, ch)])], fileName(c.title), { type: 'image/jpeg' }))
       }
       await saveFiles(files)
     } catch (e) { setError((e as Error).message) } finally { setBusy(null) }
@@ -189,7 +165,7 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo }: {
 
   const note = !state ? (error ? null : 'busy')
     : state.status === 'queued' || state.status === 'running' ? 'busy'
-    : state.status === 'no_words' ? 'This clip has no captions yet, and the cover’s words come from them. Open the clip in the editor, make its captions, then try again.'
+    : state.status === 'no_words' ? null
     : state.status === 'unavailable' ? 'Thumbnails are being set up. Try again in a few minutes.'
     : state.status === 'failed' || state.status === 'none' ? 'The thumbnail could not be made this time.' : null
 
@@ -225,11 +201,18 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo }: {
               {state?.status !== 'unavailable' && <button type="button" onClick={() => start([clip.id])} className={quiet} style={{ border: `1px solid ${line}` }}>Try again</button>}
             </div>
           )}
+          {state?.status === 'no_words' && (
+            <div className="min-h-[300px] flex items-center justify-center">
+              <NoWords key={clip.id} state={state}
+                onCaptions={async () => { await api('/api/transcribe/retranscribe', { method: 'POST', body: JSON.stringify({ clip_id: clip.id, language_code: 'unknown' }) }); take([{ ...state, captions: 'making' }]) }}
+                onType={async t => take(await makeThumbs([clip.id], false, t))} />
+            </div>
+          )}
           {ready && texts && (
             <>
               <div ref={strip} className={`shrink-0 grid gap-3 p-1 ${all ? 'grid-cols-2 sm:grid-cols-4 lg:grid-cols-6' : 'grid-flow-col auto-cols-[58vw] sm:auto-cols-[168px] overflow-x-auto snap-x snap-mandatory sm:snap-none no-scrollbar'}`}>
                 {(all ? order : order.slice(0, FIRST_STYLES)).map(id => (
-                  <Card key={id} cover={cover} style={id} name={STYLES.find(s => s.id === id)!.name} on={id === picked} first={id === picked} onPick={pick} />
+                  <Card key={id} cover={cover} style={id} name={STYLES.find(s => s.id === id)!.name} custom={choice.custom?.[id]} on={id === picked} first={id === picked} onPick={pick} />
                 ))}
               </div>
               {!all && <button type="button" onClick={() => setMore(true)} className={`${quiet} self-start shrink-0`} style={{ border: `1px solid ${line}` }}>More styles ({order.length - FIRST_STYLES})</button>}
@@ -282,8 +265,10 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo }: {
         {(error || ready || doneCount > 1) && (
           <footer className="shrink-0 flex flex-wrap items-center justify-end gap-2 px-4 sm:px-5 py-3" style={{ borderTop: `1px solid ${line}` }}>
             {error ? <p role="alert" className="mr-auto text-[13px]" style={{ color: '#f87171' }}>{error}{!state && <button type="button" onClick={() => start(ids)} className="ml-2 underline">Try again</button>}</p>
+              : sure ? <p className="mr-auto text-[12px] text-white/60">New words and photos replace these, and your changes go. Press Make again to go on.</p>
               : ready?.changed && <p className="mr-auto text-[12px] text-white/60">The clip was trimmed since. Make again for new words and photos.</p>}
             {ready && <button type="button" disabled={!!busy || ready.more} onClick={again} className={quiet} style={{ border: `1px solid ${line}` }}>{busy === 'again' && <Spinner />}Make again</button>}
+            {ready && onCustomize && <button type="button" disabled={!!busy} onClick={customize} className={quiet} style={{ border: `1px solid ${line}` }}>{busy === 'open' && <Spinner />}Customize</button>}
             {clips.length > 1 && doneCount > 1 && <button type="button" disabled={!!busy} onClick={saveAll} className={quiet} style={{ border: `1px solid ${line}` }}>{busy === 'all' && <Spinner />}Download all {doneCount}</button>}
             {ready && onVideo && videoReady?.(clip.id) && <button type="button" disabled={!!busy || !cover} onClick={() => save(true)} className={quiet} style={{ border: `1px solid ${line}` }}>Cover + video</button>}
             {ready && <button type="button" disabled={!!busy || !cover} onClick={() => save()} className="h-9 px-4 inline-flex items-center gap-2 rounded-lg text-[13px] font-bold text-black bg-[#c8ff00] hover:bg-[#d4ff3d] disabled:opacity-50">{busy === 'save' && <Spinner />}Download cover</button>}
@@ -295,11 +280,8 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo }: {
   )
 }
 
-/**
- * The editors' Thumbnail button. `before`: save the clip first (its cut-out parts and length count); `makeWords`:
- * make its captions when it has none (they ask about the price themselves); it throws with what to tell the user.
- */
-export function ThumbnailButton({ clip, before, makeWords, className, style }: { clip: ThumbClip; before?: () => Promise<unknown>; makeWords?: () => Promise<unknown>; className?: string; style?: React.CSSProperties }) {
+/** The phone editor's Thumbnail button. `before`: save the clip first (its cut-out parts and length count) */
+export function ThumbnailButton({ clip, before, className, style }: { clip: ThumbClip; before?: () => Promise<unknown>; className?: string; style?: React.CSSProperties }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -308,9 +290,8 @@ export function ThumbnailButton({ clip, before, makeWords, className, style }: {
     setBusy(true); setError(null)
     try {
       if ((await before?.()) === false) throw new Error('Couldn’t save your latest edits. Check your connection and try again.')
-      if (makeWords && (await makeThumbs([clip.id]))[0]?.status === 'no_words') await makeWords()
       setOpen(true)
-    } catch (e) { setError(e instanceof Error ? e.message : 'Something went wrong. Please try again.') } finally { setBusy(false) }
+    } catch (e) { setError(why(e)) } finally { setBusy(false) }
   }
   return (
     <>
@@ -320,7 +301,3 @@ export function ThumbnailButton({ clip, before, makeWords, className, style }: {
     </>
   )
 }
-
-export const ThumbnailIcon = ({ size = 13 }: { size?: number }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="5" y="2.5" width="14" height="19" rx="2.5" /><circle cx="12" cy="9.5" r="2.6" /><path d="M8.5 17.5h7" /></svg>
-)

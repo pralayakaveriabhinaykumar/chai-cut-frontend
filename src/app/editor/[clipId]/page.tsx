@@ -26,10 +26,10 @@ export default async function EditorPage({
   searchParams,
 }: {
   params: Promise<{ clipId: string }>
-  searchParams: Promise<{ layout?: string; from?: string }>
+  searchParams: Promise<{ layout?: string; from?: string; tool?: string }>
 }) {
   const { clipId } = await params
-  const { layout: layoutParam, from } = await searchParams
+  const { layout: layoutParam, from, tool } = await searchParams
   // Which clip board it was opened from (the dashboard's AI edit / Manual edit choice): "Clip board" goes back to that one
   const backStart = from === 'ai' || from === 'manual' ? from : undefined
   const initialLayout = layoutParam === 'horizontal' ? 'horizontal' : 'vertical'
@@ -263,5 +263,5 @@ export default async function EditorPage({
 
   const [initialCredits, initialBrandKits, toolGuideLoops, exportIncluded] = await headStart
   return isMobile ? <EditorShellMobile {...shellProps} />
-    : <EditorShell {...shellProps} backStart={backStart} aiMade={aiMade} initialCredits={initialCredits} initialBrandKits={initialBrandKits} toolGuideLoops={toolGuideLoops} exportIncluded={exportIncluded} />
+    : <EditorShell {...shellProps} backStart={backStart} aiMade={aiMade} initialCredits={initialCredits} initialBrandKits={initialBrandKits} toolGuideLoops={toolGuideLoops} exportIncluded={exportIncluded} openTool={tool === 'thumbnail' ? 'thumbnail' : undefined} />
 }

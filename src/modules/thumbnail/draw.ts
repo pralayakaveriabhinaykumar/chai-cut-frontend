@@ -1,7 +1,7 @@
 import { loadFonts } from './fonts'
-import { H, Pen, W, type Cover } from './pen'
+import { H, Pen, W, type Cover, type El } from './pen'
 import { COVERS } from './styles'
-import { textsOf, type ThumbChoice, type ThumbReady } from './types'
+import { textsOf, type Custom, type ThumbChoice, type ThumbReady } from './types'
 
 export { freeLayers } from './pen'
 
@@ -32,27 +32,33 @@ export async function loadCover(t: ThumbReady, choice: ThumbChoice | null): Prom
   const photo = t.photos[Math.min(choice?.photo ?? 0, t.photos.length - 1)] ?? null
   const texts = textsOf(t.plan, choice, t.brand)
   const sticker = choice?.sticker === 'none' ? null : choice?.sticker ?? t.plan.stickers[0] ?? null
-  const names = [...new Set([...OWN, ...(sticker ? [sticker] : [])])]
-  const [person, bg, logo, stickers] = await Promise.all([
-    picture(photo?.url), picture(photo?.bg), picture(t.brand?.logo), Promise.all(names.map(n => picture(stickerUrl(n)))), loadFonts(Object.values(texts)),
+  const items = Object.values(choice?.custom ?? {}).flatMap(c => c.items)
+  const names = [...new Set([...OWN, ...(sticker ? [sticker] : []), ...items.flatMap(i => i.sticker ?? [])])]
+  const keys = [...new Set(items.flatMap(i => i.key ?? []))]
+  const [person, bg, logo, stickers, photos] = await Promise.all([
+    picture(photo?.url), picture(photo?.bg), picture(t.brand?.logo), Promise.all(names.map(n => picture(stickerUrl(n)))),
+    Promise.all(keys.map(k => picture(t.uploads[k]))), loadFonts([...Object.values(texts), ...items.map(i => i.text ?? '')]),
   ])
   if (photo && !person) throw new Error('The photo could not be loaded. Check your connection and try again.')
-  return { photo, person, bg, logo, brand: t.brand, texts, sticker, stickers: new Map(names.flatMap((n, i) => (stickers[i] ? [[n, stickers[i]!] as const] : []))) }
+  return { photo, person, bg, logo, brand: t.brand, texts, sticker, photos: new Map(keys.flatMap((k, i) => (photos[i] ? [[k, photos[i]!] as const] : []))), stickers: new Map(names.flatMap((n, i) => (stickers[i] ? [[n, stickers[i]!] as const] : []))) }
 }
 
-/** Draws one cover, `width` pixels wide */
-export function drawCover(canvas: HTMLCanvasElement, cover: Cover, style: number, width: number) {
-  canvas.width = width
-  canvas.height = Math.round(width * H / W)
+/** Draws one cover, `width` pixels wide, with the user's changes to it; gives back what is on it, the front one last */
+export function drawCover(canvas: HTMLCanvasElement, cover: Cover, style: number, width: number, custom?: Custom): El[] {
+  const height = Math.round(width * H / W)
+  // (setting a size clears the canvas: only when it changes, so dragging doesn't flicker)
+  if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height }
   const c = canvas.getContext('2d')!
   c.imageSmoothingQuality = 'high'
-  ;(COVERS[style] ?? COVERS[1])(new Pen(c, width / W, cover))
+  const pen = new Pen(c, width / W, cover, custom)
+  ;(COVERS[style] ?? COVERS[1])(pen)
+  return pen.finish()
 }
 
 /** The picture to save: 1080 x 1920 JPG */
-export async function coverFile(cover: Cover, style: number): Promise<Blob> {
+export async function coverFile(cover: Cover, style: number, custom?: Custom): Promise<Blob> {
   const canvas = document.createElement('canvas')
-  drawCover(canvas, cover, style, W)
+  drawCover(canvas, cover, style, W, custom)
   const blob = await new Promise<Blob | null>(done => canvas.toBlob(done, 'image/jpeg', .93))
   canvas.width = canvas.height = 0
   if (!blob) throw new Error('The picture could not be made. Try again.')

@@ -18,7 +18,7 @@ import { cleanTrims, trimMap, addTrim, wordsOnTimeline, MAX_CLIP_MS, MIN_CLIP_MS
 import { toTimelineState, toSourceState, rippleDelete, rippleStretch, lockedInRange, insertAtStart, extendEnd, type TimedState } from '@/modules/editor/trimState'
 import { freezeChanged, insertsOf, insertedMs, rippleInsert, isInsert, goesAfterMain, piecesOf, piecesLength, videoAtPieces, timelineAtPieces, rippleCut, pieceAt, speedOf, pieceVideoMs, mainFrom, wordPlaces } from '@/modules/editor/inserts'
 import { PostText, type PostTextValue } from '@/components/clips/PostText'
-import { ThumbnailButton } from '@/components/thumbnail/ThumbnailDialog'
+import { CoverPanel, CoverStage, useCoverStudio } from '@/components/thumbnail/CoverStudio'
 import { BrollPanel, type StockResult } from '@/components/editor/BrollPanel'
 import { VideoPanel, type PanelVideo } from '@/components/editor/VideoPanel'
 import { VideoPartModal, type VideoPart } from '@/components/editor/VideoPartChooser'
@@ -119,7 +119,7 @@ import { toast, dismissToast, showOnScreen, watchActivity } from '@/components/n
 import { TransitionsPanel, TRANSITION_DEFAULT_MS, TRANSITION_KINDS, playedTransitionMs, type TransitionJoin } from '@/components/editor/TransitionsPanel'
 import { transcriptWindowQuery } from '@/modules/editor/transcriptWindow'
 
-type Tool = 'format' | 'subjects' | 'frames' | 'captions' | 'transitions' | 'text' | 'templates' | 'media' | 'music' | 'cleanup' | 'post' | 'brand'
+type Tool = 'format' | 'subjects' | 'frames' | 'captions' | 'transitions' | 'text' | 'templates' | 'media' | 'music' | 'cleanup' | 'post' | 'thumbnail' | 'brand'
 /** Media: the user's imported media, or Library (stock footage) */
 type MediaFilter = 'all' | 'video' | 'audio' | 'image'
 /** 'retrying': no answer (the connection); 'refused': the server answered with a failure — both tried again */
@@ -164,6 +164,8 @@ interface Props {
   backStart?: 'ai' | 'manual'
   /** A Make my clips clip as the AI made it (clip_ai_made): what Reset goes back to. null: none kept */
   aiMade?: AiMade | null
+  /** The tool it opens on (the clip board's Thumbnail ▸ Customize) */
+  openTool?: 'thumbnail'
 }
 
 const LAYOUTS: { id: LayoutType; label: string }[] = [
@@ -271,6 +273,12 @@ const TOOLS: { id: Tool; label: string; title: string; hint: string; icon: React
     hint: 'A title, caption and hashtags to post the clip with. Copy them, or have AI write them again.',
     icon: <path d="M9 4L7 20M17 4l-2 16M4.5 9h16M3.5 15h16" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" fill="none" />,
   },
+  // (user, 2026-12-08: its own tool in the sidebar; it was at the foot of Post)
+  {
+    id: 'thumbnail', label: 'Thumbnail', title: 'Thumbnail',
+    hint: 'Covers for this clip in 20 styles, made from what is said in it and its best photo. Pick one: it opens big, where you can move, change or add anything. Then download it.',
+    icon: <><rect x="5" y="2.5" width="14" height="19" rx="2.5" stroke="currentColor" strokeWidth="1.8" fill="none" /><circle cx="12" cy="9.5" r="2.6" stroke="currentColor" strokeWidth="1.8" fill="none" /><path d="M8.5 17.5h7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></>,
+  },
   {
     // (user, 2026-10-17) Its workshop takes the video's place in the middle, for more room
     id: 'brand', label: 'Brand kit', title: 'Brand kit',
@@ -290,7 +298,7 @@ type AutoRecord = { mode: AutoMode; places: Array<[number, number, string]>; gro
 export function EditorShell({
   clip: savedClip, aiMade = null, videoUrl, words: initialWords, initialSegments,
   initialCaptionStyles, initialTextOverlays, initialAudioTracks, initialTransitions, initialOverlays,
-  initialMusicUrls, initialOriginalSound, initialBrand, initialCredits, initialBrandKits, backStart, toolGuideLoops = true, exportIncluded = false,
+  initialMusicUrls, initialOriginalSound, initialBrand, initialCredits, initialBrandKits, backStart, toolGuideLoops = true, exportIncluded = false, openTool,
 }: Props) {
   // The picture inside the video's black bars (none: the whole frame): the views the editor makes keep inside it
   setFramePicture(pictureOrWhole((savedClip as { picture_box?: Parameters<typeof pictureOrWhole>[0] }).picture_box))
@@ -507,7 +515,7 @@ export function EditorShell({
   const [isFreePlan, setIsFreePlan] = useState(false)
   /** The Free plan's watermark shows on the preview, where the export will put it */
   const showWatermark = useFreeWatermark()
-  const [tool, setTool] = useState<Tool>('subjects')
+  const [tool, setTool] = useState<Tool>(openTool ?? 'subjects')
   // The Transition tiles' two pictures of this clip (a quarter and two thirds in), read in the background soon
   // after the editor opens — not when the tool opens, which showed blank tiles for a moment (user, 2026-10-31).
   // (a second and a half in, so the preview's own video loads first; at once if Transitions opens before that)
@@ -538,7 +546,7 @@ export function EditorShell({
   // tool rail with the options panel closed (a tool opens it), the video, the Preview column on the
   // right at its usual width (Off) and the timeline at its usual height. Sizes dragged while editing
   // last for that visit only; nothing about the layout is remembered.
-  const [optionsOpen, setOptionsOpen] = useState(false)
+  const [optionsOpen, setOptionsOpen] = useState(!!openTool)
   // The brand kit's workshop (in the video's place): open when the tool opens; its X or Done closes it, Edit kit
   // opens it again. Closing the options sidebar leaves it open
   const [kitStudio, setKitStudio] = useState(true)
@@ -933,7 +941,11 @@ export function EditorShell({
   const [timelineHidden, setTimelineHidden] = useState(false)
   // The kit's workshop open: the timeline tucked away for its room (the ⌃ in the timeline bar brings it
   // back); closed, the timeline as it was (user, 2026-10-28)
-  const studioShown = tool === 'brand' && kitStudio
+  const kitShown = tool === 'brand' && kitStudio
+  // (the Thumbnail tool's big cover too)
+  const coverStudio = useCoverStudio({ clip: { id: clip.id, title: postText.title || 'Clip' }, on: tool === 'thumbnail', startOpen: openTool === 'thumbnail', before: () => handleSave(), makeWords: () => ensureCaptions() })
+  const coverShown = tool === 'thumbnail' && coverStudio.open
+  const studioShown = kitShown || coverShown
   // (before the timeline is tucked away below, so the preview doesn't follow that height)
   useLayoutEffect(() => { previewFrozenRef.current = studioShown }, [studioShown])
   const timelineBeforeStudio = useRef<boolean | null>(null)
@@ -954,7 +966,7 @@ export function EditorShell({
   }
   // Esc closes it (not while typing in a field of it)
   useEffect(() => {
-    if (!studioShown) return
+    if (!kitShown) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
       const t = e.target as HTMLElement | null
@@ -965,7 +977,7 @@ export function EditorShell({
     // (before the editor's other Esc handlers, which let go of what's picked)
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [studioShown]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [kitShown]) // eslint-disable-line react-hooks/exhaustive-deps
   // Cleanup: the list of cuts can be folded away
   const [cutsOpen, setCutsOpen] = useState(true)
   // Lengths of music files added in this session (read from the file), so their timeline bars
@@ -8579,14 +8591,9 @@ export function EditorShell({
             {tool === 'post' && (
               <div className="p-4">
                 <PostText clipId={clip.id} value={postText} prepare={async () => { await handleSave(); await ensureCaptions() }} onChange={v => { refreshCredits(); setPostText({ title: v.title, post_caption: v.post_caption, hashtags: v.hashtags }) }} />
-                <div className="mt-4 pt-4" style={{ borderTop: '1px solid rgb(var(--ed-fg) / 0.1)' }}>
-                  <p className="text-xs font-semibold" style={{ color: 'rgb(var(--ed-fg) / 0.85)' }}>Thumbnail</p>
-                  <p className="text-[11px] mt-1 mb-2.5 leading-relaxed" style={{ color: 'rgb(var(--ed-fg) / 0.5)' }}>Covers made from this clip&rsquo;s best line and best photo. Pick one and download it.</p>
-                  <ThumbnailButton clip={{ id: clip.id, title: postText.title || 'Clip' }} before={handleSave} makeWords={ensureCaptions}
-                    className="flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-xs font-bold transition-opacity hover:opacity-90 disabled:opacity-60" style={{ background: '#c8ff00', color: '#000' }} />
-                </div>
               </div>
             )}
+            {tool === 'thumbnail' && <CoverPanel s={coverStudio} />}
 
             {/* Background music. The file isn't uploaded yet (same as the phone editor):
                 TODO(backend): upload the track so the export can mix it in */}
@@ -8847,6 +8854,12 @@ export function EditorShell({
           {tool === 'brand' && kitStudio && (
             <div className="absolute inset-0 overflow-hidden" style={{ zIndex: 30, borderRadius: 'inherit', background: 'var(--ed-panel)' }}>
               <BrandKitStudio brand={brand} onKitId={brandOn?.kit_id ?? null} onTurnOn={turnBrandOn} onTurnOff={turnBrandOff} onClose={closeKitStudio} clipMock={false} />
+            </div>
+          )}
+          {/* Thumbnail: the picked cover in the video's place, to move and add things on (CoverStudio.tsx) */}
+          {coverShown && (
+            <div className="absolute inset-0 overflow-hidden" style={{ zIndex: 30, borderRadius: 'inherit', background: 'var(--ed-panel)' }}>
+              <CoverStage s={coverStudio} onClose={() => coverStudio.setOpen(false)} />
             </div>
           )}
           {/* Canvas toolbar, centred: the layouts as one sliding switch, then the Motion button.
@@ -10104,7 +10117,7 @@ function AmbientGlow({ videoRef }: { videoRef: React.RefObject<HTMLVideoElement 
   return <canvas ref={ref} width={32} height={18} className="ed-ambient" aria-hidden="true" />
 }
 
-/** The tools down the rail — Brand kit back on it, last, under Post (user, 2026-10-31; it was only in the top
+/** The tools down the rail — Brand kit back on it, last, under Thumbnail (user, 2026-10-31; it was only in the top
  *  bar's Brand menu from 2026-10-28, which still opens it too) */
 // (Format isn't on the rail: user, 2026-10-29 — sections are picked and changed on the timeline and the video)
 const RAIL_TOOLS = TOOLS.filter(t => t.id !== 'format')
