@@ -12,6 +12,8 @@ export interface ThumbPlan {
   label: string
   strip: string
   stickers: string[]
+  /** 'title': from before 2026-12-08, when a clip without captions got its title; made again (services/thumbnails.ts) */
+  from?: 'ai' | 'typed' | 'title'
 }
 export interface ThumbPhoto {
   /** The person cut out (see-through round them), or with `scene` a whole frame (nobody in the clip) */
@@ -37,11 +39,25 @@ export const TEXT_FIELDS = {
 } as const
 export type TextField = keyof typeof TEXT_FIELDS
 export type Texts = Record<TextField, string>
-export interface ThumbChoice { style: number | null; photo: number; texts: Partial<Texts>; /** null: the AI's; 'none': no sticker, circle or arrow */ sticker: string | null }
+export interface ThumbChoice { style: number | null; photo: number; texts: Partial<Texts>; /** null: the AI's; 'none': no sticker, circle or arrow */ sticker: string | null; /** The user's own changes, for each style they changed */ custom?: Record<string, Custom> }
+
+/** What the user did to a thing the style put there: moved (cover units), sized, turned (radians), its place front to back */
+export interface Change { dx?: number; dy?: number; s?: number; r?: number; z?: number; hide?: boolean; color?: string }
+/** Something the user added. x, y: its middle; size: letters' height, or its width */
+export interface CoverItem {
+  id: string; type: 'text' | 'photo' | 'sticker' | 'ring' | 'arrow'; x: number; y: number; size: number; r: number; z?: number
+  text?: string; font?: 'heavy' | 'sans' | 'serif' | 'round'; color?: string; outline?: string | null; bg?: string | null
+  /** photo: its file in storage, height ÷ width, and shape */
+  key?: string; ratio?: number; shape?: 'square' | 'round' | 'circle'; sticker?: string
+}
+export interface Custom { o: Record<string, Change>; items: CoverItem[] }
+export const MAX_ITEMS = 30
 
 export type ThumbState =
-  | { clip_id: string; status: 'none' | 'queued' | 'running' | 'failed' | 'unavailable' | 'no_words'; more?: undefined }
-  | { clip_id: string; status: 'done'; more: boolean; plan: ThumbPlan; photos: ThumbPhoto[]; choice: ThumbChoice | null; brand: ThumbBrand | null; changed: boolean }
+  | { clip_id: string; status: 'none' | 'queued' | 'running' | 'failed' | 'unavailable'; more?: undefined }
+  /** No captions. credits: what making them costs (0: nothing); captions: being made now, or made and nobody spoke */
+  | { clip_id: string; status: 'no_words'; more?: undefined; credits: number; captions: 'making' | 'silent' | 'failed' | null }
+  | { clip_id: string; status: 'done'; more: boolean; plan: ThumbPlan; photos: ThumbPhoto[]; choice: ThumbChoice | null; brand: ThumbBrand | null; changed: boolean; /** Links to the photos the user added, by key */ uploads: Record<string, string> }
 export type ThumbReady = Extract<ThumbState, { status: 'done' }>
 
 export const STICKERS = ['pill', 'bone', 'syringe', 'stethoscope', 'blood', 'heart', 'brain', 'tooth', 'lungs', 'money-bag', 'cash', 'coin', 'chart-up', 'chart-down',
@@ -97,15 +113,50 @@ export function textsOf(plan: ThumbPlan, choice: ThumbChoice | null, brand: Thum
 }
 
 export const MAX_TEXT = 60
+const num = (v: unknown, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(Math.min(hi, Math.max(lo, v)) * 1000) / 1000 : undefined)
+const hex = (v: unknown) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : undefined)
+const pick = <T extends string>(v: unknown, all: readonly T[]) => (all.includes(v as T) ? v as T : undefined)
+/** Where a clip's added photos are kept */
+export const uploadPrefix = (clipId: string) => `thumb-photos/${clipId}/`
+const tidy = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T
+
+function cleanCustom(raw: unknown, clipId: string): Custom {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as { o?: unknown; items?: unknown }, o: Custom['o'] = {}
+  for (const [id, v] of Object.entries((r.o && typeof r.o === 'object' ? r.o : {}) as Record<string, Change>).slice(0, 40)) {
+    if (!/^[a-z][a-z0-9-]{0,30}$/i.test(id) || !v || typeof v !== 'object') continue
+    o[id] = tidy({ dx: num(v.dx, -2000, 2000), dy: num(v.dy, -3000, 3000), s: num(v.s, .1, 8), r: num(v.r, -7, 7), z: num(v.z, -1e4, 1e6), hide: v.hide === true || undefined, color: hex(v.color) })
+  }
+  const items = (Array.isArray(r.items) ? r.items : []).slice(0, MAX_ITEMS).flatMap((v): CoverItem[] => {
+    const type = pick(v?.type, ['text', 'photo', 'sticker', 'ring', 'arrow'] as const)
+    if (!type || typeof v.id !== 'string' || !/^x-[a-z0-9]{1,20}$/.test(v.id)) return []
+    // (only a photo added to this clip)
+    const key = type === 'photo' && typeof v.key === 'string' && v.key.startsWith(uploadPrefix(clipId)) && /^[\w-]+\.(webp|png|jpg)$/.test(v.key.slice(uploadPrefix(clipId).length)) ? v.key as string : undefined
+    const sticker = pick(v.sticker, STICKERS)
+    if ((type === 'photo' && !key) || (type === 'sticker' && !sticker)) return []
+    return [tidy({
+      id: v.id as string, type, x: num(v.x, -1000, 2080) ?? 540, y: num(v.y, -1000, 2920) ?? 960, size: num(v.size, 20, 3000) ?? 200, r: num(v.r, -7, 7) ?? 0, z: num(v.z, -1e4, 1e6),
+      text: type === 'text' ? String(v.text ?? '').slice(0, 200) : undefined, font: pick(v.font, ['heavy', 'sans', 'serif', 'round'] as const), color: hex(v.color),
+      outline: v.outline === null ? null : hex(v.outline), bg: v.bg === null ? null : hex(v.bg), key, ratio: num(v.ratio, .1, 10), shape: pick(v.shape, ['square', 'round', 'circle'] as const), sticker,
+    })]
+  })
+  return { o, items }
+}
+
 /** What the browser sends to keep, made safe */
-export function cleanChoice(raw: unknown): ThumbChoice {
+export function cleanChoice(raw: unknown, clipId = ''): ThumbChoice {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
   const t = (o.texts && typeof o.texts === 'object' ? o.texts : {}) as Record<string, unknown>
   const texts: Partial<Texts> = {}
   for (const k of Object.keys(TEXT_FIELDS) as TextField[]) if (typeof t[k] === 'string') texts[k] = [...(t[k] as string).replace(/\s+/g, ' ')].slice(0, MAX_TEXT).join('')
+  const custom: Record<string, Custom> = {}
+  for (const { id } of STYLES) {
+    const c = (o.custom as Record<string, unknown> | undefined)?.[id]
+    if (c) custom[id] = cleanCustom(c, clipId)
+  }
   return {
     style: STYLES.some(s => s.id === o.style) ? o.style as number : null,
     photo: Number.isInteger(o.photo) ? Math.min(9, Math.max(0, o.photo as number)) : 0,
+    ...(Object.keys(custom).length ? { custom } : {}),
     texts, sticker: o.sticker === 'none' || (STICKERS as readonly unknown[]).includes(o.sticker) ? o.sticker as string : null,
   }
 }

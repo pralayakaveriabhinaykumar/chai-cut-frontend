@@ -1,0 +1,544 @@
+'use client'
+
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Spinner } from '@/components/ui/spinner'
+import { usePolling } from '@/lib/usePolling'
+import { coverFile, drawCover, freeLayers, loadCover, stickerUrl } from '@/modules/thumbnail/draw'
+import { H, W, type Cover, type El } from '@/modules/thumbnail/pen'
+import { FIRST_STYLES, MAX_ITEMS, MAX_TEXT, STICKERS, STYLES, styleOrder, TEXT_FIELDS, textsOf, type Change, type CoverItem, type Custom, type Rows, type TextField, type ThumbChoice, type ThumbState } from '@/modules/thumbnail/types'
+import { api, BTN, Card, drawnFrom, EMPTY, fg, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, ThumbnailIcon, why, type ThumbClip } from './shared'
+
+// ── The editor's Thumbnail tool (user, 2026-12-08) ────────────────────────────
+// The covers are in the sidebar (CoverPanel); the picked one opens big in the video's place (CoverStage), where
+// everything on it can be dragged, sized, turned, recoloured and deleted, and text, photos, stickers, circles and
+// arrows added. Nothing here uses the AI but Make thumbnail and Make again.
+
+const NONE: Custom = { o: {}, items: [] }
+const UNDO_MAX = 60
+const newId = () => `x-${Math.random().toString(36).slice(2, 10)}`
+
+/** A photo made small enough to keep (1400 px at most), its see-through parts kept */
+async function smallPhoto(file: File): Promise<{ blob: Blob; ratio: number }> {
+  const img = await createImageBitmap(file).catch(() => null)
+  if (!img) throw new Error('This photo can’t be opened. Add a JPG, PNG or WebP.')
+  const k = Math.min(1, 1400 / Math.max(img.width, img.height)), c = document.createElement('canvas')
+  c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k))
+  c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height)
+  const ratio = c.height / c.width, as = (type: string) => new Promise<Blob | null>(r => c.toBlob(r, type, 0.9))
+  // (Safari can't make WebP and gives a PNG, heavy for a photograph: a JPG then)
+  let blob = await as('image/webp')
+  if (blob?.type !== 'image/webp' && file.type === 'image/jpeg') blob = await as('image/jpeg')
+  c.width = c.height = 0
+  if (!blob) throw new Error('This photo can’t be opened. Try another one.')
+  return { blob, ratio }
+}
+
+export function useCoverStudio({ clip, on, startOpen, before, makeWords }: {
+  clip: ThumbClip
+  /** The Thumbnail tool is the one open */
+  on: boolean
+  /** Opens the cover by itself (the clip board's Customize) */
+  startOpen?: boolean
+  /** Saves the clip first: its length and cut-out parts count */
+  before: () => Promise<unknown>
+  /** Makes the clip's captions (asks about their price itself) */
+  makeWords: () => Promise<unknown>
+}) {
+  const [state, setState] = useState<ThumbState | null>(null)
+  const [mine, setMine] = useState<ThumbChoice | null>(null)
+  const [uploads, setUploads] = useState<Record<string, string>>({})
+  const [cover, setCover] = useState<Cover | null>(null)
+  const [open, setOpen] = useState(false)
+  const [sel, setSel] = useState<string | null>(null)
+  const [busy, setBusy] = useState<'make' | 'photo' | 'save' | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [past, setPast] = useState<ThumbChoice[]>([])
+  const [next, setNext] = useState<ThumbChoice[]>([])
+
+  // (a photo just added: its link until the next reading brings it)
+  const ready = useMemo(() => (state?.status === 'done' ? { ...state, uploads: { ...uploads, ...state.uploads } } : null), [state, uploads])
+  const choice = mine ?? ready?.choice ?? EMPTY
+  const style = ready ? styleOf(ready, choice) : 0
+  const custom = choice.custom?.[style] ?? NONE
+  const now = useRef({ ready, choice, style, custom })
+  now.current = { ready, choice, style, custom }
+
+  // The saved covers when the tool first opens (no AI)
+  const asked = useRef(false)
+  const wantOpen = useRef(!!startOpen)
+  const load = useCallback(async () => {
+    setError(null)
+    try {
+      const [s] = await readThumbs([clip.id])
+      setState(s)
+      if (wantOpen.current && s.status === 'done') { wantOpen.current = false; setOpen(true) }
+    } catch (e) { asked.current = false; setError(why(e)) }
+  }, [clip.id])
+  useEffect(() => { if (on && !asked.current) { asked.current = true; void load() } }, [on, load])
+  const waiting = state?.status === 'queued' || state?.status === 'running' || (state?.status === 'done' && state.more)
+  usePolling(async () => setState((await readThumbs([clip.id]))[0]), !!waiting)
+
+  const drawn = ready && drawnFrom(clip.id, ready, choice)
+  useEffect(() => {
+    const { ready: r, choice: c } = now.current
+    if (!on || !drawn || !r) return
+    let off = false
+    loadCover(r, c).then(x => { if (!off) setCover(x) }, e => { if (!off) setError(why(e)) })
+    return () => { off = true }
+  }, [drawn, on])
+  useEffect(() => { if (!on) { setSel(null); freeLayers() } }, [on])
+
+  // ── Changes, kept a moment after the last one ──
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const unsaved = useRef<ThumbChoice | null>(null)
+  const flush = useCallback(() => {
+    const c = unsaved.current
+    if (!c) return
+    unsaved.current = null
+    keepChoice(clip.id, c).then(r => { if (!r.ok) throw new Error() }).catch(() => { unsaved.current ??= c; setError('Your cover’s last changes aren’t saved yet. Check your connection.') })
+  }, [clip.id])
+  useEffect(() => {
+    window.addEventListener('pagehide', flush)
+    return () => { window.removeEventListener('pagehide', flush); if (timer.current) clearTimeout(timer.current); flush() }
+  }, [flush])
+  const keep = useCallback((c: ThumbChoice) => {
+    now.current.choice = c
+    setMine(c); setError(null)
+    unsaved.current = c
+    if (timer.current) clearTimeout(timer.current)
+    timer.current = setTimeout(flush, 700)
+  }, [flush])
+  // One step of undo for a run of the same change (typing a word, a colour being dragged through)
+  const last = useRef({ tag: '', at: 0 })
+  const change = useCallback((c: Partial<ThumbChoice>, tag = '') => {
+    const was = now.current.choice, t = Date.now()
+    if (!tag || last.current.tag !== tag || t - last.current.at > 1200) setPast(p => [...p.slice(1 - UNDO_MAX), was])
+    last.current = { tag, at: t }
+    setNext([])
+    keep({ ...was, ...c })
+  }, [keep])
+  const setCustom = useCallback((c: Custom, tag = '') => {
+    const { choice: was, style: s } = now.current
+    // (style too: the covers' order could otherwise move the changed one away)
+    change({ style: s, custom: { ...was.custom, [s]: c } }, tag)
+  }, [change])
+  const edit = useCallback((id: string, c: Partial<Change> & Partial<CoverItem>, tag = '') => {
+    const { custom: was } = now.current
+    setCustom(was.items.some(i => i.id === id) ? { ...was, items: was.items.map(i => (i.id === id ? { ...i, ...c } : i)) } : { ...was, o: { ...was.o, [id]: { ...was.o[id], ...c } } }, tag && `${id}:${tag}`)
+  }, [setCustom])
+  const remove = useCallback((id: string) => {
+    const { custom: was } = now.current
+    setCustom(was.items.some(i => i.id === id) ? { ...was, items: was.items.filter(i => i.id !== id) } : { ...was, o: { ...was.o, [id]: { ...was.o[id], hide: true } } })
+    setSel(null)
+  }, [setCustom])
+  const add = useCallback((it: Omit<CoverItem, 'id' | 'x' | 'y' | 'r'>) => {
+    const { custom: was } = now.current
+    if (was.items.length >= MAX_ITEMS) { setError(`A cover can have up to ${MAX_ITEMS} added things.`); return }
+    const n = was.items.length % 5, item: CoverItem = { id: newId(), x: 540 + n * 30, y: 860 + n * 40, r: 0, ...it }
+    setCustom({ ...was, items: [...was.items, item] })
+    setOpen(true); setSel(item.id)
+  }, [setCustom])
+  const step = (from: ThumbChoice[], setFrom: typeof setPast, setTo: typeof setPast) => {
+    const to = from[from.length - 1]
+    if (!to) return
+    // (what is shown now goes on the other list: read before keep() changes it)
+    const was = now.current.choice
+    setFrom(from.slice(0, -1)); setTo(t => [...t, was]); last.current.tag = ''
+    keep(to)
+  }
+  const undo = () => step(past, setPast, setNext), redo = () => step(next, setNext, setPast)
+
+  async function start(opts: { again?: boolean; text?: Rows } = {}) {
+    setBusy('make'); setError(null)
+    try {
+      if (opts.again) { unsaved.current = null; if (timer.current) clearTimeout(timer.current) }
+      await before()
+      const [s] = await makeThumbs([clip.id], opts.again, opts.text)
+      // (words, places and additions belonged to the old covers)
+      if (opts.again && s.status !== 'done') { setMine(null); setPast([]); setNext([]); setSel(null); setOpen(false) }
+      setState(s)
+    } catch (e) { setError(why(e)) } finally { setBusy(null) }
+  }
+  /** No captions: made in the editor, as its Captions tool does, then the covers */
+  async function captionsFirst() {
+    await before()
+    await makeWords()
+    setState((await makeThumbs([clip.id]))[0])
+  }
+  async function addPhotos(files: File[]) {
+    if (!now.current.ready) return
+    setBusy('photo'); setError(null)
+    try {
+      for (const f of files.filter(x => x.type.startsWith('image/')).slice(0, 5)) {
+        const { blob, ratio } = await smallPhoto(f)
+        const { key, url } = await api<{ key: string; url: string }>(`/api/clips/${clip.id}/thumbnail`, { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob })
+        setUploads(u => ({ ...u, [key]: url }))
+        add({ type: 'photo', key, ratio, size: ratio > 1.2 ? 380 : 520, shape: 'square' })
+      }
+    } catch (e) { setError(why(e)) } finally { setBusy(null) }
+  }
+  async function download() {
+    if (!cover) return
+    setBusy('save'); setError(null)
+    try { await saveFiles([new File([await coverFile(cover, style, custom)], fileName(clip.title), { type: 'image/jpeg' })]) } catch (e) { setError(why(e)) } finally { setBusy(null) }
+  }
+  /** The style as it came, its changes and additions gone (Undo brings them back) */
+  function original() {
+    const { [style]: _, ...rest } = choice.custom ?? {}
+    change({ custom: rest }); setSel(null)
+  }
+  return {
+    state, ready, choice, style, custom, cover, open: open && !!ready, setOpen, sel, setSel, busy, error, change, setCustom, edit, remove, add, undo, redo, canUndo: past.length > 0, canRedo: next.length > 0,
+    start, captionsFirst, addPhotos, download, original, retry: load, title: clip.title,
+  }
+}
+export type CoverStudio = ReturnType<typeof useCoverStudio>
+
+const NAMES: Record<string, string> = { person: 'Person', sticker: 'Sticker', ring: 'Circle', arrow: 'Arrow', logo: 'Logo', quote: 'Quote mark', panel: 'White panel', bubble: 'Speech bubble', photo: 'Photo', text: 'Text' }
+const nameOf = (e: Pick<El, 'id' | 'kind'>) => (e.id in TEXT_FIELDS ? TEXT_FIELDS[e.id as TextField] : NAMES[e.id.replace(/\d+$/, '')] ?? NAMES[e.kind] ?? 'Shape')
+
+/** Every thing on the cover as it would be drawn with `custom` (nothing shown) */
+function elementsOf(cover: Cover, style: number, custom: Custom): El[] {
+  return drawCover(document.createElement('canvas'), cover, style, 54, custom)
+}
+
+// ── The big cover ─────────────────────────────────────────────────────────────
+type Drag = { id: string; mode: 'move' | 'size' | 'turn'; px: number; py: number; el: El; moved: boolean }
+
+export function CoverStage({ s, onClose }: { s: CoverStudio; onClose: () => void }) {
+  const { cover, style, custom, sel, setSel } = s
+  const area = useRef<HTMLDivElement>(null)
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const [height, setHeight] = useState(0)
+  const [els, setEls] = useState<El[]>([])
+  /** While dragging: the change so far, kept (one undo step) when let go */
+  const [live, setLive] = useState<Custom | null>(null)
+  const [guide, setGuide] = useState<{ x: boolean; y: boolean }>({ x: false, y: false })
+  const drag = useRef<Drag | null>(null)
+  const shown = live ?? custom
+  const k = height / H
+
+  useLayoutEffect(() => {
+    const el = area.current
+    if (!el) return
+    const fit = () => setHeight(Math.max(200, Math.floor(Math.min(el.clientHeight, el.clientWidth * 16 / 9))))
+    fit()
+    const ro = new ResizeObserver(fit)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  useEffect(() => {
+    if (!cover || !height) return
+    const f = requestAnimationFrame(() => { if (canvas.current) setEls(drawCover(canvas.current, cover, style, Math.min(W, Math.round(height * 9 / 16 * Math.min(2, window.devicePixelRatio || 1))), shown)) })
+    return () => cancelAnimationFrame(f)
+  }, [cover, style, shown, height])
+  const picked = els.find(e => e.id === sel && !e.hidden) ?? null
+
+  /** A pointer's place on the cover, in its own units */
+  const at = (e: { clientX: number; clientY: number }) => { const r = canvas.current!.getBoundingClientRect(); return { x: (e.clientX - r.left) / k, y: (e.clientY - r.top) / k } }
+  const inside = (e: El, x: number, y: number) => {
+    const dx = x - e.cx, dy = y - e.cy, c = Math.cos(-e.r), n = Math.sin(-e.r), room = 12
+    return Math.abs(dx * c - dy * n) <= e.w * e.s / 2 + room && Math.abs(dx * n + dy * c) <= e.h * e.s / 2 + room
+  }
+  function grab(e: React.PointerEvent, mode: Drag['mode'], el: El) {
+    const p = at(e)
+    drag.current = { id: el.id, mode, px: p.x, py: p.y, el, moved: false }
+    area.current?.setPointerCapture(e.pointerId)
+  }
+  function down(e: React.PointerEvent) {
+    if (e.button !== 0 || !cover) return
+    const p = at(e), hit = [...els].reverse().filter(x => !x.hidden && inside(x, p.x, p.y))
+    // The picked one keeps being the one dragged where things overlap; else the front one
+    const el = hit.find(x => x.id === sel) ?? hit[0]
+    setSel(el?.id ?? null)
+    if (el) grab(e, 'move', el)
+  }
+  function move(e: React.PointerEvent) {
+    const d = drag.current
+    if (!d) return
+    const p = at(e), { el } = d
+    if (!d.moved && Math.hypot(p.x - d.px, p.y - d.py) * k < 3) return
+    d.moved = true
+    let c: { x?: number; y?: number; s?: number; r?: number }
+    if (d.mode === 'move') {
+      let x = el.cx + p.x - d.px, y = el.cy + p.y - d.py
+      // It catches on the cover's middle (Alt: not)
+      const snap = { x: !e.altKey && Math.abs(x - W / 2) < 12, y: !e.altKey && Math.abs(y - H / 2) < 12 }
+      if (snap.x) x = W / 2
+      if (snap.y) y = H / 2
+      setGuide(snap)
+      c = { x, y }
+    } else if (d.mode === 'size') c = { s: Math.max(.05, Math.hypot(p.x - el.cx, p.y - el.cy) / Math.max(1, Math.hypot(d.px - el.cx, d.py - el.cy))) }
+    else {
+      let r = el.r + Math.atan2(p.y - el.cy, p.x - el.cx) - Math.atan2(d.py - el.cy, d.px - el.cx)
+      r = Math.atan2(Math.sin(r), Math.cos(r))
+      const q = Math.PI / 4, near = Math.round(r / q) * q
+      c = { r: !e.altKey && Math.abs(r - near) < .05 ? near : r }
+    }
+    setLive(moveTo(custom, el, c))
+  }
+  function up() {
+    const d = drag.current
+    drag.current = null
+    setGuide({ x: false, y: false })
+    if (d?.moved && live) s.setCustom(live)
+    setLive(null)
+  }
+
+  // Keys work on the cover while it is open, not on the clip behind it (Delete would take a part of the video)
+  const keys = useRef<(e: KeyboardEvent) => void>(() => {})
+  keys.current = e => {
+    const t = e.target as HTMLElement | null
+    // (a question asked over it has its own keys; a field keeps its typing)
+    if (t?.closest('[role="dialog"], [role="alertdialog"]') || document.querySelector('[role="alertdialog"]')) return
+    e.stopPropagation()
+    const typing = !!t?.closest('input, textarea, select'), mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase()
+    if (e.key === 'Escape') { if (typing) t!.blur(); else if (sel) setSel(null); else onClose(); return }
+    if (typing) return
+    if (mod && key === 'z') { e.preventDefault(); if (e.shiftKey) s.redo(); else s.undo(); return }
+    if (mod && key === 'y') { e.preventDefault(); s.redo(); return }
+    if (!picked || mod) return
+    if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); s.remove(picked.id); return }
+    const by = e.shiftKey ? 50 : 5, go = ({ ArrowLeft: [-by, 0], ArrowRight: [by, 0], ArrowUp: [0, -by], ArrowDown: [0, by] } as Record<string, [number, number]>)[e.key]
+    if (go) { e.preventDefault(); s.setCustom(moveTo(custom, picked, { x: picked.cx + go[0], y: picked.cy + go[1] }), `${picked.id}:keys`) }
+  }
+  useEffect(() => {
+    const f = (e: KeyboardEvent) => keys.current(e)
+    window.addEventListener('keydown', f, true)
+    return () => window.removeEventListener('keydown', f, true)
+  }, [])
+
+  const order = (front: boolean) => {
+    if (!picked) return
+    const zs = els.filter(e => e.id !== picked.id).map(e => e.z)
+    // (behind: just under the lowest thing, still over the background)
+    s.edit(picked.id, { z: front ? Math.max(1e5, ...zs) + 1 : Math.min(...zs) - .01 })
+  }
+  const bar = `${BTN} h-8 px-2.5 text-[12px]`
+  return (
+    <div className="absolute inset-0 flex flex-col" style={{ color: 'var(--ed-text)' }}
+      onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); e.stopPropagation() } }}
+      onDrop={e => { if (e.dataTransfer.files.length) { e.preventDefault(); e.stopPropagation(); void s.addPhotos([...e.dataTransfer.files]) } }}>
+      <header className="shrink-0 flex flex-wrap items-center gap-1 px-3 py-2" style={{ borderBottom: `1px solid ${fg(0.08)}` }}>
+        <span className="text-[13px] font-semibold mr-2">{STYLES.find(x => x.id === style)?.name}</span>
+        <button type="button" className={bar} disabled={!s.canUndo} onClick={s.undo} title="Undo (Ctrl+Z)">Undo</button>
+        <button type="button" className={bar} disabled={!s.canRedo} onClick={s.redo} title="Redo (Ctrl+Y)">Redo</button>
+        {isCustom(custom) && <button type="button" className={bar} onClick={s.original}>Back to original</button>}
+        <span className="flex-1" />
+        <button type="button" disabled={!cover || !!s.busy} onClick={s.download} className="h-8 px-3.5 inline-flex items-center gap-2 rounded-lg text-[12px] font-bold text-black bg-[#c8ff00] hover:bg-[#d4ff3d] disabled:opacity-50">{s.busy === 'save' && <Spinner />}Download cover</button>
+        <button type="button" aria-label="Close the cover, back to the video" title="Back to the video" onClick={onClose} className={`${BTN} w-8 h-8 text-lg`}>×</button>
+      </header>
+
+      <div ref={area} className="relative flex-1 min-h-0 m-4 flex items-center justify-center" style={{ touchAction: 'none' }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
+        <div className="relative" style={{ width: height * 9 / 16, height }}>
+          <canvas ref={canvas} aria-label="Your cover" className="block w-full h-full rounded-lg" style={{ background: fg(0.05), cursor: 'move' }} />
+          {!cover && <span className="absolute inset-0 flex items-center justify-center"><Spinner /></span>}
+          {live && (
+            <>
+              {/* What Instagram's grid shows of it */}
+              {[240, 1680].map(y => <span key={y} className="absolute left-0 right-0 pointer-events-none" style={{ top: y * k, borderTop: '1px dashed rgba(255,255,255,0.5)' }} />)}
+              {guide.x && <span className="absolute top-0 bottom-0 pointer-events-none" style={{ left: '50%', borderLeft: '1px solid #c8ff00' }} />}
+              {guide.y && <span className="absolute left-0 right-0 pointer-events-none" style={{ top: '50%', borderTop: '1px solid #c8ff00' }} />}
+            </>
+          )}
+          {picked && (
+            <div className="absolute pointer-events-none" style={{
+              left: picked.cx * k, top: picked.cy * k, width: picked.w * picked.s * k, height: picked.h * picked.s * k,
+              transform: `translate(-50%, -50%) rotate(${picked.r}rad)`, outline: '2px solid #c8ff00', outlineOffset: 3, borderRadius: 2,
+            }}>
+              {([[0, 0, 'nwse'], [1, 0, 'nesw'], [0, 1, 'nesw'], [1, 1, 'nwse']] as const).map(([x, y, cur]) => (
+                <span key={`${x}${y}`} aria-hidden="true" className="absolute pointer-events-auto w-3.5 h-3.5 rounded-full bg-white" style={{ left: `${x * 100}%`, top: `${y * 100}%`, transform: `translate(${x ? 0 : -100}%, ${y ? 0 : -100}%)`, border: '2px solid #0c0c0e', boxShadow: '0 0 0 2px #c8ff00', cursor: `${cur}-resize` }}
+                  onPointerDown={e => { e.stopPropagation(); grab(e, 'size', picked) }} />
+              ))}
+              <span aria-hidden="true" title="Turn" className="absolute pointer-events-auto w-5 h-5 rounded-full bg-[#c8ff00] flex items-center justify-center text-black text-[12px] leading-none" style={{ left: '50%', top: picked.cy - picked.h * picked.s / 2 < 70 ? 'calc(100% + 12px)' : -32, transform: 'translateX(-50%)', cursor: 'grab' }}
+                onPointerDown={e => { e.stopPropagation(); grab(e, 'turn', picked) }}>↻</span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <footer className="shrink-0 min-h-[52px] flex flex-wrap items-center justify-center gap-2 px-3 py-2" style={{ borderTop: `1px solid ${fg(0.08)}` }}>
+        {s.error ? <p role="alert" className="text-[12px]" style={{ color: '#f87171' }}>{s.error}</p>
+          : picked ? <PickedBar s={s} el={picked} onOrder={order} />
+          : <p className="text-[12px]" style={{ color: fg(0.55) }}>Click anything on the cover to move, size, turn or change it. Add text and photos from the sidebar.</p>}
+      </footer>
+    </div>
+  )
+}
+
+/** `el` put somewhere else, sized (times what it was) or turned */
+function moveTo(was: Custom, el: El, c: { x?: number; y?: number; s?: number; r?: number }): Custom {
+  if (el.item) return { ...was, items: was.items.map(i => (i.id === el.id ? { ...i, x: c.x ?? i.x, y: c.y ?? i.y, r: c.r ?? i.r, size: Math.min(3000, Math.max(20, el.item!.size * (c.s ?? 1))) } : i)) }
+  const o = was.o[el.id] ?? {}
+  // (dx, dy count from where the style puts it: el is where it is now)
+  return { ...was, o: { ...was.o, [el.id]: {
+    ...o, ...(c.x !== undefined ? { dx: (o.dx ?? 0) + c.x - el.cx } : {}), ...(c.y !== undefined ? { dy: (o.dy ?? 0) + c.y - el.cy } : {}),
+    ...(c.s !== undefined ? { s: Math.min(8, Math.max(.1, el.s * c.s)) } : {}), ...(c.r !== undefined ? { r: c.r } : {}),
+  } } }
+}
+
+const SWATCHES = ['#ffffff', '#000000', '#ffd60a', '#ff1c1c', '#c8ff00', '#1fd6ff']
+function Colour({ label, value, none, onPick }: { label: string; value: string | null | undefined; none?: boolean; onPick: (c: string | null) => void }) {
+  return (
+    <span className="inline-flex items-center gap-1 text-[11px]" style={{ color: fg(0.6) }}>
+      {label}
+      {none && <button type="button" aria-label={`${label}: none`} aria-pressed={!value} onClick={() => onPick(null)} className="w-5 h-5 rounded-full text-[10px]" style={{ border: `1px solid ${fg(0.3)}`, boxShadow: !value ? '0 0 0 2px #c8ff00' : undefined }}>⊘</button>}
+      {SWATCHES.map(c => <button key={c} type="button" aria-label={`${label} ${c}`} aria-pressed={value === c} onClick={() => onPick(c)} className="w-5 h-5 rounded-full" style={{ background: c, border: `1px solid ${fg(0.3)}`, boxShadow: value === c ? '0 0 0 2px #c8ff00' : undefined }} />)}
+      <input type="color" aria-label={`${label}: any colour`} value={value ?? '#ffffff'} onChange={e => onPick(e.target.value)} className="w-6 h-6 p-0 bg-transparent cursor-pointer" />
+    </span>
+  )
+}
+
+/** What can be done with the picked thing */
+function PickedBar({ s, el, onOrder }: { s: CoverStudio; el: El; onOrder: (front: boolean) => void }) {
+  const it = el.item, field = !it && el.id in TEXT_FIELDS ? el.id as TextField : null
+  const texts = s.ready ? textsOf(s.ready.plan, s.choice, s.ready.brand) : null
+  const input = 'h-8 px-2.5 rounded-lg text-[13px] outline-none', box = { background: fg(0.06), border: `1px solid ${fg(0.14)}`, color: 'var(--ed-text)' }
+  const bar = `${BTN} h-8 px-2.5 text-[12px]`
+  return (
+    <>
+      <span className="text-[12px] font-semibold">{nameOf(el)}</span>
+      {field && texts && <input aria-label="Words" value={texts[field]} maxLength={MAX_TEXT} onChange={e => s.change({ texts: { ...s.choice.texts, [field]: e.target.value } }, `text:${field}`)} className={`${input} w-44`} style={box} />}
+      {it?.type === 'text' && (
+        <>
+          <textarea aria-label="Text" rows={1} autoFocus value={it.text ?? ''} maxLength={200} onChange={e => s.edit(it.id, { text: e.target.value }, 'text')} className={`${input} w-44 py-1.5 resize-y`} style={box} />
+          <select aria-label="Font" value={it.font ?? 'heavy'} onChange={e => s.edit(it.id, { font: e.target.value as CoverItem['font'] })} className={input} style={{ ...box, colorScheme: 'dark light' }}>
+            <option value="heavy">Heavy</option><option value="sans">Clean</option><option value="serif">Serif</option><option value="round">Round</option>
+          </select>
+        </>
+      )}
+      {(field || it?.type === 'text' || el.kind === 'ring' || el.kind === 'arrow') && <Colour label="Colour" value={it ? it.color ?? '#ffffff' : s.custom.o[el.id]?.color} onPick={c => s.edit(el.id, { color: c ?? undefined }, 'color')} />}
+      {it && it.type !== 'sticker' && <Colour label={it.type === 'photo' ? 'Frame' : 'Outline'} none value={it.outline} onPick={c => s.edit(it.id, { outline: c }, 'outline')} />}
+      {it?.type === 'text' && <Colour label="Behind" none value={it.bg} onPick={c => s.edit(it.id, { bg: c }, 'bg')} />}
+      {it?.type === 'photo' && (['square', 'round', 'circle'] as const).map(x => <button key={x} type="button" aria-pressed={(it.shape ?? 'square') === x} onClick={() => s.edit(it.id, { shape: x })} className={bar} style={{ boxShadow: (it.shape ?? 'square') === x ? 'inset 0 0 0 1.5px #c8ff00' : undefined }}>{{ square: 'Square', round: 'Rounded', circle: 'Circle' }[x]}</button>)}
+      <button type="button" className={bar} onClick={() => onOrder(true)}>To front</button>
+      <button type="button" className={bar} onClick={() => onOrder(false)}>To back</button>
+      <button type="button" className={bar} style={{ color: '#f87171' }} onClick={() => s.remove(el.id)}>Delete</button>
+    </>
+  )
+}
+
+// ── The sidebar ───────────────────────────────────────────────────────────────
+type Tab = 'styles' | 'words' | 'photo' | 'add'
+const TABS: Array<[Tab, string]> = [['styles', 'Styles'], ['words', 'Words'], ['photo', 'Photo'], ['add', 'Add']]
+
+export function CoverPanel({ s }: { s: CoverStudio }) {
+  const { ready, state, choice, style, custom, cover } = s
+  const [tab, setTab] = useState<Tab>('styles')
+  const [all, setAll] = useState(false)
+  const [sure, setSure] = useState(false)
+  const file = useRef<HTMLInputElement>(null)
+  const { change, setOpen, setSel } = s
+  const pick = useCallback((id: number) => { change({ style: id }, 'style'); setOpen(true); setSel(null) }, [change, setOpen, setSel])
+  const hidden = useMemo(() => (cover && Object.values(custom.o).some(v => v.hide) ? elementsOf(cover, style, custom).filter(e => e.hidden) : []), [cover, style, custom])
+  const lime = 'w-full h-10 rounded-lg text-[13px] font-bold text-black bg-[#c8ff00] hover:bg-[#d4ff3d] disabled:opacity-50 inline-flex items-center justify-center gap-2'
+  const alert = s.error && !s.open && <p role="alert" className="mt-3 text-[12px]" style={{ color: '#f87171' }}>{s.error}</p>
+
+  if (!state) return <div className="p-4">{s.error ? <>{alert}<button type="button" onClick={s.retry} className={`${BTN} mt-3 h-9 px-3 text-[13px]`} style={{ border: `1px solid ${fg(0.14)}` }}>Try again</button></> : <Spinner />}</div>
+  if (!ready) {
+    const working = state.status === 'queued' || state.status === 'running'
+    return (
+      <div className="p-4">
+        {working ? (
+          <div role="status" className="flex flex-col items-center gap-3 py-8 text-center"><Spinner /><p className="text-[13px] font-semibold">Making your covers</p><p className="text-[12px]" style={{ color: fg(0.6) }}>Finding the best line and the best photo. Usually under a minute.</p></div>
+        ) : state.status === 'no_words' ? <NoWords state={state} onCaptions={s.captionsFirst} onType={t => s.start({ text: t })} />
+          : state.status === 'unavailable' ? <p className="text-[13px]" style={{ color: fg(0.7) }}>Thumbnails are being set up. Try again in a few minutes.</p> : (
+          <>
+            <p className="text-xs mb-3 leading-relaxed" style={{ color: fg(0.6) }}>{state.status === 'failed' ? 'The thumbnail could not be made this time. Nothing was used.' : 'Covers in 20 styles, made from what is said in this clip and its best photo. Pick one, then move, change or add anything on it.'}</p>
+            <button type="button" disabled={!!s.busy} onClick={() => s.start()} className={lime}>{s.busy ? <Spinner /> : <ThumbnailIcon />}{state.status === 'failed' ? 'Try again' : 'Make thumbnail'}</button>
+          </>
+        )}
+        {alert}
+      </div>
+    )
+  }
+
+  const order = styleOrder(ready.plan, ready.photos[0]), texts = textsOf(ready.plan, choice, ready.brand), fields = STYLES.find(x => x.id === style)?.fields ?? []
+  const more = all || order.indexOf(style) >= FIRST_STYLES
+  const changed = Object.values(choice.custom ?? {}).some(isCustom) || Object.keys(choice.texts).length > 0
+  const add = 'flex flex-col items-center justify-center gap-1 h-16 rounded-lg text-[12px] font-semibold transition-colors hover:bg-[rgb(var(--ed-fg)/0.08)]', edge = { border: `1px solid ${fg(0.14)}` }
+  const stickers = (on: string | null, onPick: (x: string) => void, list: readonly string[]) => (
+    <div className="grid grid-cols-6 gap-1.5">
+      {list.map(x => (
+        <button key={x} type="button" aria-pressed={on === x} aria-label={x === 'none' ? 'No sticker' : x.replace('-', ' ')} onClick={() => onPick(x)} className="aspect-square flex items-center justify-center rounded-lg text-[10px] font-semibold hover:bg-[rgb(var(--ed-fg)/0.08)]" style={{ boxShadow: on === x ? 'inset 0 0 0 2px #c8ff00' : `inset 0 0 0 1px ${fg(0.12)}`, color: fg(0.7) }}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          {x === 'none' ? 'None' : <img src={stickerUrl(x)} alt="" loading="lazy" width={28} height={28} />}
+        </button>
+      ))}
+    </div>
+  )
+  return (
+    <div className="p-3 flex flex-col gap-3"
+      // (a photo dropped here goes on the cover, not on the clip's timeline)
+      onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); e.stopPropagation() } }}
+      onDrop={e => { if (e.dataTransfer.files.length) { e.preventDefault(); e.stopPropagation(); void s.addPhotos([...e.dataTransfer.files]) } }}>
+      <div role="tablist" className="grid grid-cols-4 p-1 rounded-lg" style={{ background: fg(0.06) }}>
+        {TABS.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className="h-7 rounded-md text-[12px] font-semibold" style={tab === id ? { background: fg(0.14), color: 'var(--ed-text)' } : { color: fg(0.6) }}>{label}</button>)}
+      </div>
+
+      {tab === 'styles' && (
+        <>
+          <div className="grid grid-cols-2 gap-3 p-0.5">
+            {(more ? order : order.slice(0, FIRST_STYLES)).map(id => <Card key={id} cover={cover} style={id} width={280} name={STYLES.find(x => x.id === id)!.name} custom={choice.custom?.[id]} on={id === style && s.open} first={id === style} onPick={pick} />)}
+          </div>
+          {!more && <button type="button" onClick={() => setAll(true)} className={`${BTN} h-9 text-[13px]`} style={edge}>More styles ({order.length - FIRST_STYLES})</button>}
+          {ready.changed && <p className="text-[12px]" style={{ color: fg(0.6) }}>The clip was trimmed since. Make again for new words and photos.</p>}
+          {sure ? (
+            <div className="p-3 rounded-lg flex flex-col gap-2 text-[12px]" style={edge}>
+              New words and photos replace these, and your changes to the covers go.
+              <span className="flex gap-2"><button type="button" onClick={() => setSure(false)} className={`${BTN} h-8 flex-1`} style={edge}>Keep these</button><button type="button" onClick={() => { setSure(false); void s.start({ again: true }) }} className={`${BTN} h-8 flex-1`} style={{ ...edge, color: '#f87171' }}>Make again</button></span>
+            </div>
+          ) : <button type="button" disabled={!!s.busy || ready.more} onClick={() => (changed ? setSure(true) : void s.start({ again: true }))} className={`${BTN} h-9 text-[13px]`} style={edge}>{s.busy === 'make' && <Spinner />}Make again</button>}
+        </>
+      )}
+
+      {tab === 'words' && (
+        <div className="flex flex-col gap-2.5">
+          {fields.map((f, i) => (
+            <label key={f} className="flex flex-col gap-1 text-[11px]" style={{ color: fg(0.6) }}>
+              {TEXT_FIELDS[f]}
+              <input autoFocus={i === 0} value={texts[f]} maxLength={MAX_TEXT} onFocus={() => s.open && s.setSel(f)} onChange={e => s.change({ texts: { ...choice.texts, [f]: e.target.value } }, `text:${f}`)}
+                className="h-9 px-3 rounded-lg text-sm outline-none" style={{ background: fg(0.06), ...edge, color: 'var(--ed-text)' }} />
+            </label>
+          ))}
+        </div>
+      )}
+
+      {tab === 'photo' && (
+        <>
+          <p className="text-[12px] font-semibold flex items-center gap-2">Photo from the clip{ready.more && <Spinner />}</p>
+          <div className="grid grid-cols-4 gap-2">
+            {ready.photos.map((p, i) => (
+              <button key={p.url.split('?')[0]} type="button" aria-label={`Photo ${i + 1}`} aria-pressed={i === choice.photo} onClick={() => s.change({ photo: i })} className="aspect-[4/5] rounded-lg overflow-hidden" style={{ background: fg(0.1), boxShadow: i === choice.photo ? '0 0 0 2px #c8ff00' : `0 0 0 1px ${fg(0.14)}` }}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={p.url} crossOrigin="anonymous" alt="" className="w-full h-full object-cover object-top" />
+              </button>
+            ))}
+          </div>
+          <p className="text-[12px] font-semibold mt-2">Sticker, circle and arrow</p>
+          {stickers(choice.sticker ?? ready.plan.stickers[0] ?? 'none', x => s.change({ sticker: x }), ['none', ...new Set([...ready.plan.stickers, ...STICKERS])])}
+        </>
+      )}
+
+      {tab === 'add' && (
+        <>
+          <div className="grid grid-cols-4 gap-2">
+            <button type="button" className={add} style={edge} onClick={() => s.add({ type: 'text', text: 'Your text', size: 130, font: 'heavy', color: '#ffffff', outline: '#000000' })}><span className="text-lg leading-none font-black">T</span>Text</button>
+            <button type="button" className={add} style={edge} disabled={s.busy === 'photo'} onClick={() => file.current?.click()}>{s.busy === 'photo' ? <Spinner /> : <span className="text-lg leading-none">▣</span>}Photo</button>
+            <button type="button" className={add} style={edge} onClick={() => s.add({ type: 'ring', size: 320, color: '#ff1c1c', outline: '#000000' })}><span className="text-lg leading-none">◯</span>Circle</button>
+            <button type="button" className={add} style={edge} onClick={() => s.add({ type: 'arrow', size: 300, color: '#ff1c1c', outline: '#000000' })}><span className="text-lg leading-none">➜</span>Arrow</button>
+          </div>
+          <input ref={file} type="file" accept="image/jpeg,image/png,image/webp" multiple hidden onChange={e => { const f = [...(e.target.files ?? [])]; e.target.value = ''; void s.addPhotos(f) }} />
+          {hidden.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[12px]"><span style={{ color: fg(0.6) }}>Put back:</span>
+              {hidden.map(e => <button key={e.id} type="button" onClick={() => { s.edit(e.id, { hide: undefined }); s.setSel(e.id) }} className={`${BTN} h-7 px-2`} style={edge}>{nameOf(e)}</button>)}
+            </div>
+          )}
+          <p className="text-[12px] font-semibold mt-1">Stickers</p>
+          {stickers(null, x => s.add({ type: 'sticker', sticker: x, size: 240 }), STICKERS)}
+        </>
+      )}
+      {alert}
+    </div>
+  )
+}

@@ -27,7 +27,8 @@ test('without a number the words keep their reading order; typed words win, an e
 test('a long row wraps without losing a word', () => {
   const s = 'never ever stop taking your sugar medicines without asking a doctor'
   assert.equal(wrapRow(s).join(' '), s); assert.ok(wrapRow(s).length > 1)
-  assert.deepEqual(rowsList({ top: '', key: '', bottom: '' }), { rows: [], key: -1 })
+  assert.deepEqual(rowsList({ top: '', key: '', bottom: '' }), { rows: [], key: -1, ids: [] })
+  assert.deepEqual(rowsList({ top: 'a', key: 'b', bottom: '' }).ids, ['top', 'key'])
 })
 test('what the browser sends is made safe', () => {
   assert.deepEqual(cleanChoice({ style: 99, photo: -3, texts: { key: 'a'.repeat(200), evil: 'x' }, sticker: '../../x' }), { style: null, photo: 0, texts: { key: 'a'.repeat(60) }, sticker: null })

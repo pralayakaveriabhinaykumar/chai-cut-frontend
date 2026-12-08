@@ -16,12 +16,12 @@ export async function GET(req: NextRequest) {
   }
 }
 
-// The Thumbnail button: { clip_ids, again? }
+// The Thumbnail button: { clip_ids, again?, text? (the user's own words, for a clip with no captions) }
 export async function POST(req: NextRequest) {
   const user = await requireUser()
   try {
-    const body = await req.json().catch(() => ({})) as { clip_ids?: unknown; again?: unknown }
-    return NextResponse.json({ clips: await makeThumbnails(user.id, body.clip_ids, body.again === true) })
+    const body = await req.json().catch(() => ({})) as { clip_ids?: unknown; again?: unknown; text?: unknown }
+    return NextResponse.json({ clips: await makeThumbnails(user.id, body.clip_ids, body.again === true, body.text) })
   } catch (err) {
     return apiError(err)
   }
