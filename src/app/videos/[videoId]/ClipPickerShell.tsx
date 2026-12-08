@@ -259,6 +259,8 @@ interface Props {
   /** Picked on the dashboard: AI edit or manual edit — that part of the clip board is pointed at on arrival */
   startWith?: 'ai' | 'manual'
   savedClips: SavedClip[]
+  /** Pro edit is switched on here (PRO_EDIT=on, QA): its button in the top bar */
+  proEdit?: boolean
 }
 
 const ACCENT = '#c8ff00'
@@ -330,7 +332,7 @@ const stageLabel = (pct: number) =>
 
 // ── main component ─────────────────────────────────────────────────────────────
 
-export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, videoKey, needsProxy, startWith, savedClips }: Props) {
+export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, videoKey, needsProxy, startWith, savedClips, proEdit }: Props) {
   // (the loader shown when a clip is opened has the mascot: its picture is fetched now)
   preloadMascot()
   // The whole video is downloaded once (modules/clips/localVideo.ts), then the player and the clip
@@ -2666,6 +2668,13 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
             router.push(mode === 'manual' ? `/videos/${video.id}?start=manual` : `/videos/${video.id}`)
           }} />
         <div className="flex-1" />
+        {/* Pro edit: one finished, premium edit of the whole video by our own models (only where it is switched on) */}
+        {proEdit && (
+          <button type="button" onClick={() => router.push(`/videos/${video.id}/pro-edit`)} className="cb-brand-link" aria-label="Pro edit: a finished, premium edit of this whole video">
+            <span style={{ color: '#c8ff00' }}>✦</span>
+            <span>Pro edit</span>
+          </button>
+        )}
         {/* The account's brand kits, in the popup (as on the dashboard — user, 2026-10-31) */}
         <button type="button" onClick={() => openBrandKits()} className="cb-brand-link" aria-label="Brand kits: your logo, colours and caption look, on every clip">
           <BrandTagIcon />
