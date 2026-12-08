@@ -16,7 +16,11 @@ type ProEdit = {
   id: string | null; status: 'none' | 'queued' | 'running' | 'done' | 'failed'; progress: number; stage: string | null
   error: string | null; prompt: string | null; created_at: string | null
   video_url?: string | null; frames_url?: string | null; result?: Record<string, unknown> | null
+  takes?: number
+  candidates?: { id: string; title: string | null; duration_ms: number | null; created_at: string; words_ready: boolean }[]
 }
+
+const secs = (ms: number | null) => (ms ? `${Math.round(ms / 1000)} s` : '')
 
 export function ProEditShell({ videoId, title, durationMs }: { videoId: string; title: string; durationMs: number | null }) {
   const [words, setWords] = useState<Transcript | null>(null)
@@ -25,6 +29,9 @@ export function ProEditShell({ videoId, title, durationMs }: { videoId: string; 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [again, setAgain] = useState(false)
+  // more takes edited into one with this video, in this order
+  const [takes, setTakes] = useState<string[]>([])
+  const [picking, setPicking] = useState(false)
   const started = useRef<number | null>(null)
   const [, tick] = useState(0)
 
@@ -59,7 +66,7 @@ export function ProEditShell({ videoId, title, durationMs }: { videoId: string; 
   async function start() {
     setBusy(true); setError(null)
     try {
-      const r = await fetch(`/api/videos/${videoId}/pro-edit`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt }) })
+      const r = await fetch(`/api/videos/${videoId}/pro-edit`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, takes }) })
       const body = await r.json().catch(() => null)
       if (!r.ok) setError(body?.error ?? 'Could not start the edit.')
       else { setEdit(body); setAgain(false) }
@@ -100,6 +107,38 @@ export function ProEditShell({ videoId, title, durationMs }: { videoId: string; 
             <textarea id="pro-edit-prompt" value={prompt} onChange={e => setPrompt(e.target.value)} maxLength={800} rows={3}
               placeholder="Leave empty and the AI decides from the video. Or say the style, the mood, the length…"
               className="w-full resize-none rounded-xl border border-white/10 bg-black/40 p-3 text-sm outline-none placeholder:text-white/30 focus:border-white/30" />
+            <div className="flex flex-col gap-2 rounded-xl border border-white/10 bg-black/20 p-3">
+              <p className="text-sm font-medium">Takes <span className="text-white/40">— several clips edited into one video</span></p>
+              <p className="text-xs text-white/55">1. This video</p>
+              {takes.map((t, i) => {
+                const c = edit?.candidates?.find(x => x.id === t)
+                return (
+                  <div key={t} className="flex items-center gap-2 text-xs text-white/75">
+                    <span className="min-w-0 flex-1 truncate">{i + 2}. {c?.title ?? 'Video'} <span className="text-white/40">{secs(c?.duration_ms ?? null)}{c && !c.words_ready ? ' · words read when you start' : ''}</span></span>
+                    {i > 0 && <button onClick={() => setTakes(ts => { const n = [...ts]; [n[i - 1], n[i]] = [n[i], n[i - 1]]; return n })} className="rounded px-1.5 py-0.5 hover:bg-white/10" aria-label="Move up">↑</button>}
+                    <button onClick={() => setTakes(ts => ts.filter(x => x !== t))} className="rounded px-1.5 py-0.5 hover:bg-white/10" aria-label="Remove">✕</button>
+                  </div>
+                )
+              })}
+              {!picking ? (
+                <button onClick={() => setPicking(true)} disabled={!edit?.candidates?.length}
+                  className="self-start rounded-lg border border-white/15 px-3 py-1.5 text-xs text-white/80 hover:border-white/35 disabled:opacity-40">
+                  + Add more takes
+                </button>
+              ) : (
+                <div className="max-h-56 overflow-y-auto rounded-lg border border-white/10">
+                  {(edit?.candidates ?? []).map(c => (
+                    <label key={c.id} className="flex cursor-pointer items-center gap-3 border-b border-white/5 px-3 py-2 text-xs last:border-0 hover:bg-white/5">
+                      <input type="checkbox" checked={takes.includes(c.id)} onChange={e => setTakes(ts => e.target.checked ? [...ts, c.id] : ts.filter(x => x !== c.id))} />
+                      <span className="min-w-0 flex-1 truncate">{c.title ?? 'Video'}</span>
+                      <span className="text-white/40">{secs(c.duration_ms)}{c.words_ready ? '' : ' · words not read yet'}</span>
+                    </label>
+                  ))}
+                  <button onClick={() => setPicking(false)} className="w-full px-3 py-2 text-xs text-white/70 hover:bg-white/5">Done</button>
+                </div>
+              )}
+              {takes.length > 0 && <p className="text-[11px] text-white/40">The AI keeps the best version of each line across the takes and drops repeats and retakes.</p>}
+            </div>
             <div className="flex flex-wrap gap-2">
               {EXAMPLES.map(x => (
                 <button key={x} onClick={() => setPrompt(x)} className="rounded-full border border-white/10 px-3 py-1 text-xs text-white/70 hover:border-white/30 hover:text-white">{x}</button>
@@ -125,6 +164,7 @@ export function ProEditShell({ videoId, title, durationMs }: { videoId: string; 
               <div className="h-full rounded-full transition-all duration-700" style={{ width: `${Math.max(3, edit.progress)}%`, background: ACCENT }} />
             </div>
             {edit.prompt && <p className="mt-3 text-xs text-white/45">Prompt: {edit.prompt}</p>}
+            {(edit.takes ?? 1) > 1 && <p className="mt-1 text-xs text-white/45">{edit.takes} takes edited into one</p>}
           </div>
         )}
 

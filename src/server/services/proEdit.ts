@@ -32,6 +32,18 @@ export interface ProEditState {
   video_url?: string | null
   frames_url?: string | null
   result?: Record<string, unknown> | null
+  /** How many takes this edit is made from */
+  takes?: number
+  /** The account's other ready videos, to add as more takes (newest first) */
+  candidates?: { id: string; title: string | null; duration_ms: number | null; created_at: string; words_ready: boolean }[]
+}
+
+const MAX_TAKES = 12
+
+async function wordsReady(videoId: string): Promise<boolean> {
+  const [w] = await sql`
+    SELECT count(*)::int AS n FROM transcript_words tw JOIN transcripts t ON t.id = tw.transcript_id WHERE t.video_id = ${videoId}`
+  return !!w && w.n >= 5
 }
 
 function notFound(): never {
@@ -45,13 +57,25 @@ async function ownedVideo(userId: string, videoId: string) {
 }
 
 /** Starts a Pro edit of the video. Needs its whole transcript (the page reads it first). */
-export async function startProEdit(userId: string, videoId: string, prompt?: string): Promise<ProEditState> {
+export async function startProEdit(userId: string, videoId: string, prompt?: string, moreTakes: string[] = []): Promise<ProEditState> {
   if (!proEditOn()) notFound()
   const video = await ownedVideo(userId, videoId)
   if (video.status !== 'ready') throw Object.assign(new Error('The video is still being prepared. Try again in a moment.'), { status: 409 })
-  const [words] = await sql`
-    SELECT count(*)::int AS n FROM transcript_words tw JOIN transcripts t ON t.id = tw.transcript_id WHERE t.video_id = ${videoId}`
-  if (!words || words.n < 5) throw Object.assign(new Error("The video's words aren't read yet. Wait for them, then start."), { status: 409 })
+  if (!(await wordsReady(videoId))) throw Object.assign(new Error("The video's words aren't read yet. Wait for them, then start."), { status: 409 })
+  // more takes, edited into one with this video (in the order given)
+  const extra = [...new Set(moreTakes.filter(t => typeof t === 'string' && t !== videoId))].slice(0, MAX_TAKES - 1)
+  const reading: string[] = []
+  for (const t of extra) {
+    const v = await ownedVideo(userId, t)
+    if (v.status !== 'ready') throw Object.assign(new Error(`"${v.title ?? 'A take'}" is still being prepared. Try again in a moment.`), { status: 409 })
+    if (!(await wordsReady(t))) reading.push(t)
+  }
+  if (reading.length) {
+    // (their words are read first: started here, and the page starts the edit once they are ready)
+    const { ensureVideoTranscript } = await import('./transcribe')
+    for (const t of reading) await ensureVideoTranscript(t).catch(() => null)
+    throw Object.assign(new Error(`Reading the words of ${reading.length} take${reading.length > 1 ? 's' : ''} first (about a minute). Press Start again when they are ready.`), { status: 409 })
+  }
   const [running] = await sql`SELECT id FROM pro_edit_jobs WHERE video_id = ${videoId} AND status IN ('queued', 'running') LIMIT 1`
   if (running) throw Object.assign(new Error('A Pro edit of this video is already being made.'), { status: 409 })
 
@@ -59,12 +83,13 @@ export async function startProEdit(userId: string, videoId: string, prompt?: str
   const code = String(t?.language ?? 'en').toLowerCase().split(/[-_]/)[0]
   const language = LANGUAGES[code] ?? 'English'
   const style = (prompt ?? '').replace(/\s+/g, ' ').trim().slice(0, PROMPT_MAX)
-  const about = `${language}, one speaker talking to camera${video.title ? `: ${video.title}` : ''}`
+  const about = `${language}, one speaker talking to camera${extra.length ? ` (${extra.length + 1} takes)` : ''}${video.title ? `: ${video.title}` : ''}`
 
   const [job] = await sql`INSERT INTO pro_edit_jobs (video_id, user_id) VALUES (${videoId}, ${userId}) RETURNING id`
-  const payload: Record<string, string> = { pro_edit_job_id: job.id, video_id: videoId, user_id: userId, language, about }
+  const payload: Record<string, unknown> = { pro_edit_job_id: job.id, video_id: videoId, user_id: userId, language, about }
   if (style) payload.style = style
-  await sql`INSERT INTO jobs (type, payload, status) VALUES ('pro_edit', ${sql.json(payload)}, 'queued')`
+  if (extra.length) payload.video_ids = [videoId, ...extra]
+  await sql`INSERT INTO jobs (type, payload, status) VALUES ('pro_edit', ${sql.json(payload as never)}, 'queued')`
   return getProEdit(userId, videoId)
 }
 
@@ -74,12 +99,19 @@ export async function getProEdit(userId: string, videoId: string): Promise<ProEd
   await ownedVideo(userId, videoId)
   const [j] = await sql`
     SELECT p.id, p.status, p.progress, p.stage->>'text' AS stage, p.error, p.result, p.created_at,
-      (SELECT payload->>'style' FROM jobs WHERE type = 'pro_edit' AND payload->>'pro_edit_job_id' = p.id::text ORDER BY created_at DESC LIMIT 1) AS prompt
+      (SELECT payload->>'style' FROM jobs WHERE type = 'pro_edit' AND payload->>'pro_edit_job_id' = p.id::text ORDER BY created_at DESC LIMIT 1) AS prompt,
+      (SELECT jsonb_array_length(coalesce(payload->'video_ids', '[0]'::jsonb)) FROM jobs WHERE type = 'pro_edit' AND payload->>'pro_edit_job_id' = p.id::text ORDER BY created_at DESC LIMIT 1) AS takes
     FROM pro_edit_jobs p WHERE p.video_id = ${videoId} ORDER BY p.created_at DESC LIMIT 1`
-  if (!j) return { id: null, status: 'none', progress: 0, stage: null, error: null, prompt: null, created_at: null }
+  const candidates = (await sql`
+    SELECT v.id, v.title, v.duration_ms, v.created_at,
+      EXISTS (SELECT 1 FROM transcripts t WHERE t.video_id = v.id AND EXISTS (SELECT 1 FROM transcript_words tw WHERE tw.transcript_id = t.id)) AS words_ready
+    FROM videos v WHERE v.user_id = ${userId} AND v.status = 'ready' AND v.id <> ${videoId}
+    ORDER BY v.created_at DESC LIMIT 30`) as unknown as ProEditState['candidates']
+  if (!j) return { id: null, status: 'none', progress: 0, stage: null, error: null, prompt: null, created_at: null, candidates }
   const state: ProEditState = {
     id: j.id, status: j.status, progress: Number(j.progress ?? 0), stage: j.stage ?? null,
     error: j.status === 'failed' ? friendlyError(j.error) : null, prompt: j.prompt ?? null, created_at: j.created_at,
+    takes: Number(j.takes ?? 1), candidates,
   }
   if (j.status === 'done' && j.result) {
     const r = j.result as { final_key?: string; frames_key?: string }

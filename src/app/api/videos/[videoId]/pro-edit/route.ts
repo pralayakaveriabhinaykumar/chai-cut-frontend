@@ -13,7 +13,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ vid
   const { videoId } = await params
   const body = await req.json().catch(() => null)
   try {
-    return NextResponse.json(await startProEdit(user.id, videoId, typeof body?.prompt === 'string' ? body.prompt : undefined))
+    // { prompt, takes: [more video ids, in order] } — several takes are edited into one with this video
+    const takes = Array.isArray(body?.takes) ? body.takes.filter((t: unknown) => typeof t === 'string') : []
+    return NextResponse.json(await startProEdit(user.id, videoId, typeof body?.prompt === 'string' ? body.prompt : undefined, takes))
   } catch (err: unknown) {
     return apiError(err)
   }
