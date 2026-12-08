@@ -871,6 +871,24 @@ export function LandingPage() {
                 </a>
               ))}
             </div>
+            {/* (user 2026-12-07: the "Featured on Creators Toolbox" badge, their own image and a plain followed link —
+                the listing checks for it) */}
+            <a
+              href="https://creatorstoolbox.com"
+              className="footer-badge"
+              target="_blank"
+              rel="noopener"
+              title="Featured on Creators Toolbox"
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="https://creatorstoolbox.com/badges/featured-on-creators-toolbox.svg?v=badge-ba119d4915"
+                alt="Featured on Creators Toolbox"
+                width={200}
+                height={54}
+                loading="lazy"
+              />
+            </a>
           </FooterReveal>
 
           <FooterReveal delay={0.2}>
