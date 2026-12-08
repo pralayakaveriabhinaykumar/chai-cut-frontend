@@ -260,6 +260,9 @@ export async function deleteVideos(userId: string, videoIds: string[]) {
   const clipIds = (await sql<{ id: string }[]>`SELECT id FROM clips WHERE video_id = ANY(${ids})`).map(r => r.id)
   const uploads = (await uploadsOnlyUsedBy(userId, clipIds)).filter(u => !ids.includes(u.id))
 
+  const { thumbnailKeys } = await import('./thumbnails')
+  keysToDelete.push(...await thumbnailKeys(clipIds))
+
   await deleteR2Keys(keysToDelete)
   // Clips, formats, captions, overlays… go with their video (foreign keys cascade)
   await sql`DELETE FROM videos WHERE id = ANY(${ids}) AND user_id = ${userId}`

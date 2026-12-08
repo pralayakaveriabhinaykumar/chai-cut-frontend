@@ -1,0 +1,36 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
+import { rowsList, wrapRow } from './pen'
+import { cleanChoice, STICKERS, STYLES, styleOrder, textsOf, type ThumbPlan, type ThumbPhoto } from './types'
+
+const plan: ThumbPlan = { tone: 'warning', text: { top: 'Never stop', key: 'medicines', bottom: 'early' }, question: null, number: null, topic: '', label: '', strip: '', stickers: ['pill'] }
+const photo: ThumbPhoto = { url: '', bg: '', w: 900, h: 1500, scene: false, soft: false, head: { cx: 400, top: 100, chin: 500 }, touch: null }
+
+test('every clip has all 20 styles, once each', () => {
+  for (const p of [photo, { ...photo, soft: true }, undefined]) for (const q of [null, plan.text]) {
+    const o = styleOrder({ ...plan, question: q }, p)
+    assert.equal(o.length, 20); assert.equal(new Set(o).size, 20)
+  }
+  assert.equal(STYLES.length, 20)
+})
+test('Question and Big number come first only with a question or a number; Close-up never with a small face', () => {
+  assert.ok(styleOrder(plan, photo).indexOf(17) > 16 && styleOrder(plan, photo).indexOf(16) > 16)
+  assert.ok(styleOrder({ ...plan, question: plan.text, number: { n: '5', top: '', bottom: 'x' } }, photo).slice(0, 6).includes(17))
+  assert.ok(styleOrder({ ...plan, tone: 'shock' }, { ...photo, soft: true }).indexOf(5) > 16)
+})
+test('without a number the words keep their reading order; typed words win, an emptied one too', () => {
+  const t = textsOf(plan, null, null)
+  assert.deepEqual([t.n, t.nTop, t.nBottom], ['Never stop', 'medicines', 'early'])
+  assert.equal(textsOf(plan, { style: 1, photo: 0, sticker: null, texts: { bottom: '' } }, null).bottom, '')
+})
+test('a long row wraps without losing a word', () => {
+  const s = 'never ever stop taking your sugar medicines without asking a doctor'
+  assert.equal(wrapRow(s).join(' '), s); assert.ok(wrapRow(s).length > 1)
+  assert.deepEqual(rowsList({ top: '', key: '', bottom: '' }), { rows: [], key: -1 })
+})
+test('what the browser sends is made safe', () => {
+  assert.deepEqual(cleanChoice({ style: 99, photo: -3, texts: { key: 'a'.repeat(200), evil: 'x' }, sticker: '../../x' }), { style: null, photo: 0, texts: { key: 'a'.repeat(60) }, sticker: null })
+  assert.deepEqual(cleanChoice(null), { style: null, photo: 0, texts: {}, sticker: null })
+})
+test('every sticker has its picture', () => { for (const s of [...STICKERS, 'question', 'pin', 'point-right', 'point-down']) assert.ok(existsSync(`public/thumbnail/stickers/${s}.webp`), s) })

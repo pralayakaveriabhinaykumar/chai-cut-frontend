@@ -18,6 +18,7 @@ import { cleanTrims, trimMap, addTrim, wordsOnTimeline, MAX_CLIP_MS, MIN_CLIP_MS
 import { toTimelineState, toSourceState, rippleDelete, rippleStretch, lockedInRange, insertAtStart, extendEnd, type TimedState } from '@/modules/editor/trimState'
 import { freezeChanged, insertsOf, insertedMs, rippleInsert, isInsert, goesAfterMain, piecesOf, piecesLength, videoAtPieces, timelineAtPieces, rippleCut, pieceAt, speedOf, pieceVideoMs, mainFrom, wordPlaces } from '@/modules/editor/inserts'
 import { PostText, type PostTextValue } from '@/components/clips/PostText'
+import { ThumbnailButton } from '@/components/thumbnail/ThumbnailDialog'
 import { BrollPanel, type StockResult } from '@/components/editor/BrollPanel'
 import { VideoPanel, type PanelVideo } from '@/components/editor/VideoPanel'
 import { VideoPartModal, type VideoPart } from '@/components/editor/VideoPartChooser'
@@ -8578,6 +8579,12 @@ export function EditorShell({
             {tool === 'post' && (
               <div className="p-4">
                 <PostText clipId={clip.id} value={postText} prepare={async () => { await handleSave(); await ensureCaptions() }} onChange={v => { refreshCredits(); setPostText({ title: v.title, post_caption: v.post_caption, hashtags: v.hashtags }) }} />
+                <div className="mt-4 pt-4" style={{ borderTop: '1px solid rgb(var(--ed-fg) / 0.1)' }}>
+                  <p className="text-xs font-semibold" style={{ color: 'rgb(var(--ed-fg) / 0.85)' }}>Thumbnail</p>
+                  <p className="text-[11px] mt-1 mb-2.5 leading-relaxed" style={{ color: 'rgb(var(--ed-fg) / 0.5)' }}>Covers made from this clip&rsquo;s best line and best photo. Pick one and download it.</p>
+                  <ThumbnailButton clip={{ id: clip.id, title: postText.title || 'Clip' }} before={handleSave} makeWords={ensureCaptions}
+                    className="flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-xs font-bold transition-opacity hover:opacity-90 disabled:opacity-60" style={{ background: '#c8ff00', color: '#000' }} />
+                </div>
               </div>
             )}
 

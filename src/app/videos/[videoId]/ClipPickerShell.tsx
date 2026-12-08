@@ -13,6 +13,7 @@ import { inLineText } from '@/lib/inLine'
 import { useFrameAt } from '@/modules/clips/thumbs'
 import { ScrubPlayer } from '@/components/clips/ScrubPlayer'
 import { useLocalVideo } from '@/modules/clips/localVideo'
+import { ThumbnailDialog, ThumbnailIcon, type ThumbClip } from '@/components/thumbnail/ThumbnailDialog'
 import { usePolling } from '@/lib/usePolling'
 import { useCredits } from '@/lib/useCredits'
 import { exportCredits, MAX_CLIP_MS } from '@/lib/credits'
@@ -861,6 +862,14 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
   }
 
   /** Every ticked clip (in the list's order): the exported ones download, the rest export after one ask with the total; then out of select mode */
+  /** The Thumbnail window (one clip's button, or select mode's): the clips it is open for */
+  const [thumbs, setThumbs] = useState<ThumbClip[] | null>(null)
+  function thumbnailSelected() {
+    const list = shownClips.filter(c => selected.has(c.id)).slice(0, 30).map(c => ({ id: c.id, title: c.title ?? `Clip ${c.index}` }))
+    if (!list.length) return
+    setThumbs(list)
+    stopSelecting()
+  }
   function downloadSelected() {
     const ids = shownClips.filter(c => selected.has(c.id)).map(c => c.id)
     if (!ids.length) return
@@ -2871,6 +2880,7 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
                 onClose={() => { setPreviewId(null); setViewMode('video') }}
                 onDownload={() => exportOrDownload([clip.id])}
                 onStopDownload={() => stopDownload(clip.id)}
+                onThumbnail={() => setThumbs([{ id: clip.id, title: clip.title ?? `Clip ${clip.index}` }])}
                 manual={manualOnly}
                 edited={manualOnly && isEdited(clip)}
                 changed={!!clip.changed}
@@ -2901,6 +2911,10 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" /></svg>
                     Delete{selected.size > 0 ? ` ${selected.size}` : ''}
                   </button>
+                  <button type="button" disabled={selected.size === 0 || selected.size > 30} title={selected.size > 30 ? 'Up to 30 clips at a time' : undefined} onClick={thumbnailSelected} className="cb-bulk" style={{ color: 'rgb(var(--cb-fg) / 0.85)', boxShadow: 'inset 0 0 0 1px rgb(var(--cb-fg) / 0.18)' }}>
+                    <ThumbnailIcon size={12} />
+                    Thumbnail{selected.size > 0 ? ` ${selected.size}` : ''}
+                  </button>
                   {/* (Export N while any ticked clip still needs an export — one ask with the total, the exported
                       ones just download; Download N when all are exported. Their cards show it, so select mode closes) */}
                   {(() => {
@@ -2920,6 +2934,8 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
           })()}
         </aside>
       </div>
+
+      {thumbs && <ThumbnailDialog clips={thumbs} onClose={() => setThumbs(null)} videoReady={id => fresh(clips.find(c => c.id === id))} onVideo={saveFile} />}
 
       {confirmDelete && (() => {
         const n = selected.size
@@ -3744,7 +3760,7 @@ function clipState(status: string, outputUrl: string | null, edited: boolean, ch
   return { key: 'unseen', label: 'Unseen', color: 'rgb(var(--cb-fg) / 0.45)' }
 }
 
-function ClipCard({ id, focused, origin, title, startMs, endMs, status, outputUrl, playing, onSeek, onEdit, onPreview, previewing, open, onClose, disabled, selecting, selected, onToggle, videoUrl, favorite, reason, onFavorite, onDelete, onDownload, onStopDownload, download, downloadError, onSubEdited, manual, edited, changed, opened, brandTag, onRename, defaultTitle }: {
+function ClipCard({ id, focused, origin, title, startMs, endMs, status, outputUrl, playing, onSeek, onEdit, onPreview, previewing, open, onClose, disabled, selecting, selected, onToggle, videoUrl, favorite, reason, onFavorite, onDelete, onDownload, onStopDownload, onThumbnail, download, downloadError, onSubEdited, manual, edited, changed, opened, brandTag, onRename, defaultTitle }: {
   id: string
   /** Renamed from its card (✎ or a double-click on the name): the new name, or null for `defaultTitle` again */
   onRename?: (title: string | null) => void
@@ -3766,6 +3782,8 @@ function ClipCard({ id, focused, origin, title, startMs, endMs, status, outputUr
   onDownload: () => void
   /** Stop, in the Download button's place while it exports */
   onStopDownload: () => void
+  /** Its covers (components/thumbnail) */
+  onThumbnail: () => void
   /** preparing: exporting, saves by itself when ready (the button is Stop) · failed: the last try didn't work */
   download: 'ready' | 'preparing' | 'stopping' | 'failed'
   /** Why the last download didn't work (e.g. not enough credits to export): shown on the card */
@@ -3934,7 +3952,7 @@ function ClipCard({ id, focused, origin, title, startMs, endMs, status, outputUr
                 <button type="button" onClick={() => { setMenu(false); onDelete() }} className="cb-act" data-tone="danger">Delete</button>
               </span>
             ) : (
-              <span className={`grid ${onRename ? 'grid-cols-3' : 'grid-cols-2'} gap-1.5 pt-2.5`}>
+              <span className="grid grid-cols-2 gap-1.5 pt-2.5">
                 <button type="button" onClick={e => { e.stopPropagation(); onEdit() }} disabled={disabled} className="cb-act justify-center">
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z" /></svg>
                   Edit
@@ -3943,6 +3961,10 @@ function ClipCard({ id, focused, origin, title, startMs, endMs, status, outputUr
                   data-tone={exporting ? 'danger' : undefined}>
                   {actIcon(12)}
                   {downloadLabel}
+                </button>
+                <button type="button" onClick={e => { e.stopPropagation(); onThumbnail() }} className="cb-act justify-center">
+                  <ThumbnailIcon size={12} />
+                  Thumbnail
                 </button>
                 {onRename && (
                   <button type="button" onClick={startRename} className="cb-act justify-center" data-on={renaming ? '' : undefined}>
@@ -4041,7 +4063,7 @@ function ClipCard({ id, focused, origin, title, startMs, endMs, status, outputUr
         <p role="alert" className="cb-dl-error mt-2" onClick={e => e.stopPropagation()}>{downloadError}<TopUpLink message={downloadError} /></p>
       )}
       {!selecting && (
-        <div className={`mt-2.5 grid gap-1.5 ${onRename ? 'grid-cols-3' : 'grid-cols-2'}`}>
+        <div className="mt-2.5 grid gap-1.5 grid-cols-2">
           <button onClick={e => { e.stopPropagation(); onEdit() }} disabled={disabled}
             className="h-8 flex items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition-colors hover:bg-white/10 disabled:opacity-40"
             style={{ color: 'rgb(var(--cb-fg) / 0.85)', border: '1px solid rgb(var(--cb-fg) / 0.14)' }}>
@@ -4053,6 +4075,12 @@ function ClipCard({ id, focused, origin, title, startMs, endMs, status, outputUr
             style={exporting ? { color: '#f87171', border: '1px solid rgba(239,68,68,0.45)' } : { background: ACCENT, color: '#000' }}>
             {actIcon(13)}
             {downloadLabel}
+          </button>
+          <button onClick={e => { e.stopPropagation(); onThumbnail() }}
+            className="h-8 flex items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition-colors hover:bg-white/10"
+            style={{ color: 'rgb(var(--cb-fg) / 0.85)', border: '1px solid rgb(var(--cb-fg) / 0.14)' }}>
+            <ThumbnailIcon />
+            Thumbnail
           </button>
           {onRename && (
             <button onClick={startRename}
