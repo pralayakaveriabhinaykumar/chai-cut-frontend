@@ -1,0 +1,264 @@
+'use client'
+
+// Pro edit as a chat (like ChatGPT): send videos and a prompt, get the edit back; ask for a change in the next
+// message, or open the edit in the editor and change it by hand. The chats are listed on the left.
+import { useCallback, useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
+import { useRouter } from 'next/navigation'
+import { useVideoUpload, uploadPace } from '@/modules/upload/useVideoUpload'
+import './pro-edit.css'
+
+type Chat = { id: string; title: string; created_at: string; status: string; edits: number }
+type Video = { id: string; title: string | null; duration_ms: number | null; created_at: string; status: string; words_ready: boolean; thumb_url: string | null }
+type Message = {
+  id: string; parent_id: string | null; prompt: string | null; takes: { id: string; title: string | null }[]
+  status: 'queued' | 'running' | 'done' | 'failed'; progress: number; stage: string | null; error: string | null; created_at: string
+  video_url?: string | null; reply?: string | null; clip_id?: string | null; changeable?: boolean; length_s?: number | null; seconds?: number | null; look?: string | null
+}
+
+const START_EXAMPLES = [
+  'Premium agency ad: bold, fast, confident',
+  'Make a 30-second reel with the best lines',
+  'Calm and cinematic, few graphics',
+  'Clean tech explainer that shows how it works',
+]
+const CHANGE_EXAMPLES = ['Make the captions yellow', 'Make it shorter, about 30 seconds', 'Less graphics, more of me', 'Use a brighter look']
+
+const mins = (ms: number) => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }
+const dur = (ms: number | null) => (ms ? mins(ms) : '')
+
+export function ProEditChat({ chatId, preselect }: { chatId: string | null; preselect?: string | null }) {
+  const router = useRouter()
+  const [chats, setChats] = useState<Chat[]>([])
+  const [videos, setVideos] = useState<Video[]>([])
+  const [messages, setMessages] = useState<Message[] | null>(chatId ? null : [])
+  const [attached, setAttached] = useState<string[]>(preselect ? [preselect] : [])
+  const [text, setText] = useState('')
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [picker, setPicker] = useState(false)
+  const [sideOpen, setSideOpen] = useState(false)
+  const [, tick] = useState(0)
+  const endRef = useRef<HTMLDivElement>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const queueRef = useRef<File[]>([])
+
+  const loadList = useCallback(async () => {
+    const r = await fetch('/api/pro-edit').then(x => (x.ok ? x.json() : null)).catch(() => null)
+    if (r) { setChats(r.chats); setVideos(r.videos) }
+  }, [])
+  const loadChat = useCallback(async () => {
+    if (!chatId) return
+    const r = await fetch(`/api/pro-edit/${chatId}`).then(x => (x.ok ? x.json() : null)).catch(() => null)
+    if (r) setMessages(r.messages)
+    else setError('This chat was not found.')
+  }, [chatId])
+
+  useEffect(() => { loadList() }, [loadList])
+  useEffect(() => { loadChat() }, [loadChat])
+  const working = !!messages?.some(m => m.status === 'queued' || m.status === 'running')
+  useEffect(() => {
+    if (!working) return
+    const t = setInterval(() => { loadChat(); tick(n => n + 1) }, 4000)
+    return () => clearInterval(t)
+  }, [working, loadChat])
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }) }, [messages?.length, messages?.[messages.length - 1]?.status])
+
+  // uploads from the chat: each finished file is attached (one after another)
+  const upload = useVideoUpload(videoId => {
+    setAttached(a => (a.includes(videoId) ? a : [...a, videoId]))
+    loadList()
+    const next = queueRef.current.shift()
+    if (next) setTimeout(() => upload.start(next), 50)
+  })
+  function pickFiles(files: FileList | null) {
+    if (!files?.length) return
+    const list = [...files].filter(f => f.type.startsWith('video/') || /\.(mp4|mov|m4v|webm|mkv)$/i.test(f.name))
+    if (!list.length) { setError('Choose a video file.'); return }
+    setPicker(false)
+    if (upload.state.phase === 'uploading' || upload.state.phase === 'finishing') { queueRef.current.push(...list); return }
+    queueRef.current.push(...list.slice(1))
+    upload.start(list[0])
+  }
+  const uploading = upload.state.phase === 'uploading' || upload.state.phase === 'finishing'
+
+  const isNew = !chatId
+  const lastDone = [...(messages ?? [])].reverse().find(m => m.status === 'done')
+  const canChange = !isNew && !working && !!lastDone && lastDone.changeable !== false
+
+  async function send(prompt = text) {
+    setError(null)
+    if (isNew && !attached.length) { setError('Add a video first: upload one, or pick from your videos.'); return }
+    if (!isNew && !prompt.trim()) return
+    setSending(true)
+    try {
+      const res = await fetch(isNew ? '/api/pro-edit' : `/api/pro-edit/${chatId}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(isNew ? { takes: attached, prompt } : { prompt }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) { setError(data.error ?? 'Could not send. Try again.'); return }
+      setText('')
+      if (isNew) { router.push(`/pro-edit/${data.id}`); return }
+      await loadChat(); loadList()
+    } finally { setSending(false) }
+  }
+
+  const title = (id: string) => videos.find(v => v.id === id)?.title ?? 'Video'
+  const chatTitle = isNew ? 'New edit' : chats.find(c => c.id === chatId)?.title ?? 'Pro edit'
+
+  return (
+    <div className="pe">
+      <aside className={`pe-side${sideOpen ? ' pe-side--open' : ''}`}>
+        <div className="pe-side-top">
+          <Link href="/dashboard" className="pe-back">← Shortcut</Link>
+          <button type="button" className="pe-new" onClick={() => { setSideOpen(false); router.push('/pro-edit') }}>＋ New edit</button>
+        </div>
+        <div className="pe-side-list">
+          {chats.length === 0 && <p className="pe-side-empty">Your edits will show here.</p>}
+          {chats.map(c => (
+            <Link key={c.id} href={`/pro-edit/${c.id}`} className={`pe-side-item${c.id === chatId ? ' pe-side-item--on' : ''}`} onClick={() => setSideOpen(false)}>
+              <span className="pe-side-title">{c.title}</span>
+              <span className="pe-side-meta">{c.edits > 1 ? `${c.edits} versions · ` : ''}{new Date(c.created_at).toLocaleDateString()}</span>
+            </Link>
+          ))}
+        </div>
+      </aside>
+
+      <main className="pe-main">
+        <header className="pe-head">
+          <button type="button" className="pe-menu" onClick={() => setSideOpen(o => !o)} aria-label="Chats">☰</button>
+          <span className="pe-head-title">✦ {chatTitle}</span>
+        </header>
+
+        <div className="pe-scroll">
+          {isNew ? (
+            <div className="pe-hello">
+              <h1>What should I make?</h1>
+              <p>Send one video or several takes, and say how you want it. No prompt? I watch it and decide.</p>
+            </div>
+          ) : messages === null ? (
+            <div className="pe-hello"><p>Loading…</p></div>
+          ) : (
+            <div className="pe-thread">
+              {messages.map((m, i) => <Turn key={m.id} m={m} first={i === 0} />)}
+              <div ref={endRef} />
+            </div>
+          )}
+        </div>
+
+        <div className="pe-compose-wrap">
+          {error && <div className="pe-error">{error}</div>}
+          {isNew && !text && !attached.length && (
+            <div className="pe-examples">{START_EXAMPLES.map(e => <button key={e} type="button" onClick={() => setText(e)}>{e}</button>)}</div>
+          )}
+          {canChange && !text && (
+            <div className="pe-examples">{CHANGE_EXAMPLES.map(e => <button key={e} type="button" onClick={() => setText(e)}>{e}</button>)}</div>
+          )}
+          <div className="pe-compose">
+            {isNew && (attached.length > 0 || uploading || upload.state.phase === 'failed' || upload.priceAsk) && (
+              <div className="pe-attached">
+                {attached.map((id, k) => (
+                  <span key={id} className="pe-chip">
+                    <span className="pe-chip-n">{k + 1}</span>{title(id)}
+                    <button type="button" aria-label="Remove" onClick={() => setAttached(a => a.filter(x => x !== id))}>×</button>
+                  </span>
+                ))}
+                {uploading && <span className="pe-chip pe-chip--up">⬆ {upload.state.fileName} · {Math.round(upload.state.progress)}%{uploadPace(upload.state) ? ` · ${uploadPace(upload.state)}` : ''}</span>}
+                {upload.priceAsk && (
+                  <span className="pe-chip pe-chip--up">Reading it costs {upload.priceAsk.credits} credits <button type="button" className="pe-chip-ok" onClick={upload.confirmPrice}>OK</button>
+                    <button type="button" aria-label="Cancel" onClick={upload.cancel}>×</button></span>
+                )}
+                {upload.state.phase === 'failed' && (
+                  <span className="pe-chip pe-chip--bad">{upload.state.error}{upload.state.canRetry && <button type="button" className="pe-chip-ok" onClick={upload.retry}>Retry</button>}
+                    <button type="button" aria-label="Cancel" onClick={upload.cancel}>×</button></span>
+                )}
+                {attached.length > 1 && <span className="pe-attached-note">{attached.length} takes → one edit</span>}
+              </div>
+            )}
+            <div className="pe-compose-row">
+              {isNew && (
+                <div className="pe-plus-wrap">
+                  <button type="button" className="pe-plus" onClick={() => setPicker(p => !p)} aria-label="Add videos">＋</button>
+                  {picker && (
+                    <div className="pe-picker">
+                      <button type="button" className="pe-picker-up" onClick={() => fileRef.current?.click()}>⬆ Upload from this device</button>
+                      <div className="pe-picker-label">Your videos</div>
+                      <div className="pe-picker-list">
+                        {videos.length === 0 && <p className="pe-side-empty">No videos yet.</p>}
+                        {videos.map(v => {
+                          const on = attached.includes(v.id)
+                          return (
+                            <button key={v.id} type="button" className={`pe-picker-item${on ? ' pe-picker-item--on' : ''}`}
+                              onClick={() => setAttached(a => (on ? a.filter(x => x !== v.id) : [...a, v.id]))}>
+                              {v.thumb_url ? <img src={v.thumb_url} alt="" /> : <span className="pe-thumb" />}
+                              <span className="pe-picker-t">{v.title ?? 'Untitled'}<small>{dur(v.duration_ms)}{v.status !== 'ready' ? ' · preparing' : ''}</small></span>
+                              <span className="pe-check">{on ? '✓' : ''}</span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                      <button type="button" className="pe-picker-done" onClick={() => setPicker(false)}>Done</button>
+                    </div>
+                  )}
+                  <input ref={fileRef} type="file" accept="video/*" multiple hidden onChange={e => { pickFiles(e.target.files); e.target.value = '' }} />
+                </div>
+              )}
+              <textarea
+                className="pe-input" rows={1} value={text} maxLength={800}
+                placeholder={isNew ? 'Describe the edit you want (optional)…' : working ? 'Working on it…' : canChange ? 'Ask for a change…' : 'Start a new edit to make another'}
+                disabled={!isNew && !canChange}
+                onChange={e => { setText(e.target.value); e.target.style.height = 'auto'; e.target.style.height = `${Math.min(200, e.target.scrollHeight)}px` }}
+                onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!sending && !uploading) send() } }}
+              />
+              <button type="button" className="pe-send" disabled={sending || uploading || (isNew ? !attached.length : !canChange || !text.trim())} onClick={() => send()} aria-label="Send">↑</button>
+            </div>
+          </div>
+          <p className="pe-foot">{isNew ? 'Several videos are edited into one, in this order.' : 'Ask for a change here, or open the edit in the editor to change any bit by hand.'}</p>
+        </div>
+      </main>
+    </div>
+  )
+}
+
+function Turn({ m, first }: { m: Message; first: boolean }) {
+  const working = m.status === 'queued' || m.status === 'running'
+  const elapsed = Date.now() - new Date(m.created_at).getTime()
+  return (
+    <>
+      <div className="pe-user">
+        <div className="pe-bubble">
+          {first && m.takes.length > 0 && (
+            <div className="pe-bubble-takes">{m.takes.map((t, k) => <span key={t.id} className="pe-chip pe-chip--small"><span className="pe-chip-n">{k + 1}</span>{t.title ?? 'Video'}</span>)}</div>
+          )}
+          <div>{m.prompt || (first ? <i>No prompt: watch it and decide.</i> : '')}</div>
+        </div>
+      </div>
+      <div className="pe-ai">
+        <div className="pe-avatar">✦</div>
+        <div className="pe-ai-body">
+          {working && (
+            <div className="pe-progress">
+              <div className="pe-progress-line"><span className="pe-dot" />{m.status === 'queued' ? 'Waiting to start…' : (m.stage ?? 'Working…')}<span className="pe-progress-time">{mins(elapsed)}</span></div>
+              <div className="pe-bar"><div style={{ width: `${Math.max(3, m.progress)}%` }} /></div>
+              <p className="pe-progress-note">{first ? 'A full edit takes about 15–20 minutes. You can leave this page: it keeps going.' : 'A change takes a few minutes.'}</p>
+            </div>
+          )}
+          {m.status === 'failed' && <div className="pe-failed">{m.error}</div>}
+          {m.status === 'done' && (
+            <>
+              {m.reply && <p className="pe-reply">{m.reply}</p>}
+              {!m.reply && first && <p className="pe-reply">Here is your edit.</p>}
+              {m.video_url && <video className="pe-video" src={m.video_url} controls playsInline preload="metadata" />}
+              <div className="pe-actions">
+                {m.video_url && <a className="pe-btn pe-btn--main" href={m.video_url} download>Download</a>}
+                {m.clip_id && <Link className="pe-btn" href={`/editor/${m.clip_id}`}>Open in editor</Link>}
+              </div>
+              <p className="pe-meta">{[m.length_s ? `${Math.round(m.length_s)} s video` : '', m.look ? `${m.look} look` : '', m.seconds ? `made in ${mins(m.seconds * 1000)}` : ''].filter(Boolean).join(' · ')}</p>
+            </>
+          )}
+        </div>
+      </div>
+    </>
+  )
+}

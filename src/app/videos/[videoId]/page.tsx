@@ -3,6 +3,7 @@ import { requireUser } from '@/server/auth'
 import { ClipPickerShell, type ClipOrigin } from './ClipPickerShell'
 import sql from '@/lib/db'
 import { freeExports } from '@/server/services/export'
+import { proEditOn } from '@/server/services/proEdit'
 import { playLengths } from '@/server/services/clipLength'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import { GetObjectCommand } from '@aws-sdk/client-s3'
@@ -145,6 +146,7 @@ export default async function VideoPickerPage({
     <ClipPickerShell
       // (AI edit and Manual edit are separate boards: switching between them starts the other afresh)
       key={startWith === 'manual' ? 'manual' : 'ai'}
+      proEdit={proEditOn()}
       video={video}
       videoUrl={videoUrl}
       // (names the file across visits: the clip board keeps its download under it)
