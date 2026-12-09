@@ -48,7 +48,9 @@ export async function listVideos(userId: string, includeAssets = false) {
       -- When it expires (null: never, or expiry off) and whether it is kept (Pro's ★ Keep): server/services/expiry.ts
       to_jsonb(videos)->>'expires_at' AS expires_at, COALESCE((to_jsonb(videos)->>'kept')::boolean, false) AS kept
     -- Stock clips saved for auto B-roll are the user's assets, not videos they uploaded
-    FROM videos WHERE user_id = ${userId} AND (${includeAssets} OR role <> 'asset') ORDER BY created_at DESC
+    -- (a clip's hook is a video of its own, made for that clip: never offered in the media library)
+    FROM videos WHERE user_id = ${userId} AND (${includeAssets} OR role <> 'asset') AND to_jsonb(videos)->>'hook_for_clip' IS NULL
+    ORDER BY created_at DESC
   `
 }
 
@@ -197,7 +199,7 @@ export async function deleteVideo(userId: string, videoId: string) {
  */
 /**
  * B-roll the user uploaded in the editor (an asset, not a stock clip) that only these clips use
- * — in a section, a frame or as a video overlay. Read before the clips are deleted; stock clips
+ * — in a section, a frame or as a video overlay — and the hooks made for these clips. Read before the clips are deleted; stock clips
  * are kept for reuse, and an upload another clip still uses stays.
  */
 export async function uploadsOnlyUsedBy(userId: string, clipIds: string[]): Promise<Array<{ id: string; storage_path: string | null }>> {
@@ -216,7 +218,8 @@ export async function uploadsOnlyUsedBy(userId: string, clipIds: string[]): Prom
     )
     SELECT v.id, v.storage_path FROM videos v
     WHERE v.user_id = ${userId} AND v.role = 'asset' AND v.stock_ref IS NULL
-      AND v.id IN (SELECT vid FROM refs WHERE clip_id = ANY(${clipIds}))
+      -- (a hook made for one of these clips goes with it, used or not: kept until its clip is deleted, user 2026-12-09)
+      AND (v.id IN (SELECT vid FROM refs WHERE clip_id = ANY(${clipIds})) OR to_jsonb(v)->>'hook_for_clip' = ANY(${clipIds}::text[]))
       AND NOT EXISTS (SELECT 1 FROM refs WHERE refs.vid = v.id AND NOT (refs.clip_id = ANY(${clipIds})))
   `
 }

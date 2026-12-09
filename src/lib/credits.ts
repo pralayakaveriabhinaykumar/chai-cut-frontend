@@ -57,6 +57,14 @@ export const CAPTION_GAP_MS = 4000
 
 /** Subjects: finding and following people on the worker, per started minute of the part not paid for yet. About ₹0.10-0.30 a minute to run */
 export const SUBJECTS_CREDITS_PER_MINUTE = 2
+
+/**
+ * Hooks (the hook plan, decided 2026-12-09): making one costs 3, "Try another" or "Change style" 1. Paid only
+ * when a hook is made: "no hook" or a failure gives them back. A clip from Make my clips pays too. About ₹0.70
+ * a hook to run (Gemini judge + Modal).
+ */
+export const HOOK_CREDITS = 3
+export const HOOK_REDO_CREDITS = 1
 export const subjectsCredits = (newMs: number) => (newMs > 0 ? SUBJECTS_CREDITS_PER_MINUTE * minutesStarted(newMs) : 0)
 /**
  * How much of [startMs, endMs] no earlier payment covers. Once per clip: only a clip made longer
@@ -169,7 +177,7 @@ export function findTopupPack(key: unknown, { test }: { test: boolean }): TopupP
 
 const SPENT_ON: Record<string, string> = {
   render: 'Export', caption: 'Captions', transcribe: 'Captions', subjects: 'Subjects (follow people)', ask_ai: 'Ask AI', rewrite: 'Rewrite',
-  search: 'New moment search', ai_clips: 'AI clips (Make my clips)', reading: 'Reading a video',
+  search: 'New moment search', ai_clips: 'AI clips (Make my clips)', reading: 'Reading a video', hook: 'Hook',
 }
 
 /** A length in words for the credit history: "40 s", "3 min", "1 hr 20 min" */

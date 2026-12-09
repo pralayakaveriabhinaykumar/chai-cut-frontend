@@ -124,10 +124,15 @@ export function sttAudioInput(buf: Buffer): { type: 'audio'; data: string; mime_
   return buf.length <= STT_INLINE_MAX_BYTES ? { type: 'audio', data: buf.toString('base64'), mime_type: 'audio/wav' } : null
 }
 
-/** An ask as the Interactions API's input (images at low resolution: ~260 tokens a frame, as on Vertex) */
+/**
+ * An ask as the Interactions API's input (images at low resolution: ~260 tokens a frame, as on Vertex). Sound
+ * (audio/*: the hook judge listens to each hook, jobs/make_hook.ts) goes as audio, not as an image.
+ */
 export function toInteractionInput(input: string | GeminiPart[]): string | Array<Record<string, string>> {
   if (typeof input === 'string') return input
-  return input.map((p): Record<string, string> => 'text' in p ? { type: 'text', text: p.text } : { type: 'image', data: p.inlineData.data, mime_type: p.inlineData.mimeType, resolution: 'low' })
+  return input.map((p): Record<string, string> => 'text' in p ? { type: 'text', text: p.text }
+    : /^audio\//i.test(p.inlineData.mimeType) ? { type: 'audio', data: p.inlineData.data, mime_type: p.inlineData.mimeType }
+    : { type: 'image', data: p.inlineData.data, mime_type: p.inlineData.mimeType, resolution: 'low' })
 }
 
 /** Gemini's responseSchema (OpenAPI subset, types in capitals, `nullable`) as a JSON schema */

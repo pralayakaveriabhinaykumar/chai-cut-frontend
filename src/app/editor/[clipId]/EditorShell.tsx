@@ -104,6 +104,7 @@ import { textLook, frameTextLook, lookOnText, lookOnFrameText, writeCopiedLook, 
 import { edgeDragPath } from '@/modules/editor/edgeDrag'
 import { getBoxPositionAtLerp, type BoxPosition } from '@/lib/interpolation'
 import { SubjectsPanel, type SubjectItem, type AnglesView } from '@/components/editor/SubjectsPanel'
+import { HookPanel, type HookItem } from '@/components/editor/HookPanel'
 import { angleRows, angleAt, placePeople, type Angle, type AngleRow } from '@/modules/editor/angles'
 import { briefView, withWide, WIDEN_MIN_MS } from '@/modules/editor/briefWiden'
 import { decideFormat, decideVertical, AUTO_FORMAT, SOURCE_PX_H, WHOLE_PICTURE, keepsAll, viewsOverlap } from '@/modules/editor/autoFormat'
@@ -118,7 +119,7 @@ import { toast, dismissToast, showOnScreen, watchActivity } from '@/components/n
 import { TransitionsPanel, TRANSITION_DEFAULT_MS, TRANSITION_KINDS, playedTransitionMs, type TransitionJoin } from '@/components/editor/TransitionsPanel'
 import { transcriptWindowQuery } from '@/modules/editor/transcriptWindow'
 
-type Tool = 'format' | 'subjects' | 'frames' | 'captions' | 'transitions' | 'text' | 'templates' | 'media' | 'music' | 'cleanup' | 'post' | 'brand'
+type Tool = 'format' | 'subjects' | 'hook' | 'frames' | 'captions' | 'transitions' | 'text' | 'templates' | 'media' | 'music' | 'cleanup' | 'post' | 'brand'
 /** Media: the user's imported media, or Library (stock footage) */
 type MediaFilter = 'all' | 'video' | 'audio' | 'image'
 /** 'retrying': no answer (the connection); 'refused': the server answered with a failure — both tried again */
@@ -228,6 +229,12 @@ const TOOLS: { id: Tool; label: string; title: string; hint: string; icon: React
     id: 'subjects', label: 'Subjects', title: 'Subjects',
     hint: 'Mark each person once: the view then switches between them through the whole clip, to whoever is talking. Mark a group shot to keep its format wherever it comes back.',
     icon: <><circle cx="9" cy="8" r="3.2" stroke="currentColor" strokeWidth="1.8" fill="none" /><path d="M3.5 19.5c.6-3 2.8-5 5.5-5s4.9 2 5.5 5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" fill="none" /><path d="M16 5.5a3 3 0 010 5.6M18 14.6c1.4.7 2.3 2.4 2.6 4.9" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" fill="none" /></>,
+  },
+  // (the hook plan 7.1: only when hooks are switched on — HOOKS=on, server/services/hooks.ts)
+  {
+    id: 'hook', label: 'Hook', title: 'Hook',
+    hint: 'Puts the most gripping few seconds of this clip at the very start, so people stop scrolling. 3 credits, only if a hook is made.',
+    icon: <><path d="M13 2L4.5 13.5H11L10 22l8.5-11.5H12z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" fill="none" /></>,
   },
   {
     id: 'captions', label: 'Captions', title: 'Captions',
@@ -724,10 +731,32 @@ export function EditorShell({
       url: v.video_url!, title: v.title?.trim() || `Video ${v.index ?? ''}`.trim(), duration_ms: v.duration_ms ?? null,
       stock: !!v.is_asset && !v.is_upload_asset,
     }]))
+    // (this clip's hooks: never in the list, played from here — HookPanel onReady)
+    Object.assign(lib, hookLibRef.current)
     videoLibraryRef.current = lib
     setVideoLibrary(lib)
     return lib
   }
+  // ── Hooks (the hook plan 7.1–7.3) ─────────────────────────────────────────────
+  const hookLibRef = useRef<Record<string, { url: string; title: string; duration_ms?: number | null }>>({})
+  const [hooksOn, setHooksOn] = useState(false)
+  useEffect(() => {
+    let live = true
+    fetch(`/api/clips/${savedClip.id}/hook`).then(r => (r.ok ? r.json() : null)).then(d => { if (live && d?.enabled) setHooksOn(true) }).catch(() => {})
+    return () => { live = false }
+  }, [savedClip.id])
+  const hookVideoIdsRef = useRef<Set<string>>(new Set())
+  /** The hooks that are ready, playable in the editor (a video of their own each) */
+  const hooksReady = useCallback((hooks: HookItem[]) => {
+    hookVideoIdsRef.current = new Set(hooks.map(h => h.hook_video_id!))
+    const add = Object.fromEntries(hooks.map(h => [h.hook_video_id!, { url: h.url!, title: 'Hook', duration_ms: h.duration_ms }]))
+    hookLibRef.current = add
+    if (hooks.some(h => videoLibraryRef.current[h.hook_video_id!]?.url !== h.url)) {
+      const lib = { ...videoLibraryRef.current, ...add }
+      videoLibraryRef.current = lib
+      setVideoLibrary(lib)
+    }
+  }, [])
   useEffect(() => { loadVideoLibrary() }, [])
   const videoTitles = useMemo(() => Object.fromEntries(Object.entries(videoLibrary).map(([id, v]) => [id, v.title])), [videoLibrary])
   // (the main video too: a part of it moved onto a row shows its pictures there)
@@ -4182,7 +4211,7 @@ export function EditorShell({
    * after moves later (rippleInsert). A part of the clip running across the spot is cut in two.
    * Close to a join, it goes in at the join. One undo step.
    */
-  function insertVideo(videoId: string, atMs: number, ownMs: number | null, snapMs = 60, from?: { offsetMs: number; muted?: boolean; volume?: number }) {
+  function insertVideo(videoId: string, atMs: number, ownMs: number | null, snapMs = 60, from?: { offsetMs: number; muted?: boolean; volume?: number }): string | undefined {
     setInsertAtMs(null)
     if (trimmed) {
       // Parts cut out the older way (removed parts of the source): first the clip becomes pieces —
@@ -4224,6 +4253,7 @@ export function EditorShell({
     editor.applyTrim(segs, { ...next.keyframes, [boxId]: [{ id: crypto.randomUUID(), box_id: boxId, t_ms: at, ...view }] }, editor.trims)
     useMediaStore.setState({ overlays: next.overlays, textOverlays: next.textOverlays, audioTracks: next.audioTracks, transitions: next.transitions })
     setActiveSegmentId(id)
+    return id
   }
   // ── After the main video: room for what's on top to run on ──────────────────────
   // Videos on top keep their whole length wherever they go, as in Premiere / Resolve / CapCut: the
@@ -4460,6 +4490,39 @@ export function EditorShell({
     }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
   /** An inserted video taken out: what came after it moves back, and the parts it had cut in two join again */
+  /** The hook at the start of the clip (a hook video put in at 0), if any */
+  const hookInClip = (segs = useEditorStore.getState().segments) =>
+    segs.find(x => x.start_ms <= 1 && isInsert(x, mainVideoId) && hookVideoIdsRef.current.has(x.crop_boxes[0]?.source_video_id ?? '')) ?? null
+  const hookInClipVideoId = useMemo(() => hookInClip(storeSegments)?.crop_boxes[0]?.source_video_id ?? null, [storeSegments, hooksOn]) // eslint-disable-line react-hooks/exhaustive-deps
+  /** A hook put first, once the one it replaces has gone (the clip's length is read again after) */
+  const pendingHookRef = useRef<HookItem | null>(null)
+  function putHookFirst(h: HookItem) {
+    if (!h.hook_video_id) return
+    hookVideoIdsRef.current.add(h.hook_video_id)
+    const was = hookInClip()
+    if (was) {
+      if (was.crop_boxes[0]?.source_video_id === h.hook_video_id) return
+      pendingHookRef.current = h
+      removeInsert(was.id)
+      return
+    }
+    const id = insertVideo(h.hook_video_id, 0, h.duration_ms ?? null, 0)
+    // Joined to the clip as the engine made it end (a cut needs nothing)
+    if (id && h.transition && h.transition.kind !== 'cut' && TRANSITION_KINDS.some(k => k.type === h.transition!.kind)) {
+      setTransitionAt(id, h.transition.kind as TransitionType, h.transition.ms || TRANSITION_DEFAULT_MS)
+    }
+    seekAfterInsertRef.current = 0
+  }
+  useEffect(() => {
+    const h = pendingHookRef.current
+    if (!h || hookInClip()) return
+    pendingHookRef.current = null
+    putHookFirst(h)
+  }, [clipLengthMs]) // eslint-disable-line react-hooks/exhaustive-deps
+  function removeHook() {
+    const was = hookInClip()
+    if (was) removeInsert(was.id)
+  }
   function removeInsert(segId: string) {
     const editor = useEditorStore.getState(), media = useMediaStore.getState()
     const ins = editor.segments.find(s => s.id === segId)
@@ -8069,7 +8132,7 @@ export function EditorShell({
       <div className="ed-top flex flex-1 min-h-0 overflow-hidden">
 
         {/* Tool rail: always there, down the left (open or closed, the options panel sits beside it) */}
-        <ToolRail tool={tool} open={optionsOpen}
+        <ToolRail tool={tool} open={optionsOpen} hide={hooksOn ? undefined : HIDE_HOOK}
           onPick={id => {
             // (Brand kit pressed again while open: its workshop closes too, back to what was open before it)
             if (id === 'brand' && tool === 'brand') { closeKitStudio(); return }
@@ -8319,6 +8382,12 @@ export function EditorShell({
                   </p>
                 </div>
               </div>
+            )}
+
+            {tool === 'hook' && hooksOn && (
+              <HookPanel clipId={clip.id} clipMs={rawClip.end_ms - rawClip.start_ms} inClipVideoId={hookInClipVideoId}
+                balance={credits?.balance ?? null} confirm={(o, go) => confirm(o, go)} onCreditsChanged={refreshCredits}
+                onReady={hooksReady} onUse={putHookFirst} onRemove={removeHook} />
             )}
 
             {tool === 'subjects' && (
@@ -10100,9 +10169,12 @@ function AmbientGlow({ videoRef }: { videoRef: React.RefObject<HTMLVideoElement 
 /** The tools down the rail — Brand kit back on it, last, under Post (user, 2026-10-31; it was only in the top
  *  bar's Brand menu from 2026-10-28, which still opens it too) */
 // (Format isn't on the rail: user, 2026-10-29 — sections are picked and changed on the timeline and the video)
-const RAIL_TOOLS = TOOLS.filter(t => t.id !== 'format')
+const RAIL_TOOLS_ALL = TOOLS.filter(t => t.id !== 'format')
+/** (Hook only while hooks are switched on) */
+const HIDE_HOOK: Tool[] = ['hook']
 
-function ToolRail({ tool, open, onPick }: { tool: Tool; open: boolean; onPick: (t: Tool) => void }) {
+function ToolRail({ tool, open, onPick, hide }: { tool: Tool; open: boolean; onPick: (t: Tool) => void; hide?: Tool[] }) {
+  const RAIL_TOOLS = hide ? RAIL_TOOLS_ALL.filter(t => !hide.includes(t.id)) : RAIL_TOOLS_ALL
   const ref = useRef<HTMLDivElement>(null)
   const [more, setMore] = useState({ up: false, down: false })
   // The hovered tool's name, beside the rail (shown where the rail is icons only: light mode)
