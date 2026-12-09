@@ -5,7 +5,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { usePolling } from '@/lib/usePolling'
 import { coverFile, drawCover, freeLayers, loadCover, stickerUrl } from '@/modules/thumbnail/draw'
 import { H, W, type Cover, type El } from '@/modules/thumbnail/pen'
-import { FIRST_STYLES, MAX_ITEMS, MAX_TEXT, photosOf, readyWhos, STICKERS, STYLES, styleOrder, TEXT_FIELDS, textsOf, whoKey, type Change, type CoverItem, type Custom, type Rows, type TextField, type ThumbChoice, type ThumbState } from '@/modules/thumbnail/types'
+import { FIRST_STYLES, MAX_ITEMS, MAX_TEXT, photosOf, readyWhos, STICKERS, STYLES, styleOrder, TEXT_FIELDS, textsOf, whoKey, type Change, type CoverItem, type Custom, type Rows, type TextField, type ThumbChoice, type ThumbReady, type ThumbState } from '@/modules/thumbnail/types'
 import { HowItWorks } from './HowItWorks'
 import { api, BTN, Card, drawnFrom, EMPTY, fg, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, ThumbnailIcon, why, type ThumbClip } from './shared'
 
@@ -176,7 +176,7 @@ export function useCoverStudio({ clip, on, startOpen, before, makeWords }: {
     // (the one talking alone: the covers' own photos)
     if (ids.length === 1 && ready?.people.find(x => x.id === ids[0])?.auto) { change({ who: null, photo: 0 }); return }
     setPending(who)
-    try { setState(await api<ThumbState>(`/api/clips/${clip.id}/thumbnail?people=${ids.join(',')}`, { method: 'POST' })) } catch (e) { setPending(null); setError(why(e)) }
+    try { setState(await api<ThumbState>(`/api/clips/${clip.id}/thumbnail/people`, { method: 'POST', body: JSON.stringify({ people: ids }) })) } catch (e) { setPending(null); setError(why(e)) }
   }
   useEffect(() => {
     const p = pending && ready?.picks?.[pending]
@@ -461,6 +461,8 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
   const [all, setAll] = useState(false)
   const [sure, setSure] = useState(false)
   const [how, setHow] = useState(false)
+  // Who is on the covers: Mixed (the first ones each someone else) until a combination is chosen (user, 2026-12-09)
+  const [mix, setMix] = useState(() => !s.choice.who)
   const file = useRef<HTMLInputElement>(null)
   const { change, setSel } = s
   const { setShown } = s
@@ -536,7 +538,7 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
       </div>
       {!s.shown && <button type="button" onClick={() => s.setShown(true)} className="text-[12px] underline self-start" style={{ color: fg(0.65) }}>Show the cover in the preview</button>}
       {picked && <PickedBar s={s} el={picked} onOrder={toFront} />}
-      {s.shown && !picked && <p className="text-[11px] leading-relaxed" style={{ color: fg(0.5) }}>Click anything on the cover in the preview to move, size, turn or change it.</p>}
+      {s.shown && !picked && tab !== 'people' && <p className="text-[11px] leading-relaxed" style={{ color: fg(0.5) }}>Click anything on the cover in the preview to move, size, turn or change it.</p>}
 
       {how ? (
         <>
@@ -545,10 +547,12 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
         </>
       ) : tab === 'styles' && (
         <>
+          {ready.people.length > 1 && s.whos.length > 1 && <WhoMenu s={s} mix={mix} onMix={() => setMix(true)} onWho={k => { setMix(false); s.change({ who: k, photo: 0 }) }} />}
           <div className="grid grid-cols-2 gap-3 p-0.5">
-            {/* The first ones show different people and groups in turn, the one picked first; the rest the one picked */}
+            {/* Mixed: the first ones show different people and groups in turn, the one picked first; the rest (and every
+                one once a combination is chosen) the one picked */}
             {(more ? order : order.slice(0, FIRST_STYLES)).map((id, i) => {
-              const ws = [who, ...s.whos.filter(w => w !== who)], w = i < FIRST_STYLES ? ws[i % ws.length] : who
+              const ws = [who, ...s.whos.filter(w => w !== who)], w = mix && i < FIRST_STYLES ? ws[i % ws.length] : who
               const name = ready.people.length > 1 ? `${STYLES.find(x => x.id === id)!.name}${w === who ? '' : ` · ${w?.includes('+') ? 'group' : 'another person'}`}` : STYLES.find(x => x.id === id)!.name
               return <Card key={`${id}-${w}`} cover={s.coverFor(w)} style={id} width={280} name={name} custom={choice.custom?.[id]} on={id === style && w === who && s.shown} first={id === style && w === who} onPick={x => pick(x, w === who ? undefined : w)} />
             })}
@@ -567,15 +571,20 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
 
       {!how && tab === 'title' && (
         <div className="flex flex-col gap-2.5">
-          <p className="text-[12px] font-semibold">Titles from your clip</p>
+          <p className="text-[12px] font-semibold">Titles from your clip <span className="font-normal" style={{ color: fg(0.55) }}>· best first</span></p>
+          {/* Ranked by the AI, the one most likely to stop a viewer first (user, 2026-12-09) */}
           {(ready.plan.titles?.length ? ready.plan.titles : [ready.plan.text]).map((t, i) => {
             const on = texts.top === t.top && texts.key === t.key && texts.bottom === t.bottom
             return (
-              <button key={i} type="button" aria-pressed={on} onClick={() => s.change({ texts: { ...choice.texts, top: t.top, key: t.key, bottom: t.bottom } }, 'title')}
-                className="w-full text-left px-3 py-2 rounded-lg transition-colors hover:bg-[rgb(var(--ed-fg)/0.08)]" style={{ boxShadow: on ? 'inset 0 0 0 2px #c8ff00' : `inset 0 0 0 1px ${fg(0.14)}` }}>
-                {t.top && <span className="block text-[11.5px] leading-snug" style={{ color: fg(0.7) }}>{t.top}</span>}
-                <span className="block text-[14px] font-black leading-snug" style={{ color: on ? '#c8ff00' : 'var(--ed-text)' }}>{t.key}</span>
-                {t.bottom && <span className="block text-[11.5px] leading-snug" style={{ color: fg(0.7) }}>{t.bottom}</span>}
+              <button key={i} type="button" aria-pressed={on} aria-label={`Title ${i + 1}${i === 0 ? ', the best' : ''}`} onClick={() => s.change({ texts: { ...choice.texts, top: t.top, key: t.key, bottom: t.bottom } }, 'title')}
+                className="w-full text-left pl-2 pr-3 py-2 rounded-lg flex items-start gap-2.5 transition-colors hover:bg-[rgb(var(--ed-fg)/0.08)]" style={{ boxShadow: on ? 'inset 0 0 0 2px #c8ff00' : `inset 0 0 0 1px ${fg(0.14)}` }}>
+                <span className="shrink-0 w-6 h-6 mt-0.5 rounded-full grid place-items-center text-[12px] font-black" style={i === 0 ? { background: '#c8ff00', color: '#000' } : { background: fg(0.1), color: fg(0.75) }}>{i + 1}</span>
+                <span className="min-w-0 flex-1">
+                  {t.top && <span className="block text-[11.5px] leading-snug" style={{ color: fg(0.7) }}>{t.top}</span>}
+                  <span className="block text-[14px] font-black leading-snug" style={{ color: on ? '#c8ff00' : 'var(--ed-text)' }}>{t.key}</span>
+                  {t.bottom && <span className="block text-[11.5px] leading-snug" style={{ color: fg(0.7) }}>{t.bottom}</span>}
+                </span>
+                {i === 0 && <span className="shrink-0 mt-0.5 px-1.5 py-0.5 rounded text-[9.5px] font-bold uppercase tracking-wide" style={{ background: 'rgba(200,255,0,0.14)', color: '#c8ff00' }}>Best</span>}
               </button>
             )
           })}
@@ -590,7 +599,7 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
         </div>
       )}
 
-      {!how && tab === 'people' && <People s={s} />}
+      {!how && tab === 'people' && <People s={s} onChosen={() => setMix(false)} />}
 
       {!how && tab === 'add' && (
         <>
@@ -615,8 +624,81 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
   )
 }
 
+/** The people of a combination (null: the one speaking) */
+const idsOf = (ready: ThumbReady, k: string | null) => (k ? k.split('+') : ready.people.filter(p => p.auto).map(p => p.id))
+
+function Faces({ ready, ids }: { ready: ThumbReady; ids: string[] }) {
+  return (
+    <span className="flex shrink-0">
+      {ids.map((id, i) => (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img key={id} src={ready.people.find(p => p.id === id)?.face} alt="" className="w-6 h-6 rounded-full object-cover" style={{ marginLeft: i ? -8 : 0, boxShadow: '0 0 0 1.5px var(--ed-panel, #101012)' }} />
+      ))}
+    </span>
+  )
+}
+
+/**
+ * Styles' "Who's on the covers": Mixed, or one of the combinations already cut out (People), by size: every cover then
+ * shows them (user, 2026-12-09)
+ */
+function WhoMenu({ s, mix, onMix, onWho }: { s: CoverStudio; mix: boolean; onMix: () => void; onWho: (k: string | null) => void }) {
+  const ready = s.ready!
+  const [open, setOpen] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const out = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false) } }
+    document.addEventListener('pointerdown', out)
+    document.addEventListener('keydown', esc, true)
+    return () => { document.removeEventListener('pointerdown', out); document.removeEventListener('keydown', esc, true) }
+  }, [open])
+  const everyone = ready.people.length, now = s.choice.who ?? null
+  const sizeOf = (k: string | null) => idsOf(ready, k).length
+  const label = (k: string | null) => {
+    const n = sizeOf(k)
+    return n === 1 ? (k === null || ready.people.find(p => p.id === k)?.auto ? 'Speaking' : 'Single') : n === everyone ? `All ${n}` : n === 2 ? 'Duo' : n === 3 ? 'Trio' : `Group of ${n}`
+  }
+  const SECTIONS: Array<[string, (n: number) => boolean]> = [['Single', n => n === 1], ['Duo', n => n === 2 && n < everyone], ['Trio', n => n === 3 && n < everyone], ['Group', n => n > 3 && n < everyone], ['All', n => n === everyone]]
+  const row = 'w-full h-9 px-2 flex items-center gap-2 rounded-md text-[12.5px] font-semibold text-left hover:bg-[rgb(var(--ed-fg)/0.08)]'
+  const tick = (on: boolean) => <span className="ml-auto w-4 text-center" style={{ color: '#c8ff00' }}>{on ? '✓' : ''}</span>
+  return (
+    <div ref={box} className="relative">
+      <button type="button" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(o => !o)}
+        className="w-full h-10 px-2.5 flex items-center gap-2 rounded-lg text-[12.5px] font-semibold" style={{ border: `1px solid ${fg(0.14)}`, background: fg(0.04) }}>
+        <span style={{ color: fg(0.6) }}>On the covers</span>
+        {mix ? <span className="ml-1">Mixed</span> : <><Faces ready={ready} ids={idsOf(ready, now)} /><span>{label(now)}</span></>}
+        <span className="ml-auto text-[10px]" style={{ color: fg(0.6) }}>{open ? '▲' : '▼'}</span>
+      </button>
+      {open && (
+        <div role="listbox" className="absolute left-0 right-0 top-11 z-30 p-1 rounded-lg max-h-[360px] overflow-y-auto" style={{ background: 'var(--ed-panel, #101012)', border: `1px solid ${fg(0.16)}`, boxShadow: '0 12px 28px rgba(0,0,0,0.55)' }}>
+          <button type="button" role="option" aria-selected={mix} className={row} onClick={() => { onMix(); setOpen(false) }}>
+            <span>Mixed</span><span className="text-[11px] font-normal" style={{ color: fg(0.55) }}>different people on each</span>{tick(mix)}
+          </button>
+          {SECTIONS.map(([name, fits]) => {
+            // (the one speaking once: their own photos, not a cut-out of them alone)
+            const ks = s.whos.filter(k => fits(sizeOf(k)) && !(k && !k.includes('+') && ready.people.find(p => p.id === k)?.auto))
+            if (!ks.length) return null
+            return (
+              <div key={name} className="pt-1">
+                <p className="px-2 pt-1 pb-0.5 text-[10.5px] font-bold uppercase tracking-wide" style={{ color: fg(0.45) }}>{name}</p>
+                {ks.map(k => (
+                  <button key={k ?? 'auto'} type="button" role="option" aria-selected={!mix && now === k} className={row} onClick={() => { onWho(k); setOpen(false) }}>
+                    <Faces ready={ready} ids={idsOf(ready, k)} /><span>{label(k)}</span>{tick(!mix && now === k)}
+                  </button>
+                ))}
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** Who is on the cover: everyone found in the clip, any of them, alone or combined (user, 2026-12-09) */
-function People({ s }: { s: CoverStudio }) {
+function People({ s, onChosen }: { s: CoverStudio; onChosen: () => void }) {
   const ready = s.ready!
   const now = s.choice.who ? s.choice.who.split('+') : ready.people.filter(p => p.auto).map(p => p.id)
   const [picked, setPicked] = useState<string[]>(now)
@@ -635,7 +717,6 @@ function People({ s }: { s: CoverStudio }) {
             onClick={() => setPicked(n === everyone ? [] : ready.people.map(p => p.id))}>{n === everyone ? 'Clear' : 'Select all'}</button>
         )}
       </div>
-      <p className="text-[12px] leading-relaxed -mt-2" style={{ color: fg(0.6) }}>Tap the people you want on the cover, then Combine: one person, a few, or all of them.</p>
       <div className="grid grid-cols-3 gap-2">
         {ready.people.map(p => {
           const on = picked.includes(p.id)
@@ -647,23 +728,21 @@ function People({ s }: { s: CoverStudio }) {
                 {p.auto && <span className="absolute left-1 bottom-1 px-1.5 py-0.5 rounded-md text-[9.5px] font-bold" style={{ background: 'rgba(0,0,0,0.7)', color: '#fff' }}>Speaking</span>}
                 {on && <span className="absolute right-1 top-1 w-5 h-5 rounded-full grid place-items-center text-[11px] font-black" style={{ background: '#c8ff00', color: '#000' }}>✓</span>}
               </span>
-              {p.share != null && <span className="text-[10.5px] leading-none px-0.5" style={{ color: fg(0.55) }}>In {Math.max(1, Math.round(p.share * 100))}% of the clip</span>}
             </button>
           )
         })}
       </div>
-      <button type="button" disabled={!n || same || making} onClick={() => s.pickPeople(picked)}
+      <button type="button" disabled={!n || same || making} onClick={() => { onChosen(); void s.pickPeople(picked) }}
         className="w-full h-10 rounded-lg text-[13px] font-bold text-black bg-[#c8ff00] hover:bg-[#d4ff3d] disabled:opacity-50 inline-flex items-center justify-center gap-2">
         {making && <Spinner />}{making ? (n > 1 ? `Combining ${n} people…` : 'Cutting them out…') : same ? 'On the cover now' : !n ? 'Pick someone' : n === 1 ? 'Put this person on the cover' : n === everyone ? `Combine all ${n}` : `Combine ${n} people`}
       </button>
       {Object.keys(ready.picks).length > 0 && (
         <div className="flex flex-col gap-1.5">
-          <p className="text-[11px]" style={{ color: fg(0.55) }}>Ready to use</p>
           <div className="flex flex-wrap gap-1.5">
             {[null, ...Object.entries(ready.picks).filter(([, p]) => p.status === 'done').map(([k]) => k)].map(k => {
               const ids = k ? k.split('+') : ready.people.filter(p => p.auto).map(p => p.id), on = (s.choice.who ?? null) === k
               return (
-                <button key={k ?? 'auto'} type="button" onClick={() => s.change({ who: k, photo: 0 })} title={k?.includes('+') ? `Group of ${ids.length}` : k ? 'This person' : 'The one speaking'}
+                <button key={k ?? 'auto'} type="button" onClick={() => { onChosen(); s.change({ who: k, photo: 0 }) }} title={k?.includes('+') ? `Group of ${ids.length}` : k ? 'This person' : 'The one speaking'}
                   className={`${BTN} h-8 pl-1 pr-2.5 text-[11.5px]`} style={{ ...edge, boxShadow: on ? 'inset 0 0 0 1.5px #c8ff00' : undefined }}>
                   {/* (their faces, a little overlapped) */}
                   <span className="flex">{ids.map((id, i) => <img key={id} src={ready.people.find(p => p.id === id)?.face} alt="" className="w-6 h-6 rounded-full object-cover" style={{ marginLeft: i ? -8 : 0, boxShadow: `0 0 0 1.5px var(--ed-panel, #101012)` }} />)}</span>
