@@ -482,7 +482,8 @@ export async function deleteClips(userId: string, clipIds: unknown) {
       : `${rendering} of these clips are still rendering. Wait for them to finish, then delete them.`), { status: 409 })
   }
 
-  await deleteR2Keys(clips.map(c => c.output_storage_path as string | null).filter((k): k is string => !!k))
+  const { thumbnailKeys } = await import('./thumbnails')
+  await deleteR2Keys([...clips.map(c => c.output_storage_path as string | null).filter((k): k is string => !!k), ...await thumbnailKeys(ids)])
   // Formats, captions, overlays… go with their clip (foreign keys cascade)
   // Before the rows go (it reads them); it never throws
   const { logClipEvents } = await import('./suggestionEvents')

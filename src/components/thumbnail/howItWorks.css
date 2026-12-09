@@ -1,0 +1,109 @@
+/* The Thumbnail tool's "How it works" loops (HowItWorks.tsx), drawn like Make my clips' progress loops
+   (mmcProgress.css): the timeline tools' 216 × 120 stage (toolHints.css .th-*), an illustrated picture, no real
+   faces. Prefix .tnv-*. Each scene plays once per showing: its loop lasts --th-d, the scene's length. */
+
+.tnv span, .tnv b, .tnv em { position: absolute; display: block; font-style: normal; }
+/* Reduced motion: each scene held near its end (its dot picks it) */
+.tnv[data-still] * { animation-play-state: paused !important; animation-delay: calc(var(--th-d) * -0.8) !important; }
+
+/* An illustrated person (no face): a head and shoulders on a sky */
+.tnv-sky { inset: 0; background: linear-gradient(180deg, #2b4a78 0%, #5a7fb0 64%, #6f8fb6 100%); }
+.tnv-sun { right: 14%; top: 10%; width: 20%; aspect-ratio: 1; border-radius: 50%; background: #fcd34d; box-shadow: 0 0 8px rgba(252,211,77,0.6); }
+.tnv-ground { left: 0; right: 0; bottom: 0; height: 22%; background: linear-gradient(180deg, #2f5d3a, #234a2d); }
+.tnv-head { left: 50%; bottom: 44%; width: 30%; aspect-ratio: 1; margin-left: -15%; border-radius: 50%; background: #27272a; }
+.tnv-body { left: 50%; bottom: 0; width: 66%; height: 42%; margin-left: -33%; border-radius: 46% 46% 0 0; background: #27272a; }
+.tnv-shot { border-radius: 5px; overflow: hidden; box-shadow: 0 0 0 1px rgba(255,255,255,0.14), 0 6px 14px rgba(0,0,0,0.5); }
+
+/* ── 1 · Reads what is said: a frame scans the captions; the strongest line turns lime ── */
+.tnv-line { left: 14px; width: 188px; height: 22px; border-radius: 6px; padding-left: 9px; line-height: 22px; font-size: 8.5px; font-weight: 650;
+  color: rgba(255,255,255,0.6); background: rgba(255,255,255,0.05); white-space: nowrap; animation-name: tnv-dim; }
+.tnv-line[data-best] { animation-name: none; }
+@keyframes tnv-dim { 0%, 58% { opacity: 1; } 64%, 100% { opacity: .35; } }
+.tnv-scan { left: 14px; width: 188px; height: 22px; border-radius: 6px; box-shadow: inset 0 0 0 1.5px #c8ff00, 0 0 10px rgba(200,255,0,0.35); animation-name: tnv-scan; }
+@keyframes tnv-scan { 0%, 6% { top: 12px; opacity: 0; } 10%, 20% { top: 12px; opacity: 1; } 30% { top: 44px; } 40% { top: 76px; } 50%, 56% { top: 44px; opacity: 1; } 60%, 100% { top: 44px; opacity: 0; } }
+.tnv-best { left: 14px; top: 44px; width: 188px; height: 22px; border-radius: 6px; padding-left: 9px; line-height: 22px; font-size: 8.5px; font-weight: 800;
+  color: #0b0d06; background: #c8ff00; white-space: nowrap; box-shadow: 0 6px 16px -6px rgba(200,255,0,0.7); animation-name: tnv-best; }
+.tnv-best b { right: 6px; top: -7px; font-size: 6px; font-weight: 900; letter-spacing: .06em; padding: 1px 5px; border-radius: 4px; background: #0b0d06; color: #c8ff00; }
+@keyframes tnv-best { 0%, 56% { opacity: 0; transform: scale(.96); } 62%, 94% { opacity: 1; transform: scale(1.03); } 100% { opacity: 0; } }
+
+/* ── 2 · Finds the best photo: moments of the clip, a face box on each, one picked ── */
+.tnv-fr { top: 10px; width: 34px; height: 50px; animation-name: tnv-fr; }
+@keyframes tnv-fr { 0%, 58% { opacity: .55; transform: none; box-shadow: 0 0 0 1px rgba(255,255,255,0.14); } 64%, 100% { opacity: .35; transform: none; } }
+.tnv-fr[data-pick] { animation-name: tnv-pick; }
+@keyframes tnv-pick { 0%, 58% { opacity: .55; transform: none; } 64%, 100% { opacity: 1; transform: translateY(-2px) scale(1.14); box-shadow: 0 0 0 2px #c8ff00, 0 8px 18px rgba(0,0,0,0.6); } }
+.tnv-face { left: 50%; top: 12%; width: 50%; height: 40%; margin-left: -25%; border-radius: 3px; box-shadow: inset 0 0 0 1.2px #c8ff00; opacity: 0; animation-name: tnv-face; }
+@keyframes tnv-face { 0% { opacity: 0; } 4%, 14% { opacity: 1; } 22%, 100% { opacity: 0; } }
+.tnv-fr[data-pick] .tnv-face { animation-name: tnv-face-keep; }
+@keyframes tnv-face-keep { 0% { opacity: 0; } 4%, 100% { opacity: 1; } }
+.tnv-sweep2 { top: 6px; height: 58px; width: 2px; left: 12px; background: #c8ff00; box-shadow: 0 0 10px 2px rgba(200,255,0,0.55); animation-name: tnv-sweep2; animation-timing-function: linear; }
+@keyframes tnv-sweep2 { 0% { transform: translateX(0); opacity: 0; } 4% { opacity: 1; } 52% { transform: translateX(192px); opacity: 1; } 56%, 100% { transform: translateX(192px); opacity: 0; } }
+.tnv-tick { width: 14px; height: 14px; border-radius: 50%; background: #c8ff00; color: #000; font-size: 9px; font-weight: 900; line-height: 14px; text-align: center; opacity: 0; animation-name: tnv-tick; }
+@keyframes tnv-tick { 0%, 62% { opacity: 0; transform: scale(.3); } 68% { opacity: 1; transform: scale(1.25); } 72%, 100% { opacity: 1; transform: none; } }
+.tnv-score { top: 78px; width: 58px; font-size: 6.5px; font-weight: 650; color: rgba(255,255,255,0.6); }
+.tnv-score i { position: absolute; left: 0; right: 0; top: 11px; height: 4px; border-radius: 9px; background: rgba(255,255,255,0.1); overflow: hidden; }
+.tnv-score i::after { content: ''; position: absolute; inset: 0; border-radius: 9px; background: #c8ff00; transform-origin: left; transform: scaleX(var(--v)); animation: inherit; animation-name: tnv-fill; }
+@keyframes tnv-fill { 0%, 64% { transform: scaleX(0); } 84%, 100% { transform: scaleX(var(--v)); } }
+
+/* ── 3 · Cuts the person out: a light sweeps down, the background goes, a white edge comes ── */
+.tnv-cut { left: 70px; top: 8px; width: 76px; height: 104px; border-radius: 6px; overflow: hidden;
+  background: repeating-conic-gradient(#2a2a2e 0 25%, #1d1d21 0 50%) 0 0 / 10px 10px; box-shadow: 0 0 0 1px rgba(255,255,255,0.14), 0 6px 14px rgba(0,0,0,0.5); }
+.tnv-cut-bg { inset: 0; animation-name: tnv-cut-bg; }
+@keyframes tnv-cut-bg { 0%, 30% { opacity: 1; } 56%, 100% { opacity: 0; } }
+.tnv-who { inset: 0; animation-name: tnv-who; }
+@keyframes tnv-who { 0%, 54% { filter: none; } 66%, 100% { filter: drop-shadow(2px 0 0 #fff) drop-shadow(-2px 0 0 #fff) drop-shadow(0 -2px 0 #fff); } }
+.tnv-cut-sweep { left: 0; right: 0; height: 22px; top: -24px; background: linear-gradient(transparent, rgba(200,255,0,0.45), transparent); animation-name: tnv-cut-sweep; animation-timing-function: linear; }
+@keyframes tnv-cut-sweep { 0%, 18% { transform: translateY(0); opacity: 1; } 56% { transform: translateY(132px); opacity: 1; } 58%, 100% { transform: translateY(132px); opacity: 0; } }
+.tnv-scissors { left: 34px; top: 50px; font-size: 16px; color: #c8ff00; animation-name: tnv-snip; }
+@keyframes tnv-snip { 0%, 18% { opacity: 0; transform: translateX(-6px); } 24%, 56% { opacity: 1; transform: none; } 62%, 100% { opacity: 0; } }
+.tnv-done { left: 156px; top: 50px; font-size: 7px; font-weight: 800; padding: 3px 7px; border-radius: 999px; background: #c8ff00; color: #000; animation-name: tnv-done; }
+@keyframes tnv-done { 0%, 64% { opacity: 0; transform: scale(.6); } 70%, 100% { opacity: 1; transform: none; } }
+
+/* ── 4 · Makes 20 covers: small covers pop in, each a different style ── */
+.tnv-cover { top: 8px; width: 34px; height: 68px; border-radius: 5px; overflow: hidden; box-shadow: 0 0 0 1px rgba(255,255,255,0.16), 0 6px 14px rgba(0,0,0,0.55);
+  animation-name: tnv-pop; animation-delay: calc(var(--th-d) * var(--dl, 0)); }
+@keyframes tnv-pop { 0%, 6% { opacity: 0; transform: translateY(10px) scale(.8); } 14%, 100% { opacity: 1; transform: none; } }
+.tnv-cover[data-first] { animation-name: tnv-pop-first; }
+@keyframes tnv-pop-first { 0%, 6% { opacity: 0; transform: translateY(10px) scale(.8); } 14%, 66% { opacity: 1; transform: none; box-shadow: 0 0 0 1px rgba(255,255,255,0.16); } 72%, 100% { opacity: 1; transform: none; box-shadow: 0 0 0 2px #c8ff00, 0 6px 14px rgba(0,0,0,0.55); } }
+.tnv-cover .tnv-head { bottom: 30%; width: 34%; margin-left: -17%; }
+.tnv-cover .tnv-body { height: 32%; }
+.tnv-word { left: 2px; right: 2px; text-align: center; font-size: 6px; font-weight: 900; line-height: 1.15; letter-spacing: .02em; }
+.tnv-more { left: 150px; top: 88px; font-size: 7px; font-weight: 800; padding: 3px 8px; border-radius: 999px; background: #c8ff00; color: #000; animation-name: tnv-done; }
+.tnv-note { left: 12px; top: 91px; font-size: 7px; font-weight: 600; color: rgba(255,255,255,0.6); animation-name: tnv-done; }
+
+/* ── 5 · Make it yours: the words are picked and moved; a sticker and a circle go in ── */
+.tnv-phone { left: 77px; top: 6px; width: 62px; height: 108px; border-radius: 7px; overflow: hidden; background: linear-gradient(115deg, #e8121d 0 60%, #150002 60%);
+  box-shadow: 0 0 0 1px rgba(255,255,255,0.16), 0 8px 18px rgba(0,0,0,0.5); }
+.tnv-phone .tnv-head { bottom: 30%; width: 30%; margin-left: -15%; }
+.tnv-phone .tnv-body { height: 32%; }
+.tnv-big { left: 6px; right: 6px; top: 62px; text-align: center; animation-name: tnv-move; }
+.tnv-big em { position: static; display: inline-block; white-space: nowrap; padding: 1px 4px; border-radius: 3px; background: #ffd60a; color: #000; font-size: 7px; font-weight: 900; letter-spacing: .02em; }
+.tnv-big > i { position: absolute; inset: -3px -1px; border-radius: 3px; box-shadow: inset 0 0 0 1.2px #c8ff00; opacity: 0; animation: inherit; animation-name: tnv-sel; }
+@keyframes tnv-move { 0%, 30% { transform: none; } 48%, 100% { transform: translateY(-44px); } }
+@keyframes tnv-sel { 0%, 22% { opacity: 0; } 26%, 54% { opacity: 1; } 58%, 100% { opacity: 0; } }
+.tnv-small { left: 0; right: 0; top: 84px; text-align: center; font-size: 6px; font-weight: 900; color: #fff; text-shadow: 0 1px 0 #000, 0 0 2px #000; }
+.tnv-sticker { left: 40px; top: 62px; width: 18px; height: 18px; animation-name: tnv-stk; }
+@keyframes tnv-stk { 0%, 60% { opacity: 0; transform: scale(.2) rotate(-40deg); } 66% { opacity: 1; transform: scale(1.3) rotate(-10deg); } 70%, 100% { opacity: 1; transform: rotate(-10deg); } }
+.tnv-ring { left: 36px; top: 58px; width: 26px; height: 26px; }
+.tnv-ring circle { fill: none; stroke: #ffd60a; stroke-width: 2.4; stroke-linecap: round; stroke-dasharray: 80; animation: inherit; animation-name: tnv-ring; }
+@keyframes tnv-ring { 0%, 70% { stroke-dashoffset: 80; } 82%, 100% { stroke-dashoffset: 0; } }
+.tnv-cursor { width: 11px; height: 11px; left: 0; top: 0; filter: drop-shadow(0 1px 2px #000); animation-name: tnv-cursor; }
+@keyframes tnv-cursor { 0%, 8% { transform: translate(178px, 112px); opacity: 0; } 12% { opacity: 1; } 22% { transform: translate(110px, 72px); } 30% { transform: translate(110px, 72px); } 48% { transform: translate(110px, 28px); }
+  56% { transform: translate(110px, 28px); } 64%, 90% { transform: translate(132px, 74px); opacity: 1; } 100% { transform: translate(132px, 74px); opacity: 0; } }
+.tnv-chip { left: 12px; width: 54px; height: 15px; border-radius: 999px; padding-left: 7px; line-height: 15px; font-size: 6.5px; font-weight: 700;
+  color: rgba(255,255,255,0.65); background: rgba(255,255,255,0.06); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.1); animation-name: var(--chip); }
+@keyframes tnv-chip-move { 0%, 24% { color: rgba(255,255,255,0.65); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.1); } 28%, 52% { color: #c8ff00; box-shadow: inset 0 0 0 1.2px #c8ff00; } 56%, 100% { color: rgba(255,255,255,0.65); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.1); } }
+@keyframes tnv-chip-sticker { 0%, 58% { color: rgba(255,255,255,0.65); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.1); } 62%, 72% { color: #c8ff00; box-shadow: inset 0 0 0 1.2px #c8ff00; } 76%, 100% { color: rgba(255,255,255,0.65); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.1); } }
+@keyframes tnv-chip-circle { 0%, 70% { color: rgba(255,255,255,0.65); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.1); } 74%, 86% { color: #c8ff00; box-shadow: inset 0 0 0 1.2px #c8ff00; } 90%, 100% { color: rgba(255,255,255,0.65); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.1); } }
+@keyframes tnv-chip-none { 0%, 100% { opacity: 1; } }
+
+/* The steps under the stage */
+.tnv-dots { display: flex; gap: 6px; justify-content: center; }
+.tnv-dots button { height: 6px; width: 20px; padding: 0; border-radius: 9px; background: rgb(var(--ed-fg, 255 255 255) / 0.16); overflow: hidden; position: relative; cursor: pointer; }
+.tnv-dots button[data-state="done"] { background: rgba(200,255,0,0.6); }
+.tnv-dots button[data-state="on"]::after { content: ''; position: absolute; inset: 0; background: #c8ff00; transform-origin: left; animation: tnv-dot var(--d) linear forwards; }
+.tnv-dots[data-still] button[data-state="on"]::after { animation: none; }
+@keyframes tnv-dot { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+/* a new scene fades in */
+.tnv-in { animation: tnv-in 420ms ease-out both !important; }
+@keyframes tnv-in { from { opacity: 0; transform: scale(.97); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .tnv-in { animation: none !important; } }

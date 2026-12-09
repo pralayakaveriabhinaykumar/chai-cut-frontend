@@ -179,6 +179,8 @@ export async function purgeAccount(userId: string): Promise<void> {
     keys.push(v.storage_path, v.storage_path.replace(/\.[^.]+$/, '_audio.flac'), v.storage_path.replace(/\.[^.]+$/, '_reading.json'), proxyKeyFor(v.storage_path))
   }
   for (const c of clipOutputs) keys.push(c.output_storage_path)
+  const { thumbnailKeys } = await import('./thumbnails')
+  keys.push(...await thumbnailKeys((await sql<{ id: string }[]>`SELECT c.id FROM clips c JOIN videos v ON v.id = c.video_id WHERE v.user_id = ${userId}`).map(r => r.id)))
   keys.push(...await listR2Keys(`overlays/${userId}/`), ...await listR2Keys(`avatars/${userId}/`))
   await deleteR2Keys(keys)
 

@@ -9,6 +9,7 @@ import { VideoPreview, OutputCanvas } from '@/components/editor/VideoPreview'
 import { computeCutRanges, reactionRanges, removedMs } from '@/lib/cuts'
 import { captionCredits, captionSpan } from '@/lib/credits'
 import { useCredits } from '@/lib/useCredits'
+import { ThumbnailButton } from '@/components/thumbnail/ThumbnailDialog'
 import { track } from '@/lib/analytics'
 import { SegmentTimeline } from '@/components/editor/SegmentTimeline'
 import { CaptionStyler } from '@/components/editor/CaptionStyler'
@@ -1231,6 +1232,8 @@ export function EditorShellMobile({
                 ) : clipStatus !== 'rendering' && !exporting ? (
                   <button onClick={() => handleExport()} style={{ padding: '16px 0', borderRadius: 12, background: '#c8ff00', color: '#000', fontSize: 15, fontWeight: 700, border: 'none', cursor: 'pointer' }}>Process video</button>
                 ) : null}
+                <ThumbnailButton clip={{ id: clip.id, title: (clip as { title?: string | null }).title || 'Clip' }} before={handleSave}
+                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: '12px 0', borderRadius: 10, background: 'rgba(255,255,255,0.06)', color: '#fff', fontSize: 13, fontWeight: 600, border: '1px solid rgba(255,255,255,0.14)', cursor: 'pointer' }} />
               </div>
             )}
 

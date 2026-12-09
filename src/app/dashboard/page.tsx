@@ -119,6 +119,9 @@ export default function DashboardPage() {
   // video just appears in the list (the user picks Make clips when they want)
   const [choosing, setChoosing] = useState<{ id: string; title: string; videoUrl?: string | null; posterUrl?: string | null; durationMs?: number | null } | null>(null)
   // (the reading is paid for as the upload finishes — the balance looked at again then, user 2026-11-18)
+  // Pro edit (the chat at /pro-edit) where it is switched on (PRO_EDIT=on: QA)
+  const [proEdit, setProEdit] = useState(false)
+  useEffect(() => { fetch('/api/pro-edit?check=1').then(r => setProEdit(r.ok)).catch(() => {}) }, [])
   const upload = useVideoUpload((_id, paid) => { fetchVideos(); fetchPlan(); if (paid) applyCredits(paid); else refreshCredits(); watchActivity() })
   const uploading = upload.state.phase === 'uploading' || upload.state.phase === 'finishing'
   const [uploadError, setUploadError] = useState<string | null>(null)
@@ -476,6 +479,9 @@ export default function DashboardPage() {
             <button type="button" className="dash-link-btn" onClick={upload.cancel}>Cancel</button>
           ) : null}
           </>)}
+          {proEdit && upload.state.phase === 'idle' && !linkJob && (
+            <a className="dash-upload-btn dash-upload-btn--plain" href="/pro-edit">✦ Pro edit</a>
+          )}
           {!atLimit && upload.state.phase === 'idle' && !linkJob && (
             <button className="dash-upload-btn" disabled={uploading} aria-haspopup="dialog" onClick={() => { setUploadError(null); if (noPlan) { toPlans(); return } setChooserOpen(true) }}>
               {/* Arrow flies out to the top-right on hover while a copy slides in from the bottom-left */}
