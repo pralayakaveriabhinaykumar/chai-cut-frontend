@@ -1,7 +1,7 @@
 import { loadFonts } from './fonts'
 import { H, Pen, W, type Cover, type El } from './pen'
 import { COVERS } from './styles'
-import { textsOf, type Custom, type ThumbChoice, type ThumbReady } from './types'
+import { photosOf, textsOf, type Custom, type ThumbChoice, type ThumbReady } from './types'
 
 export { freeLayers } from './pen'
 
@@ -28,8 +28,9 @@ export const stickerUrl = (name: string) => `/thumbnail/stickers/${name}.webp`
 const OWN = ['police', 'mic', 'question', 'pin', 'boom', 'point-right', 'point-down']
 
 /** Everything a clip's covers are drawn from, loaded: fonts, the chosen photo, its background, the logo, stickers */
-export async function loadCover(t: ThumbReady, choice: ThumbChoice | null): Promise<Cover> {
-  const photo = t.photos[Math.min(choice?.photo ?? 0, t.photos.length - 1)] ?? null
+export async function loadCover(t: ThumbReady, choice: ThumbChoice | null, who: string | null | undefined = choice?.who): Promise<Cover> {
+  // (the people on it: `who` for a card of someone else, else the cover's own)
+  const theirs = photosOf(t, who), photo = theirs[who === (choice?.who ?? null) ? Math.min(choice?.photo ?? 0, theirs.length - 1) : 0] ?? null
   const texts = textsOf(t.plan, choice, t.brand)
   const sticker = choice?.sticker === 'none' ? null : choice?.sticker ?? t.plan.stickers[0] ?? null
   const items = Object.values(choice?.custom ?? {}).flatMap(c => c.items)

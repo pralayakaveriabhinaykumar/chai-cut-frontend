@@ -4,7 +4,7 @@ import sql from '@/lib/db'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import { brandPalette, showHandle, type BrandKitData } from '@/lib/shared/brandKit'
 import { captionCredits, creditsMode } from '@/lib/credits'
-import { cleanChoice, uploadPrefix, type ThumbBrand, type ThumbChoice, type ThumbPhoto, type ThumbPlan, type ThumbState } from '@/modules/thumbnail/types'
+import { cleanChoice, uploadPrefix, WHO, type ThumbBrand, type ThumbChoice, type ThumbPhoto, type ThumbPlan, type ThumbState } from '@/modules/thumbnail/types'
 
 // ── Thumbnails of clips (clip board, editor Post tool) ────────────────────────
 // The worker writes the words and cuts out the photos (shortcut-b jobs/thumbnail.ts → clip_thumbnails); the
@@ -48,7 +48,10 @@ async function brandsOf(userId: string, kits: Array<string | null>): Promise<Map
   })))
 }
 
-interface Row { clip_id: string; status: 'queued' | 'running' | 'done' | 'failed'; more: boolean; plan: ThumbPlan | null; photos: Array<Omit<ThumbPhoto, 'url' | 'bg'> & { key: string; bg_key: string }> | null; choice: ThumbChoice | null; clip_start_ms: number | null; clip_end_ms: number | null; stopped: boolean }
+type Stored = Omit<ThumbPhoto, 'url' | 'bg'> & { key: string; bg_key: string }
+interface Row { clip_id: string; status: 'queued' | 'running' | 'done' | 'failed'; more: boolean; plan: ThumbPlan | null; photos: Stored[] | null; people?: Array<{ id: string; face_key: string; auto: boolean }> | null; picks?: Record<string, { status: 'making' | 'done' | 'failed'; photos?: Stored[]; at?: string }> | null; choice: ThumbChoice | null; clip_start_ms: number | null; clip_end_ms: number | null; stopped: boolean }
+
+const signed = (ps: Stored[]) => Promise.all(ps.map(async ({ key, bg_key, ...p }) => ({ ...p, url: await sign(key), bg: await sign(bg_key) })))
 
 async function statesOf(userId: string, clips: Clip[]): Promise<ThumbState[]> {
   const ids = clips.map(c => c.id)
@@ -75,7 +78,13 @@ async function statesOf(userId: string, clips: Clip[]): Promise<ThumbState[]> {
     if (!done.includes(r)) return { clip_id: c.id, status: r.status === 'failed' || r.status === 'done' || r.stopped ? 'failed' : r.status }
     return {
       clip_id: c.id, status: 'done', more: r.more && !r.stopped, plan: r.plan!, choice: r.choice, brand: brands.get(c.kit) ?? null,
-      photos: await Promise.all(r.photos!.map(async ({ key, bg_key, ...p }) => ({ ...p, url: await sign(key), bg: await sign(bg_key) }))),
+      photos: await signed(r.photos!),
+      people: await Promise.all((r.people ?? []).map(async p => ({ id: p.id, face: await sign(p.face_key), auto: p.auto }))),
+      picks: Object.fromEntries(await Promise.all(Object.entries(r.picks ?? {}).map(async ([k, p]) => [k, {
+        // (a cut not heard from in a few minutes stopped: it can be asked for again)
+        status: p.status === 'making' && p.at && Date.now() - Date.parse(p.at) > 4 * 60_000 ? 'failed' : p.status,
+        ...(p.photos ? { photos: await signed(p.photos) } : {}),
+      }] as const))),
       uploads: Object.fromEntries(await Promise.all([...new Set(Object.values(r.choice?.custom ?? {}).flatMap(x => x.items.flatMap(i => i.key ?? [])))].map(async k => [k, await sign(k)] as const))),
       // (the clip's start or end moved since: the cover stays, "Make again" is offered)
       changed: r.clip_start_ms !== c.start_ms || r.clip_end_ms !== c.end_ms,
@@ -142,6 +151,34 @@ export async function makeThumbnails(userId: string, rawIds: unknown, again = fa
   return after.map(s => silent.find(x => x.clip_id === s.clip_id) ?? s)
 }
 
+/** New people cut out for covers, a day (each a few seconds of the worker, no AI) */
+const PICKS_PER_DAY = 150
+/**
+ * The people the user picked for the cover (People tab): cut out from the frames the last Make thumbnail kept, unless
+ * they already were. One pick at a time per clip and key; no AI, no credits
+ */
+export async function pickPeople(userId: string, clipId: string, raw: unknown): Promise<ThumbState> {
+  const [clip] = await ownClips(userId, clipIdsOf([clipId]))
+  const ids = (Array.isArray(raw) ? raw : []).filter((x): x is string => typeof x === 'string' && /^p\d$/.test(x))
+  const [row] = await sql<Row[]>`SELECT * FROM clip_thumbnails WHERE clip_id = ${clipId}`
+  const known = new Set((row?.people ?? []).map(p => p.id))
+  if (!row || row.status !== 'done' || !ids.length || !ids.every(id => known.has(id))) throw err('Pick people from this clip’s cover.', 400)
+  const who = [...new Set(ids)].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1))).join('+')
+  if (!WHO.test(who)) throw err('Pick up to 6 people.', 400)
+  const now = row.picks?.[who]
+  const stale = now?.status === 'making' && (!now.at || Date.now() - Date.parse(now.at) > 4 * 60_000)
+  if (!now || now.status === 'failed' || stale) {
+    const [{ n }] = await sql<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM jobs WHERE type = 'thumbnail_person' AND payload->>'user_id' = ${userId} AND created_at > now() - interval '24 hours'`
+    if (n >= PICKS_PER_DAY) throw err('That’s a lot of people for one day. Try again tomorrow.', 429)
+    await sql.begin(async tx => {
+      await tx`UPDATE clip_thumbnails SET picks = coalesce(picks, '{}') || ${tx.json({ [who]: { status: 'making', at: new Date().toISOString() } } as never)} WHERE clip_id = ${clipId}`
+      await tx`INSERT INTO jobs (type, payload, status) VALUES ('thumbnail_person', ${tx.json({ clip_id: clipId, who, user_id: userId })}, 'queued')`
+    })
+  }
+  return (await statesOf(userId, [clip]))[0]
+}
+
 /** Keeps what was chosen and typed for a clip's cover */
 export async function saveThumbnail(userId: string, clipId: string, body: unknown): Promise<{ ok: true }> {
   await ownClips(userId, clipIdsOf([clipId]))
@@ -160,6 +197,16 @@ function textOf(raw: unknown) {
 const UPLOAD_TYPES: Record<string, string> = { 'image/webp': 'webp', 'image/png': 'png', 'image/jpeg': 'jpg' }
 const MAX_UPLOAD = 4 * 1024 * 1024
 const MAX_UPLOADS = 40
+async function listKeys(prefix: string): Promise<string[]> {
+  const keys: string[] = []
+  let token: string | undefined
+  do {
+    const page = await r2.send(new ListObjectsV2Command({ Bucket: R2_BUCKET, Prefix: prefix, ContinuationToken: token }))
+    for (const o of page.Contents ?? []) if (o.Key) keys.push(o.Key)
+    token = page.IsTruncated ? page.NextContinuationToken : undefined
+  } while (token)
+  return keys
+}
 async function uploadsOf(clipId: string): Promise<string[]> {
   const page = await r2.send(new ListObjectsV2Command({ Bucket: R2_BUCKET, Prefix: uploadPrefix(clipId) }))
   return (page.Contents ?? []).flatMap(o => o.Key ?? [])
@@ -182,10 +229,10 @@ export async function addThumbnailPhoto(userId: string, clipId: string, type: st
 export async function thumbnailKeys(clipIds: string[]): Promise<string[]> {
   if (!clipIds.length) return []
   try {
-    const rows = await sql<{ clip_id: string; photos: Row['photos'] }[]>`SELECT clip_id, photos FROM clip_thumbnails WHERE clip_id = ANY(${clipIds}) AND photos IS NOT NULL`
-    const keys = rows.flatMap(r => (r.photos ?? []).flatMap(p => [p.key, p.bg_key]))
-    // …and the photos the user added to them
-    for (let i = 0; i < rows.length; i += 10) keys.push(...(await Promise.all(rows.slice(i, i + 10).map(r => uploadsOf(r.clip_id).catch(() => [])))).flat())
+    const rows = await sql<{ clip_id: string }[]>`SELECT clip_id FROM clip_thumbnails WHERE clip_id = ANY(${clipIds})`
+    // Everything under each clip's folders: the photos, the people's faces and frames, the picks, the photos added
+    const keys: string[] = []
+    for (let i = 0; i < rows.length; i += 10) keys.push(...(await Promise.all(rows.slice(i, i + 10).map(r => Promise.all([listKeys(`thumbs/${r.clip_id}/`), uploadsOf(r.clip_id)]).then(x => x.flat()).catch(() => []) ))).flat())
     return keys
   } catch (e) {
     if (!noTable(e)) console.error('[thumbnails] files not listed:', e)

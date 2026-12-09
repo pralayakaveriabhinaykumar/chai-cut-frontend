@@ -18,7 +18,7 @@ import { cleanTrims, trimMap, addTrim, wordsOnTimeline, MAX_CLIP_MS, MIN_CLIP_MS
 import { toTimelineState, toSourceState, rippleDelete, rippleStretch, lockedInRange, insertAtStart, extendEnd, type TimedState } from '@/modules/editor/trimState'
 import { freezeChanged, insertsOf, insertedMs, rippleInsert, isInsert, goesAfterMain, piecesOf, piecesLength, videoAtPieces, timelineAtPieces, rippleCut, pieceAt, speedOf, pieceVideoMs, mainFrom, wordPlaces } from '@/modules/editor/inserts'
 import { PostText, type PostTextValue } from '@/components/clips/PostText'
-import { CoverPanel, CoverStage, useCoverStudio } from '@/components/thumbnail/CoverStudio'
+import { CoverPanel, CoverStage, CoverWaiting, useCoverStudio } from '@/components/thumbnail/CoverStudio'
 import { BrollPanel, type StockResult } from '@/components/editor/BrollPanel'
 import { VideoPanel, type PanelVideo } from '@/components/editor/VideoPanel'
 import { VideoPartModal, type VideoPart } from '@/components/editor/VideoPartChooser'
@@ -944,8 +944,15 @@ export function EditorShell({
   const kitShown = tool === 'brand' && kitStudio
   // (the Thumbnail tool's big cover too)
   const coverStudio = useCoverStudio({ clip: { id: clip.id, title: postText.title || 'Clip' }, on: tool === 'thumbnail', startOpen: openTool === 'thumbnail', before: () => handleSave(), makeWords: () => ensureCaptions() })
-  const coverShown = tool === 'thumbnail' && coverStudio.open
-  const studioShown = kitShown || coverShown
+  /** The preview shows the cover (its fourth view, Thumbnail: user, 2026-12-09) while the Thumbnail tool is open */
+  const coverInPreview = tool === 'thumbnail' && coverStudio.shown
+  // Opening the Thumbnail tool shows the cover in the preview (and opens the preview if it was closed)
+  useEffect(() => {
+    if (tool !== 'thumbnail') return
+    coverStudio.setShown(true)
+    if (!previewOpen) setPreviewOpen(true)
+  }, [tool]) // eslint-disable-line react-hooks/exhaustive-deps
+  const studioShown = kitShown
   // (before the timeline is tucked away below, so the preview doesn't follow that height)
   useLayoutEffect(() => { previewFrozenRef.current = studioShown }, [studioShown])
   const timelineBeforeStudio = useRef<boolean | null>(null)
@@ -8856,12 +8863,6 @@ export function EditorShell({
               <BrandKitStudio brand={brand} onKitId={brandOn?.kit_id ?? null} onTurnOn={turnBrandOn} onTurnOff={turnBrandOff} onClose={closeKitStudio} clipMock={false} />
             </div>
           )}
-          {/* Thumbnail: the picked cover in the video's place, to move and add things on (CoverStudio.tsx) */}
-          {coverShown && (
-            <div className="absolute inset-0 overflow-hidden" style={{ zIndex: 30, borderRadius: 'inherit', background: 'var(--ed-panel)' }}>
-              <CoverStage s={coverStudio} onClose={() => coverStudio.setOpen(false)} />
-            </div>
-          )}
           {/* Canvas toolbar, centred: the layouts as one sliding switch, then the Motion button.
               Styles: .ed-fmt* and .ed-motion* at the end of globals.css */}
           <div className="ed-canvas-bar shrink-0 flex items-center justify-center gap-3 px-4" style={{ minHeight: 60, borderBottom: '1px solid rgb(var(--ed-fg) / 0.06)' }}>
@@ -8963,11 +8964,11 @@ export function EditorShell({
               <span className="sr-only">Preview</span>
             </span>
             {/* (short names — Off, Reels, Shorts; only their icons when the column is narrow) */}
-          <div role="radiogroup" aria-label="Show preview as" className="ed-pv-views flex-1 min-w-0 grid grid-cols-3 gap-0.5 p-[3px] rounded-full">
+          <div role="radiogroup" aria-label="Show preview as" className="ed-pv-views flex-1 min-w-0 grid grid-cols-4 gap-0.5 p-[3px] rounded-full">
             {PLATFORM_OPTIONS.map(({ id, label, icon }) => {
-              const on = platform === id
+              const on = !coverInPreview && platform === id
               return (
-                <button key={id} role="radio" aria-checked={on} onClick={() => setPlatform(id)}
+                <button key={id} role="radio" aria-checked={on} onClick={() => { coverStudio.setShown(false); setPlatform(id) }}
                   aria-label={id === 'off' ? 'Plain preview' : `${PLATFORM_SAFE[id].name} ${label}`}
                   title={id === 'off' ? 'Plain preview' : `See how it looks on ${PLATFORM_SAFE[id].name}`}
                   className="ed-pv-view flex items-center justify-center gap-1.5 h-7 min-w-0 px-1.5 rounded-full text-xs font-medium" data-on={on || undefined}>
@@ -8978,6 +8979,13 @@ export function EditorShell({
                 </button>
               )
             })}
+            {/* The fourth: the clip's cover, to adjust (the Thumbnail tool opens with it) */}
+            <button role="radio" aria-checked={coverInPreview} aria-label="Thumbnail" title="Thumbnail: see and adjust the clip's cover"
+              onClick={() => { setTool('thumbnail'); setEditingTranscript(false); toggleOptions(true); coverStudio.setShown(true) }}
+              className="ed-pv-view flex items-center justify-center gap-1.5 h-7 min-w-0 px-1.5 rounded-full text-xs font-medium" data-on={coverInPreview || undefined}>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="5" y="2.5" width="14" height="19" rx="2.5" /><circle cx="12" cy="9.5" r="2.6" /><path d="M8.5 17.5h7" /></svg>
+              <span className="truncate">Cover</span>
+            </button>
           </div>
           </div>
 
@@ -9075,7 +9083,9 @@ export function EditorShell({
                   style={{ width: '100%', height: 'auto', display: 'block', borderRadius: 10, border: '1px solid rgb(var(--ed-fg) / 0.1)', boxShadow: '0 4px 24px rgba(0,0,0,0.6)' }}
                 />
               )}
-              {!rendering && <PlatformOverlay platform={platform} />}
+              {!rendering && !coverInPreview && <PlatformOverlay platform={platform} />}
+              {/* Thumbnail view: the cover over the video's preview (the video keeps playing under it) */}
+              {!rendering && coverInPreview && (coverStudio.open ? <CoverStage s={coverStudio} /> : <CoverWaiting s={coverStudio} />)}
               </div>
               </div>
               {/* Full view: in the video's bottom-right corner (user, 2026-11-10) */}

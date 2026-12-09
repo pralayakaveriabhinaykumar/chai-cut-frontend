@@ -5,7 +5,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { TopUpLink } from '@/components/ui/credits-badge'
 import { drawCover } from '@/modules/thumbnail/draw'
 import type { Cover } from '@/modules/thumbnail/pen'
-import { MAX_TEXT, styleOrder, type Custom, type Rows, type ThumbChoice, type ThumbReady, type ThumbState } from '@/modules/thumbnail/types'
+import { MAX_TEXT, photosOf, styleOrder, type Custom, type Rows, type ThumbChoice, type ThumbReady, type ThumbState } from '@/modules/thumbnail/types'
 
 // What the clip board's Thumbnail window and the editor's Thumbnail tool share
 
@@ -43,12 +43,13 @@ export async function saveFiles(files: File[]) {
 }
 
 /** The cover a clip is saved with: the style picked, else the first that suits it */
-export const styleOf = (t: ThumbReady, c: ThumbChoice) => c.style ?? styleOrder(t.plan, t.photos[0])[0]
+export const styleOf = (t: ThumbReady, c: ThumbChoice) => c.style ?? styleOrder(t.plan, photosOf(t, c.who)[0])[0]
 export const isCustom = (c: Custom | undefined) => !!c && (c.items.length > 0 || Object.keys(c.o).length > 0)
 /** What the covers are drawn from, as text: a poll gives new links to the same files, which must not redraw them */
-export const drawnFrom = (id: string, t: ThumbReady, c: ThumbChoice) => {
+export const drawnFrom = (id: string, t: ThumbReady, c: ThumbChoice, who: string | null | undefined = c.who) => {
   const path = (u: string | null | undefined) => u?.split('?')[0]
-  return JSON.stringify([id, t.plan, path((t.photos[c.photo] ?? t.photos[0]).url), c.texts, c.sticker, c.photo, path(t.brand?.logo), t.brand?.name, t.brand?.colors,
+  const ps = photosOf(t, who)
+  return JSON.stringify([id, who ?? null, t.plan, path((ps[c.photo] ?? ps[0]).url), c.texts, c.sticker, c.photo, path(t.brand?.logo), t.brand?.name, t.brand?.colors,
     Object.values(c.custom ?? {}).flatMap(x => x.items.map(i => [i.key && path(t.uploads[i.key]), i.sticker, i.text]))])
 }
 

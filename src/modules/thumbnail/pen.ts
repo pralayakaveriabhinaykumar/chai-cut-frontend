@@ -215,6 +215,8 @@ export class Pen {
     const need = Math.max(s, p.touch?.l ? (cx - x0) / Math.max(1, p.head.cx) : 0, p.touch?.r ? (x1 - cx) / Math.max(1, p.w - p.head.cx) : 0,
       p.touch?.b ? (floor - top) / Math.max(1, p.h - p.head.top) : 0)
     s = Math.min(need, s * (p.soft ? 1.15 : 1.4))
+    // A group: in the middle, all of it across the cover
+    if (p.group) { cx = (x0 + x1) / 2; s = Math.min(s, (x1 - x0) * .98 / Math.max(1, p.w)) }
     // …growing more upwards than down: the chin stays off the words
     const tall = s * (p.head.chin - p.head.top)
     top = Math.max(Math.min(top, 180), top - (tall - head) * .5)
@@ -243,6 +245,8 @@ export class Pen {
       fade(p.touch?.l && (moved || x > x0 + 2), x, x + 70)
       fade(p.touch?.r && (moved || x + w < x1 - 2), x + w, x + w - 70)
       fade(p.touch?.b && (moved || y + h < floor), y + h, y + h - 120, true)
+      // (head and shoulders only, someone standing behind others: faded out under their shoulders)
+      if (p.bust) { const chin = y + p.head!.chin * s, hd = (p.head!.chin - p.head!.top) * s; fade(true, chin + hd * 1.6, chin + hd * .9, true) }
       L.restore()
       this.adjust(L, o.tone ?? { b: 1.07, c: 1.07, s: 1.1 })
       if (o.cut) L.clearRect(0, o.cut, W, H)

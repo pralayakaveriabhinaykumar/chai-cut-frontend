@@ -12,6 +12,8 @@ export interface ThumbPlan {
   label: string
   strip: string
   stickers: string[]
+  /** Up to 5 titles to choose from, the best (text) first; older covers: none (the Title tab shows text) */
+  titles?: Rows[]
   /** 'title': from before 2026-12-08, when a clip without captions got its title; made again (services/thumbnails.ts) */
   from?: 'ai' | 'typed' | 'title'
 }
@@ -29,7 +31,15 @@ export interface ThumbPhoto {
   head: { cx: number; top: number; chin: number } | null
   /** The sides of the cut-out the person runs off */
   touch: { l: boolean; r: boolean; b: boolean } | null
+  /** Several people together (head: their middle, one head's size) */
+  group?: boolean
+  /** Head and shoulders only (someone standing behind others) */
+  bust?: boolean
 }
+/** Someone found in the clip, to put on the cover (People tab) */
+export interface ThumbPerson { id: string; face: string; auto: boolean }
+/** People cut out for the cover: by their ids joined, "p1" or "p0+p2" */
+export type ThumbPick = { status: 'making' | 'done' | 'failed'; photos?: ThumbPhoto[] }
 export interface ThumbBrand { logo: string | null; ratio: number | null; name: string; colors: string[] }
 
 /** Every piece of text a cover can show; what was typed replaces the AI's */
@@ -39,7 +49,7 @@ export const TEXT_FIELDS = {
 } as const
 export type TextField = keyof typeof TEXT_FIELDS
 export type Texts = Record<TextField, string>
-export interface ThumbChoice { style: number | null; photo: number; texts: Partial<Texts>; /** null: the AI's; 'none': no sticker, circle or arrow */ sticker: string | null; /** The user's own changes, for each style they changed */ custom?: Record<string, Custom> }
+export interface ThumbChoice { style: number | null; photo: number; texts: Partial<Texts>; /** null: the AI's; 'none': no sticker, circle or arrow */ sticker: string | null; /** The user's own changes, for each style they changed */ custom?: Record<string, Custom>; /** Who is on the cover: a pick's key; none: the one talking */ who?: string | null }
 
 /** What the user did to a thing the style put there: moved (cover units), sized, turned (radians), its place front to back */
 export interface Change { dx?: number; dy?: number; s?: number; r?: number; z?: number; hide?: boolean; color?: string }
@@ -57,7 +67,7 @@ export type ThumbState =
   | { clip_id: string; status: 'none' | 'queued' | 'running' | 'failed' | 'unavailable'; more?: undefined }
   /** No captions. credits: what making them costs (0: nothing); captions: being made now, or made and nobody spoke */
   | { clip_id: string; status: 'no_words'; more?: undefined; credits: number; captions: 'making' | 'silent' | 'failed' | null }
-  | { clip_id: string; status: 'done'; more: boolean; plan: ThumbPlan; photos: ThumbPhoto[]; choice: ThumbChoice | null; brand: ThumbBrand | null; changed: boolean; /** Links to the photos the user added, by key */ uploads: Record<string, string> }
+  | { clip_id: string; status: 'done'; more: boolean; plan: ThumbPlan; photos: ThumbPhoto[]; choice: ThumbChoice | null; brand: ThumbBrand | null; changed: boolean; /** Links to the photos the user added, by key */ uploads: Record<string, string>; /** Everyone found (none: covers from before 2026-12-09) */ people: ThumbPerson[]; picks: Record<string, ThumbPick> }
 export type ThumbReady = Extract<ThumbState, { status: 'done' }>
 
 export const STICKERS = ['pill', 'bone', 'syringe', 'stethoscope', 'blood', 'heart', 'brain', 'tooth', 'lungs', 'money-bag', 'cash', 'coin', 'chart-up', 'chart-down',
@@ -91,8 +101,9 @@ export function styleOrder(plan: ThumbPlan, photo: ThumbPhoto | undefined): numb
   if (plan.question) first.splice(2, 0, 17)
   if (plan.number) first.splice(2, 0, 16)
   const last = [...(plan.question ? [] : [17]), ...(plan.number ? [] : [16]), 
-    // (a face not big enough in the video to fill the cover)
-    ...(!photo?.head || photo.soft || photo.head.chin - photo.head.top < 300 ? [5] : [])]
+    // (a face not big enough in the video to fill the cover; a group has no one face to fill it with, nor one head to stand
+    // in front of the big word)
+    ...(!photo?.head || photo.soft || photo.group || photo.head.chin - photo.head.top < 300 ? [5] : []), ...(photo?.group ? [4] : [])]
   const all = [...new Set([...first, ...STYLES.map(s => s.id)])]
   return [...all.filter(i => !last.includes(i)), ...last.reverse()]
 }
@@ -142,6 +153,19 @@ function cleanCustom(raw: unknown, clipId: string): Custom {
   return { o, items }
 }
 
+/** A pick's key: people's ids in order, joined ("p0+p2") */
+export const WHO = /^p\d(\+p\d){0,5}$/
+export const whoKey = (ids: string[]) => [...new Set(ids)].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1))).join('+')
+/** The photos a cover is drawn from: the people picked (when cut out), else the one talking */
+export function photosOf(t: ThumbReady, who: string | null | undefined): ThumbPhoto[] {
+  const p = who ? t.picks?.[who] : undefined
+  return p?.status === 'done' && p.photos?.length ? p.photos : t.photos
+}
+/** The covers' people, ready to draw: the one talking, then each pick cut out (the next people, a group of them…) */
+export function readyWhos(t: ThumbReady): Array<string | null> {
+  return [null, ...Object.entries(t.picks ?? {}).filter(([, p]) => p.status === 'done' && p.photos?.length).map(([k]) => k)]
+}
+
 /** What the browser sends to keep, made safe */
 export function cleanChoice(raw: unknown, clipId = ''): ThumbChoice {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
@@ -157,6 +181,7 @@ export function cleanChoice(raw: unknown, clipId = ''): ThumbChoice {
     style: STYLES.some(s => s.id === o.style) ? o.style as number : null,
     photo: Number.isInteger(o.photo) ? Math.min(9, Math.max(0, o.photo as number)) : 0,
     ...(Object.keys(custom).length ? { custom } : {}),
+    ...(typeof o.who === 'string' && WHO.test(o.who) ? { who: o.who } : {}),
     texts, sticker: o.sticker === 'none' || (STICKERS as readonly unknown[]).includes(o.sticker) ? o.sticker as string : null,
   }
 }

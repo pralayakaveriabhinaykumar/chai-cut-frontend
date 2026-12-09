@@ -6,7 +6,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { usePolling } from '@/lib/usePolling'
 import { coverFile, freeLayers, loadCover, stickerUrl } from '@/modules/thumbnail/draw'
 import type { Cover } from '@/modules/thumbnail/pen'
-import { FIRST_STYLES, MAX_TEXT, STICKERS, STYLES, styleOrder, TEXT_FIELDS, textsOf, type TextField, type ThumbChoice, type ThumbState } from '@/modules/thumbnail/types'
+import { FIRST_STYLES, MAX_TEXT, photosOf, STICKERS, STYLES, styleOrder, TEXT_FIELDS, textsOf, type TextField, type ThumbChoice, type ThumbState } from '@/modules/thumbnail/types'
 import { api, Card, drawnFrom, EMPTY, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, ThumbnailIcon, why, type ThumbClip } from './shared'
 
 export { ThumbnailIcon, type ThumbClip } from './shared'
@@ -107,7 +107,7 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo, onCustomi
     timer.current = setTimeout(flush, 700)
   }, [clip.id, flush])
 
-  const order = ready ? styleOrder(ready.plan, ready.photos[0]) : []
+  const order = ready ? styleOrder(ready.plan, photosOf(ready, choice.who)[0]) : []
   const picked = ready ? styleOf(ready, choice) : 0
   // (a style picked before from "More styles" opens them)
   const all = more || (!!choice.style && order.indexOf(choice.style) >= FIRST_STYLES)
@@ -232,7 +232,7 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo, onCustomi
                   <div className="flex flex-col gap-2">
                     <h3 className="text-[13px] font-semibold flex items-center gap-2">Photo{ready.more && <span className="flex items-center gap-1.5 font-normal text-[12px] text-white/50"><Spinner />more coming</span>}</h3>
                     <div className="flex gap-2">
-                      {ready.photos.map((p, i) => (
+                      {photosOf(ready, choice.who).map((p, i) => (
                         <button key={p.url.split('?')[0]} type="button" aria-label={`Photo ${i + 1}`} aria-pressed={i === choice.photo} onClick={() => change({ photo: i })}
                           className="w-16 h-20 rounded-lg overflow-hidden bg-white/10" style={{ boxShadow: i === choice.photo ? '0 0 0 2px #c8ff00' : `0 0 0 1px ${line}` }}>
                           {/* eslint-disable-next-line @next/next/no-img-element */}
