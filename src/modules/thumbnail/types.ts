@@ -37,7 +37,7 @@ export interface ThumbPhoto {
   bust?: boolean
 }
 /** Someone found in the clip, to put on the cover (People tab) */
-export interface ThumbPerson { id: string; face: string; auto: boolean }
+export interface ThumbPerson { id: string; face: string; auto: boolean; /** How much of the clip they are in, 0–1 (null: covers made before 2026-12-09) */ share: number | null }
 /** People cut out for the cover: by their ids joined, "p1" or "p0+p2" */
 export type ThumbPick = { status: 'making' | 'done' | 'failed'; photos?: ThumbPhoto[] }
 export interface ThumbBrand { logo: string | null; ratio: number | null; name: string; colors: string[] }
@@ -154,7 +154,7 @@ function cleanCustom(raw: unknown, clipId: string): Custom {
 }
 
 /** A pick's key: people's ids in order, joined ("p0+p2") */
-export const WHO = /^p\d(\+p\d){0,5}$/
+export const WHO = /^p\d(\+p\d){0,7}$/
 export const whoKey = (ids: string[]) => [...new Set(ids)].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1))).join('+')
 /** The photos a cover is drawn from: the people picked (when cut out), else the one talking */
 export function photosOf(t: ThumbReady, who: string | null | undefined): ThumbPhoto[] {

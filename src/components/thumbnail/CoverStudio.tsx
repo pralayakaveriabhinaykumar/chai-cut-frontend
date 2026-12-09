@@ -450,9 +450,10 @@ function PickedBar({ s, el, onOrder }: { s: CoverStudio; el: El; onOrder: (front
 }
 
 // ── The sidebar ───────────────────────────────────────────────────────────────
-type Tab = 'styles' | 'title' | 'people' | 'photo' | 'add'
-// (user, 2026-12-09: Words is Title, and People to choose who is on the cover)
-const TABS: Array<[Tab, string]> = [['styles', 'Styles'], ['title', 'Title'], ['people', 'People'], ['photo', 'Photo'], ['add', 'Add']]
+type Tab = 'styles' | 'title' | 'people' | 'add'
+// (user, 2026-12-09: Words is Title, People to choose who is on the cover; no Photo tab: who is on it is People's, and
+// stickers are in Add)
+const TABS: Array<[Tab, string]> = [['styles', 'Styles'], ['title', 'Title'], ['people', 'People'], ['add', 'Add']]
 
 export function CoverPanel({ s }: { s: CoverStudio }) {
   const { ready, state, choice, style, custom, cover } = s
@@ -529,7 +530,7 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
         {isCustom(custom) && <button type="button" className={`${BTN} h-8 px-2.5 text-[12px]`} onClick={s.original} title="This style as it came: your changes to it go (Undo brings them back)">Original</button>}
         <button type="button" disabled={!cover || !!s.busy} onClick={s.download} className="ml-auto h-8 px-3 inline-flex items-center gap-1.5 rounded-lg text-[12px] font-bold text-black bg-[#c8ff00] hover:bg-[#d4ff3d] disabled:opacity-50">{s.busy === 'save' && <Spinner />}Download</button>
       </div>
-      <div role="tablist" className="grid grid-cols-5 p-1 rounded-lg" style={{ background: fg(0.06) }}>
+      <div role="tablist" className="grid grid-cols-4 p-1 rounded-lg" style={{ background: fg(0.06) }}>
         {TABS.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className="h-7 rounded-md text-[11.5px] font-semibold min-w-0 truncate" style={tab === id ? { background: fg(0.14), color: 'var(--ed-text)' } : { color: fg(0.6) }}>{label}</button>)}
       </div>
       </div>
@@ -591,22 +592,6 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
 
       {!how && tab === 'people' && <People s={s} />}
 
-      {!how && tab === 'photo' && (
-        <>
-          <p className="text-[12px] font-semibold flex items-center gap-2">Photo from the clip{ready.more && <Spinner />}</p>
-          <div className="grid grid-cols-4 gap-2">
-            {theirs.map((p, i) => (
-              <button key={p.url.split('?')[0]} type="button" aria-label={`Photo ${i + 1}`} aria-pressed={i === choice.photo} onClick={() => s.change({ photo: i })} className="aspect-[4/5] rounded-lg overflow-hidden" style={{ background: fg(0.1), boxShadow: i === choice.photo ? '0 0 0 2px #c8ff00' : `0 0 0 1px ${fg(0.14)}` }}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={p.url} crossOrigin="anonymous" alt="" className="w-full h-full object-cover object-top" />
-              </button>
-            ))}
-          </div>
-          <p className="text-[12px] font-semibold mt-2">Sticker, circle and arrow</p>
-          {stickers(choice.sticker ?? ready.plan.stickers[0] ?? 'none', x => s.change({ sticker: x }), ['none', ...new Set([...ready.plan.stickers, ...STICKERS])])}
-        </>
-      )}
-
       {!how && tab === 'add' && (
         <>
           <div className="grid grid-cols-4 gap-2">
@@ -630,7 +615,7 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
   )
 }
 
-/** Who is on the cover: the people found, any of them, alone or together (user, 2026-12-09) */
+/** Who is on the cover: everyone found in the clip, any of them, alone or combined (user, 2026-12-09) */
 function People({ s }: { s: CoverStudio }) {
   const ready = s.ready!
   const now = s.choice.who ? s.choice.who.split('+') : ready.people.filter(p => p.auto).map(p => p.id)
@@ -639,28 +624,37 @@ function People({ s }: { s: CoverStudio }) {
   useEffect(() => { setPicked(nowKey.split('+').filter(Boolean)) }, [nowKey])
   if (!ready.people.length) return <p className="text-[12px] leading-relaxed" style={{ color: fg(0.6) }}>These covers were made before people could be picked. Press Make again on the Styles tab to choose who is on the cover.</p>
   const key = whoKey(picked), same = key === whoKey(now), making = !!s.pending
+  const everyone = ready.people.length, n = picked.length
   const edge = { border: `1px solid ${fg(0.14)}` }
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-[12px] leading-relaxed" style={{ color: fg(0.6) }}>Tap the people to put on the cover: one, or several for a group.</p>
+      <div className="flex items-baseline gap-2">
+        <p className="text-[13px] font-bold">{everyone === 1 ? '1 person in this clip' : `${everyone} people in this clip`}</p>
+        {everyone > 1 && (
+          <button type="button" className="ml-auto text-[11.5px] font-semibold underline-offset-2 hover:underline" style={{ color: fg(0.7) }}
+            onClick={() => setPicked(n === everyone ? [] : ready.people.map(p => p.id))}>{n === everyone ? 'Clear' : 'Select all'}</button>
+        )}
+      </div>
+      <p className="text-[12px] leading-relaxed -mt-2" style={{ color: fg(0.6) }}>Tap the people you want on the cover, then Combine: one person, a few, or all of them.</p>
       <div className="grid grid-cols-3 gap-2">
         {ready.people.map(p => {
           const on = picked.includes(p.id)
           return (
-            <button key={p.id} type="button" aria-pressed={on} onClick={() => setPicked(x => (on ? x.filter(y => y !== p.id) : [...x, p.id]))}
-              className="relative aspect-square rounded-xl overflow-hidden" style={{ boxShadow: on ? '0 0 0 3px #c8ff00' : `0 0 0 1px ${fg(0.14)}` }}>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={p.face} alt={p.auto ? 'The person speaking' : 'A person in the clip'} className="w-full h-full object-cover" />
-              {p.auto && <span className="absolute left-1 bottom-1 px-1.5 py-0.5 rounded-md text-[9.5px] font-bold" style={{ background: 'rgba(0,0,0,0.7)', color: '#fff' }}>Speaking</span>}
-              {on && <span className="absolute right-1 top-1 w-5 h-5 rounded-full grid place-items-center text-[11px] font-black" style={{ background: '#c8ff00', color: '#000' }}>✓</span>}
+            <button key={p.id} type="button" aria-pressed={on} onClick={() => setPicked(x => (on ? x.filter(y => y !== p.id) : [...x, p.id]))} className="flex flex-col gap-1 text-left">
+              <span className="relative block w-full aspect-square rounded-xl overflow-hidden" style={{ boxShadow: on ? '0 0 0 3px #c8ff00' : `0 0 0 1px ${fg(0.14)}` }}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={p.face} alt={p.auto ? 'The person speaking' : 'A person in the clip'} className="w-full h-full object-cover" />
+                {p.auto && <span className="absolute left-1 bottom-1 px-1.5 py-0.5 rounded-md text-[9.5px] font-bold" style={{ background: 'rgba(0,0,0,0.7)', color: '#fff' }}>Speaking</span>}
+                {on && <span className="absolute right-1 top-1 w-5 h-5 rounded-full grid place-items-center text-[11px] font-black" style={{ background: '#c8ff00', color: '#000' }}>✓</span>}
+              </span>
+              {p.share != null && <span className="text-[10.5px] leading-none px-0.5" style={{ color: fg(0.55) }}>In {Math.max(1, Math.round(p.share * 100))}% of the clip</span>}
             </button>
           )
         })}
       </div>
-      <p className="text-[12px] font-semibold">{picked.length === 0 ? 'Nobody picked' : picked.length === 1 ? '1 person' : `A group of ${picked.length}`}</p>
-      <button type="button" disabled={!picked.length || same || making} onClick={() => s.pickPeople(picked)}
+      <button type="button" disabled={!n || same || making} onClick={() => s.pickPeople(picked)}
         className="w-full h-10 rounded-lg text-[13px] font-bold text-black bg-[#c8ff00] hover:bg-[#d4ff3d] disabled:opacity-50 inline-flex items-center justify-center gap-2">
-        {making && <Spinner />}{making ? 'Cutting them out…' : same ? 'On the cover now' : 'Put on the cover'}
+        {making && <Spinner />}{making ? (n > 1 ? `Combining ${n} people…` : 'Cutting them out…') : same ? 'On the cover now' : !n ? 'Pick someone' : n === 1 ? 'Put this person on the cover' : n === everyone ? `Combine all ${n}` : `Combine ${n} people`}
       </button>
       {Object.keys(ready.picks).length > 0 && (
         <div className="flex flex-col gap-1.5">
