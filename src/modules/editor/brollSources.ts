@@ -134,6 +134,15 @@ export function useBrollSources(
       return null
     },
     /**
+     * A part's own video (inserted / B-roll), only to look at — its link, its length: never seeked, played,
+     * paused or made the active one (calling the source itself drives it to the clip's time)
+     */
+    peek(seg: SegmentLocal): HTMLVideoElement | null {
+      const box = !isFrameLayout(seg.layout) ? seg.crop_boxes[0] : undefined
+      const id = box?.source_video_id && box.source_video_id !== mainVideoId ? box.source_video_id : null
+      return id ? elFor(id) : null
+    },
+    /**
      * How far a part's video has really played (ms into the part), or null while it isn't playing
      * yet: a video put in between drives the clip's clock with it, so the clock never runs ahead
      * of the picture (inserts.ts, useSync).

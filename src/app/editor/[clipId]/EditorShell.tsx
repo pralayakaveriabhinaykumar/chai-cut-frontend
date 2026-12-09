@@ -159,6 +159,10 @@ interface Props {
   toolGuideLoops?: boolean
   /** A Make my clips clip never exported: its export is in its price (user, 2026-11-21), so no credits shown or charged */
   exportIncluded?: boolean
+  /** Hooks are switched on (HOOKS=on, told by the page): the Hook tool shows at once, not after its first load */
+  hooksEnabled?: boolean
+  /** The clip's ready hooks, read with the page (its own fetch below refreshes them) */
+  initialHooks?: HookItem[]
   initialTransitions: Transition[]
   initialOverlays: Overlay[]
   /** The clip board it was opened from (the dashboard's AI edit / Manual edit choice), so "Clip board" returns to it */
@@ -305,7 +309,7 @@ type AutoRecord = { mode: AutoMode; places: Array<[number, number, string]>; gro
 export function EditorShell({
   clip: savedClip, aiMade = null, videoUrl, words: initialWords, initialSegments,
   initialCaptionStyles, initialTextOverlays, initialAudioTracks, initialTransitions, initialOverlays,
-  initialMusicUrls, initialOriginalSound, initialBrand, initialCredits, initialBrandKits, backStart, toolGuideLoops = true, exportIncluded = false, openTool,
+  initialMusicUrls, initialOriginalSound, initialBrand, initialCredits, initialBrandKits, backStart, toolGuideLoops = true, exportIncluded = false, openTool, hooksEnabled = false, initialHooks,
 }: Props) {
   // The picture inside the video's black bars (none: the whole frame): the views the editor makes keep inside it
   setFramePicture(pictureOrWhole((savedClip as { picture_box?: Parameters<typeof pictureOrWhole>[0] }).picture_box))
@@ -748,24 +752,49 @@ export function EditorShell({
   }
   // ── Hooks (the hook plan 7.1–7.3) ─────────────────────────────────────────────
   const hookLibRef = useRef<Record<string, { url: string; title: string; duration_ms?: number | null }>>({})
-  const [hooksOn, setHooksOn] = useState(false)
+  const [hooksOn, setHooksOn] = useState(hooksEnabled)
   useEffect(() => {
     let live = true
-    fetch(`/api/clips/${savedClip.id}/hook`).then(r => (r.ok ? r.json() : null)).then(d => { if (live && d?.enabled) setHooksOn(true) }).catch(() => {})
+    // (and the clip's hooks made playable at once: a hook already at the start plays without the Hook tool open)
+    fetch(`/api/clips/${savedClip.id}/hook`).then(r => (r.ok ? r.json() : null)).then((d: { enabled?: boolean; hooks?: HookItem[] } | null) => {
+      if (!live || !d?.enabled) return
+      setHooksOn(true)
+      hooksReady((d.hooks ?? []).filter(h => h.status === 'ready' && h.hook_video_id && h.url))
+    }).catch(() => {})
     return () => { live = false }
   }, [savedClip.id])
   const hookVideoIdsRef = useRef<Set<string>>(new Set())
+  // (the inserted videos' players, made further down: hooksReady gets the hook at the start ready with them)
+  const brollSourceRef = useRef<{ prepare(seg: SegmentLocal): void } | null>(null)
+  // (the hook ids arrive after the clip's parts: "is a hook at the start" is asked again when they do)
+  const [hookIdsKey, setHookIdsKey] = useState('')
   /** The hooks that are ready, playable in the editor (a video of their own each) */
   const hooksReady = useCallback((hooks: HookItem[]) => {
-    hookVideoIdsRef.current = new Set(hooks.map(h => h.hook_video_id!))
-    const add = Object.fromEntries(hooks.map(h => [h.hook_video_id!, { url: h.url!, title: 'Hook', duration_ms: h.duration_ms }]))
+    // (each look of a hook is a video of its own: any of them can be the one at the start)
+    const vids = hooks.flatMap(h => (h.looks?.length ? h.looks : [{ video_id: h.hook_video_id!, url: h.url!, duration_ms: h.duration_ms }]))
+    hookVideoIdsRef.current = new Set(vids.map(v => v.video_id))
+    setHookIdsKey([...hookVideoIdsRef.current].sort().join(','))
+    // Each load signs a new link: a hook already playable keeps the one it has (a new src reloads the
+    // video, and one playing in the preview stalled on it)
+    const add = Object.fromEntries(vids.map(v => [v.video_id, {
+      url: hookLibRef.current[v.video_id]?.url ?? v.url, title: 'Hook', duration_ms: v.duration_ms,
+    }]))
     hookLibRef.current = add
-    if (hooks.some(h => videoLibraryRef.current[h.hook_video_id!]?.url !== h.url)) {
+    if (Object.entries(add).some(([id, v]) => videoLibraryRef.current[id]?.url !== v.url)) {
       const lib = { ...videoLibraryRef.current, ...add }
       videoLibraryRef.current = lib
       setVideoLibrary(lib)
     }
-  }, [])
+    // The hook at the start loaded and parked on its first frame now: the editor opens on it, so it is
+    // never "coming up" (the look-ahead below only gets later parts ready) and stayed black until played
+    requestAnimationFrame(() => {
+      const seg = hookInClip()
+      if (seg && !usePlayerStore.getState().playing) brollSourceRef.current?.prepare(seg)
+    })
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  // The hooks read with the page: playable before the first frame is drawn (the same path as every refresh,
+  // so a link already playing is never swapped)
+  useLayoutEffect(() => { if (initialHooks?.length) hooksReady(initialHooks) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { loadVideoLibrary() }, [])
   const videoTitles = useMemo(() => Object.fromEntries(Object.entries(videoLibrary).map(([id, v]) => [id, v.title])), [videoLibrary])
   // (the main video too: a part of it moved onto a row shows its pictures there)
@@ -899,6 +928,7 @@ export function EditorShell({
   // (with videos put in between, the clip's clock runs the added videos: the main video waits during one)
   const brollSource = useBrollSources(videoRef, clip.start_ms, id => videoLibraryRef.current[id]?.url, mainVideoId, videoToTimeline,
     hasInserts || hasFreeze || pieces.some(p => p.hold != null) ? () => ({ ms: liveTime.get(), playing: usePlayerStore.getState().playing }) : undefined)
+  brollSourceRef.current = brollSource
   heldPlayedRef.current = id => {
     const seg = useEditorStore.getState().segments.find(s => s.id === id)
     // The empty stretch after the main video has no video of its own to follow (its box only names
@@ -4513,7 +4543,7 @@ export function EditorShell({
   /** The hook at the start of the clip (a hook video put in at 0), if any */
   const hookInClip = (segs = useEditorStore.getState().segments) =>
     segs.find(x => x.start_ms <= 1 && isInsert(x, mainVideoId) && hookVideoIdsRef.current.has(x.crop_boxes[0]?.source_video_id ?? '')) ?? null
-  const hookInClipVideoId = useMemo(() => hookInClip(storeSegments)?.crop_boxes[0]?.source_video_id ?? null, [storeSegments, hooksOn]) // eslint-disable-line react-hooks/exhaustive-deps
+  const hookInClipVideoId = useMemo(() => hookInClip(storeSegments)?.crop_boxes[0]?.source_video_id ?? null, [storeSegments, hooksOn, hookIdsKey]) // eslint-disable-line react-hooks/exhaustive-deps
   /** A hook put first, once the one it replaces has gone (the clip's length is read again after) */
   const pendingHookRef = useRef<HookItem | null>(null)
   function putHookFirst(h: HookItem) {
@@ -5322,7 +5352,43 @@ export function EditorShell({
     seekToMs(starts.find(t => t > currentTimeMs + 1) ?? clipDurationMs)
   }
 
-  function requestExport(retranscribe = false) {
+  // A hook whose moment the clip was trimmed away from: warn first (its panel offers a free new one)
+  async function requestExport(retranscribe = false) {
+    const hookId = hooksOn ? hookInClipVideoId : null
+    if (hookId) {
+      let stale = false
+      try {
+        await handleSave()
+        const res = await fetch(`/api/clips/${clip.id}/hook`)
+        const data = res.ok ? await res.json() as { hooks?: HookItem[] } : null
+        stale = !!data?.hooks?.some(h => h.stale && (h.hook_video_id === hookId || h.looks?.some(l => l.video_id === hookId)))
+      } catch { /* (can't tell: export as asked) */ }
+      if (stale) {
+        pause()
+        confirm({
+          title: 'Your hook is out of date',
+          body: 'You changed the clip, so the hook at its start shows a moment that isn\'t in it any more. You can make a new hook for free.',
+          confirmLabel: 'Export anyway',
+          cancelLabel: 'Make a new hook',
+          cancelIsAction: true,
+          tone: 'warning',
+          onCancel: () => { setTool('hook'); toggleOptions(true) },
+        }, () => requestExportChecked(retranscribe))
+        return
+      }
+    }
+    requestExportChecked(retranscribe)
+  }
+
+  /** Make hook: a trim not saved yet is saved first, so the hook is made from the clip as the user sees it */
+  async function saveBeforeHook() {
+    if (autoSaveTimerRef.current || unsavedRef.current || saveInFlightRef.current) {
+      if (autoSaveTimerRef.current) { clearTimeout(autoSaveTimerRef.current); autoSaveTimerRef.current = null }
+      await handleSave()
+    }
+  }
+
+  function requestExportChecked(retranscribe = false) {
     const frames = cropPositions.filter(x => isFrameLayout(x.layout))
     const found = frames.flatMap(seg => emptySlotStretches(seg).map(st => ({ seg, ...st })))
     if (!found.length) { handleExport(retranscribe); return }
@@ -8407,7 +8473,7 @@ export function EditorShell({
             {tool === 'hook' && hooksOn && (
               <HookPanel clipId={clip.id} clipMs={rawClip.end_ms - rawClip.start_ms} inClipVideoId={hookInClipVideoId}
                 balance={credits?.balance ?? null} confirm={(o, go) => confirm(o, go)} onCreditsChanged={refreshCredits}
-                onReady={hooksReady} onUse={putHookFirst} onRemove={removeHook} />
+                onReady={hooksReady} onUse={putHookFirst} onRemove={removeHook} beforeMake={saveBeforeHook} />
             )}
 
             {tool === 'subjects' && (
@@ -8974,11 +9040,8 @@ export function EditorShell({
                 // shows how it's going. The phone editor keeps its own)
                 captionScan={null}
               />
-              {playingAdded && !playingAdded.hidden && (playingSegment && isInsert(playingSegment, mainVideoId)
-                // (a quiet see-through tag; its dot says which: lime = a video put in between, as on the film strip; orange = B-roll)
-                ? <div className="ed-pv-tag absolute top-3 left-3 pointer-events-none"><i style={{ background: '#c8ff00' }} />Inserted video</div>
-                : <div className="ed-pv-tag absolute top-3 left-3 pointer-events-none"><i style={{ background: '#f97316' }} />B-roll</div>
-              )}
+              {/* (from the live time: the editor isn't redrawn while playing, and the tag stayed on into the clip after a hook) */}
+              <LivePartTag partAtMs={ms => partAt(playParts, ms)} mainVideoId={mainVideoId} />
               {/* Motion on (user, 2026-11-12): what to do, said on the video itself */}
               {motionMode && (
                 <div className="ed-pv-tag ed-motion-tip absolute bottom-3 left-1/2 -translate-x-1/2 pointer-events-none" role="status">
@@ -10268,4 +10331,15 @@ function ToolRail({ tool, open, onPick, hide }: { tool: Tool; open: boolean; onP
       {more.down && arrow(1)}
     </nav>
   )
+}
+
+/** The stage's "Inserted video" / "B-roll" tag, for the part playing at the live time (redrawn ~10 times a second) */
+function LivePartTag({ partAtMs, mainVideoId }: { partAtMs: (ms: number) => SegmentLocal | null | undefined; mainVideoId: string }) {
+  const seg = partAtMs(useLiveTimeMs(true, 100))
+  const added = seg ? addedVideoBox(seg, mainVideoId) : null
+  if (!seg || !added || added.hidden) return null
+  // (a quiet see-through tag; its dot says which: lime = a video put in between, as on the film strip; orange = B-roll)
+  return isInsert(seg, mainVideoId)
+    ? <div className="ed-pv-tag absolute top-3 left-3 pointer-events-none"><i style={{ background: '#c8ff00' }} />Inserted video</div>
+    : <div className="ed-pv-tag absolute top-3 left-3 pointer-events-none"><i style={{ background: '#f97316' }} />B-roll</div>
 }

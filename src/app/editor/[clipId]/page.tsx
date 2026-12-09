@@ -11,6 +11,7 @@ import { balance, ensureFreeGrant, sweep } from '@/server/services/credits'
 import { listBrandKits } from '@/server/services/brandKits'
 import { toolGuides } from '@/server/services/toolGuides'
 import { freeExports } from '@/server/services/export'
+import { getHooks, hooksOn } from '@/server/services/hooks'
 import { cleanBrandOn } from '@/lib/shared/brandOn'
 import { brandCaptionWords } from '@/lib/brandWords'
 import { transcriptWindow } from '@/modules/editor/transcriptWindow'
@@ -68,6 +69,11 @@ export default async function EditorPage({
     // A Make my clips clip's first export is in its price (user, 2026-11-21): its Export shows no credits
     clip.ai_edit_job_id && !clip.output_storage_path
       ? freeExports([clipId]).then(f => f.has(clipId)).catch(() => false) : Promise.resolve(false),
+    // The clip's hooks that are ready (signed links, as the hook panel gets them): a hook at the clip's start is
+    // playable on the first frame. Read by the editor itself, it came 25 s after the page (user, 2026-12-10: black at load)
+    hooksOn()
+      ? getHooks(user.id, clipId).then(s => s.hooks.filter(h => h.status === 'ready' && h.hook_video_id && h.url)).catch(() => undefined)
+      : Promise.resolve(undefined),
   ])
 
   // Fire all independent queries in parallel — one round-trip after the clip fetch
@@ -261,7 +267,7 @@ export default async function EditorPage({
     initialOverlays: overlays ?? [],
   }
 
-  const [initialCredits, initialBrandKits, toolGuideLoops, exportIncluded] = await headStart
+  const [initialCredits, initialBrandKits, toolGuideLoops, exportIncluded, initialHooks] = await headStart
   return isMobile ? <EditorShellMobile {...shellProps} />
-    : <EditorShell {...shellProps} backStart={backStart} aiMade={aiMade} initialCredits={initialCredits} initialBrandKits={initialBrandKits} toolGuideLoops={toolGuideLoops} exportIncluded={exportIncluded} openTool={tool === 'thumbnail' ? 'thumbnail' : undefined} />
+    : <EditorShell {...shellProps} backStart={backStart} aiMade={aiMade} initialCredits={initialCredits} initialBrandKits={initialBrandKits} toolGuideLoops={toolGuideLoops} exportIncluded={exportIncluded} openTool={tool === 'thumbnail' ? 'thumbnail' : undefined} hooksEnabled={hooksOn()} initialHooks={initialHooks} />
 }

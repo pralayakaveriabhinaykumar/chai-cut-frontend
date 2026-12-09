@@ -3,7 +3,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import sql from '@/lib/db'
 import { creditsMode, HOOK_CREDITS, HOOK_REDO_CREDITS } from '@/lib/credits'
-import { charge, ensureCreditsSchema, linkJob, sweep } from './credits'
+import { charge, ensureCreditsSchema, linkJob } from './credits'
 
 // ── Hooks: a few seconds of the clip's best moment, put first (the hook plan, 6.5) ────────────────────
 // "Make hook" queues the worker's make_hook job (chai-cut-backend jobs/make_hook.ts), which asks the hook
@@ -34,7 +34,7 @@ export interface ClipHook {
   user_message: string | null
   mood: string | null
   style: string | null
-  /** The finished hook: a video of its own (null until ready) */
+  /** The finished hook: a video of its own (null until ready; its first look) */
   hook_video_id: string | null
   /** Its length, and a link the editor plays it by */
   duration_ms: number | null
@@ -43,7 +43,52 @@ export interface ClipHook {
   transition: { kind: string; ms: number } | null
   /** How many other hooks the engine found ("Try another" is offered while one is left) */
   choices_left: number
+  /** The moods the engine found a moment for in this clip ("Change style" offers only these) */
+  moods: string[]
+  /** Its moment is of its own mood (false: a hook from before 2026-12-09 that put another mood's moment in this look) */
+  fits: boolean
+  /** The looks this moment was made in, best first: the user picks one (one, the hook itself, for older hooks) */
+  looks: HookLook[]
+  /** Its moment is no longer inside the clip (the clip was trimmed after it was made): remaking it is free */
+  stale: boolean
   created_at: Date
+}
+
+/** One look of a hook: a video of its own */
+export interface HookLook {
+  look: string
+  video_id: string
+  duration_ms: number | null
+  url: string
+  transition: { kind: string; ms: number } | null
+}
+
+/** The moods there is a moment for: this hook's own moment and the other moments the engine found */
+/** The hook's moment (plan.plan.pieces, source seconds) isn't inside the clip's range any more */
+export function hookOutOfClip(plan: unknown, startMs: number, endMs: number): boolean {
+  const pieces = (plan as { plan?: { pieces?: unknown } } | null)?.plan?.pieces
+  if (!Array.isArray(pieces) || !pieces.length) return false
+  const lo = startMs / 1000 - 0.05, hi = endMs / 1000 + 0.05 // (a frame of slack)
+  return pieces.some(p => !Array.isArray(p) || typeof p[0] !== 'number' || typeof p[1] !== 'number' || p[0] < lo || p[1] > hi)
+}
+
+export function foundMoods(plan: unknown, choices: unknown): string[] {
+  const moodOf = (p: unknown) => (p && typeof p === 'object' ? (p as { mood?: unknown }).mood : null)
+  const all = [moodOf(plan), ...(Array.isArray(choices) ? choices.map(moodOf) : [])]
+  return [...new Set(all.filter((m): m is string => typeof m === 'string' && (HOOK_MOODS as readonly string[]).includes(m)))]
+}
+
+/**
+ * The moment "Change style" uses for a mood (user, 2026-12-09: Heated gave the Funny moment again):
+ * a moment the engine found for that mood, never another mood's moment in a new look. This hook's own
+ * moment when it is of that mood, else the first other one of it; null when the clip has none.
+ */
+export function momentForMood(plan: unknown, choices: unknown, mood: string): { plan: unknown; index: number | null } | null {
+  const moodOf = (p: unknown) => (p && typeof p === 'object' ? (p as { mood?: unknown }).mood : null)
+  if (moodOf(plan) === mood) return { plan, index: null }
+  const list = Array.isArray(choices) ? choices : []
+  const i = list.findIndex(c => moodOf(c) === mood)
+  return i >= 0 ? { plan: list[i], index: i } : null
 }
 
 export interface HooksState {
@@ -78,22 +123,53 @@ function needOn() {
 export async function getHooks(userId: string, clipId: string): Promise<HooksState> {
   const prices = { make: HOOK_CREDITS, redo: HOOK_REDO_CREDITS }
   if (!hooksOn()) return { enabled: false, hooks: [], prices }
-  await ownClip(userId, clipId)
+  const clip = await ownClip(userId, clipId)
   try {
-    if (creditsMode() !== 'off') await sweep(userId)
-    const rows = await sql<Array<Omit<ClipHook, 'url' | 'choices_left'> & { storage_path: string | null; choices: unknown[] | null; choice_index: number }>>`
-      SELECT h.id, h.kind, h.status, h.progress, h.user_message, h.mood, h.style, h.hook_video_id, h.transition, h.choices,
-        h.choice_index, h.created_at, v.storage_path, v.duration_ms
+    // (no credits sweep here: the editor page and /api/credits do it, and the panel asks for the balance when a
+    // hook finishes. Here it cost 1.5-15 s on every open, and the hook at the start stayed black meanwhile)
+    const rows = await sql<Array<Omit<ClipHook, 'url' | 'choices_left' | 'moods' | 'fits' | 'looks' | 'stale'> & { storage_path: string | null; plan: unknown; choices: unknown[] | null; choice_index: number; looks: unknown }>>`
+      SELECT h.id, h.kind, h.status, h.progress, h.user_message, h.mood, h.style, h.hook_video_id, h.transition, h.plan, h.choices,
+        h.choice_index, h.created_at, v.storage_path, v.duration_ms,
+        to_jsonb(h)->'looks' AS looks  -- (read so: a worker that hasn't added the column yet leaves it out)
       FROM clip_hooks h LEFT JOIN videos v ON v.id = h.hook_video_id
       WHERE h.clip_id = ${clipId} ORDER BY h.created_at DESC LIMIT 20`
-    const hooks = await Promise.all(rows.map(async ({ storage_path, choices, choice_index, ...r }) => ({
-      ...r,
-      url: storage_path && r.status === 'ready' ? await signGet(storage_path) : null,
-      choices_left: Math.max(0, (Array.isArray(choices) ? choices.length : 0) - (r.kind === 'make' ? 0 : choice_index + 1)),
-    })))
+    // The looks' own files (the first is the hook's: already joined above)
+    const lookIds = rows.flatMap(r => (r.status === 'ready' && Array.isArray(r.looks) ? r.looks : [])
+      .map(l => (l as { video_id?: unknown })?.video_id).filter((id): id is string => typeof id === 'string'))
+    const paths = new Map(lookIds.length
+      ? (await sql<{ id: string; storage_path: string | null }[]>`SELECT id, storage_path FROM videos WHERE id = ANY(${lookIds})`).map(v => [v.id, v.storage_path])
+      : [])
+    const hooks = await Promise.all(rows.map(async ({ storage_path, plan, choices, choice_index, looks, ...r }) => {
+      const url = storage_path && r.status === 'ready' ? await signGet(storage_path) : null
+      const own: HookLook[] = url && r.hook_video_id
+        ? [{ look: r.style ?? r.mood ?? 'hook', video_id: r.hook_video_id, duration_ms: r.duration_ms, url, transition: r.transition }]
+        : []
+      const listed = r.status === 'ready' && Array.isArray(looks)
+        ? (await Promise.all((looks as Array<Partial<HookLook>>).map(async l => {
+          if (!l?.video_id) return null
+          if (l.video_id === r.hook_video_id) return own[0] ?? null
+          const p = paths.get(l.video_id)
+          return p ? { look: String(l.look ?? 'hook'), video_id: l.video_id, duration_ms: l.duration_ms ?? null, url: await signGet(p), transition: l.transition ?? null } : null
+        }))).filter((l): l is HookLook => !!l)
+        : []
+      return hookRow(r, url, plan, choices, choice_index, listed.length ? listed : own, hookOutOfClip(plan, clip.start_ms, clip.end_ms))
+    }))
     return { enabled: true, hooks, prices }
   } catch (e) {
     return notReady(e)
+  }
+}
+
+function hookRow(r: Omit<ClipHook, 'url' | 'choices_left' | 'moods' | 'fits' | 'looks' | 'stale'>, url: string | null, plan: unknown, choices: unknown[] | null,
+  choice_index: number, looks: HookLook[], stale: boolean): ClipHook {
+  return {
+    ...r,
+    url,
+    looks,
+    choices_left: Math.max(0, (Array.isArray(choices) ? choices.length : 0) - (r.kind === 'make' ? 0 : choice_index + 1)),
+    moods: foundMoods(plan, choices),
+    fits: !!r.mood && (plan as { mood?: unknown } | null)?.mood === r.mood,
+    stale,
   }
 }
 
@@ -151,8 +227,12 @@ export async function makeHook(userId: string, clipId: string, body: { pay?: unk
   }
   try {
     if (!(await making(clipId))) {
-      askToPay(HOOK_CREDITS, body.pay, 'Making a hook')
-      await queueHook(userId, clipId, { kind: 'make', price: HOOK_CREDITS })
+      // The clip was trimmed so its hook's moment fell out: the new one is free
+      const [newest] = await sql<{ plan: unknown }[]>`
+        SELECT plan FROM clip_hooks WHERE clip_id = ${clipId} AND status = 'ready' ORDER BY created_at DESC LIMIT 1`
+      const price = newest && hookOutOfClip(newest.plan, clip.start_ms, clip.end_ms) ? 0 : HOOK_CREDITS
+      askToPay(price, body.pay, 'Making a hook')
+      await queueHook(userId, clipId, { kind: 'make', price })
     }
   } catch (e) {
     if ((e as { code?: string })?.code === '23505') return getHooks(userId, clipId) // (two taps at once: the one being made)
@@ -196,7 +276,10 @@ export async function anotherHook(userId: string, clipId: string, body: { pay?: 
   return getHooks(userId, clipId)
 }
 
-/** "Change style": the same moment in another look (1 credit) */
+/**
+ * "Change style": the clip's moment of that mood, in that mood's look (1 credit). A mood the engine found
+ * no moment for is refused before anything is charged: a funny moment in a heated look is no heated hook.
+ */
 export async function restyleHook(userId: string, clipId: string, body: { mood?: unknown; pay?: unknown }): Promise<HooksState> {
   needOn()
   await ownClip(userId, clipId)
@@ -207,10 +290,16 @@ export async function restyleHook(userId: string, clipId: string, body: { mood?:
     const last = await lastMade(clipId)
     if (!last?.plan) throw Object.assign(new Error('Make a hook first.'), { status: 400, expose: true })
     if (last.mood === mood) throw Object.assign(new Error('The hook already has this style.'), { status: 409, expose: true })
+    const moment = momentForMood(last.plan, last.choices, mood)
+    if (!moment) {
+      throw Object.assign(new Error(`This clip has no ${mood} moment, so there is no ${mood} hook to make. No credits were used.`), { status: 409, expose: true })
+    }
     askToPay(HOOK_REDO_CREDITS, body.pay, 'Changing the hook style')
     await queueHook(userId, clipId, {
-      kind: 'restyle', price: HOOK_REDO_CREDITS, parentId: last.id, plan: last.plan, mood,
-      events: last.events, choices: last.choices, choiceIndex: last.kind === 'make' ? -1 : last.choice_index,
+      kind: 'restyle', price: HOOK_REDO_CREDITS, parentId: last.id, plan: moment.plan, mood,
+      events: last.events, choices: last.choices,
+      // (another moment taken: "Try another" goes on after it)
+      choiceIndex: moment.index ?? (last.kind === 'make' ? -1 : last.choice_index),
     })
   } catch (e) {
     if ((e as { code?: string })?.code === '23505') return getHooks(userId, clipId)
