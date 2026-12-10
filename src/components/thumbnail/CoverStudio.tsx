@@ -665,8 +665,9 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
   /** The language to make the covers in (before the first Make thumbnail) */
   const [picked1, setFirst] = useState<ThumbLang | null>(null)
   const first = picked1 ?? state?.lang?.now ?? 'english'
-  // Who is on the covers: Mixed (the first ones each someone else) until a combination is chosen (user, 2026-12-09)
-  const [mix, setMix] = useState(() => !s.choice.who)
+  // Who is on the covers: the one talking (their best photos first) until someone else is chosen; Mixed (the first
+  // ones each someone else) only when picked (user, 2026-12-10: the best first, not all mixed; was the default 2026-12-09)
+  const [mix, setMix] = useState(false)
   const file = useRef<HTMLInputElement>(null)
   const { change, setSel } = s
   const { setShown } = s

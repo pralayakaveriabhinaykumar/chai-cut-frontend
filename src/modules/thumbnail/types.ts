@@ -203,7 +203,7 @@ export function readyWhos(t: ThumbReady): Array<string | null> {
   return [null, ...Object.entries(t.picks ?? {}).filter(([k, p]) => p.status === 'done' && p.photos?.length && k.split('+').every(id => offered.has(id))).map(([k]) => k)]
 }
 
-/** Who the first covers show in turn when nobody was chosen (Mixed): the one talking, the next two people seen most,
+/** Who the first covers show in turn when Mixed is picked: the one talking, the next two people (talking most first),
  *  then the groups (everyone's single cut-out is ready now, 2026-12-10: not all of them in turn) */
 export function mixedWhos(t: ThumbReady): Array<string | null> {
   const whos = readyWhos(t)
