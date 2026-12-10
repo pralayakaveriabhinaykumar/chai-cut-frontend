@@ -4,9 +4,9 @@
  * guide.css. Each is one 216 × 120 scene on a loop.
  */
 
-type Scene = 'upload' | 'link' | 'askai' | 'clipboard' | 'captions' | 'export' | 'brand'
+type Scene = 'upload' | 'link' | 'askai' | 'clipboard' | 'captions' | 'export' | 'brand' | 'hook'
 
-const D: Record<Scene, number> = { upload: 3.6, link: 3.8, askai: 4.2, clipboard: 4.2, captions: 3, export: 3.8, brand: 3.8 }
+const D: Record<Scene, number> = { upload: 3.6, link: 3.8, askai: 4.2, clipboard: 4.2, captions: 3, export: 3.8, brand: 3.8, hook: 4.4 }
 
 const Check = () => <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
 /** The + on an Ask AI result: its size and place on the element itself */
@@ -88,6 +88,16 @@ function parts(scene: Scene, askText = 'funny reactions') {
         <b className="gdv-pill gdv-exp-dl">
           <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M12 4v12M7 11l5 5 5-5M5 20h14" /></svg>Download
         </b>
+      </>)
+    case 'hook':
+      // The clip's best moment lights up on its bar, flies to the start, and the phone plays it first
+      return (<>
+        <span className="gdv-phone gdv-hook-ph" style={{ left: 86, top: 6, width: 44, height: 72 }}><Pic /><b className="gdv-hook-tag">HOOK</b></span>
+        <div className="th-bar gdv-hook-main" data-k="main" style={{ left: 16, width: 184, top: 90, height: 18 }} />
+        <i className="gdv-hook-mark" style={{ left: 134, top: 87, width: 28, height: 24 }} />
+        <i className="gdv-hook-fly" style={{ left: 135, top: 90, width: 26, height: 18 }}>
+          <svg viewBox="0 0 24 24" width="10" height="10" fill="#0a0a0a"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" /></svg>
+        </i>
       </>)
     case 'brand':
       return (<>

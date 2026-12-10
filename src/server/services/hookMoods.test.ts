@@ -12,6 +12,8 @@ const story = { mood: 'story', plan: { pieces: [[9, 12]] } }
 test('the moods found: this moment and the others, once each, known moods only', () => {
   assert.deepEqual(foundMoods(funny, []), ['funny'])
   assert.deepEqual(foundMoods(funny, [heated, story, { mood: 'heated' }, { mood: 'nonsense' }, null]), ['funny', 'heated', 'story'])
+  // (the 10 Dec moods count as found too)
+  assert.deepEqual(foundMoods({ mood: 'hot_take' }, [{ mood: 'suspense' }, { mood: 'inspiring' }]), ['hot_take', 'suspense', 'inspiring'])
   assert.deepEqual(foundMoods(null, null), [])
 })
 

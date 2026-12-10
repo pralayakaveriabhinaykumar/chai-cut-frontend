@@ -343,3 +343,15 @@
 .gd-icons-more .gd-icon { align-items: start; padding: 14px; }
 .gd-icons-more .gd-icon b { font-size: 15px; }
 .gd-icons-more .gd-icon em { margin-top: 3px; font-size: 13px; line-height: 1.5; }
+
+/* Hook: the clip's best moment lights up, flies to its start (the clip moves over for it), then the phone plays it first */
+.gdv-hook-main { transform-origin: right center; animation-name: gdv-hook-main; }
+@keyframes gdv-hook-main { 0%, 36% { transform: none; } 52%, 100% { transform: scaleX(.84); } }
+.gdv-hook-mark { border-radius: 6px; box-shadow: inset 0 0 0 2px #c8ff00, 0 0 12px rgba(200,255,0,0.35); opacity: 0; animation-name: gdv-hook-mark; }
+@keyframes gdv-hook-mark { 0%, 10% { opacity: 0; transform: scale(.7); } 16%, 34% { opacity: 1; transform: none; } 40%, 100% { opacity: 0; transform: none; } }
+.gdv-hook-fly { border-radius: 4px; background: #c8ff00; display: grid !important; place-items: center; opacity: 0; animation-name: gdv-hook-fly; }
+@keyframes gdv-hook-fly { 0%, 30% { opacity: 0; transform: none; } 34% { opacity: 1; transform: translateY(-6px); } 52%, 100% { opacity: 1; transform: translateX(-119px); } }
+.gdv-hook-ph .th-pic { animation-name: gdv-hook-pic; }
+@keyframes gdv-hook-pic { 0%, 54% { filter: brightness(.5); transform: none; } 58% { filter: none; transform: scale(1.14); } 66%, 100% { filter: none; transform: none; } }
+.gdv-hook-tag { position: absolute; left: 4px; top: 4px; padding: 1px 4px; border-radius: 3px; font-size: 7px; font-weight: 900; letter-spacing: .04em; color: #0a0a0a; background: #c8ff00; opacity: 0; animation-name: gdv-hook-tag; }
+@keyframes gdv-hook-tag { 0%, 56% { opacity: 0; transform: scale(.6); } 60%, 92% { opacity: 1; transform: none; } 96%, 100% { opacity: 0; transform: none; } }

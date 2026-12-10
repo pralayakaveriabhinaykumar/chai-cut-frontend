@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import Link from 'next/link'
 import {
   BookOpen, Captions, Check, Clapperboard, Coins, Download, Film, Frame, Hash, Keyboard, LayoutGrid, LifeBuoy, Music,
-  Palette, Rocket, Scissors, Search, SlidersHorizontal, Sparkles, Type, Upload, Users, WandSparkles, Crop, Image as ImageIcon,
+  Palette, Rocket, Scissors, Zap, Search, SlidersHorizontal, Sparkles, Type, Upload, Users, WandSparkles, Crop, Image as ImageIcon,
 } from 'lucide-react'
 import { requireUser } from '@/server/auth'
 import { toolGuides } from '@/server/services/toolGuides'
@@ -27,6 +27,8 @@ import { Demo } from './GuideDemos'
 import { Live } from './Live'
 import './guide.css'
 import { trialPriceText } from '@/lib/currency'
+import { HOOK_CREDITS, HOOK_REDO_CREDITS } from '@/lib/credits'
+import { hooksOn } from '@/server/services/hooks'
 
 /**
  * The Guide (user, 2026-11-19): every part of Shortcut, for signed-in users — shown more than told ("no normal
@@ -55,6 +57,7 @@ const SECTIONS = [
   { id: 'editor', label: 'The editor', icon: <Clapperboard /> },
   { id: 'timeline', label: 'Timeline tools', icon: <SlidersHorizontal /> },
   { id: 'editor-tools', label: 'Editor tools', icon: <WandSparkles /> },
+  { id: 'hook', label: 'Hook', icon: <Zap /> },
   { id: 'export', label: 'Export', icon: <Download /> },
   { id: 'brand-kit', label: 'Brand kit', icon: <Palette /> },
   { id: 'shortcuts', label: 'Shortcuts', icon: <Keyboard /> },
@@ -180,6 +183,8 @@ const keyItems = SHORTCUT_GROUPS.flatMap(g => g.items).filter(i => TOP_KEYS.incl
 
 export default async function GuidePage() {
   const user = await requireUser()
+  // (the Hook part only while hooks are switched on: the editor's own switch)
+  const hooks = hooksOn()
   const guides = await toolGuides(user.id).catch(() => ({ on: true, chosen: false, exported: false }))
 
   return (
@@ -192,7 +197,7 @@ export default async function GuidePage() {
       </nav>
 
       <div className="gd-wrap">
-        <GuideToc items={SECTIONS} />
+        <GuideToc items={hooks ? SECTIONS : SECTIONS.filter(x => x.id !== 'hook')} />
 
         <main className="gd-main">
           {/* ── Getting started: the page's head and the four steps, one screen ── */}
@@ -336,6 +341,26 @@ export default async function GuidePage() {
               ))}
             </div>
           </Section>
+
+          {/* ── Hook (only while hooks are on) ── */}
+          {hooks && (
+            <Section id="hook" title="Hook: stop the scroll" line="Puts the most gripping few seconds of your clip at the very start, so people stop scrolling and watch."
+              steps={[
+                'Open a clip in the editor and press Hook on the left.',
+                `Press Make hook: ${HOOK_CREDITS} credits, paid only if a hook is made. No strong moment? Your credits come back.`,
+                'In about 3 to 4 minutes the hook is at the start of your clip, joined smoothly into it.',
+              ]}>
+              <Feature facts={[
+                `Try another: a different moment from the clip (${HOOK_REDO_CREDITS} credit)`,
+                `Change style (${HOOK_REDO_CREDITS} credit): only the moods your clip really has`,
+                'Remove or put back any time, free',
+              ]}><Demo scene="hook" label="The best moment of a clip lights up and moves to its start, then plays first" /></Feature>
+              <div className="gd-chips">
+                {['Funny', 'Heated', 'Shocking', 'Advice', 'Story', 'Emotional'].map(m => <span className="gd-chip" key={m}>{m}</span>)}
+              </div>
+              <p className="gd-note"><Zap aria-hidden="true" /><span>The clip needs to be at least 15 seconds. Trimmed the clip so the hook&apos;s moment is cut out? You get a new hook free, and Export warns you first.</span></p>
+            </Section>
+          )}
 
           {/* ── Export ── */}
           <Section id="export" title="Export" line="One press makes the finished video. Keep editing while it is made."

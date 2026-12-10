@@ -8,4 +8,5 @@ export const TRANSITION_KINDS = [
   'cut', 'fade', 'wipe', 'fadeblack', 'fadewhite', 'slideleft', 'slideup', 'zoomin', 'circleopen',
   'slideright', 'slidedown', 'smoothleft', 'hblur', 'radial', 'pixelize',
   'swipeup', 'velocity', 'zoomout', 'shake', 'glitch', 'flare', 'spin', 'warp',
+  'zoomblur', 'blink', 'punchin', 'jcut',
 ] as const

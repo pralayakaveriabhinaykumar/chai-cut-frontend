@@ -8482,7 +8482,7 @@ export function EditorShell({
 
             {tool === 'hook' && hooksOn && (
               <HookPanel clipId={clip.id} clipMs={rawClip.end_ms - rawClip.start_ms} inClipVideoId={hookInClipVideoId}
-                balance={credits?.balance ?? null} confirm={(o, go) => confirm(o, go)} onCreditsChanged={refreshCredits}
+                onCreditsChanged={refreshCredits}
                 onReady={hooksReady} onUse={putHookFirst} onRemove={removeHook} beforeMake={saveBeforeHook} />
             )}
 

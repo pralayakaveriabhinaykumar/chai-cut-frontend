@@ -42,7 +42,7 @@ const withLook = (h: HookItem, l: HookLook): HookItem => ({ ...h, hook_video_id:
 /** A look's name, in words (the engine's look names: hook_style.py LOOKS) */
 const LOOK_NAMES: Record<string, string> = { funny_freeze: 'Freeze', funny_laugh: 'Laugh' }
 const lookName = (look: string) => LOOK_NAMES[look]
-  ?? look.replace(/^(heated|shocking|emotional|funny|advice|story)_/, '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase())
+  ?? look.replace(/^(heated|shocking|emotional|funny|advice|story|inspiring|suspense|hot_take)_/, '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase())
 
 interface HooksState { enabled: boolean; hooks: HookItem[]; prices: { make: number; redo: number } }
 
@@ -50,10 +50,13 @@ interface HooksState { enabled: boolean; hooks: HookItem[]; prices: { make: numb
 const STYLES: Array<{ mood: string; name: string }> = [
   { mood: 'shocking', name: 'Shocking' }, { mood: 'funny', name: 'Funny' }, { mood: 'emotional', name: 'Emotional' },
   { mood: 'heated', name: 'Heated' }, { mood: 'advice', name: 'Advice' }, { mood: 'story', name: 'Story' },
+  // (10 Dec, the new moods: hook_judge.py MOODS)
+  { mood: 'inspiring', name: 'Inspiring' }, { mood: 'suspense', name: 'Suspense' }, { mood: 'hot_take', name: 'Hot take' },
 ]
 const styleName = (mood: string | null) => STYLES.find(s => s.mood === mood)?.name ?? 'Hook'
 
 const fg = (a: number) => `rgb(var(--ed-fg) / ${a})`
+const SFX_KEY = 'hook-sfx'
 
 // The panel closes when another tool opens. What it knew is kept per clip, so it opens on that at once (it showed
 // "Loading…" each time, user's recording 2026-12-09) and is refreshed behind it; and a hook asked for here is
@@ -62,14 +65,12 @@ const lastState = new Map<string, HooksState>()
 const waitingFor = new Set<string>()
 const making = (h: HookItem | undefined) => !!h && (h.status === 'queued' || h.status === 'running')
 
-export function HookPanel({ clipId, clipMs, inClipVideoId, balance, confirm, onCreditsChanged, onReady, onUse, onRemove, beforeMake }: {
+export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onReady, onUse, onRemove, beforeMake }: {
   clipId: string
   /** The clip's own length (the engine needs 15 s) */
   clipMs: number
   /** The hook video at the start of the clip now, if any */
   inClipVideoId: string | null
-  balance: number | null
-  confirm: (o: { title: string; body: string; confirmLabel: string; cancelLabel: string; tone: 'warning' }, go: () => void) => void
   onCreditsChanged: () => void
   /** Every hook that is ready (so the editor can play them) */
   onReady: (hooks: HookItem[]) => void
@@ -82,6 +83,11 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, balance, confirm, onC
   const [state, setState] = useState<HooksState | null>(() => lastState.get(clipId) ?? null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // The hook's sound effects (whoosh, hit, riser…): on unless switched off; remembered in this browser, used for the
+  // next hook made (user, 2026-12-10 — a switch, no free remake of the one there)
+  const [sfx, setSfx] = useState(true)
+  useEffect(() => { try { if (localStorage.getItem(SFX_KEY) === 'off') setSfx(false) } catch { /* (no storage) */ } }, [])
+  const flipSfx = () => setSfx(v => { try { localStorage.setItem(SFX_KEY, v ? 'off' : 'on') } catch { /* */ } return !v })
   // A hook the user asked for here: put in the clip by itself when it's ready
   const waitingRef = useRef(waitingFor.has(clipId))
   useEffect(() => { if (waitingRef.current) waitingFor.add(clipId) })   // (kept for the next opening)
@@ -122,21 +128,14 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, balance, confirm, onC
     return () => clearInterval(t)
   }, [isMaking, load])
 
-  async function ask(path: string, body: Record<string, unknown>, price: number, what: string, pay = false) {
+  // The price is on the button, so a tap pays and starts: no "are you sure" (credits come back if no hook is made)
+  async function ask(path: string, body: Record<string, unknown> = {}) {
     setBusy(true)
     setError(null)
     try {
       await beforeMake?.().catch(() => {})
-      const res = await fetch(url + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, pay }) })
+      const res = await fetch(url + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, pay: true, ...(sfx ? {} : { sfx: false }) }) })
       const data = await res.json().catch(() => ({}))
-      if (res.status === 402 && data.code === 'hook_cost') {
-        confirm({
-          title: `${what} for ${data.credits ?? price} credit${(data.credits ?? price) === 1 ? '' : 's'}?`,
-          body: `You only pay if a hook is made. If we can't find a strong moment, your credits are given back.${balance != null ? ` You have ${balance} credits.` : ''}`,
-          confirmLabel: 'Continue', cancelLabel: 'Not now', tone: 'warning',
-        }, () => { void ask(path, body, price, what, true) })
-        return
-      }
       if (!res.ok) { setError(data.error ?? 'Something went wrong. Try again.'); return }
       waitingRef.current = true
       onCreditsChanged()
@@ -211,7 +210,7 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, balance, confirm, onC
               <span>You changed the clip, so this hook&apos;s moment isn&apos;t in it any more.</span>
               <button type="button" disabled={busy} className="self-start inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12px] font-semibold disabled:opacity-60"
                 style={{ background: 'var(--accent)', color: '#0b0b0b' }}
-                onClick={() => void ask('', {}, 0, 'Make a new hook')}>
+                onClick={() => void ask('')}>
                 {busy && <Spinner size={12} />} Make a new hook <span style={{ opacity: 0.7 }}>· free</span>
               </button>
             </div>
@@ -241,7 +240,7 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, balance, confirm, onC
           {!shown.stale && <div className="flex gap-2">
             <button type="button" disabled={busy || shown.choices_left < 1} className={quietBtn} style={{ color: fg(0.85), border: `1px solid ${fg(0.14)}` }}
               title={shown.choices_left < 1 ? 'There are no other strong moments in this clip' : undefined}
-              onClick={() => void ask('/another', {}, prices.redo, 'Try another hook')}>
+              onClick={() => void ask('/another')}>
               Try another <span style={{ color: fg(0.5) }}>· {prices.redo}</span>
             </button>
           </div>}
@@ -258,7 +257,7 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, balance, confirm, onC
                 return (
                   <button key={s.mood} type="button" disabled={busy || on || none} aria-pressed={on}
                     title={none ? `This clip has no ${s.name.toLowerCase()} moment` : made ? 'Already made: free' : undefined}
-                    onClick={() => made ? onUse(made) : void ask('/restyle', { mood: s.mood }, prices.redo, `Change the hook to ${s.name}`)}
+                    onClick={() => made ? onUse(made) : void ask('/restyle', { mood: s.mood })}
                     className="px-2 py-1.5 rounded-md text-[12px] font-semibold transition-colors disabled:cursor-default"
                     style={on ? { color: 'var(--ed-text)', background: fg(0.12) }
                       : { color: fg(none ? 0.3 : 0.7), border: `1px solid ${fg(none ? 0.06 : 0.12)}` }}>
@@ -278,11 +277,26 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, balance, confirm, onC
 
       {!shown && !isMaking && (
         <button type="button" disabled={busy || tooShort} className={mainBtn} style={{ background: 'var(--accent)', color: '#0b0b0b' }}
-          onClick={() => void ask('', {}, prices.make, 'Make a hook')}>
+          onClick={() => void ask('')}>
           {busy && <Spinner size={14} />} Make hook <span style={{ opacity: 0.7 }}>· {prices.make} credits</span>
         </button>
       )}
       {tooShort && !shown && <p className="text-[11px]" style={{ color: fg(0.5) }}>The clip needs to be at least 15 seconds long for a hook.</p>}
+      {!isMaking && !tooShort && (
+        <div className="flex items-center gap-3">
+          <div className="min-w-0 flex flex-col">
+            <span className="text-[12px] font-semibold" style={{ color: fg(0.8) }}>Sound effects</span>
+            <span className="text-[11px] leading-snug" style={{ color: fg(0.45) }}>Whoosh and hit sounds in the next hook you make</span>
+          </div>
+          {/* (the editor's switch: a black track, the lime only on the knob when on — TextOverlayPanel) */}
+          <button type="button" role="switch" aria-checked={sfx} aria-label="Sound effects" onClick={flipSfx}
+            className="ml-auto relative shrink-0 rounded-full transition-colors"
+            style={{ width: 36, height: 20, background: '#0a0a0a', boxShadow: `inset 0 0 0 1px ${sfx ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.14)'}` }}>
+            <span className="absolute rounded-full transition-all"
+              style={{ top: 3, left: sfx ? 19 : 3, width: 14, height: 14, background: sfx ? '#c8ff00' : 'rgba(255,255,255,0.45)' }} />
+          </button>
+        </div>
+      )}
       {error && <p className="text-[12px]" role="alert" style={{ color: '#f87171' }}>{error}</p>}
     </div>
   )

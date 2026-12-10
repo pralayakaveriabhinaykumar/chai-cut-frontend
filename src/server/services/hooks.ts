@@ -20,7 +20,7 @@ const signGet = (key: string) => getSignedUrl(r2, new GetObjectCommand({ Bucket:
 export const hooksOn = (env: Record<string, string | undefined> = process.env) => (env.HOOKS ?? '').trim().toLowerCase() === 'on'
 
 /** The looks a hook can be restyled to (the engine's moods: hook_judge.py MOODS) */
-export const HOOK_MOODS = ['heated', 'shocking', 'emotional', 'funny', 'advice', 'story'] as const
+export const HOOK_MOODS = ['heated', 'shocking', 'emotional', 'funny', 'advice', 'story', 'inspiring', 'suspense', 'hot_take'] as const
 export type HookMood = typeof HOOK_MOODS[number]
 
 /** The engine refuses a clip shorter than this (hookJob.ts HOOK_MIN_CLIP_MS on the worker) */
@@ -190,6 +190,8 @@ async function making(clipId: string) {
 interface NewHook {
   kind: 'make' | 'another' | 'restyle'
   price: number
+  /** false: the sound effects switched off (clip_hooks.sfx_off) */
+  sfx?: boolean
   parentId?: string
   plan?: unknown
   mood?: string
@@ -199,14 +201,22 @@ interface NewHook {
 }
 
 /** The row, its credits and its job together: a hook that can't be paid for queues nothing */
+/** clip_hooks.sfx_off (the sound effects switch, 10 Dec): true = switched off; anything else plays them. Not the old
+ *  `sfx` column (NOT NULL DEFAULT false, never used: an older site's rows would read as "off"). The worker adds it
+ *  at start-up too; added here as well, once, so a site newer than the worker never fails its insert */
+let sfxColumn: Promise<unknown> | null = null
+const ensureSfxColumn = () => (sfxColumn ??= sql`ALTER TABLE clip_hooks ADD COLUMN IF NOT EXISTS sfx_off boolean NOT NULL DEFAULT false`.catch(e => { sfxColumn = null; throw e }))
+
 async function queueHook(userId: string, clipId: string, h: NewHook): Promise<void> {
   const mode = creditsMode()
+  await ensureSfxColumn()
   if (mode !== 'off') await ensureCreditsSchema()
   await sql.begin(async tx => {
     const [row] = await tx<{ id: string }[]>`
-      INSERT INTO clip_hooks (clip_id, user_id, kind, parent_id, plan, mood, events, choices, choice_index)
+      INSERT INTO clip_hooks (clip_id, user_id, kind, parent_id, plan, mood, events, choices, choice_index, sfx_off)
       VALUES (${clipId}, ${userId}, ${h.kind}, ${h.parentId ?? null}, ${h.plan == null ? null : tx.json(h.plan as never)}, ${h.mood ?? null},
-        ${h.events == null ? null : tx.json(h.events as never)}, ${h.choices == null ? null : tx.json(h.choices as never)}, ${h.choiceIndex ?? 0})
+        ${h.events == null ? null : tx.json(h.events as never)}, ${h.choices == null ? null : tx.json(h.choices as never)}, ${h.choiceIndex ?? 0},
+        ${h.sfx === false})
       RETURNING id`
     const hold = mode !== 'off' && h.price > 0
       ? await charge(userId, { amount: h.price, refType: 'hook', refId: clipId, note: h.kind === 'make' ? 'Made a hook' : h.kind === 'another' ? 'Tried another hook' : 'Changed the hook style' }, tx)
@@ -219,7 +229,7 @@ async function queueHook(userId: string, clipId: string, h: NewHook): Promise<vo
 }
 
 /** "Make hook": the engine looks for the clip's best moment (3 credits, paid only when one is made) */
-export async function makeHook(userId: string, clipId: string, body: { pay?: unknown }): Promise<HooksState> {
+export async function makeHook(userId: string, clipId: string, body: { pay?: unknown; sfx?: unknown }): Promise<HooksState> {
   needOn()
   const clip = await ownClip(userId, clipId)
   if (clip.end_ms - clip.start_ms < HOOK_MIN_CLIP_MS) {
@@ -232,7 +242,7 @@ export async function makeHook(userId: string, clipId: string, body: { pay?: unk
         SELECT plan FROM clip_hooks WHERE clip_id = ${clipId} AND status = 'ready' ORDER BY created_at DESC LIMIT 1`
       const price = newest && hookOutOfClip(newest.plan, clip.start_ms, clip.end_ms) ? 0 : HOOK_CREDITS
       askToPay(price, body.pay, 'Making a hook')
-      await queueHook(userId, clipId, { kind: 'make', price })
+      await queueHook(userId, clipId, { kind: 'make', price, sfx: body.sfx !== false })
     }
   } catch (e) {
     if ((e as { code?: string })?.code === '23505') return getHooks(userId, clipId) // (two taps at once: the one being made)
@@ -251,7 +261,7 @@ async function lastMade(clipId: string) {
 }
 
 /** "Try another": the next of the other moments the engine found (1 credit) */
-export async function anotherHook(userId: string, clipId: string, body: { pay?: unknown }): Promise<HooksState> {
+export async function anotherHook(userId: string, clipId: string, body: { pay?: unknown; sfx?: unknown }): Promise<HooksState> {
   needOn()
   await ownClip(userId, clipId)
   try {
@@ -266,7 +276,7 @@ export async function anotherHook(userId: string, clipId: string, body: { pay?: 
     askToPay(HOOK_REDO_CREDITS, body.pay, 'Trying another hook')
     await queueHook(userId, clipId, {
       kind: 'another', price: HOOK_REDO_CREDITS, parentId: last.id, plan: pick, mood: pick.mood ?? last.mood ?? 'story',
-      events: last.events, choices, choiceIndex: next,
+      events: last.events, choices, choiceIndex: next, sfx: body.sfx !== false,
     })
   } catch (e) {
     if ((e as { code?: string })?.code === '23505') return getHooks(userId, clipId)
@@ -280,7 +290,7 @@ export async function anotherHook(userId: string, clipId: string, body: { pay?: 
  * "Change style": the clip's moment of that mood, in that mood's look (1 credit). A mood the engine found
  * no moment for is refused before anything is charged: a funny moment in a heated look is no heated hook.
  */
-export async function restyleHook(userId: string, clipId: string, body: { mood?: unknown; pay?: unknown }): Promise<HooksState> {
+export async function restyleHook(userId: string, clipId: string, body: { mood?: unknown; pay?: unknown; sfx?: unknown }): Promise<HooksState> {
   needOn()
   await ownClip(userId, clipId)
   const mood = String(body.mood ?? '')
@@ -297,7 +307,7 @@ export async function restyleHook(userId: string, clipId: string, body: { mood?:
     askToPay(HOOK_REDO_CREDITS, body.pay, 'Changing the hook style')
     await queueHook(userId, clipId, {
       kind: 'restyle', price: HOOK_REDO_CREDITS, parentId: last.id, plan: moment.plan, mood,
-      events: last.events, choices: last.choices,
+      events: last.events, choices: last.choices, sfx: body.sfx !== false,
       // (another moment taken: "Try another" goes on after it)
       choiceIndex: moment.index ?? (last.kind === 'make' ? -1 : last.choice_index),
     })

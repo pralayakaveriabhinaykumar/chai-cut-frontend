@@ -1138,6 +1138,65 @@ function drawTransition(ctx: CanvasRenderingContext2D, a: HTMLCanvasElement, b: 
       ctx.fillRect(0, 0, W, H)
       break
     }
+    // ── The hook handovers (render.py _tr_zoomblur / _tr_blink / _tr_punchin / jcut; hidden from the panel) ──
+    case 'zoomblur': {
+      // Push into the outgoing picture (to 122%) under a growing zoom blur, land in the next out of the
+      // same blur: four looks between two sizes, averaged (a running average: the k-th at 1 / (k + 1))
+      const ss = (x: number) => { const t = Math.max(0, Math.min(1, x)); return t * t * (3 - 2 * t) }
+      const first = e < 0.5
+      const u = first ? e / 0.5 : 1 - (e - 0.5) / 0.5
+      const img = first ? a : b
+      const base = 1 + 0.22 * ss(u)
+      for (let k = 0; k < 4; k++) {
+        const s = base + (k / 3) * 0.10 * u
+        ctx.globalAlpha = 1 / (k + 1)
+        ctx.drawImage(img, (W - W * s) / 2, (H - H * s) / 2, W * s, H * s)
+      }
+      break
+    }
+    case 'blink': {
+      // An eye blink: soft-edged lids (an ellipse narrowing to a line, a little darker as it closes)
+      // close over the outgoing picture and open on the next, black outside
+      const ss = (x: number) => { const t = Math.max(0, Math.min(1, x)); return t * t * (3 - 2 * t) }
+      const first = e < 0.5
+      const c = first ? ss(e / 0.5) : 1 - ss((e - 0.5) / 0.5)
+      ctx.fillStyle = '#000'
+      ctx.fillRect(0, 0, W, H)
+      if (c >= 0.999) break
+      const rx = (W / 2) * 1.25, ry = Math.max((H / 2) * 1.15 * (1 - c), 0.5)
+      // (the export: full where (1 - d)·ry/edge + 0.5 ≥ 1, none where ≤ 0, d the ellipse's radius 0 → 1)
+      const k = (0.025 * H) / ry, inner = Math.max(0, 1 - 0.5 * k), outer = 1 + 0.5 * k
+      const m = mixCanvas(W, H), t = m.getContext('2d')!
+      t.save()
+      t.globalCompositeOperation = 'source-over'; t.globalAlpha = 1
+      t.clearRect(0, 0, W, H)
+      t.drawImage(first ? a : b, 0, 0, W, H)
+      t.globalCompositeOperation = 'destination-in'
+      t.translate(W / 2, H / 2); t.scale(rx, ry)
+      const g = t.createRadialGradient(0, 0, 0, 0, 0, outer)
+      g.addColorStop(0, '#000'); g.addColorStop(inner / outer, '#000'); g.addColorStop(1, 'rgba(0,0,0,0)')
+      t.fillStyle = g
+      t.beginPath(); t.arc(0, 0, outer, 0, Math.PI * 2); t.fill()
+      t.restore()
+      ctx.drawImage(m, 0, 0, W, H)
+      // (darker as it closes: ×(1 − 0.35c), inside the eye only — outside is black already)
+      ctx.globalAlpha = 0.35 * c
+      ctx.fillRect(0, 0, W, H)
+      break
+    }
+    case 'punchin': {
+      // Zoom punch-in: a hard cut at the middle, the next starts at 115% and settles to its own framing
+      const ss = (x: number) => { const t = Math.max(0, Math.min(1, x)); return t * t * (3 - 2 * t) }
+      if (e < 0.5) { ctx.drawImage(a, 0, 0, W, H); break }
+      const s = 1 + 0.15 * (1 - ss((e - 0.5) / 0.5))
+      ctx.drawImage(b, (W - W * s) / 2, (H - H * s) / 2, W * s, H * s)
+      break
+    }
+    case 'jcut':
+      // J-cut: no drawing — the outgoing picture runs on through the window (its last frames, then its
+      // held last one) while the incoming part's sound already plays; the picture cuts at the window's end
+      ctx.drawImage(a, 0, 0, W, H)
+      break
     case 'wipe': case 'wipeleft':
       // The new picture comes in from the right edge, moving left
       ctx.drawImage(a, 0, 0, W, H)

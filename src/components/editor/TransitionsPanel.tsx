@@ -54,6 +54,11 @@ export const TRANSITION_KINDS: { type: TransitionType; name: string; hidden?: bo
   { type: 'circleopen', name: 'Circle', hidden: true },
   { type: 'radial', name: 'Clock', hidden: true },
   { type: 'pixelize', name: 'Pixelate', hidden: true },
+  // The hook handovers: put in by the hook engine only (never offered here), shown while picked
+  { type: 'zoomblur', name: 'Zoom blur', hidden: true },
+  { type: 'blink', name: 'Blink', hidden: true },
+  { type: 'punchin', name: 'Punch-in', hidden: true },
+  { type: 'jcut', name: 'J-cut', hidden: true },
 ]
 /** What a tile dragged from the panel carries (its kind): dropped on a cut on the timeline (Timeline.tsx) */
 export const TRANSITION_DRAG_TYPE = 'application/x-shortcut-transition'
