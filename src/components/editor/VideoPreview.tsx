@@ -2188,6 +2188,8 @@ interface OutputCanvasProps {
   sourceFor?: ((seg: SegmentLocal | null) => HTMLVideoElement | null) & {
     /** A part's picture held at a moment, for a transition's still (useBrollSources hold) */
     hold?: (seg: SegmentLocal, clipMs: number) => HTMLVideoElement | null | undefined
+    /** A part's own video, only looked at: never seeked, played or paused (useBrollSources peek) */
+    peek?: (seg: SegmentLocal) => HTMLVideoElement | null
   }
   /** Split/trio slots that show their own picture (borrowed reactions): see useBorrowedSlots */
   slotSourceFor?: (seg: SegmentLocal | null, box: SegmentLocal['crop_boxes'][number]) => HTMLVideoElement | null | false
@@ -2520,7 +2522,7 @@ export function OutputCanvas({
       const box = sg.crop_boxes[0]
       if (!box || box.image_path) return null
       if (sg.crop_boxes.some(b => (b.source_video_id ?? null) !== (box.source_video_id ?? null) || b.image_path)) return null
-      const own = sourceForRef.current?.(sg)
+      const own = ownVideo(sg)
       if (own) {
         // Another video (put in between, or a B-roll part): from its own moment, at its own pace
         const src = own.currentSrc || own.src
@@ -2543,10 +2545,15 @@ export function OutputCanvas({
      * the other part's own: there each side holds its edge frame (the stills), as the export does
      * (render.py _carries_on) — moving footage would blend the picture with itself and show nothing.
      */
+    // A part's own video, only to know which it is (its link, its length). Asking sourceFor itself DRIVES that
+    // video to the clip's time: in a transition out of a hook it seeked the finished hook past its end and played
+    // it, which restarts a finished video at 0, then the next frame paused it at the end again (0 / 5.8 s every
+    // frame: the picture froze and stuttered at the end of every hook, user 2026-12-10)
+    const ownVideo = (sg: SegmentLocal) => { const f = sourceForRef.current; return f ? (f.peek ? f.peek(sg) : f(sg)) : null }
     function carriesOnAt(a: SegmentLocal, b: SegmentLocal, at: number) {
       const rate = (sg: SegmentLocal) => (sg.speed && sg.speed > 0 ? sg.speed : 1)
       if (isFrameLayout(a.layout) || isFrameLayout(b.layout) || Math.abs(rate(a) - rate(b)) > 1e-3) return false
-      const ownA = sourceForRef.current?.(a), ownB = sourceForRef.current?.(b)
+      const ownA = ownVideo(a), ownB = ownVideo(b)
       if (!ownA !== !ownB) return false
       if (ownA && ownB) {
         const ba = a.crop_boxes[0], bb = b.crop_boxes[0]
@@ -2753,7 +2760,7 @@ export function OutputCanvas({
               // Sound: where it jumps (both sides the main video, another moment or speed), the
               // outgoing sound fades out as the incoming fades in across the transition (equal power)
               const liveSeg = before ? st.segA : st.segB
-              const liveOwn = !!sourceForRef.current?.(liveSeg)
+              const liveOwn = !!ownVideo(liveSeg)
               const rateOf = (sg: SegmentLocal) => (sg.speed && sg.speed > 0 ? sg.speed : 1)
               const jumps = !want.own && !liveOwn && (Math.abs(toVideoMs(tc.at - 1) + rateOf(st.segA) - toVideoMs(tc.at)) > 30 || Math.abs(rateOf(st.segA) - rateOf(st.segB)) > 1e-3)
               if (jumps && playing) {

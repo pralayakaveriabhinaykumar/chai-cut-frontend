@@ -24,13 +24,13 @@ export interface Hold { id: string; amount: number }
  */
 export const RENDER_CANCELLED = 'Cancelled by the user'
 export interface ReserveArgs {
-  amount: number; refType: 'transcribe' | 'caption' | 'render' | 'search' | 'ai_clips' | 'ask_ai' | 'rewrite' | 'subjects' | 'reading'; refId?: string; jobId?: string | null
+  amount: number; refType: 'transcribe' | 'caption' | 'render' | 'search' | 'ai_clips' | 'ask_ai' | 'rewrite' | 'subjects' | 'reading' | 'hook'; refId?: string; jobId?: string | null
   /** The action in a few words, for the credit history ("Searched “funny moments”", "5 clips", "2 min") */
   note?: string | null
 }
 
 /** Spends whose ref_id is a clip; the rest name a video */
-const CLIP_REFS = new Set(['render', 'caption', 'transcribe', 'subjects'])
+const CLIP_REFS = new Set(['render', 'caption', 'transcribe', 'subjects', 'hook'])
 const VIDEO_REFS = new Set(['reading', 'search', 'ai_clips', 'ask_ai', 'rewrite'])
 /** What a spend was for, by name, as it is now: a clip's own title, else its video's; a video's title */
 function refName(db: postgres.Sql | postgres.TransactionSql, refType: string, refId: string | null | undefined) {
@@ -227,6 +227,13 @@ export async function sweep(userId?: string): Promise<void> {
       } else if (h.very_stale) await release(h.id)
       continue
     }
+    if (h.ref_type === 'hook') {
+      // A hook is paid for only when one was made: its row says so (a job that "succeeds" with no hook gives them back)
+      const made = await hookOutcome(h.id)
+      if (made === 'ready') await settle(h.id)
+      else if (made === 'none' || made === 'failed' || made === 'gone' || h.status === 'failed' || h.stale) await release(h.id)
+      continue
+    }
     // (an export its person stopped is paid for: only one that failed by itself gives its credits back)
     if (h.status === 'done' || (h.status === 'failed' && h.job_type === 'render' && h.error === RENDER_CANCELLED)) await settle(h.id)
     else if (h.status === 'failed' || h.stale) await release(h.id)
@@ -241,6 +248,16 @@ export async function sweep(userId?: string): Promise<void> {
   await Promise.all([holds, reading])
 }
 
+/** What became of a hook's hold: its clip_hooks row's status ('gone': no row, the clip was deleted while it was made) */
+async function hookOutcome(holdId: string): Promise<string | null> {
+  try {
+    const [row] = await sql<{ status: string }[]>`SELECT status FROM clip_hooks WHERE hold_id = ${holdId}`
+    return row?.status ?? 'gone'
+  } catch {
+    return null // (no clip_hooks table yet: wait, the stale rule still gives them back)
+  }
+}
+
 export interface LedgerRow {
   id: string; delta: number; reason: string; refType: string | null; refId: string | null; shadow: boolean; createdAt: Date
   /** The action in words ("Searched “funny moments”"), and the video's or clip's name (credit history, user 2026-11-25) */
@@ -252,7 +269,7 @@ export async function recentLedger(userId: string, limit = 30): Promise<LedgerRo
   const rows = await sql<{ id: string; delta: number; reason: string; ref_type: string | null; ref_id: string | null; shadow: boolean; created_at: Date; note: string | null; ref_name: string | null }[]>`
     SELECT l.id, l.delta, l.reason, l.ref_type, l.ref_id, l.shadow, l.created_at, l.note,
       COALESCE(l.ref_name,
-        CASE WHEN l.ref_type IN ('render', 'caption', 'transcribe', 'subjects')
+        CASE WHEN l.ref_type IN ('render', 'caption', 'transcribe', 'subjects', 'hook')
           THEN (SELECT COALESCE(NULLIF(c.title, ''), v.title) FROM clips c JOIN videos v ON v.id = c.video_id WHERE c.id::text = l.ref_id)
         WHEN l.ref_type IN ('reading', 'search', 'ai_clips', 'ask_ai', 'rewrite')
           THEN (SELECT v.title FROM videos v WHERE v.id::text = l.ref_id) END) AS ref_name
