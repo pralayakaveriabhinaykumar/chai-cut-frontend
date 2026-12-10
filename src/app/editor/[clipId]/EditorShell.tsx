@@ -215,7 +215,7 @@ const ACCENT = '#c8ff00'
 /** A choice in the Reset popup: plain, red only under the mouse or the keyboard (user, 2026-11-10) */
 const RESET_CHOICE = 'rounded-lg text-left transition-colors bg-[rgb(var(--ed-fg)/0.08)] text-[var(--ed-text)] hover:bg-[#ef4444] hover:text-white focus-visible:bg-[#ef4444] focus-visible:text-white'
 
-const TOOLS: { id: Tool; label: string; title: string; hint: string; icon: React.ReactNode }[] = [
+const TOOLS: { id: Tool; label: string; title: string; hint: React.ReactNode; icon: React.ReactNode }[] = [
   {
     id: 'format', label: 'Format', title: 'Formats',
     hint: 'Pick a layout and it starts at the playhead. Drag the view to reframe — each change is a ◆.',
@@ -276,7 +276,17 @@ const TOOLS: { id: Tool; label: string; title: string; hint: string; icon: React
   // (user, 2026-12-08: its own tool in the sidebar; it was at the foot of Post)
   {
     id: 'thumbnail', label: 'Thumbnail', title: 'Thumbnail',
-    hint: 'Covers for this clip in 20 styles, made from what is said in it and its best photo. Pick one: it opens big, where you can move, change or add anything. Then download it.',
+    // (user, 2026-12-10: How it works lives behind the ⓘ, not at the foot of the sidebar)
+    hint: <>
+      Covers for this clip in 20 styles, made from what is said in it and its best photo.
+      <ol className="mt-1.5 pl-4 list-decimal flex flex-col gap-1">
+        <li><b style={{ color: '#fff' }}>Reads what is said</b>: picks the line that makes people stop scrolling.</li>
+        <li><b style={{ color: '#fff' }}>Finds the best photo</b>: sharp, eyes open, the right expression.</li>
+        <li><b style={{ color: '#fff' }}>Cuts the person out</b>: so they fit any style.</li>
+        <li><b style={{ color: '#fff' }}>Makes 20 covers</b>: the 6 that suit your clip first.</li>
+        <li><b style={{ color: '#fff' }}>Make it yours</b>: move, size or delete anything; add text, photos, stickers, circles and arrows. Download saves the selected cover.</li>
+      </ol>
+    </>,
     icon: <><rect x="5" y="2.5" width="14" height="19" rx="2.5" stroke="currentColor" strokeWidth="1.8" fill="none" /><circle cx="12" cy="9.5" r="2.6" stroke="currentColor" strokeWidth="1.8" fill="none" /><path d="M8.5 17.5h7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></>,
   },
   {

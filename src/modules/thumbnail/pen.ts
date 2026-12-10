@@ -1,4 +1,4 @@
-import { fontOf, scriptOf, type Face } from './fonts'
+import { fontOf, listFont, scriptOf, type Face } from './fonts'
 import type { CoverItem, Custom, Rows, TextField, Texts, ThumbBrand, ThumbPhoto } from './types'
 
 // ── Drawing tools for the covers (styles.ts) ──────────────────────────────────
@@ -33,7 +33,7 @@ interface PersonOpts { tone?: Tone; outline?: string; r?: number; outline2?: [st
 
 export type ElKind = 'person' | 'text' | 'sticker' | 'ring' | 'arrow' | 'logo' | 'shape' | 'photo'
 /** A thing on the cover as drawn: its middle, size (before `s`) and turn, for picking and dragging it */
-export interface El { id: string; kind: ElKind; cx: number; cy: number; w: number; h: number; s: number; r: number; z: number; hidden: boolean; item: CoverItem | null }
+export interface El { id: string; kind: ElKind; cx: number; cy: number; w: number; h: number; s: number; r: number; z: number; hidden: boolean; item: CoverItem | null; /** A line of words: as drawn (capitals or not) */ text?: string }
 interface Step { z: number; run: () => void }
 
 /** A row that is too long for one line of a cover, in two (long words typed by the user) */
@@ -91,6 +91,7 @@ export class Pen {
   private drawing = false
   private zoom = 1
   private found = new Map<string, { kind: ElKind; box: Box; z: number; item: CoverItem | null }>()
+  private words = new Map<string, string>()
   constructor(readonly c: Ctx, readonly k: number, readonly o: Cover, private custom: Custom = { o: {}, items: [] }) { c.setTransform(k, 0, 0, k, 0, 0); c.lineJoin = 'round' }
 
   // ── Steps ──
@@ -125,7 +126,7 @@ export class Pen {
     return [...this.found].map(([id, { kind, box: b, z, item }]): El => {
       const v = this.custom.o[id]
       return item ? { id, kind, cx: item.x, cy: item.y, w: b.w, h: b.h, s: 1, r: item.r, z, hidden: false, item }
-        : { id, kind, cx: b.x + b.w / 2 + (v?.dx ?? 0), cy: b.y + b.h / 2 + (v?.dy ?? 0), w: b.w, h: b.h, s: v?.s ?? 1, r: v?.r ?? 0, z, hidden: !!v?.hide, item: null }
+        : { id, kind, cx: b.x + b.w / 2 + (v?.dx ?? 0), cy: b.y + b.h / 2 + (v?.dy ?? 0), w: b.w, h: b.h, s: v?.s ?? 1, r: v?.r ?? 0, z, hidden: !!v?.hide, item: null, text: this.words.get(id) }
     }).sort((a, b) => a.z - b.z)
   }
 
@@ -180,7 +181,7 @@ export class Pen {
     return x
   }
   // (a shadow isn't scaled with the drawing: done here)
-  shadow(color: string, blur: number, y = 0, c = this.c) { const k = this.k * this.zoom; c.shadowColor = color; c.shadowBlur = blur * k; c.shadowOffsetY = y * k }
+  shadow(color: string, blur: number, y = 0, c = this.c, x = 0) { const k = this.k * this.zoom; c.shadowColor = color; c.shadowBlur = blur * k; c.shadowOffsetY = y * k; c.shadowOffsetX = x * k }
   save(f: (c: Ctx) => void) { this.c.save(); f(this.c); this.c.restore() }
   lin(x0: number, y0: number, x1: number, y1: number, s: Stops) { const g = this.c.createLinearGradient(x0, y0, x1, y1); s.forEach(([p, v]) => g.addColorStop(p, v)); return g }
   rad(x: number, y: number, r: number, s: Stops) { const g = this.c.createRadialGradient(x, y, 0, x, y, r); s.forEach(([p, v]) => g.addColorStop(p, v)); return g }
@@ -303,13 +304,15 @@ export class Pen {
     let out: Line[] = [], tall = 0
     for (let z = 1; z > .12; z *= .95) {
       out = rows.map((raw, i) => {
+        // (a line's own font and letters, the user's: else the style's)
+        const ch = this.custom.o[ids?.[i] ?? ''], fam = listFont(ch?.font)?.name, face = (fam ? f : ch?.font as Face | undefined) ?? f
         const isKey = i === key, en = scriptOf(raw) === 'en'
-        const t = en && f === 'heavy' ? raw.toUpperCase() : raw
+        const t = ch?.caps === 'upper' ? raw.toUpperCase() : ch?.caps === 'lower' ? raw.toLowerCase() : ch?.caps === 'as' ? raw : en && face === 'heavy' && !fam ? raw.toUpperCase() : raw
         // (English letters are taller than Telugu's and so on at the same size)
         let px = (isKey ? o.keyPx ?? 300 : o.px ?? 210) * z * (en ? .88 : 1)
-        c.font = fontOf(t, f, px)
+        c.font = fontOf(t, face, px, fam)
         const room = b.w - (isKey ? 2 * pad : 0), wide = c.measureText(t).width
-        if (wide > room) { px = px * room / wide; c.font = fontOf(t, f, px) }
+        if (wide > room) { px = px * room / wide; c.font = fontOf(t, face, px, fam) }
         const m = c.measureText(t)
         return { id: ids?.[i] ?? 'text', t, key: isKey, px, font: c.font, w: m.width, a: m.actualBoundingBoxAscent, x: 0, y0: 0, y: 0, y1: m.actualBoundingBoxDescent }
       })
@@ -329,23 +332,36 @@ export class Pen {
   /** The lines drawn: every outline first, so none covers the line beside it. Each field is a thing of its own */
   text(R: Line[], o: TextOpts): Line[] {
     const ids = [...new Set(R.map(r => r.id))]
+    for (const id of ids) this.words.set(id, R.filter(r => r.id === id).map(r => r.t).join(' '))
     const each = (draw: (c: Ctx, r: Line) => void) => ids.forEach(id => {
       const mine = R.filter(r => r.id === id)
       this.el(id, 'text', around(mine.map(r => (r.key && o.box ? { x: r.x - 34, y: r.y0 - 30, w: r.w + 68, h: r.y1 - r.y0 + 60 } : { x: r.x - 10, y: r.y0 - 10, w: r.w + 20, h: r.y1 - r.y0 + 20 }))), c => mine.forEach(r => draw(c, r)))
     })
-    if (o.stroke) each((c, r) => {
-      if (r.key && o.box) return
-      c.font = r.font; c.strokeStyle = o.strokeColor ?? '#000'; c.lineWidth = o.stroke!
-      for (let i = 0; i <= (o.depth ?? 0); i += 3) c.strokeText(r.t, r.x, r.y + i)
+    // (the outlines: the style's, a line's own (another colour, thickness, or none))
+    if (o.stroke || ids.some(id => this.custom.o[id]?.outline || this.custom.o[id]?.outlineW)) each((c, r) => {
+      const ch = this.custom.o[r.id], color = ch?.outline === null ? null : ch?.outline ?? (o.stroke ? o.strokeColor ?? '#000' : ch?.outlineW ? '#000' : null)
+      const w = ch?.outlineW ?? o.stroke ?? 18
+      if (!color || !w || (r.key && o.box && !ch?.outline)) return
+      if (ch?.alpha) c.globalAlpha = ch.alpha
+      c.font = r.font; c.strokeStyle = color; c.lineWidth = w
+      for (let i = 0; i <= (o.stroke && ch?.outlineW === undefined ? o.depth ?? 0 : 0); i += 3) c.strokeText(r.t, r.x, r.y + i)
     })
     each((_c, r) => this.save(c => {
+      const ch = this.custom.o[r.id]
+      if (ch?.alpha) c.globalAlpha = ch.alpha
       c.font = r.font
+      if (ch?.bg) this.round(r.x - 30, r.y0 - 24, r.w + 60, r.y1 - r.y0 + 48, 20, ch.bg)
       if (r.key && o.box) this.save(() => { if (!o.flat) this.shadow('rgba(0,0,0,.5)', 0, 12); this.round(r.x - 34, r.y0 - 30, r.w + 68, r.y1 - r.y0 + 60, o.round ?? 20, o.box!) })
       if (r.key && o.mark) { c.fillStyle = o.mark; c.beginPath(); c.moveTo(r.x - 26, r.y0 + r.a * .34); c.lineTo(r.x + r.w + 30, r.y0 + r.a * .22); c.lineTo(r.x + r.w + 16, r.y + 14); c.lineTo(r.x - 16, r.y + 24); c.fill() }
-      if (o.shadow) this.shadow(...o.shadow)
-      if (o.neon) { const g = o.neon[r.key ? 1 : 0]; c.strokeStyle = g; c.lineWidth = 9; for (const b of [70, 34, 14]) { this.shadow(g, b); c.strokeText(r.t, r.x, r.y) } this.shadow('transparent', 0) }
-      const v = this.custom.o[r.id]?.color ?? (r.key ? o.keyColor ?? o.color : o.color)
+      const sh = ch?.shadow
+      if (sh === 'soft') this.shadow(ch!.shadowColor ?? 'rgba(0,0,0,.85)', 34, 10)
+      else if (sh === 'hard') this.shadow(ch!.shadowColor ?? '#000', 0, 14, c, 12)
+      else if (!sh && o.shadow) this.shadow(...o.shadow)
+      if (o.neon && sh !== 'none') { const g = o.neon[r.key ? 1 : 0]; c.strokeStyle = g; c.lineWidth = 9; for (const b of [70, 34, 14]) { this.shadow(g, b); c.strokeText(r.t, r.x, r.y) } this.shadow('transparent', 0) }
+      const def = r.key ? o.keyColor ?? o.color : o.color
+      const v: Paint = ch?.color2 ? [[0, ch.color ?? (Array.isArray(def) ? def[0][1] : def)], [1, ch.color2]] : ch?.color ?? def
       c.fillStyle = Array.isArray(v) ? this.lin(0, r.y0, 0, r.y1, v) : v
+      if (sh === 'glow') { for (const b of [64, 28]) { this.shadow(ch!.shadowColor ?? '#c8ff00', b); c.fillText(r.t, r.x, r.y) } this.shadow('transparent', 0) }
       c.fillText(r.t, r.x, r.y)
       if (r.key && o.line) { this.shadow('transparent', 0); c.strokeStyle = o.line; c.lineWidth = 15; c.lineCap = 'round'; c.beginPath(); c.moveTo(r.x, r.y1 + 20); c.quadraticCurveTo(r.x + r.w * .5, r.y1 + 4, r.x + r.w, r.y1 + 16); c.stroke() }
     }))

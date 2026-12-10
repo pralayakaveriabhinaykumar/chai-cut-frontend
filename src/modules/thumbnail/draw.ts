@@ -1,4 +1,4 @@
-import { loadFonts } from './fonts'
+import { loadFamilies, loadFonts } from './fonts'
 import { H, Pen, W, type Cover, type El } from './pen'
 import { COVERS } from './styles'
 import { photosOf, textsOf, type Custom, type ThumbChoice, type ThumbReady } from './types'
@@ -36,9 +36,11 @@ export async function loadCover(t: ThumbReady, choice: ThumbChoice | null, who: 
   const items = Object.values(choice?.custom ?? {}).flatMap(c => c.items)
   const names = [...new Set([...OWN, ...(sticker ? [sticker] : []), ...items.flatMap(i => i.sticker ?? [])])]
   const keys = [...new Set(items.flatMap(i => i.key ?? []))]
+  // (fonts of the list a line was set in)
+  const families = Object.values(choice?.custom ?? {}).flatMap(c => Object.values(c.o).flatMap(v => v.font ?? []))
   const [person, bg, logo, stickers, photos] = await Promise.all([
     picture(photo?.url), picture(photo?.bg), picture(t.brand?.logo), Promise.all(names.map(n => picture(stickerUrl(n)))),
-    Promise.all(keys.map(k => picture(t.uploads[k]))), loadFonts([...Object.values(texts), ...items.map(i => i.text ?? '')]),
+    Promise.all(keys.map(k => picture(t.uploads[k]))), loadFonts([...Object.values(texts), ...items.map(i => i.text ?? '')]), loadFamilies(families, Object.values(texts)),
   ])
   if (photo && !person) throw new Error('The photo could not be loaded. Check your connection and try again.')
   return { photo, person, bg, logo, brand: t.brand, texts, sticker, photos: new Map(keys.flatMap((k, i) => (photos[i] ? [[k, photos[i]!] as const] : []))), stickers: new Map(names.flatMap((n, i) => (stickers[i] ? [[n, stickers[i]!] as const] : []))) }

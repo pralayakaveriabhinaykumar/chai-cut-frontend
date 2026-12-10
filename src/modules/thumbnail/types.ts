@@ -1,6 +1,8 @@
 // What a clip's thumbnail is made of: the worker's words and photos (shortcut-b lib/thumbPlan.ts, jobs/thumbnail.ts),
 // what the user chose, and the list of styles. No browser code here: the server uses it too.
 
+import { FONT_NAMES } from './fontList'
+
 export interface Rows { top: string; key: string; bottom: string }
 export type Tone = 'warning' | 'shock' | 'emotional' | 'funny' | 'motivational' | 'educational' | 'business' | 'news' | 'debate' | 'mystery' | 'calm'
 export interface ThumbPlan {
@@ -16,7 +18,18 @@ export interface ThumbPlan {
   titles?: Rows[]
   /** 'title': from before 2026-12-08, when a clip without captions got its title; made again (services/thumbnails.ts) */
   from?: 'ai' | 'typed' | 'title'
+  /** The language chosen for the words (none: before 2026-12-10) */
+  lang?: ThumbLang
 }
+/**
+ * The cover's language (user, 2026-12-10): English; the language spoken, in its own letters (native); or in English
+ * letters (hybrid, "ee cinema tanadi")
+ */
+export type ThumbLang = 'english' | 'native' | 'hybrid'
+export const LANGS: readonly ThumbLang[] = ['english', 'native', 'hybrid']
+/** A clip's cover language: its own (or the one it will be made in), whether it is spoken in an Indian language (else
+ *  English only), and the one new titles are being written in */
+export interface LangInfo { indic: boolean; now: ThumbLang; pending: ThumbLang | null }
 export interface ThumbPhoto {
   /** The person cut out (see-through round them), or with `scene` a whole frame (nobody in the clip) */
   url: string
@@ -52,7 +65,24 @@ export type Texts = Record<TextField, string>
 export interface ThumbChoice { style: number | null; photo: number; texts: Partial<Texts>; /** null: the AI's; 'none': no sticker, circle or arrow */ sticker: string | null; /** The user's own changes, for each style they changed */ custom?: Record<string, Custom>; /** Who is on the cover: a pick's key; none: the one talking */ who?: string | null }
 
 /** What the user did to a thing the style put there: moved (cover units), sized, turned (radians), its place front to back */
-export interface Change { dx?: number; dy?: number; s?: number; r?: number; z?: number; hide?: boolean; color?: string }
+export interface Change {
+  dx?: number; dy?: number; s?: number; r?: number; z?: number; hide?: boolean; color?: string
+  // A line of words' own look (user, 2026-12-10: every option for the title). Unset: the style's
+  /** The letters fade from `color` (top) to this (bottom) */
+  color2?: string
+  /** One of the four faces (its script's own font), or a font of the list (fontList.ts) */
+  font?: string
+  /** Capitals, small letters, or as typed (the style: capitals in its heavy font for English) */
+  caps?: 'upper' | 'lower' | 'as'
+  /** null: none, the style's taken off */
+  outline?: string | null; outlineW?: number
+  shadow?: 'none' | 'soft' | 'hard' | 'glow'; shadowColor?: string
+  /** A rounded box behind the line */
+  bg?: string | null
+  /** See-through: 1 solid */
+  alpha?: number
+}
+export const SHADOWS = ['none', 'soft', 'hard', 'glow'] as const
 /** Something the user added. x, y: its middle; size: letters' height, or its width */
 export interface CoverItem {
   id: string; type: 'text' | 'photo' | 'sticker' | 'ring' | 'arrow'; x: number; y: number; size: number; r: number; z?: number
@@ -64,10 +94,10 @@ export interface Custom { o: Record<string, Change>; items: CoverItem[] }
 export const MAX_ITEMS = 30
 
 export type ThumbState =
-  | { clip_id: string; status: 'none' | 'queued' | 'running' | 'failed' | 'unavailable'; more?: undefined }
+  | { clip_id: string; status: 'none' | 'queued' | 'running' | 'failed' | 'unavailable'; more?: undefined; lang?: LangInfo }
   /** No captions. credits: what making them costs (0: nothing); captions: being made now, or made and nobody spoke */
-  | { clip_id: string; status: 'no_words'; more?: undefined; credits: number; captions: 'making' | 'silent' | 'failed' | null }
-  | { clip_id: string; status: 'done'; more: boolean; plan: ThumbPlan; photos: ThumbPhoto[]; choice: ThumbChoice | null; brand: ThumbBrand | null; changed: boolean; /** Links to the photos the user added, by key */ uploads: Record<string, string>; /** Everyone found who cut out cleanly, their face from their best cut-out (none: covers from before 2026-12-09) */ people: ThumbPerson[]; /** Others still being cut out: more of them may come */ finding: boolean; picks: Record<string, ThumbPick> }
+  | { clip_id: string; status: 'no_words'; more?: undefined; credits: number; captions: 'making' | 'silent' | 'failed' | null; lang?: LangInfo }
+  | { clip_id: string; status: 'done'; more: boolean; plan: ThumbPlan; photos: ThumbPhoto[]; choice: ThumbChoice | null; brand: ThumbBrand | null; changed: boolean; /** Links to the photos the user added, by key */ uploads: Record<string, string>; /** Everyone found who cut out cleanly, their face from their best cut-out (none: covers from before 2026-12-09) */ people: ThumbPerson[]; /** Others still being cut out: more of them may come */ finding: boolean; picks: Record<string, ThumbPick>; lang?: LangInfo }
 export type ThumbReady = Extract<ThumbState, { status: 'done' }>
 
 export const STICKERS = ['pill', 'bone', 'syringe', 'stethoscope', 'blood', 'heart', 'brain', 'tooth', 'lungs', 'money-bag', 'cash', 'coin', 'chart-up', 'chart-down',
@@ -135,7 +165,12 @@ function cleanCustom(raw: unknown, clipId: string): Custom {
   const r = (raw && typeof raw === 'object' ? raw : {}) as { o?: unknown; items?: unknown }, o: Custom['o'] = {}
   for (const [id, v] of Object.entries((r.o && typeof r.o === 'object' ? r.o : {}) as Record<string, Change>).slice(0, 40)) {
     if (!/^[a-z][a-z0-9-]{0,30}$/i.test(id) || !v || typeof v !== 'object') continue
-    o[id] = tidy({ dx: num(v.dx, -2000, 2000), dy: num(v.dy, -3000, 3000), s: num(v.s, .1, 8), r: num(v.r, -7, 7), z: num(v.z, -1e4, 1e6), hide: v.hide === true || undefined, color: hex(v.color) })
+    o[id] = tidy({
+      dx: num(v.dx, -2000, 2000), dy: num(v.dy, -3000, 3000), s: num(v.s, .1, 8), r: num(v.r, -7, 7), z: num(v.z, -1e4, 1e6), hide: v.hide === true || undefined, color: hex(v.color),
+      color2: hex(v.color2), font: pick(v.font, ['heavy', 'sans', 'serif', 'round'] as const) ?? (typeof v.font === 'string' && FONT_NAMES.has(v.font) ? v.font : undefined), caps: pick(v.caps, ['upper', 'lower', 'as'] as const),
+      outline: v.outline === null ? null : hex(v.outline), outlineW: num(v.outlineW, 0, 60), shadow: pick(v.shadow, SHADOWS), shadowColor: hex(v.shadowColor),
+      bg: v.bg === null ? null : hex(v.bg), alpha: num(v.alpha, .1, 1),
+    })
   }
   const items = (Array.isArray(r.items) ? r.items : []).slice(0, MAX_ITEMS).flatMap((v): CoverItem[] => {
     const type = pick(v?.type, ['text', 'photo', 'sticker', 'ring', 'arrow'] as const)

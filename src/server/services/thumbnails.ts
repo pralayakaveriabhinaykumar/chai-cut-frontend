@@ -4,7 +4,7 @@ import sql from '@/lib/db'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import { brandPalette, showHandle, type BrandKitData } from '@/lib/shared/brandKit'
 import { captionCredits, creditsMode } from '@/lib/credits'
-import { cleanChoice, uploadPrefix, WHO, type ThumbBrand, type ThumbChoice, type ThumbPhoto, type ThumbPlan, type ThumbState } from '@/modules/thumbnail/types'
+import { cleanChoice, LANGS, uploadPrefix, WHO, type LangInfo, type ThumbBrand, type ThumbLang, type ThumbChoice, type ThumbPhoto, type ThumbPlan, type ThumbState } from '@/modules/thumbnail/types'
 
 // ── Thumbnails of clips (clip board, editor Post tool) ────────────────────────
 // The worker writes the words and cuts out the photos (shortcut-b jobs/thumbnail.ts → clip_thumbnails); the
@@ -14,6 +14,8 @@ import { cleanChoice, uploadPrefix, WHO, type ThumbBrand, type ThumbChoice, type
 const MAX_CLIPS = 30
 /** New thumbnails an account can make in 24 hours (no credits are charged yet: this keeps a script from running up the AI bill) */
 const PER_DAY = 60
+/** New titles in another language, a day (one small AI call each; not counted in PER_DAY: user, 2026-12-10) */
+const RETITLES_PER_DAY = 100
 const STUCK = '4 minutes'
 const err = (message: string, status: number) => Object.assign(new Error(message), { status, expose: true })
 const noTable = (e: unknown) => (e as { code?: string })?.code === '42P01'
@@ -49,7 +51,30 @@ async function brandsOf(userId: string, kits: Array<string | null>): Promise<Map
 }
 
 type Stored = Omit<ThumbPhoto, 'url' | 'bg'> & { key: string; bg_key: string }
-interface Row { clip_id: string; status: 'queued' | 'running' | 'done' | 'failed'; more: boolean; plan: ThumbPlan | null; photos: Stored[] | null; people?: Array<{ id: string; face_key: string; auto: boolean; share?: number | null; /** 'ok': their best cut-out is in; 'none': left out; null: being tried; none at all: before 2026-12-10 */ cut?: 'ok' | 'none' | null }> | null; picks?: Record<string, { status: 'making' | 'done' | 'failed'; photos?: Stored[]; at?: string }> | null; choice: ThumbChoice | null; clip_start_ms: number | null; clip_end_ms: number | null; stopped: boolean }
+interface Row { clip_id: string; status: 'queued' | 'running' | 'done' | 'failed'; more: boolean; plan: ThumbPlan | null; photos: Stored[] | null; people?: Array<{ id: string; face_key: string; auto: boolean; share?: number | null; /** 'ok': their best cut-out is in; 'none': left out; null: being tried; none at all: before 2026-12-10 */ cut?: 'ok' | 'none' | null }> | null; picks?: Record<string, { status: 'making' | 'done' | 'failed'; photos?: Stored[]; at?: string }> | null; choice: ThumbChoice | null; clip_start_ms: number | null; clip_end_ms: number | null; stopped: boolean; /** The clip's latest thumbnail job */ job_status: string | null; job: { titles?: unknown; lang?: unknown } | null }
+
+const INDIC = /[ऀ-ൿ]/
+const langOf = (v: unknown) => (LANGS.includes(v as ThumbLang) ? v as ThumbLang : null)
+/**
+ * Each clip's cover language: spoken in an Indian language (any caption word in its letters), and what its covers
+ * are in (or would be made in: captions in English letters hybrid, else native; English speech English)
+ */
+async function langsOf(clips: Clip[]): Promise<Map<string, { indic: boolean; first: ThumbLang }>> {
+  if (!clips.length) return new Map()
+  const rows = await sql<{ id: string; cap: string | null; indic: boolean }[]>`
+    SELECT c.id, (SELECT language FROM caption_styles WHERE clip_id = c.id LIMIT 1) AS cap,
+      EXISTS (SELECT 1 FROM transcript_words w WHERE w.transcript_id = (SELECT id FROM transcripts WHERE video_id = c.video_id ORDER BY created_at DESC LIMIT 1)
+        AND w.start_ms >= c.start_ms AND w.start_ms < c.end_ms AND w.word ~ '[ऀ-ൿ]') AS indic
+    FROM clips c WHERE c.id = ANY(${clips.map(c => c.id)})`
+  return new Map(rows.map(r => [r.id, { indic: r.indic, first: !r.indic ? 'english' : r.cap === 'roman' ? 'hybrid' : 'native' }]))
+}
+function langInfo(l: { indic: boolean; first: ThumbLang } | undefined, r: Row | undefined): LangInfo {
+  const indic = l?.indic ?? false, p = r?.plan
+  // (covers from before the choice: what their words are in)
+  const now = langOf(p?.lang) ?? (p ? (INDIC.test(p.text.top + p.text.key + p.text.bottom) ? 'native' : indic ? 'hybrid' : 'english') : l?.first ?? 'english')
+  const pending = r?.job?.titles === true && (r.job_status === 'queued' || r.job_status === 'processing') ? langOf(r.job.lang) : null
+  return { indic, now, pending }
+}
 
 const signed = (ps: Stored[]) => Promise.all(ps.map(async ({ key, bg_key, ...p }) => ({ ...p, url: await sign(key), bg: await sign(bg_key) })))
 
@@ -61,11 +86,11 @@ async function statesOf(userId: string, clips: Clip[]): Promise<ThumbState[]> {
   let rows: Row[]
   try {
     rows = await sql<Row[]>`
-      SELECT t.*, (t.status IN ('queued', 'running') OR t.more) AND (
+      SELECT t.*, j.status AS job_status, j.payload AS job, (t.status IN ('queued', 'running') OR t.more) AND (
         -- waiting its turn in the queue isn't stuck; a run not heard from is, and so is one whose job is gone or failed
         (t.status <> 'queued' AND t.updated_at < now() - ${STUCK}::interval) OR coalesce(j.status, 'failed') IN ('failed', 'done')) AS stopped
       FROM clip_thumbnails t LEFT JOIN LATERAL (
-        SELECT status FROM jobs WHERE type = 'thumbnail' AND payload->>'clip_id' = t.clip_id::text ORDER BY created_at DESC LIMIT 1) j ON true
+        SELECT status, payload FROM jobs WHERE type = 'thumbnail' AND payload->>'clip_id' = t.clip_id::text ORDER BY created_at DESC LIMIT 1) j ON true
       WHERE t.clip_id = ANY(${ids})`
   } catch (e) {
     if (noTable(e)) return clips.map(c => ({ clip_id: c.id, status: 'unavailable' }))
@@ -75,12 +100,13 @@ async function statesOf(userId: string, clips: Clip[]): Promise<ThumbState[]> {
   rows = rows.filter(r => r.status !== 'done' || r.plan?.from !== 'title')
   const done = rows.filter(r => r.status === 'done' && r.plan && r.photos?.length)
   const brands = done.length ? await brandsOf(userId, clips.filter(c => done.some(r => r.clip_id === c.id)).map(c => c.kit)) : new Map()
+  const langs = await langsOf(clips)
   return Promise.all(clips.map(async (c): Promise<ThumbState> => {
-    const r = rows.find(x => x.clip_id === c.id)
-    if (!r) return { clip_id: c.id, status: 'none' }
-    if (!done.includes(r)) return { clip_id: c.id, status: r.status === 'failed' || r.status === 'done' || r.stopped ? 'failed' : r.status }
+    const r = rows.find(x => x.clip_id === c.id), lang = langInfo(langs.get(c.id), r && done.includes(r) ? r : undefined)
+    if (!r) return { clip_id: c.id, status: 'none', lang }
+    if (!done.includes(r)) return { clip_id: c.id, status: r.status === 'failed' || r.status === 'done' || r.stopped ? 'failed' : r.status, lang }
     return {
-      clip_id: c.id, status: 'done', more: r.more && !r.stopped, plan: r.plan!, choice: r.choice, brand: brands.get(c.kit) ?? null,
+      clip_id: c.id, status: 'done', more: r.more && !r.stopped, plan: r.plan!, choice: r.choice, brand: brands.get(c.kit) ?? null, lang,
       photos: await signed(r.photos!),
       // (only those who cut out cleanly, and the one talking; more may come while the others are tried)
       people: await Promise.all(offered(r.people).map(async p => ({ id: p.id, face: await sign(p.face_key), auto: p.auto, share: typeof p.share === 'number' ? p.share : null }))),
@@ -123,8 +149,8 @@ async function noWords(clips: Clip[]): Promise<ThumbState[]> {
  * The words come from the clip's captions: one without any comes back as no_words, never with its title (user,
  * 2026-12-08: a clip named "2min" got covers saying "2min"). `text`: words the user typed instead, for one clip
  */
-export async function makeThumbnails(userId: string, rawIds: unknown, again = false, rawText?: unknown): Promise<ThumbState[]> {
-  const typed = textOf(rawText)
+export async function makeThumbnails(userId: string, rawIds: unknown, again = false, rawText?: unknown, rawLang?: unknown): Promise<ThumbState[]> {
+  const typed = textOf(rawText), lang = langOf(rawLang)
   const clips = await ownClips(userId, clipIdsOf(rawIds))
   const now = await statesOf(userId, clips)
   if (now.some(s => s.status === 'unavailable')) return now
@@ -137,7 +163,8 @@ export async function makeThumbnails(userId: string, rawIds: unknown, again = fa
         AND w.transcript_id = (SELECT id FROM transcripts WHERE video_id = c.video_id ORDER BY created_at DESC LIMIT 1))`).map(r => r.id))
   const ready = todo.filter(c => spoken.has(c.id) || typed)
   const [{ n }] = await sql<{ n: number }[]>`
-    SELECT count(*)::int AS n FROM jobs WHERE type = 'thumbnail' AND payload->>'user_id' = ${userId} AND created_at > now() - interval '24 hours'`
+    SELECT count(*)::int AS n FROM jobs WHERE type = 'thumbnail' AND payload->>'user_id' = ${userId} AND created_at > now() - interval '24 hours'
+      AND coalesce(payload->>'titles', '') <> 'true'`
   if (ready.length && n + ready.length > PER_DAY) throw err(`You can make ${PER_DAY} new thumbnails a day. Try again tomorrow.`, 429)
 
   for (const c of ready) {
@@ -148,12 +175,33 @@ export async function makeThumbnails(userId: string, rawIds: unknown, again = fa
         ON CONFLICT (clip_id) DO UPDATE SET status = 'queued', more = false, error = NULL, updated_at = now()
           WHERE clip_thumbnails.status NOT IN ('queued', 'running') OR ${now.find(s => s.clip_id === c.id)?.status === 'failed'}
         RETURNING clip_id`
-      if (row) await tx`INSERT INTO jobs (type, payload, status) VALUES ('thumbnail', ${tx.json({ clip_id: c.id, video_id: c.video_id, user_id: userId, ...(typed ? { text: typed } : {}) })}, 'queued')`
+      if (row) await tx`INSERT INTO jobs (type, payload, status) VALUES ('thumbnail', ${tx.json({ clip_id: c.id, video_id: c.video_id, user_id: userId, ...(typed ? { text: typed } : {}), ...(lang ? { lang } : {}) })}, 'queued')`
     })
   }
   const after = ready.length ? await statesOf(userId, clips) : now
   const silent = await noWords(todo.filter(c => !ready.includes(c)))
   return after.map(s => silent.find(x => x.clip_id === s.clip_id) ?? s)
+}
+
+/**
+ * The cover's language changed after it was made (user, 2026-12-10): new titles in it, one small AI call; the photos,
+ * people, style and the user's changes stay (shortcut-b jobs/thumbnail.ts retitle)
+ */
+export async function setThumbnailLang(userId: string, clipId: string, raw: unknown): Promise<ThumbState> {
+  const lang = langOf(raw)
+  if (!lang) throw err('Pick English, Native or Hybrid.', 400)
+  const [clip] = await ownClips(userId, clipIdsOf([clipId]))
+  const [now] = await statesOf(userId, [clip])
+  if (now.status !== 'done') throw err('Make the thumbnail first.', 400)
+  if (now.more) throw err('The covers are still being made. Try again in a moment.', 409)
+  if (now.plan.from === 'typed') throw err('These covers use the words you typed: type them in the language you want.', 400)
+  if (lang !== 'english' && !now.lang?.indic) throw err('This clip is in English.', 400)
+  if (now.lang?.pending || now.lang?.now === lang) return now
+  const [{ n }] = await sql<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM jobs WHERE type = 'thumbnail' AND payload->>'user_id' = ${userId} AND payload->>'titles' = 'true' AND created_at > now() - interval '24 hours'`
+  if (n >= RETITLES_PER_DAY) throw err('That’s a lot of language changes for one day. Try again tomorrow.', 429)
+  await sql`INSERT INTO jobs (type, payload, status) VALUES ('thumbnail', ${sql.json({ clip_id: clipId, video_id: clip.video_id, user_id: userId, lang, titles: true })}, 'queued')`
+  return (await statesOf(userId, [clip]))[0]
 }
 
 /** New people cut out for covers, a day (each a few seconds of the worker, no AI) */

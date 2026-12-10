@@ -35,3 +35,13 @@ test('what the browser sends is made safe', () => {
   assert.deepEqual(cleanChoice(null), { style: null, photo: 0, texts: {}, sticker: null })
 })
 test('every sticker has its picture', () => { for (const s of [...STICKERS, 'question', 'pin', 'point-right', 'point-down']) assert.ok(existsSync(`public/thumbnail/stickers/${s}.webp`), s) })
+test('a title line own look is kept; anything else is dropped', () => {
+  const look = { color: '#ff0000', color2: '#ffd60a', font: 'serif', caps: 'lower', outline: null, outlineW: 24, shadow: 'glow', shadowColor: '#00ff00', bg: '#000000', alpha: .5, s: 1.4, r: .2, dx: 30 }
+  const kept = cleanChoice({ style: 1, custom: { 1: { o: { key: look, top: { font: 'comic', caps: 'shout', outline: 'red', outlineW: 999, shadow: 'fire', alpha: 7, bg: 'url(x)' } }, items: [] } } }).custom![1].o
+  assert.deepEqual(kept.key, look)
+  assert.deepEqual(kept.top, { outlineW: 60, alpha: 1 })
+})
+test('a line set in a font of the list keeps it; a font not on it is dropped', () => {
+  const o = cleanChoice({ style: 1, custom: { 1: { o: { key: { font: 'Ramabhadra' }, top: { font: 'Bebas Neue' }, bottom: { font: 'Comic Sans MS' } }, items: [] } } }).custom![1].o
+  assert.equal(o.key.font, 'Ramabhadra'); assert.equal(o.top.font, 'Bebas Neue'); assert.equal(o.bottom.font, undefined)
+})

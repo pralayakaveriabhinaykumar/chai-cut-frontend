@@ -1,4 +1,6 @@
 // The covers' fonts (Google Fonts, all OFL), one set for each script. A row of text takes the set of the letters in it.
+// A line can also be set in any font of the list (fontList.ts), its script's own font standing in for letters it lacks.
+import { FONT_LIST } from './fontList'
 
 export type Face = 'heavy' | 'sans' | 'serif' | 'round'
 const SETS: Record<string, { re: RegExp; sample: string; fonts: Record<Face, [family: string, weight: number]> }> = {
@@ -15,10 +17,46 @@ const SETS: Record<string, { re: RegExp; sample: string; fonts: Record<Face, [fa
 }
 export const scriptOf = (text: string) => Object.keys(SETS).find(k => SETS[k].re.test(text)) ?? 'en'
 
-/** A canvas font: the script's, then the English one for letters and signs it lacks */
-export function fontOf(text: string, face: Face, px: number): string {
-  const [family, weight] = SETS[scriptOf(text)].fonts[face]
-  return `${weight} ${px}px "${family}", "${SETS.en.fonts[face][0]}", "Anek Latin", sans-serif`
+const INFO = new Map(FONT_LIST.map(f => [f.name, f]))
+/** A font of the list (not one of the four faces) */
+export const listFont = (v: string | undefined) => (v ? INFO.get(v) : undefined)
+
+/** A canvas font: the script's, then the English one for letters and signs it lacks. `family`: a font of the list, first */
+export function fontOf(text: string, face: Face, px: number, family?: string): string {
+  const [own, weight] = SETS[scriptOf(text)].fonts[face], f = listFont(family)
+  if (f) return `${f.weight} ${px}px "${f.name}", "${own}", "${SETS.en.fonts[face][0]}", "Anek Latin", sans-serif`
+  return `${weight} ${px}px "${own}", "${SETS.en.fonts[face][0]}", "Anek Latin", sans-serif`
+}
+const cssOf = (names: string[], display: string) =>
+  `https://fonts.googleapis.com/css2?${names.map(n => { const w = INFO.get(n)!.weight; return `family=${n.replace(/ /g, '+')}${w === 400 ? '' : `:wght@${w}`}` }).join('&')}&display=${display}`
+function sheet(href: string): Promise<void> {
+  if (document.querySelector(`link[href="${CSS.escape(href)}"]`)) return Promise.resolve()
+  return new Promise<void>(done => {
+    const link = document.createElement('link')
+    link.rel = 'stylesheet'; link.href = href
+    link.onload = () => done()
+    link.onerror = () => { link.remove(); done() }
+    document.head.appendChild(link)
+  })
+}
+const families = new Map<string, Promise<void>>()
+/** Fonts of the list, ready to draw `texts` with (10 seconds at most) */
+export function loadFamilies(names: string[], texts: string[]): Promise<unknown> {
+  const sample = `${[...new Set(texts.join('').replace(/\s/g, ''))].slice(0, 60).join('')}Ab5!?`
+  const need = [...new Set(names)].filter(n => INFO.has(n))
+  return Promise.race([Promise.all(need.map(n => {
+    let p = families.get(n)
+    if (!p) {
+      p = sheet(cssOf([n], 'block')).then(() => document.fonts.load(`${INFO.get(n)!.weight} 80px "${n}"`, sample)).then(() => {}, () => { families.delete(n) })
+      families.set(n, p)
+    }
+    // (letters not asked for before come in their own file)
+    return p.then(() => document.fonts.load(`${INFO.get(n)!.weight} 80px "${n}"`, sample).catch(() => []))
+  })), new Promise(r => setTimeout(r, 10_000))])
+}
+/** The dropdown's fonts, each shown in itself (letters as needed; 25 to a request) */
+export function previewFonts(names: string[]) {
+  for (let i = 0; i < names.length; i += 25) void sheet(cssOf(names.slice(i, i + 25), 'swap'))
 }
 
 const loaded = new Map<string, Promise<void>>()

@@ -5,7 +5,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { TopUpLink } from '@/components/ui/credits-badge'
 import { drawCover } from '@/modules/thumbnail/draw'
 import type { Cover } from '@/modules/thumbnail/pen'
-import { MAX_TEXT, photosOf, styleOrder, type Custom, type Rows, type ThumbChoice, type ThumbReady, type ThumbState } from '@/modules/thumbnail/types'
+import { MAX_TEXT, photosOf, styleOrder, type Custom, type Rows, type ThumbChoice, type ThumbLang, type ThumbReady, type ThumbState } from '@/modules/thumbnail/types'
 
 // What the clip board's Thumbnail window and the editor's Thumbnail tool share
 
@@ -23,7 +23,7 @@ export async function api<T>(url: string, init?: RequestInit): Promise<T> {
 }
 export const why = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong. Please try again.')
 /** The Thumbnail button's call: starts the clips without one, gives back the others. `text`: typed words, for a clip with no captions */
-export const makeThumbs = (ids: string[], again = false, text?: Rows) => api<{ clips: ThumbState[] }>('/api/clips/thumbnails', { method: 'POST', body: JSON.stringify({ clip_ids: ids, again, text }) }).then(d => d.clips)
+export const makeThumbs = (ids: string[], again = false, text?: Rows, lang?: ThumbLang) => api<{ clips: ThumbState[] }>('/api/clips/thumbnails', { method: 'POST', body: JSON.stringify({ clip_ids: ids, again, text, lang }) }).then(d => d.clips)
 export const readThumbs = (ids: string[]) => api<{ clips: ThumbState[] }>(`/api/clips/thumbnails?ids=${ids.join(',')}`).then(d => d.clips)
 export const keepChoice = (clipId: string, c: ThumbChoice) => fetch(`/api/clips/${clipId}/thumbnail`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(c), keepalive: JSON.stringify(c).length < 60_000 })
 
@@ -67,8 +67,16 @@ export const Card = memo(function Card({ cover, style, name, custom, on, first, 
   }, [cover, style, first, custom, width])
   return (
     <button type="button" data-style={style} aria-pressed={on} onClick={() => onPick(style)} className="snap-center shrink-0 min-w-0 flex flex-col gap-1.5 text-left rounded-2xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#c8ff00]">
-      <canvas ref={ref} aria-label={name} className="w-full rounded-xl" style={{ aspectRatio: '9 / 16', background: fg(0.05), boxShadow: on ? '0 0 0 3px #c8ff00' : `0 0 0 1px ${fg(0.14)}` }} />
-      <span className="px-0.5 text-[12px] font-medium truncate" style={{ color: fg(on ? 1 : 0.6) }}>{name}{isCustom(custom) && <span style={{ color: fg(0.45) }}> · yours</span>}</span>
+      {/* The picked one: the one Download saves (user, 2026-12-10: plain to see which it is) */}
+      <span className="relative block w-full">
+        <canvas ref={ref} aria-label={name} className="block w-full rounded-xl transition-shadow" style={{ aspectRatio: '9 / 16', background: fg(0.05), boxShadow: on ? '0 0 0 3px #c8ff00, 0 0 18px rgba(200,255,0,0.35)' : `0 0 0 1px ${fg(0.14)}` }} />
+        {on && (
+          <span className="absolute left-1.5 top-1.5 h-5 pl-1 pr-1.5 inline-flex items-center gap-1 rounded-full text-[10px] font-bold text-black bg-[#c8ff00]" style={{ boxShadow: '0 2px 6px rgba(0,0,0,0.45)' }}>
+            <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.2l2.3 2.3 4.7-5" stroke="currentColor" strokeWidth="1.9" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg>Selected
+          </span>
+        )}
+      </span>
+      <span className="px-0.5 text-[12px] truncate" style={{ color: on ? '#c8ff00' : fg(0.6), fontWeight: on ? 700 : 500 }}>{name}{isCustom(custom) && <span style={{ color: fg(0.45), fontWeight: 500 }}> · yours</span>}</span>
     </button>
   )
 })

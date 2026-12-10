@@ -4,8 +4,10 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Spinner } from '@/components/ui/spinner'
 import { usePolling } from '@/lib/usePolling'
 import { coverFile, drawCover, freeLayers, loadCover, stickerUrl } from '@/modules/thumbnail/draw'
+import { FONT_LIST, type FontKind } from '@/modules/thumbnail/fontList'
+import { listFont, loadFamilies, previewFonts, scriptOf } from '@/modules/thumbnail/fonts'
 import { H, W, type Cover, type El } from '@/modules/thumbnail/pen'
-import { FIRST_STYLES, MAX_ITEMS, MAX_TEXT, mixedWhos, photosOf, readyWhos, STICKERS, STYLES, styleOrder, TEXT_FIELDS, textsOf, whoKey, type Change, type CoverItem, type Custom, type Rows, type TextField, type ThumbChoice, type ThumbReady, type ThumbState } from '@/modules/thumbnail/types'
+import { FIRST_STYLES, LANGS, MAX_ITEMS, MAX_TEXT, mixedWhos, photosOf, readyWhos, STICKERS, STYLES, styleOrder, TEXT_FIELDS, textsOf, whoKey, type Change, type CoverItem, type Custom, type Rows, type TextField, type ThumbChoice, type ThumbLang, type ThumbReady, type ThumbState } from '@/modules/thumbnail/types'
 import { HowItWorks } from './HowItWorks'
 import { api, BTN, Card, drawnFrom, EMPTY, fg, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, ThumbnailIcon, why, type ThumbClip } from './shared'
 
@@ -54,9 +56,16 @@ export function useCoverStudio({ clip, on, startOpen, before, makeWords }: {
   /** What is on the cover as drawn in the preview, the front one last (CoverStage) */
   const [els, setEls] = useState<El[]>([])
   const [sel, setSel] = useState<string | null>(null)
+  /** Clicks on something on the cover, counted: the same one clicked again opens its tab again (CoverPanel) */
+  const [taps, setTaps] = useState(0)
+  const tap = useCallback((id: string | null) => { setSel(id); if (id) setTaps(n => n + 1) }, [])
   const [busy, setBusy] = useState<'make' | 'photo' | 'save' | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [past, setPast] = useState<ThumbChoice[]>([])
+  /** A language asked for after the covers were made, until its titles come (or don't) */
+  const [wanted, setWanted] = useState<ThumbLang | null>(null)
+  /** …and while it is being asked for */
+  const [asking, setAsking] = useState<ThumbLang | null>(null)
   const [next, setNext] = useState<ThumbChoice[]>([])
 
   // (a photo just added: its link until the next reading brings it)
@@ -77,7 +86,7 @@ export function useCoverStudio({ clip, on, startOpen, before, makeWords }: {
     } catch (e) { asked.current = false; setError(why(e)) }
   }, [clip.id])
   useEffect(() => { if (on && !asked.current) { asked.current = true; void load() } }, [on, load])
-  const waiting = state?.status === 'queued' || state?.status === 'running' || (state?.status === 'done' && (state.more || Object.values(state.picks ?? {}).some(p => p.status === 'making')))
+  const waiting = state?.status === 'queued' || state?.status === 'running' || (state?.status === 'done' && (state.more || !!state.lang?.pending || !!wanted || Object.values(state.picks ?? {}).some(p => p.status === 'making')))
   usePolling(async () => setState((await readThumbs([clip.id]))[0]), !!waiting)
 
   const drawn = ready && drawnFrom(clip.id, ready, choice)
@@ -142,9 +151,10 @@ export function useCoverStudio({ clip, on, startOpen, before, makeWords }: {
     // (style too: the covers' order could otherwise move the changed one away)
     change({ style: s, custom: { ...was.custom, [s]: c } }, tag)
   }, [change])
-  const edit = useCallback((id: string, c: Partial<Change> & Partial<CoverItem>, tag = '') => {
+  // (an added thing's or a style's own thing's changes: each takes what is its)
+  const edit = useCallback((id: string, c: Partial<Change> | Partial<CoverItem>, tag = '') => {
     const { custom: was } = now.current
-    setCustom(was.items.some(i => i.id === id) ? { ...was, items: was.items.map(i => (i.id === id ? { ...i, ...c } : i)) } : { ...was, o: { ...was.o, [id]: { ...was.o[id], ...c } } }, tag && `${id}:${tag}`)
+    setCustom(was.items.some(i => i.id === id) ? { ...was, items: was.items.map(i => (i.id === id ? { ...i, ...c as Partial<CoverItem> } : i)) } : { ...was, o: { ...was.o, [id]: { ...was.o[id], ...c as Partial<Change> } } }, tag && `${id}:${tag}`)
   }, [setCustom])
   const remove = useCallback((id: string) => {
     const { custom: was } = now.current
@@ -188,17 +198,36 @@ export function useCoverStudio({ clip, on, startOpen, before, makeWords }: {
     setPending(null)
   }, [pending, ready]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function start(opts: { again?: boolean; text?: Rows } = {}) {
+  async function start(opts: { again?: boolean; text?: Rows; lang?: ThumbLang } = {}) {
     setBusy('make'); setError(null)
     try {
       if (opts.again) { unsaved.current = null; if (timer.current) clearTimeout(timer.current) }
       await before()
-      const [s] = await makeThumbs([clip.id], opts.again, opts.text)
+      const [s] = await makeThumbs([clip.id], opts.again, opts.text, opts.lang)
       // (words, places and additions belonged to the old covers)
       if (opts.again && s.status !== 'done') { setMine(null); setPast([]); setNext([]); setSel(null) }
       setState(s)
     } catch (e) { setError(why(e)) } finally { setBusy(null) }
   }
+  /**
+   * New titles in another language (user, 2026-12-10): the photos, people, style and changes stay. Words picked or
+   * typed in the old one go, so the new ones show
+   */
+  async function setLang(l: ThumbLang) {
+    setError(null); setAsking(l)
+    if (Object.keys(now.current.choice.texts).length) change({ texts: {} })
+    try {
+      const st = await api<ThumbState>(`/api/clips/${clip.id}/thumbnail/language`, { method: 'POST', body: JSON.stringify({ lang: l }) })
+      // (watched from here on: the answer says it is being written)
+      setState(st); setWanted(l)
+    } catch (e) { setError(why(e)) } finally { setAsking(null) }
+  }
+  // (asked for and no longer being written: there, or it failed)
+  useEffect(() => {
+    if (!wanted || ready?.lang?.pending) return
+    if (ready && ready.lang?.now !== wanted) setError(`The titles couldn’t be changed to ${LANG_NAME[wanted]}. Try again.`)
+    setWanted(null)
+  }, [ready, wanted])
   /** No captions: made in the editor, as its Captions tool does, then the covers */
   async function captionsFirst() {
     await before()
@@ -228,8 +257,8 @@ export function useCoverStudio({ clip, on, startOpen, before, makeWords }: {
     change({ custom: rest }); setSel(null)
   }
   return {
-    state, ready, choice, style, custom, cover, coverFor, whos, mixed, pickPeople, pending, shown, setShown, open: shown && !!ready, els, setEls, sel, setSel, busy, error, change, setCustom, edit, remove, add, undo, redo, canUndo: past.length > 0, canRedo: next.length > 0,
-    start, captionsFirst, addPhotos, download, original, retry: load, title: clip.title,
+    state, ready, choice, style, custom, cover, coverFor, whos, mixed, pickPeople, pending, shown, setShown, open: shown && !!ready, els, setEls, sel, setSel, taps, tap, busy, error, change, setCustom, edit, remove, add, undo, redo, canUndo: past.length > 0, canRedo: next.length > 0,
+    start, captionsFirst, addPhotos, download, original, retry: load, title: clip.title, wanted: asking ?? wanted, setLang,
   }
 }
 export type CoverStudio = ReturnType<typeof useCoverStudio>
@@ -297,7 +326,7 @@ export function CoverStage({ s }: { s: CoverStudio }) {
     const p = at(e), hit = [...els].reverse().filter(x => !x.hidden && inside(x, p.x, p.y))
     // The picked one keeps being the one dragged where things overlap; else the front one
     const el = hit.find(x => x.id === sel) ?? hit[0]
-    setSel(el?.id ?? null)
+    s.tap(el?.id ?? null)
     if (el) grab(e, 'move', el)
   }
   function move(e: React.PointerEvent) {
@@ -410,28 +439,37 @@ function moveTo(was: Custom, el: El, c: { x?: number; y?: number; s?: number; r?
   } } }
 }
 
+/** A 24-unit line icon, drawn in the text colour */
+const Icon = ({ d }: { d: string }) => <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d={d} stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg>
+const TOOL = 'w-8 h-full inline-flex items-center justify-center rounded-md transition-colors hover:bg-[rgb(var(--ed-fg)/0.12)] disabled:opacity-35 disabled:hover:bg-transparent'
+
 const SWATCHES = ['#ffffff', '#000000', '#ffd60a', '#ff1c1c', '#c8ff00', '#1fd6ff']
-function Colour({ label, value, none, onPick }: { label: string; value: string | null | undefined; none?: boolean; onPick: (c: string | null) => void }) {
+/** `quiet`: its name for screen readers only (the row says it). `off`: whether None is the one on (else: no colour) */
+function Colour({ label, value, none, off = !value, quiet, onPick }: { label: string; value: string | null | undefined; none?: boolean; off?: boolean; quiet?: boolean; onPick: (c: string | null) => void }) {
   return (
-    <span className="inline-flex items-center gap-1 text-[11px]" style={{ color: fg(0.6) }}>
-      {label}
-      {none && <button type="button" aria-label={`${label}: none`} aria-pressed={!value} onClick={() => onPick(null)} className="w-5 h-5 rounded-full text-[10px]" style={{ border: `1px solid ${fg(0.3)}`, boxShadow: !value ? '0 0 0 2px #c8ff00' : undefined }}>⊘</button>}
+    <span className="inline-flex flex-wrap items-center gap-1 text-[11px]" style={{ color: fg(0.6) }}>
+      {!quiet && label}
+      {none && <button type="button" aria-label={`${label}: none`} aria-pressed={off} onClick={() => onPick(null)} className="w-5 h-5 rounded-full text-[10px]" style={{ border: `1px solid ${fg(0.3)}`, boxShadow: off ? '0 0 0 2px #c8ff00' : undefined }}>⊘</button>}
       {SWATCHES.map(c => <button key={c} type="button" aria-label={`${label} ${c}`} aria-pressed={value === c} onClick={() => onPick(c)} className="w-5 h-5 rounded-full" style={{ background: c, border: `1px solid ${fg(0.3)}`, boxShadow: value === c ? '0 0 0 2px #c8ff00' : undefined }} />)}
       <input type="color" aria-label={`${label}: any colour`} value={value ?? '#ffffff'} onChange={e => onPick(e.target.value)} className="w-6 h-6 p-0 bg-transparent cursor-pointer" />
     </span>
   )
 }
 
-/** What can be done with the picked thing (the top of the sidebar while something on the cover is picked) */
-function PickedBar({ s, el, onOrder }: { s: CoverStudio; el: El; onOrder: (front: boolean) => void }) {
+/**
+ * What can be done with the picked thing, in the tab it belongs to (tabOf). `bare`: under a title line's own box in
+ * the Title tab, so no name, no second box for its words and no frame of its own
+ */
+function PickedBar({ s, el, onOrder, bare }: { s: CoverStudio; el: El; onOrder: (front: boolean) => void; bare?: boolean }) {
   const it = el.item, field = !it && el.id in TEXT_FIELDS ? el.id as TextField : null
   const texts = s.ready ? textsOf(s.ready.plan, s.choice, s.ready.brand) : null
   const input = 'h-8 px-2.5 rounded-lg text-[13px] outline-none', box = { background: fg(0.06), border: `1px solid ${fg(0.14)}`, color: 'var(--ed-text)' }
   const bar = `${BTN} h-8 px-2.5 text-[12px]`
   return (
-    <div className="flex flex-wrap items-center gap-2 p-3 rounded-xl" style={{ background: fg(0.05), border: '1px solid rgba(200,255,0,0.35)' }}>
-      <span className="w-full flex items-center gap-2 text-[12px] font-semibold">{nameOf(el)}<button type="button" onClick={() => s.setSel(null)} aria-label="Let go of it" className="ml-auto text-[14px] leading-none" style={{ color: fg(0.5) }}>×</button></span>
-      {field && texts && <input aria-label="Words" value={texts[field]} maxLength={MAX_TEXT} onChange={e => s.change({ texts: { ...s.choice.texts, [field]: e.target.value } }, `text:${field}`)} className={`${input} w-full`} style={box} />}
+    <div data-picked className="flex flex-wrap items-center gap-2 p-3 rounded-xl" style={bare ? { background: 'rgba(200,255,0,0.05)', border: '1px solid rgba(200,255,0,0.25)' } : { background: fg(0.05), border: '1px solid rgba(200,255,0,0.35)' }}>
+      {bare && <span className="w-full text-[11.5px]" style={{ color: fg(0.6) }}>Changing <b style={{ color: '#c8ff00' }}>{nameOf(el)}</b></span>}
+      {!bare && <span className="w-full flex items-center gap-2 text-[12px] font-semibold">{nameOf(el)}<button type="button" onClick={() => s.setSel(null)} aria-label="Let go of it" className="ml-auto text-[14px] leading-none" style={{ color: fg(0.5) }}>×</button></span>}
+      {!bare && field && texts && <input aria-label="Words" value={texts[field]} maxLength={MAX_TEXT} onChange={e => s.change({ texts: { ...s.choice.texts, [field]: e.target.value } }, `text:${field}`)} className={`${input} w-full`} style={box} />}
       {it?.type === 'text' && (
         <>
           <textarea aria-label="Text" rows={2} autoFocus value={it.text ?? ''} maxLength={200} onChange={e => s.edit(it.id, { text: e.target.value }, 'text')} className={`${input} w-full h-auto py-1.5 resize-y`} style={box} />
@@ -451,18 +489,182 @@ function PickedBar({ s, el, onOrder }: { s: CoverStudio; el: El; onOrder: (front
   )
 }
 
+/** Buttons of which one is on */
+function Segs<T extends string>({ label, value, list, onPick }: { label: string; value: T | undefined; list: Array<[T, React.ReactNode]>; onPick: (v: T) => void }) {
+  return (
+    <div role="group" aria-label={label} className="flex p-0.5 rounded-lg" style={{ background: fg(0.06) }}>
+      {list.map(([v, name]) => (
+        <button key={v} type="button" aria-pressed={value === v} onClick={() => onPick(v)} className="flex-1 min-w-0 h-7 px-1.5 rounded-md text-[11.5px] font-semibold truncate"
+          style={value === v ? { background: '#c8ff00', color: '#000', fontWeight: 700 } : { color: fg(0.6) }}>{name}</button>
+      ))}
+    </div>
+  )
+}
+/** A slider with its value beside it */
+function Slide({ label, value, min, max, step = 1, shown, onSlide }: { label: string; value: number; min: number; max: number; step?: number; shown: string; onSlide: (v: number) => void }) {
+  return (
+    <span className="flex items-center gap-2">
+      <input type="range" aria-label={label} min={min} max={max} step={step} value={value} onChange={e => onSlide(Number(e.target.value))} className="flex-1 min-w-0 accent-[#c8ff00] cursor-pointer" />
+      <span className="w-11 text-right text-[11px] tabular-nums" style={{ color: fg(0.7) }}>{shown}</span>
+    </span>
+  )
+}
+const KINDS: Array<[FontKind, string]> = [['display', 'Bold & display'], ['sans', 'Clean'], ['serif', 'Serif'], ['hand', 'Handwritten']]
+const FACE_NAMES: Record<string, string> = { heavy: 'Heavy', sans: 'Clean', serif: 'Serif', round: 'Round' }
+
+/**
+ * A line's font, from every font that has its letters (fontList.ts: user, 2026-12-10), each shown in itself, a search on
+ * top. "The style's font" takes the line's own off
+ */
+function FontMenu({ s, el, value, onPick }: { s: CoverStudio; el: El; value: string | undefined; onPick: (f: string | undefined) => void }) {
+  const [open, setOpen] = useState(false)
+  const [q, setQ] = useState('')
+  const [loading, setLoading] = useState<string | null>(null)
+  const box = useRef<HTMLDivElement>(null)
+  const text = (s.ready ? textsOf(s.ready.plan, s.choice, s.ready.brand)[el.id as TextField] : '') || ''
+  const script = scriptOf(text)
+  const fonts = useMemo(() => FONT_LIST.filter(f => f.scripts.includes(script)), [script])
+  useEffect(() => {
+    if (!open) return
+    previewFonts(fonts.map(f => f.name))
+    const out = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false) } }
+    document.addEventListener('pointerdown', out)
+    document.addEventListener('keydown', esc, true)
+    return () => { document.removeEventListener('pointerdown', out); document.removeEventListener('keydown', esc, true) }
+  }, [open, fonts])
+  const now = value ? listFont(value) : undefined
+  // (shown in itself: the line's own words for a script other than English, else the font's name)
+  const sample = (n: string) => (script === 'en' ? n : [...text].slice(0, 16).join('') || n)
+  async function choose(n: string | undefined) {
+    if (n) { setLoading(n); await loadFamilies([n], [text]); setLoading(null) }
+    onPick(n); setOpen(false); setQ('')
+  }
+  const found = q.trim() ? fonts.filter(f => f.name.toLowerCase().includes(q.trim().toLowerCase())) : fonts
+  const item = 'w-full text-left px-2 py-1.5 rounded-md flex items-center gap-2 hover:bg-[rgb(var(--ed-fg)/0.08)]'
+  return (
+    <div ref={box} className="relative min-w-0">
+      <button type="button" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(o => !o)}
+        className="w-full h-9 px-2.5 flex items-center gap-2 rounded-lg text-left" style={{ background: fg(0.06), border: `1px solid ${open ? '#c8ff00' : fg(0.14)}` }}>
+        <span className="flex-1 min-w-0 truncate text-[14px]" style={now ? { fontFamily: `"${now.name}"`, fontWeight: now.weight } : { fontWeight: 600 }}>
+          {now ? now.name : value ? FACE_NAMES[value] ?? 'The style’s font' : 'The style’s font'}
+        </span>
+        <span className="shrink-0 text-[10px]" style={{ color: fg(0.6) }}>{open ? '▲' : '▼'}</span>
+      </button>
+      {open && (
+        <div className="absolute left-0 right-0 top-[calc(100%+4px)] z-30 rounded-lg flex flex-col overflow-hidden" style={{ background: 'var(--ed-panel, #101012)', border: `1px solid ${fg(0.16)}`, boxShadow: '0 12px 28px rgba(0,0,0,0.55)' }}>
+          <div className="p-1.5" style={{ borderBottom: `1px solid ${fg(0.08)}` }}>
+            <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder={`Search ${fonts.length} fonts`} aria-label="Search fonts"
+              className="w-full h-8 px-2.5 rounded-md text-[12.5px] outline-none" style={{ background: fg(0.06), border: `1px solid ${fg(0.12)}`, color: 'var(--ed-text)' }} />
+          </div>
+          <div role="listbox" aria-label="Fonts" className="max-h-[320px] overflow-y-auto p-1">
+            {!q.trim() && (
+              <button type="button" role="option" aria-selected={!value} className={item} onClick={() => void choose(undefined)}>
+                <span className="flex-1 text-[13px] font-semibold">The style’s font</span>{!value && <span style={{ color: '#c8ff00' }}>✓</span>}
+              </button>
+            )}
+            {KINDS.map(([kind, title]) => {
+              const list = found.filter(f => f.kind === kind)
+              if (!list.length) return null
+              return (
+                <div key={kind} className="pt-1">
+                  <p className="px-2 pt-1 pb-0.5 text-[10.5px] font-bold uppercase tracking-wide" style={{ color: fg(0.45) }}>{title}</p>
+                  {list.map(f => (
+                    <button key={f.name} type="button" role="option" aria-selected={value === f.name} className={item} onClick={() => void choose(f.name)} style={value === f.name ? { background: 'rgba(200,255,0,0.08)' } : undefined}>
+                      <span className="flex-1 min-w-0">
+                        <span className="block truncate text-[17px] leading-tight" style={{ fontFamily: `"${f.name}"`, fontWeight: f.weight }}>{sample(f.name)}</span>
+                        {script !== 'en' && <span className="block text-[10.5px]" style={{ color: fg(0.5) }}>{f.name}</span>}
+                      </span>
+                      {loading === f.name ? <Spinner /> : value === f.name && <span style={{ color: '#c8ff00' }}>✓</span>}
+                    </button>
+                  ))}
+                </div>
+              )
+            })}
+            {!found.length && <p className="px-2 py-3 text-[12px] text-center" style={{ color: fg(0.55) }}>No font called “{q.trim()}”.</p>}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * Everything about one of the title's lines (user, 2026-12-10: every option, in one place under the lines, for the line
+ * picked): font, letters, size, turn, colour (a fade too), outline, shadow, a box behind, see-through, where it is
+ */
+function LineStyle({ s, el, onOrder }: { s: CoverStudio; el: El; onOrder: (front: boolean) => void }) {
+  const ch: Change = s.custom.o[el.id] ?? {}
+  const set = (c: Partial<Change>, tag: string) => s.edit(el.id, c, tag)
+  const deg = Math.round((ch.r ?? 0) * 180 / Math.PI)
+  // (not chosen yet: what the style shows, so one is always lit; a script without capitals: As typed)
+  const t = el.text ?? '', caps = ch.caps ?? (t !== t.toLowerCase() && t === t.toUpperCase() ? 'upper' : t !== t.toUpperCase() && t === t.toLowerCase() ? 'lower' : 'as')
+  const row = 'grid grid-cols-[62px_1fr] items-center gap-x-2 gap-y-1', name = 'text-[11px] font-semibold', quiet = { color: fg(0.6) }
+  const bar = `${BTN} h-8 px-2.5 text-[12px]`, edge = { border: `1px solid ${fg(0.12)}` }
+  const reset = () => { const { [el.id]: _, ...rest } = s.custom.o; s.setCustom({ ...s.custom, o: rest }) }
+  return (
+    <div data-picked className="flex flex-col gap-3 p-3 rounded-xl" style={{ background: 'rgba(200,255,0,0.04)', border: '1px solid rgba(200,255,0,0.25)' }}>
+      <span className="flex items-center gap-2 text-[11.5px]" style={quiet}>
+        Changing <b style={{ color: '#c8ff00' }}>{nameOf(el)}</b>
+        {Object.keys(ch).some(k => k !== 'z') && <button type="button" onClick={reset} title="This line as the style made it (Undo brings your changes back)" className="ml-auto text-[11px] font-semibold underline-offset-2 hover:underline" style={{ color: fg(0.75) }}>Reset line</button>}
+      </span>
+
+      <div className={row}><span className={name} style={quiet}>Font</span><FontMenu s={s} el={el} value={ch.font} onPick={v => set({ font: v }, 'font')} /></div>
+      <div className={row}><span className={name} style={quiet}>Letters</span>
+        <Segs label="Letters" value={caps} list={[['upper', 'ABC'], ['lower', 'abc'], ['as', 'As typed']]} onPick={v => set({ caps: v }, 'caps')} /></div>
+      <div className={row}><span className={name} style={quiet}>Size</span>
+        <Slide label="Size" min={30} max={300} step={5} value={Math.round((ch.s ?? 1) * 100)} shown={`${Math.round((ch.s ?? 1) * 100)}%`} onSlide={v => set({ s: v / 100 }, 'size')} /></div>
+      <div className={row}><span className={name} style={quiet}>Turn</span>
+        <Slide label="Turn" min={-180} max={180} value={deg} shown={`${deg}°`} onSlide={v => set({ r: Math.abs(v) < 2 ? 0 : v * Math.PI / 180 }, 'turn')} /></div>
+
+      <div className={row}><span className={name} style={quiet}>Colour</span><Colour label="Colour" quiet value={ch.color} onPick={c => set({ color: c ?? undefined }, 'color')} /></div>
+      <div className={row}><span className={name} style={quiet} title="The letters fade from Colour at the top to this at the bottom">Fade to</span>
+        <Colour label="Fade to" quiet none value={ch.color2} onPick={c => set({ color2: c ?? undefined }, 'color2')} /></div>
+
+      <div className={row}><span className={name} style={quiet}>Outline</span>
+        <Colour label="Outline" quiet none off={ch.outline === null} value={ch.outline ?? undefined} onPick={c => set({ outline: c }, 'outline')} />
+        {ch.outline !== null && <><span /><Slide label="Outline thickness" min={0} max={60} value={ch.outlineW ?? 20} shown={`${ch.outlineW ?? 20}`} onSlide={v => set({ outlineW: v }, 'outlineW')} /></>}
+      </div>
+
+      <div className={row}><span className={name} style={quiet}>Shadow</span>
+        <Segs label="Shadow" value={ch.shadow} list={[['none', 'None'], ['soft', 'Soft'], ['hard', 'Hard'], ['glow', 'Glow']]} onPick={v => set({ shadow: v }, 'shadow')} />
+        {ch.shadow && ch.shadow !== 'none' && <><span /><Colour label="Shadow colour" quiet value={ch.shadowColor ?? (ch.shadow === 'glow' ? '#c8ff00' : '#000000')} onPick={c => set({ shadowColor: c ?? undefined }, 'shadowColor')} /></>}
+      </div>
+
+      <div className={row}><span className={name} style={quiet}>Box behind</span><Colour label="Box behind" quiet none value={ch.bg ?? null} onPick={c => set({ bg: c }, 'bg')} /></div>
+      <div className={row}><span className={name} style={quiet}>See-through</span>
+        <Slide label="See-through" min={10} max={100} step={5} value={Math.round((ch.alpha ?? 1) * 100)} shown={`${Math.round((ch.alpha ?? 1) * 100)}%`} onSlide={v => set({ alpha: v >= 100 ? undefined : v / 100 }, 'alpha')} /></div>
+
+      <div className="flex flex-wrap gap-1.5 pt-1" style={{ borderTop: `1px solid ${fg(0.08)}` }}>
+        <button type="button" className={bar} style={edge} title="In the middle, left to right" onClick={() => set({ dx: (ch.dx ?? 0) + W / 2 - el.cx }, 'centre')}>Centre</button>
+        <button type="button" className={bar} style={edge} onClick={() => onOrder(true)}>To front</button>
+        <button type="button" className={bar} style={edge} onClick={() => onOrder(false)}>To back</button>
+        <button type="button" className={`${bar} ml-auto`} style={{ ...edge, color: '#f87171' }} onClick={() => s.remove(el.id)}>Delete</button>
+      </div>
+    </div>
+  )
+}
+
 // ── The sidebar ───────────────────────────────────────────────────────────────
 type Tab = 'styles' | 'title' | 'people' | 'add'
 // (user, 2026-12-09: Words is Title, People to choose who is on the cover; no Photo tab: who is on it is People's, and
 // stickers are in Add)
 const TABS: Array<[Tab, string]> = [['styles', 'Styles'], ['title', 'Title'], ['people', 'People'], ['add', 'Add']]
+/**
+ * The tab a thing picked on the cover opens, its options there and nowhere else (user, 2026-12-10): any text (the
+ * title's lines and text boxes added) Title, the person People, the rest (stickers, photos, circles, arrows, logo,
+ * panels) Add. Styles shows only the covers
+ */
+const tabOf = (e: El): Tab => (e.kind === 'text' || e.item?.type === 'text' ? 'title' : e.id === 'person' ? 'people' : 'add')
 
 export function CoverPanel({ s }: { s: CoverStudio }) {
   const { ready, state, choice, style, custom, cover } = s
   const [tab, setTab] = useState<Tab>('styles')
   const [all, setAll] = useState(false)
   const [sure, setSure] = useState(false)
-  const [how, setHow] = useState(false)
+  /** The language to make the covers in (before the first Make thumbnail) */
+  const [picked1, setFirst] = useState<ThumbLang | null>(null)
+  const first = picked1 ?? state?.lang?.now ?? 'english'
   // Who is on the covers: Mixed (the first ones each someone else) until a combination is chosen (user, 2026-12-09)
   const [mix, setMix] = useState(() => !s.choice.who)
   const file = useRef<HTMLInputElement>(null)
@@ -471,6 +673,14 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
   const pick = useCallback((id: number, who?: string | null) => { change(who === undefined ? { style: id } : { style: id, who, photo: 0 }, 'style'); setShown(true); setSel(null) }, [change, setShown, setSel])
   const hidden = useMemo(() => (cover && Object.values(custom.o).some(v => v.hide) ? elementsOf(cover, style, custom).filter(e => e.hidden) : []), [cover, style, custom])
   const picked = s.els.find(e => e.id === s.sel && !e.hidden) ?? null
+  const pickedTab = picked && tabOf(picked)
+  const panel = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!pickedTab) return
+    setTab(pickedTab)
+    const f = requestAnimationFrame(() => panel.current?.querySelector('[data-picked]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }))
+    return () => cancelAnimationFrame(f)
+  }, [picked?.id, s.taps]) // eslint-disable-line react-hooks/exhaustive-deps
   const toFront = (front: boolean) => {
     if (!picked) return
     const zs = s.els.filter(e => e.id !== picked.id).map(e => e.z)
@@ -496,7 +706,15 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
             <HowItWorks />
             {/* (kept in sight at the foot of the sidebar however short the window: user, 2026-12-09) */}
             <div className="sticky bottom-0 -mx-4 -mb-4 px-4 pt-3 pb-4 mt-auto flex flex-col gap-2" style={{ background: 'linear-gradient(transparent, var(--ed-panel) 14px)' }}>
-              <button type="button" disabled={!!s.busy} onClick={() => s.start()} className={lime}>{s.busy ? <Spinner /> : <ThumbnailIcon />}{state.status === 'failed' ? 'Try again' : 'Make thumbnail'}</button>
+              {/* The cover's language, chosen before the AI writes it (user, 2026-12-10: none spent on the wrong one) */}
+              {state.lang?.indic && (
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[11.5px] font-semibold" style={{ color: fg(0.7) }}>Language of the cover</span>
+                  <Segs label="Language of the cover" value={first} list={LANGS.map(l => [l, LANG_NAME[l]])} onPick={setFirst} />
+                  <span className="text-[11px] leading-snug" style={{ color: fg(0.55) }}>{LANG_HINT[first]}</span>
+                </div>
+              )}
+              <button type="button" disabled={!!s.busy} onClick={() => s.start({ lang: state.lang?.indic ? first : undefined })} className={lime}>{s.busy ? <Spinner /> : <ThumbnailIcon />}{state.status === 'failed' ? 'Try again' : 'Make thumbnail'}</button>
               <p className="text-[11px] text-center" style={{ color: fg(0.55) }}>Uses AI once for this clip · saved with it · about 20 seconds</p>
             </div>
           </div>
@@ -512,7 +730,7 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
   const changed = Object.values(choice.custom ?? {}).some(isCustom) || Object.keys(choice.texts).length > 0
   const add = 'flex flex-col items-center justify-center gap-1 h-16 rounded-lg text-[12px] font-semibold transition-colors hover:bg-[rgb(var(--ed-fg)/0.08)]', edge = { border: `1px solid ${fg(0.14)}` }
   const stickers = (on: string | null, onPick: (x: string) => void, list: readonly string[]) => (
-    <div className="grid grid-cols-6 gap-1.5">
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(40px,1fr))] gap-1.5">
       {list.map(x => (
         <button key={x} type="button" aria-pressed={on === x} aria-label={x === 'none' ? 'No sticker' : x.replace('-', ' ')} onClick={() => onPick(x)} className="aspect-square flex items-center justify-center rounded-lg text-[10px] font-semibold hover:bg-[rgb(var(--ed-fg)/0.08)]" style={{ boxShadow: on === x ? 'inset 0 0 0 2px #c8ff00' : `inset 0 0 0 1px ${fg(0.12)}`, color: fg(0.7) }}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -522,41 +740,50 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
     </div>
   )
   return (
-    <div className="p-3 flex flex-col gap-3"
+    <div ref={panel} className="p-3 flex flex-col gap-3"
       // (a photo dropped here goes on the cover, not on the clip's timeline)
       onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); e.stopPropagation() } }}
       onDrop={e => { if (e.dataTransfer.files.length) { e.preventDefault(); e.stopPropagation(); void s.addPhotos([...e.dataTransfer.files]) } }}>
       {/* Undo · Redo · Download and the four tabs stay at the top while the sidebar scrolls (user, 2026-12-09) */}
       <div className="sticky top-0 z-20 -mx-3 -mt-3 px-3 pt-3 pb-2 flex flex-col gap-2" style={{ background: 'var(--ed-panel, #101012)', boxShadow: '0 8px 12px -10px rgba(0,0,0,0.6)' }}>
-      <div className="flex items-center gap-1">
-        <button type="button" className={`${BTN} h-8 px-2.5 text-[12px]`} disabled={!s.canUndo} onClick={s.undo} title="Undo (Ctrl+Z)">Undo</button>
-        <button type="button" className={`${BTN} h-8 px-2.5 text-[12px]`} disabled={!s.canRedo} onClick={s.redo} title="Redo (Ctrl+Y)">Redo</button>
-        {isCustom(custom) && <button type="button" className={`${BTN} h-8 px-2.5 text-[12px]`} onClick={s.original} title="This style as it came: your changes to it go (Undo brings them back)">Original</button>}
-        <button type="button" disabled={!cover || !!s.busy} onClick={s.download} className="ml-auto h-8 px-3 inline-flex items-center gap-1.5 rounded-lg text-[12px] font-bold text-black bg-[#c8ff00] hover:bg-[#d4ff3d] disabled:opacity-50">{s.busy === 'save' && <Spinner />}Download</button>
+      {/* Undo · Redo as one pair of icons, Original (only once the style is changed), the language, Download (user,
+          2026-12-10). (relative: the language's menu opens across the whole row) */}
+      <div className="relative flex items-center gap-1.5">
+        <div className="flex items-center h-8 p-0.5 rounded-lg" style={{ background: fg(0.06), border: `1px solid ${fg(0.1)}` }}>
+          <button type="button" className={TOOL} disabled={!s.canUndo} onClick={s.undo} aria-label="Undo" title="Undo (Ctrl+Z)"><Icon d="M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></button>
+          <span aria-hidden="true" className="w-px h-4" style={{ background: fg(0.14) }} />
+          <button type="button" className={TOOL} disabled={!s.canRedo} onClick={s.redo} aria-label="Redo" title="Redo (Ctrl+Y)"><Icon d="M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13" /></button>
+        </div>
+        {isCustom(custom) && (
+          <button type="button" onClick={s.original} aria-label="Original" title="Original: this style as it came, your changes to it go (Undo brings them back)"
+            className="w-8 h-8 shrink-0 inline-flex items-center justify-center rounded-lg transition-colors hover:bg-[rgb(var(--ed-fg)/0.1)]" style={{ border: `1px solid ${fg(0.1)}`, color: fg(0.8) }}>
+            <Icon d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5" />
+          </button>
+        )}
+        {ready.lang?.indic && ready.plan.from !== 'typed' && <LangMenu s={s} />}
+        <button type="button" disabled={!cover || !!s.busy} onClick={s.download} title="Download the selected cover"
+          className="ml-auto h-8 pl-2.5 pr-3 inline-flex items-center gap-1.5 rounded-lg text-[12px] font-bold text-black bg-[#c8ff00] hover:bg-[#d4ff3d] disabled:opacity-50">
+          {s.busy === 'save' ? <Spinner /> : <Icon d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 20h14" />}Download
+        </button>
       </div>
       <div role="tablist" className="grid grid-cols-4 p-1 rounded-lg" style={{ background: fg(0.06) }}>
         {TABS.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className="h-7 rounded-md text-[11.5px] font-semibold min-w-0 truncate" style={tab === id ? { background: fg(0.14), color: 'var(--ed-text)' } : { color: fg(0.6) }}>{label}</button>)}
       </div>
       </div>
       {!s.shown && <button type="button" onClick={() => s.setShown(true)} className="text-[12px] underline self-start" style={{ color: fg(0.65) }}>Show the cover in the preview</button>}
-      {picked && <PickedBar s={s} el={picked} onOrder={toFront} />}
-      {s.shown && !picked && tab !== 'people' && <p className="text-[11px] leading-relaxed" style={{ color: fg(0.5) }}>Click anything on the cover in the preview to move, size, turn or change it.</p>}
 
-      {how ? (
-        <>
-          <HowItWorks />
-          <button type="button" onClick={() => setHow(false)} className={`${BTN} h-9 text-[13px]`} style={edge}>Back to the covers</button>
-        </>
-      ) : tab === 'styles' && (
+      {tab === 'styles' && (
         <>
           {ready.people.length > 1 && s.whos.length > 1 && <WhoMenu s={s} mix={mix} onMix={() => setMix(true)} onWho={k => { setMix(false); s.change({ who: k, photo: 0 }) }} />}
-          <div className="grid grid-cols-2 gap-3 p-0.5">
+          {/* As many covers a row as the sidebar's width holds: 1, 2 or 3 (user, 2026-12-10), each a share of the 6 first */}
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-3 p-0.5">
             {/* Mixed: the first ones show different people and groups in turn, the one picked first; the rest (and every
                 one once a combination is chosen) the one picked */}
             {(more ? order : order.slice(0, FIRST_STYLES)).map((id, i) => {
               const ws = [who, ...s.mixed.filter(w => w !== who)], w = mix && i < FIRST_STYLES ? ws[i % ws.length] : who
               const name = ready.people.length > 1 ? `${STYLES.find(x => x.id === id)!.name}${w === who ? '' : ` · ${w?.includes('+') ? 'group' : 'another person'}`}` : STYLES.find(x => x.id === id)!.name
-              return <Card key={`${id}-${w}`} cover={s.coverFor(w)} style={id} width={280} name={name} custom={choice.custom?.[id]} on={id === style && w === who && s.shown} first={id === style && w === who} onPick={x => pick(x, w === who ? undefined : w)} />
+              // (marked whether or not the preview shows it: it is the one Download saves)
+              return <Card key={`${id}-${w}`} cover={s.coverFor(w)} style={id} width={280} name={name} custom={choice.custom?.[id]} on={id === style && w === who} first={id === style && w === who} onPick={x => pick(x, w === who ? undefined : w)} />
             })}
           </div>
           {!more && <button type="button" onClick={() => setAll(true)} className={`${BTN} h-9 text-[13px]`} style={edge}>More styles ({order.length - FIRST_STYLES})</button>}
@@ -564,47 +791,45 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
           {sure ? (
             <div className="p-3 rounded-lg flex flex-col gap-2 text-[12px]" style={edge}>
               New words and photos replace these, and your changes to the covers go.
-              <span className="flex gap-2"><button type="button" onClick={() => setSure(false)} className={`${BTN} h-8 flex-1`} style={edge}>Keep these</button><button type="button" onClick={() => { setSure(false); void s.start({ again: true }) }} className={`${BTN} h-8 flex-1`} style={{ ...edge, color: '#f87171' }}>Make again</button></span>
+              <span className="flex gap-2"><button type="button" onClick={() => setSure(false)} className={`${BTN} h-8 flex-1`} style={edge}>Keep these</button><button type="button" onClick={() => { setSure(false); void s.start({ again: true, lang: ready.lang?.now }) }} className={`${BTN} h-8 flex-1`} style={{ ...edge, color: '#f87171' }}>Make again</button></span>
             </div>
-          ) : <button type="button" disabled={!!s.busy || ready.more} onClick={() => (changed ? setSure(true) : void s.start({ again: true }))} className={`${BTN} h-9 text-[13px]`} style={edge}>{s.busy === 'make' && <Spinner />}Make again</button>}
-          <button type="button" onClick={() => setHow(true)} className="self-center text-[12px] underline" style={{ color: fg(0.6) }}>How it works</button>
+          ) : <button type="button" disabled={!!s.busy || ready.more} onClick={() => (changed ? setSure(true) : void s.start({ again: true, lang: ready.lang?.now }))} className={`${BTN} h-9 text-[13px]`} style={edge}>{s.busy === 'make' && <Spinner />}Make again</button>}
         </>
       )}
 
-      {!how && tab === 'title' && (
+      {tab === 'title' && (
         <div className="flex flex-col gap-2.5">
+          {picked && pickedTab === 'title' && !fields.includes(picked.id as TextField) && <PickedBar s={s} el={picked} onOrder={toFront} />}
           <p className="text-[12px] font-semibold">Titles from your clip <span className="font-normal" style={{ color: fg(0.55) }}>· best first</span></p>
-          {/* Ranked by the AI, the one most likely to stop a viewer first (user, 2026-12-09) */}
-          {(ready.plan.titles?.length ? ready.plan.titles : [ready.plan.text]).map((t, i) => {
-            const on = texts.top === t.top && texts.key === t.key && texts.bottom === t.bottom
+          <TitleMenu titles={ready.plan.titles?.length ? ready.plan.titles : [ready.plan.text]} texts={texts} onPick={t => s.change({ texts: { ...choice.texts, top: t.top, key: t.key, bottom: t.bottom } }, 'title')} />
+          <p className="text-[12px] font-semibold mt-2">Edit the title</p>
+          {fields.map((f, i) => {
+            const lit = picked?.id === f
             return (
-              <button key={i} type="button" aria-pressed={on} aria-label={`Title ${i + 1}${i === 0 ? ', the best' : ''}`} onClick={() => s.change({ texts: { ...choice.texts, top: t.top, key: t.key, bottom: t.bottom } }, 'title')}
-                className="w-full text-left pl-2 pr-3 py-2 rounded-lg flex items-start gap-2.5 transition-colors hover:bg-[rgb(var(--ed-fg)/0.08)]" style={{ boxShadow: on ? 'inset 0 0 0 2px #c8ff00' : `inset 0 0 0 1px ${fg(0.14)}` }}>
-                <span className="shrink-0 w-6 h-6 mt-0.5 rounded-full grid place-items-center text-[12px] font-black" style={i === 0 ? { background: '#c8ff00', color: '#000' } : { background: fg(0.1), color: fg(0.75) }}>{i + 1}</span>
-                <span className="min-w-0 flex-1">
-                  {t.top && <span className="block text-[11.5px] leading-snug" style={{ color: fg(0.7) }}>{t.top}</span>}
-                  <span className="block text-[14px] font-black leading-snug" style={{ color: on ? '#c8ff00' : 'var(--ed-text)' }}>{t.key}</span>
-                  {t.bottom && <span className="block text-[11.5px] leading-snug" style={{ color: fg(0.7) }}>{t.bottom}</span>}
-                </span>
-                {i === 0 && <span className="shrink-0 mt-0.5 px-1.5 py-0.5 rounded text-[9.5px] font-bold uppercase tracking-wide" style={{ background: 'rgba(200,255,0,0.14)', color: '#c8ff00' }}>Best</span>}
-              </button>
+              <div key={f} className="flex flex-col gap-1.5">
+                <label className="flex flex-col gap-1 text-[11px]" style={{ color: lit ? '#c8ff00' : fg(0.6), fontWeight: lit ? 700 : undefined }}>
+                  {TEXT_FIELDS[f]}
+                  {/* (not taken over when a pick on the cover opened the tab: the arrow keys and Delete stay the cover's) */}
+                  <input autoFocus={i === 0 && !picked} value={texts[f]} maxLength={MAX_TEXT} onFocus={() => { s.setShown(true); s.setSel(f) }} onChange={e => s.change({ texts: { ...choice.texts, [f]: e.target.value } }, `text:${f}`)}
+                    className="h-9 px-3 rounded-lg text-sm outline-none" style={{ background: fg(0.06), border: `1px solid ${lit ? '#c8ff00' : fg(0.14)}`, boxShadow: lit ? '0 0 0 2px rgba(200,255,0,0.2)' : undefined, color: 'var(--ed-text)', fontWeight: 400 }} />
+                </label>
+              </div>
             )
           })}
-          <p className="text-[12px] font-semibold mt-2">Edit the title</p>
-          {fields.map((f, i) => (
-            <label key={f} className="flex flex-col gap-1 text-[11px]" style={{ color: fg(0.6) }}>
-              {TEXT_FIELDS[f]}
-              <input autoFocus={i === 0} value={texts[f]} maxLength={MAX_TEXT} onFocus={() => s.shown && s.setSel(f)} onChange={e => s.change({ texts: { ...choice.texts, [f]: e.target.value } }, `text:${f}`)}
-                className="h-9 px-3 rounded-lg text-sm outline-none" style={{ background: fg(0.06), ...edge, color: 'var(--ed-text)' }} />
-            </label>
-          ))}
+          {/* One place for the lines' colour, order and Delete: it changes the line picked, in a box above or on the
+              cover (user, 2026-12-10: not a set under every line) */}
+          {picked && fields.includes(picked.id as TextField)
+            ? <LineStyle s={s} el={picked} onOrder={toFront} />
+            : fields.length > 0 && <p className="p-3 rounded-xl text-[11.5px] text-center" style={{ border: `1px dashed ${fg(0.16)}`, color: fg(0.55) }}>Pick a line above, or click it on the cover, to change its colour.</p>}
         </div>
       )}
 
-      {!how && tab === 'people' && <People s={s} onChosen={() => setMix(false)} />}
+      {tab === 'people' && picked && pickedTab === 'people' && <PickedBar s={s} el={picked} onOrder={toFront} />}
+      {tab === 'people' && <People s={s} onChosen={() => setMix(false)} />}
 
-      {!how && tab === 'add' && (
+      {tab === 'add' && (
         <>
+          {picked && pickedTab === 'add' && <PickedBar s={s} el={picked} onOrder={toFront} />}
           <div className="grid grid-cols-4 gap-2">
             <button type="button" className={add} style={edge} onClick={() => s.add({ type: 'text', text: 'Your text', size: 130, font: 'heavy', color: '#ffffff', outline: '#000000' })}><span className="text-lg leading-none font-black">T</span>Text</button>
             <button type="button" className={add} style={edge} disabled={s.busy === 'photo'} onClick={() => file.current?.click()}>{s.busy === 'photo' ? <Spinner /> : <span className="text-lg leading-none">▣</span>}Photo</button>
@@ -622,6 +847,121 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
         </>
       )}
       {alert}
+    </div>
+  )
+}
+
+/** A title's number: the best one lime */
+const Num = ({ i }: { i: number }) => <span className="shrink-0 w-6 h-6 rounded-full grid place-items-center text-[12px] font-black" style={i === 0 ? { background: '#c8ff00', color: '#000' } : { background: fg(0.1), color: fg(0.75) }}>{i + 1}</span>
+const Best = () => <span className="shrink-0 px-1.5 py-0.5 rounded text-[9.5px] font-bold uppercase tracking-wide" style={{ background: 'rgba(200,255,0,0.14)', color: '#c8ff00' }}>Best</span>
+/** A title's three lines, the big word bold */
+const Lines = ({ t, on }: { t: Rows; on?: boolean }) => (
+  <span className="min-w-0 flex-1">
+    {t.top && <span className="block text-[11.5px] leading-snug truncate" style={{ color: fg(0.7) }}>{t.top}</span>}
+    <span className="block text-[14px] font-black leading-snug truncate" style={{ color: on ? '#c8ff00' : 'var(--ed-text)' }}>{t.key}</span>
+    {t.bottom && <span className="block text-[11.5px] leading-snug truncate" style={{ color: fg(0.7) }}>{t.bottom}</span>}
+  </span>
+)
+
+/**
+ * The AI's titles, ranked (the one most likely to stop a viewer first: user, 2026-12-09), as one dropdown showing the
+ * one on the cover (user, 2026-12-10: the five in a row took too much room). Words typed over it: "Your own title"
+ */
+function TitleMenu({ titles, texts, onPick }: { titles: Rows[]; texts: Rows; onPick: (t: Rows) => void }) {
+  const [open, setOpen] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const out = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false) } }
+    document.addEventListener('pointerdown', out)
+    document.addEventListener('keydown', esc, true)
+    return () => { document.removeEventListener('pointerdown', out); document.removeEventListener('keydown', esc, true) }
+  }, [open])
+  const at = titles.findIndex(t => texts.top === t.top && texts.key === t.key && texts.bottom === t.bottom)
+  return (
+    <div ref={box} className="relative">
+      <button type="button" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(o => !o)}
+        className="w-full text-left pl-2 pr-3 py-2 rounded-lg flex items-center gap-2.5 transition-colors hover:bg-[rgb(var(--ed-fg)/0.06)]" style={{ boxShadow: `inset 0 0 0 1px ${open ? '#c8ff00' : fg(0.16)}`, background: fg(0.04) }}>
+        {at >= 0 ? <><Num i={at} /><Lines t={titles[at]} /></> : <span className="flex-1 pl-1 text-[13px] font-semibold">Your own title</span>}
+        {at === 0 && <Best />}
+        <span className="shrink-0 text-[10px]" style={{ color: fg(0.6) }}>{open ? '▲' : '▼'}</span>
+      </button>
+      {open && (
+        <div role="listbox" aria-label="Titles from your clip" className="absolute left-0 right-0 top-[calc(100%+4px)] z-30 p-1 rounded-lg flex flex-col gap-0.5 max-h-[340px] overflow-y-auto"
+          style={{ background: 'var(--ed-panel, #101012)', border: `1px solid ${fg(0.16)}`, boxShadow: '0 12px 28px rgba(0,0,0,0.55)' }}>
+          {titles.map((t, i) => (
+            <button key={i} type="button" role="option" aria-selected={i === at} aria-label={`Title ${i + 1}${i === 0 ? ', the best' : ''}`} onClick={() => { onPick(t); setOpen(false) }}
+              className="w-full text-left pl-1.5 pr-2.5 py-1.5 rounded-md flex items-center gap-2.5 hover:bg-[rgb(var(--ed-fg)/0.08)]" style={i === at ? { background: 'rgba(200,255,0,0.08)' } : undefined}>
+              <Num i={i} /><Lines t={t} on={i === at} />
+              {i === 0 && <Best />}
+              <span className="shrink-0 w-4 text-center" style={{ color: '#c8ff00' }}>{i === at ? '✓' : ''}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const LANG_NAME: Record<ThumbLang, string> = { english: 'English', native: 'Native', hybrid: 'Hybrid' }
+const LANG_HINT: Record<ThumbLang, string> = {
+  english: 'Titles in English.',
+  native: 'In the language spoken, in its own letters (తెలుగు, हिंदी…).',
+  hybrid: 'In the language spoken, in English letters (“ee cinema tanadi”).',
+}
+
+/**
+ * The cover's language after it was made (user, 2026-12-10: in the top bar, before Download): another one writes new
+ * titles in it, one AI call, asked first; the photos, people, style and changes stay
+ */
+function LangMenu({ s }: { s: CoverStudio }) {
+  const info = s.ready!.lang!, busy = !!(info.pending ?? s.wanted)
+  const [open, setOpen] = useState(false)
+  const [ask, setAsk] = useState<ThumbLang | null>(null)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const out = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) { setOpen(false); setAsk(null) } }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); setAsk(null) } }
+    document.addEventListener('pointerdown', out)
+    document.addEventListener('keydown', esc, true)
+    return () => { document.removeEventListener('pointerdown', out); document.removeEventListener('keydown', esc, true) }
+  }, [open])
+  const shown = info.pending ?? s.wanted ?? info.now
+  const still = s.ready!.more
+  return (
+    <div ref={box} className="min-w-0">
+      <button type="button" aria-haspopup="menu" aria-expanded={open} disabled={busy || still} onClick={() => setOpen(o => !o)}
+        title={busy ? `Writing the titles in ${LANG_NAME[shown]}…` : still ? 'The covers are still being made' : 'Language of the cover'}
+        className="h-8 pl-2 pr-1.5 inline-flex items-center gap-1 rounded-lg text-[12px] font-semibold transition-colors hover:bg-[rgb(var(--ed-fg)/0.1)] disabled:opacity-70"
+        style={{ border: `1px solid ${open ? '#c8ff00' : fg(0.1)}`, color: 'var(--ed-text)' }}>
+        {busy ? <Spinner /> : <Icon d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.7 3.6 5.7 3.6 9s-1.1 6.3-3.6 9c-2.5-2.7-3.6-5.7-3.6-9S9.5 5.7 12 3z" />}
+        <span className="truncate">{LANG_NAME[shown]}</span>
+        <span className="text-[9px]" style={{ color: fg(0.6) }}>▼</span>
+      </button>
+      {open && (
+        <div role="menu" className="absolute left-0 right-0 top-[calc(100%+6px)] z-40 p-1.5 rounded-lg" style={{ background: 'var(--ed-panel, #101012)', border: `1px solid ${fg(0.16)}`, boxShadow: '0 12px 28px rgba(0,0,0,0.55)' }}>
+          {ask ? (
+            <div className="p-2 flex flex-col gap-2.5 text-[12px] leading-relaxed">
+              <p><b>New titles in {LANG_NAME[ask]}?</b> <span style={{ color: fg(0.65) }}>Uses AI once, about 10 seconds. Your photos, people, style and changes stay; titles you picked or typed are replaced.</span></p>
+              <span className="flex gap-2">
+                <button type="button" onClick={() => setAsk(null)} className={`${BTN} h-8 flex-1 text-[12px]`} style={{ border: `1px solid ${fg(0.14)}` }}>Cancel</button>
+                <button type="button" onClick={() => { const l = ask; setAsk(null); setOpen(false); void s.setLang(l) }} className="h-8 flex-1 rounded-lg text-[12px] font-bold text-black bg-[#c8ff00] hover:bg-[#d4ff3d]">Change</button>
+              </span>
+            </div>
+          ) : LANGS.map(l => (
+            <button key={l} type="button" role="menuitemradio" aria-checked={l === info.now} onClick={() => (l === info.now ? setOpen(false) : setAsk(l))}
+              className="w-full text-left px-2.5 py-2 rounded-md flex items-start gap-2 hover:bg-[rgb(var(--ed-fg)/0.08)]" style={l === info.now ? { background: 'rgba(200,255,0,0.08)' } : undefined}>
+              <span className="flex-1 min-w-0">
+                <span className="block text-[13px] font-bold" style={{ color: l === info.now ? '#c8ff00' : 'var(--ed-text)' }}>{LANG_NAME[l]}</span>
+                <span className="block text-[11px] leading-snug" style={{ color: fg(0.6) }}>{LANG_HINT[l]}</span>
+              </span>
+              {l === info.now && <span className="mt-0.5" style={{ color: '#c8ff00' }}>✓</span>}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -719,7 +1059,7 @@ function People({ s, onChosen }: { s: CoverStudio; onChosen: () => void }) {
             onClick={() => setPicked(n === everyone ? [] : ready.people.map(p => p.id))}>{n === everyone ? 'Clear' : 'Select all'}</button>
         )}
       </div>
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(84px,1fr))] gap-2">
         {ready.people.map(p => {
           const on = picked.includes(p.id)
           return (
