@@ -5,7 +5,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { usePolling } from '@/lib/usePolling'
 import { coverFile, drawCover, freeLayers, loadCover, stickerUrl } from '@/modules/thumbnail/draw'
 import { H, W, type Cover, type El } from '@/modules/thumbnail/pen'
-import { FIRST_STYLES, MAX_ITEMS, MAX_TEXT, photosOf, readyWhos, STICKERS, STYLES, styleOrder, TEXT_FIELDS, textsOf, whoKey, type Change, type CoverItem, type Custom, type Rows, type TextField, type ThumbChoice, type ThumbReady, type ThumbState } from '@/modules/thumbnail/types'
+import { FIRST_STYLES, MAX_ITEMS, MAX_TEXT, mixedWhos, photosOf, readyWhos, STICKERS, STYLES, styleOrder, TEXT_FIELDS, textsOf, whoKey, type Change, type CoverItem, type Custom, type Rows, type TextField, type ThumbChoice, type ThumbReady, type ThumbState } from '@/modules/thumbnail/types'
 import { HowItWorks } from './HowItWorks'
 import { api, BTN, Card, drawnFrom, EMPTY, fg, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, ThumbnailIcon, why, type ThumbClip } from './shared'
 
@@ -92,13 +92,15 @@ export function useCoverStudio({ clip, on, startOpen, before, makeWords }: {
   // The other people's covers (the first cards show them; user, 2026-12-09: covers of different people and groups)
   const [others, setOthers] = useState<Record<string, Cover>>({})
   const whos = useMemo(() => (ready ? readyWhos(ready) : []), [ready])
+  // (the first covers show these in turn: everyone's own cut-out is ready, but not all of them on the first covers)
+  const mixed = useMemo(() => (ready ? mixedWhos(ready) : []), [ready])
   // (whose cover is the main one counts too: the one it was before is then one of the others)
   const othersFrom = ready && JSON.stringify([whos, choice.who ?? null, ...whos.map(w => drawnFrom(clip.id, ready, choice, w))])
   useEffect(() => {
     const { ready: r, choice: c } = now.current
     if (!on || !othersFrom || !r) return
     let off = false
-    for (const w of readyWhos(r)) {
+    for (const w of mixedWhos(r)) {
       if (w === (c.who ?? null)) continue
       loadCover(r, c, w).then(x => { if (!off) setOthers(o => ({ ...o, [w ?? '']: x })) }, () => {})
     }
@@ -226,7 +228,7 @@ export function useCoverStudio({ clip, on, startOpen, before, makeWords }: {
     change({ custom: rest }); setSel(null)
   }
   return {
-    state, ready, choice, style, custom, cover, coverFor, whos, pickPeople, pending, shown, setShown, open: shown && !!ready, els, setEls, sel, setSel, busy, error, change, setCustom, edit, remove, add, undo, redo, canUndo: past.length > 0, canRedo: next.length > 0,
+    state, ready, choice, style, custom, cover, coverFor, whos, mixed, pickPeople, pending, shown, setShown, open: shown && !!ready, els, setEls, sel, setSel, busy, error, change, setCustom, edit, remove, add, undo, redo, canUndo: past.length > 0, canRedo: next.length > 0,
     start, captionsFirst, addPhotos, download, original, retry: load, title: clip.title,
   }
 }
@@ -552,7 +554,7 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
             {/* Mixed: the first ones show different people and groups in turn, the one picked first; the rest (and every
                 one once a combination is chosen) the one picked */}
             {(more ? order : order.slice(0, FIRST_STYLES)).map((id, i) => {
-              const ws = [who, ...s.whos.filter(w => w !== who)], w = mix && i < FIRST_STYLES ? ws[i % ws.length] : who
+              const ws = [who, ...s.mixed.filter(w => w !== who)], w = mix && i < FIRST_STYLES ? ws[i % ws.length] : who
               const name = ready.people.length > 1 ? `${STYLES.find(x => x.id === id)!.name}${w === who ? '' : ` · ${w?.includes('+') ? 'group' : 'another person'}`}` : STYLES.find(x => x.id === id)!.name
               return <Card key={`${id}-${w}`} cover={s.coverFor(w)} style={id} width={280} name={name} custom={choice.custom?.[id]} on={id === style && w === who && s.shown} first={id === style && w === who} onPick={x => pick(x, w === who ? undefined : w)} />
             })}
@@ -731,15 +733,22 @@ function People({ s, onChosen }: { s: CoverStudio; onChosen: () => void }) {
             </button>
           )
         })}
+        {/* (the others are still being cut out: each comes in once it cut out cleanly) */}
+        {ready.finding && (
+          <span className="flex flex-col items-center justify-center gap-1.5 w-full aspect-square rounded-xl text-[10.5px] font-semibold text-center" style={{ border: `1px dashed ${fg(0.2)}`, color: fg(0.55) }}>
+            <Spinner />Finding more
+          </span>
+        )}
       </div>
       <button type="button" disabled={!n || same || making} onClick={() => { onChosen(); void s.pickPeople(picked) }}
         className="w-full h-10 rounded-lg text-[13px] font-bold text-black bg-[#c8ff00] hover:bg-[#d4ff3d] disabled:opacity-50 inline-flex items-center justify-center gap-2">
         {making && <Spinner />}{making ? (n > 1 ? `Combining ${n} people…` : 'Cutting them out…') : same ? 'On the cover now' : !n ? 'Pick someone' : n === 1 ? 'Put this person on the cover' : n === everyone ? `Combine all ${n}` : `Combine ${n} people`}
       </button>
-      {Object.keys(ready.picks).length > 0 && (
+      {s.whos.some(k => k?.includes('+')) && (
         <div className="flex flex-col gap-1.5">
           <div className="flex flex-wrap gap-1.5">
-            {[null, ...Object.entries(ready.picks).filter(([, p]) => p.status === 'done').map(([k]) => k)].map(k => {
+            {/* (the one speaking and the groups made: each person alone is one tap in the grid above) */}
+            {[null, ...s.whos.filter(k => k?.includes('+'))].map(k => {
               const ids = k ? k.split('+') : ready.people.filter(p => p.auto).map(p => p.id), on = (s.choice.who ?? null) === k
               return (
                 <button key={k ?? 'auto'} type="button" onClick={() => { onChosen(); s.change({ who: k, photo: 0 }) }} title={k?.includes('+') ? `Group of ${ids.length}` : k ? 'This person' : 'The one speaking'}

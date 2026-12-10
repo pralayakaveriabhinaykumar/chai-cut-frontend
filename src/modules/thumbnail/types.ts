@@ -67,7 +67,7 @@ export type ThumbState =
   | { clip_id: string; status: 'none' | 'queued' | 'running' | 'failed' | 'unavailable'; more?: undefined }
   /** No captions. credits: what making them costs (0: nothing); captions: being made now, or made and nobody spoke */
   | { clip_id: string; status: 'no_words'; more?: undefined; credits: number; captions: 'making' | 'silent' | 'failed' | null }
-  | { clip_id: string; status: 'done'; more: boolean; plan: ThumbPlan; photos: ThumbPhoto[]; choice: ThumbChoice | null; brand: ThumbBrand | null; changed: boolean; /** Links to the photos the user added, by key */ uploads: Record<string, string>; /** Everyone found (none: covers from before 2026-12-09) */ people: ThumbPerson[]; picks: Record<string, ThumbPick> }
+  | { clip_id: string; status: 'done'; more: boolean; plan: ThumbPlan; photos: ThumbPhoto[]; choice: ThumbChoice | null; brand: ThumbBrand | null; changed: boolean; /** Links to the photos the user added, by key */ uploads: Record<string, string>; /** Everyone found who cut out cleanly, their face from their best cut-out (none: covers from before 2026-12-09) */ people: ThumbPerson[]; /** Others still being cut out: more of them may come */ finding: boolean; picks: Record<string, ThumbPick> }
 export type ThumbReady = Extract<ThumbState, { status: 'done' }>
 
 export const STICKERS = ['pill', 'bone', 'syringe', 'stethoscope', 'blood', 'heart', 'brain', 'tooth', 'lungs', 'money-bag', 'cash', 'coin', 'chart-up', 'chart-down',
@@ -163,7 +163,17 @@ export function photosOf(t: ThumbReady, who: string | null | undefined): ThumbPh
 }
 /** The covers' people, ready to draw: the one talking, then each pick cut out (the next people, a group of them…) */
 export function readyWhos(t: ThumbReady): Array<string | null> {
-  return [null, ...Object.entries(t.picks ?? {}).filter(([, p]) => p.status === 'done' && p.photos?.length).map(([k]) => k)]
+  const offered = new Set(t.people.map(p => p.id))
+  // (picks of people since left out are not offered; the one talking alone is the covers' own photos)
+  return [null, ...Object.entries(t.picks ?? {}).filter(([k, p]) => p.status === 'done' && p.photos?.length && k.split('+').every(id => offered.has(id))).map(([k]) => k)]
+}
+
+/** Who the first covers show in turn when nobody was chosen (Mixed): the one talking, the next two people seen most,
+ *  then the groups (everyone's single cut-out is ready now, 2026-12-10: not all of them in turn) */
+export function mixedWhos(t: ThumbReady): Array<string | null> {
+  const whos = readyWhos(t)
+  const singles = t.people.filter(p => !p.auto && whos.includes(p.id)).map(p => p.id).slice(0, 2)
+  return [null, ...singles, ...whos.filter(k => k?.includes('+'))]
 }
 
 /** What the browser sends to keep, made safe */
