@@ -212,3 +212,40 @@
   .es-lanes { display: none; }
   .es-panel { flex: 1; }
 }
+
+/* the style reference reel: its own chip and picker button */
+.pe-picker-ref { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; margin-top: 6px; padding: 10px; border-radius: 9px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 55%, var(--border)); background: transparent; color: var(--text); font-weight: 600; cursor: pointer; font-size: 14px; }
+.pe-picker-ref:hover { background: var(--hover); }
+.pe-picker-ref small { font-weight: 400; font-size: 12px; color: var(--text-dim); }
+.pe-chip--ref { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); padding-left: 5px; }
+.pe-chip-ref { flex: none; padding: 2px 7px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); font-size: 11px; font-weight: 700; margin-right: 2px; }
+.pe-bubble-ref { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-muted); margin-bottom: 8px; }
+
+/* the progress card: the percentage, the bar, every step in plain words */
+.pc { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 16px 18px 12px; max-width: 480px; }
+.pc-top { display: flex; align-items: center; gap: 14px; }
+.pc-pct { font-size: 34px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; min-width: 74px; line-height: 1; }
+.pc-pct small { font-size: 16px; color: var(--text-muted); margin-left: 1px; }
+.pc-top-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.pc-top-text b { font-size: 15px; }
+.pc-top-text span { font-size: 12.5px; color: var(--text-dim); }
+.pc-bar { height: 6px; background: var(--hover); border-radius: 6px; margin: 14px 0 12px; overflow: hidden; }
+.pc-bar div { height: 100%; border-radius: 6px; background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 65%, #fff)); transition: width 0.25s linear; position: relative; }
+.pc-bar div::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255,255,255,0.35), transparent); animation: pc-shine 1.8s linear infinite; }
+@keyframes pc-shine { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+.pc-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.pc-step { display: grid; grid-template-columns: 20px 1fr auto; align-items: start; gap: 10px; padding: 5px 2px; font-size: 13.5px; }
+.pc-step--todo { color: var(--text-dim); }
+.pc-step--done { color: var(--text-muted); }
+.pc-step--now { color: var(--text); font-weight: 600; }
+.pc-ic { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; margin-top: 1px; border: 1.5px solid var(--border-strong); }
+.pc-step--done .pc-ic { background: var(--accent); border-color: var(--accent); color: #0A0A0A; font-weight: 800; }
+.pc-step--now .pc-ic { border-color: var(--accent); }
+.pc-spin { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--accent); border-right-color: transparent; animation: pc-rot 0.8s linear infinite; }
+@keyframes pc-rot { to { transform: rotate(360deg); } }
+.pc-lab { display: flex; flex-direction: column; gap: 2px; }
+.pc-lab em { font-style: normal; font-weight: 400; font-size: 12.5px; color: var(--text-dim); }
+.pc-t { font-variant-numeric: tabular-nums; font-size: 12px; color: var(--text-dim); padding-top: 1px; }
+.pc-foot { margin: 10px 0 0; font-size: 12px; color: var(--text-dim); }
+@media (prefers-reduced-motion: reduce) { .pc-bar div::after, .pc-spin { animation: none; } }

@@ -7,6 +7,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useVideoUpload, uploadPace } from '@/modules/upload/useVideoUpload'
 import { EditStudio } from './EditStudio'
+import { ProgressCard } from './ProgressCard'
 import './pro-edit.css'
 
 type Chat = { id: string; title: string; created_at: string; status: string; edits: number }
@@ -14,6 +15,7 @@ type Video = { id: string; title: string | null; duration_ms: number | null; cre
 type Message = {
   id: string; parent_id: string | null; prompt: string | null; takes: { id: string; title: string | null }[]
   status: 'queued' | 'running' | 'done' | 'failed'; progress: number; stage: string | null; error: string | null; created_at: string
+  reference_name?: string | null; history?: { text: string; at: string }[]; stage_at?: string | null; source_s?: number
   video_url?: string | null; reply?: string | null; clip_id?: string | null; changeable?: boolean; editable?: boolean; length_s?: number | null; seconds?: number | null; look?: string | null
 }
 
@@ -55,6 +57,27 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
   const [contactOpen, setContactOpen] = useState(false)
   const [contact, setContact] = useState<Contact>({ phone: '', handle: '', website: '' })
   const [editing, setEditing] = useState<string | null>(null)
+  // the style reference reel (one): uploaded straight to storage, no reading, no credits
+  const [ref, setRef] = useState<{ name: string; key?: string; pct: number; error?: string } | null>(null)
+  const refInput = useRef<HTMLInputElement>(null)
+  const refXhr = useRef<XMLHttpRequest | null>(null)
+  async function pickReference(file: File | undefined) {
+    if (!file) return
+    setPicker(false); setError(null)
+    if (!file.type.startsWith('video/')) { setError('Choose a video for the reference.'); return }
+    refXhr.current?.abort()
+    setRef({ name: file.name, pct: 0 })
+    const r = await fetch('/api/pro-edit/reference', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: file.name, type: file.type, size: file.size }) })
+    const d = await r.json().catch(() => ({}))
+    if (!r.ok) { setRef({ name: file.name, pct: 0, error: d.error ?? 'Could not add the reference.' }); return }
+    const xhr = new XMLHttpRequest(); refXhr.current = xhr
+    xhr.open('PUT', d.url); xhr.setRequestHeader('Content-Type', file.type)
+    xhr.upload.onprogress = e => { if (e.lengthComputable) setRef(v => v && v.name === file.name ? { ...v, pct: Math.round(e.loaded / e.total * 100) } : v) }
+    xhr.onload = () => setRef(v => v && v.name === file.name ? (xhr.status < 300 ? { name: file.name, key: d.key, pct: 100 } : { ...v, error: 'Upload failed. Try again.' }) : v)
+    xhr.onerror = () => setRef(v => v && v.name === file.name ? { ...v, error: 'Upload failed. Try again.' } : v)
+    xhr.send(file)
+  }
+  const refBusy = !!ref && !ref.key && !ref.error
   const [, tick] = useState(0)
   const endRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -111,7 +134,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
     try {
       const res = await fetch(isNew ? '/api/pro-edit' : `/api/pro-edit/${chatId}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(isNew ? { takes: attached, prompt, ...(hasContact ? { contact } : {}) } : { prompt }),
+        body: JSON.stringify(isNew ? { takes: attached, prompt, ...(hasContact ? { contact } : {}), ...(ref?.key ? { reference: { key: ref.key, name: ref.name } } : {}) } : { prompt }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) { setError(data.error ?? 'Could not send. Try again.'); return }
@@ -158,7 +181,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
           {isNew ? (
             <div className="pe-hello">
               <h1>What should I make?</h1>
-              <p>Send one video or several takes, and say how you want it. No prompt? I watch it and decide.</p>
+              <p>Send one video or several takes, and say how you want it. Have a reel whose style you love? Add it as a style reference and I edit yours like it.</p>
             </div>
           ) : messages === null ? (
             <div className="pe-hello"><p>Loading…</p></div>
@@ -179,7 +202,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
             <div className="pe-examples">{CHANGE_EXAMPLES.map(e => <button key={e} type="button" onClick={() => setText(e)}>{e}</button>)}</div>
           )}
           <div className="pe-compose">
-            {isNew && (attached.length > 0 || uploading || upload.state.phase === 'failed' || upload.priceAsk) && (
+            {isNew && (attached.length > 0 || uploading || upload.state.phase === 'failed' || upload.priceAsk || ref) && (
               <div className="pe-attached">
                 {attached.map((id, k) => (
                   <span key={id} className="pe-chip">
@@ -196,6 +219,12 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
                   <span className="pe-chip pe-chip--bad">{upload.state.error}{upload.state.canRetry && <button type="button" className="pe-chip-ok" onClick={upload.retry}>Retry</button>}
                     <button type="button" aria-label="Cancel" onClick={upload.cancel}>×</button></span>
                 )}
+                {ref && (
+                  <span className={`pe-chip pe-chip--ref${ref.error ? ' pe-chip--bad' : ''}`} title="Style reference: your edit is made to look like this reel">
+                    <span className="pe-chip-ref">✦ Style</span>{ref.name}{ref.error ? ` · ${ref.error}` : !ref.key ? ` · ${ref.pct}%` : ''}
+                    <button type="button" aria-label="Remove the reference" onClick={() => { refXhr.current?.abort(); setRef(null) }}>×</button>
+                  </span>
+                )}
                 {attached.length > 1 && <span className="pe-attached-note">{attached.length} takes → one edit</span>}
               </div>
             )}
@@ -205,7 +234,10 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
                   <button type="button" className="pe-plus" onClick={() => setPicker(p => !p)} aria-label="Add videos">＋</button>
                   {picker && (
                     <div className="pe-picker">
-                      <button type="button" className="pe-picker-up" onClick={() => fileRef.current?.click()}>⬆ Upload from this device</button>
+                      <button type="button" className="pe-picker-up" onClick={() => fileRef.current?.click()}>⬆ Upload your takes</button>
+                      <button type="button" className="pe-picker-ref" onClick={() => refInput.current?.click()}>
+                        ✦ Add a style reference<small>A reel whose look you want — your video is edited like it</small>
+                      </button>
                       <div className="pe-picker-label">Your videos</div>
                       <div className="pe-picker-list">
                         {videos.length === 0 && <p className="pe-side-empty">No videos yet.</p>}
@@ -225,6 +257,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
                     </div>
                   )}
                   <input ref={fileRef} type="file" accept="video/*" multiple hidden onChange={e => { pickFiles(e.target.files); e.target.value = '' }} />
+                  <input ref={refInput} type="file" accept="video/*" hidden onChange={e => { pickReference(e.target.files?.[0]); e.target.value = '' }} />
                 </div>
               )}
               <textarea
@@ -232,9 +265,9 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
                 placeholder={isNew ? 'Describe the edit you want (optional)…' : working ? 'Working on it…' : canChange ? 'Ask for a change…' : 'Start a new edit to make another'}
                 disabled={!isNew && !canChange}
                 onChange={e => { setText(e.target.value); e.target.style.height = 'auto'; e.target.style.height = `${Math.min(200, e.target.scrollHeight)}px` }}
-                onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!sending && !uploading) send() } }}
+                onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!sending && !uploading && !refBusy) send() } }}
               />
-              <button type="button" className="pe-send" disabled={sending || uploading || (isNew ? !attached.length : !canChange || !text.trim())} onClick={() => send()} aria-label="Send">↑</button>
+              <button type="button" className="pe-send" disabled={sending || uploading || refBusy || (isNew ? !attached.length : !canChange || !text.trim())} onClick={() => send()} aria-label="Send">↑</button>
             </div>
             {isNew && (
               <div className="pe-contact">
@@ -274,7 +307,6 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
 
 function Turn({ m, first, onEdit }: { m: Message; first: boolean; onEdit?: () => void }) {
   const working = m.status === 'queued' || m.status === 'running'
-  const elapsed = Date.now() - new Date(m.created_at).getTime()
   return (
     <>
       <div className="pe-user">
@@ -282,6 +314,7 @@ function Turn({ m, first, onEdit }: { m: Message; first: boolean; onEdit?: () =>
           {first && m.takes.length > 0 && (
             <div className="pe-bubble-takes">{m.takes.map((t, k) => <span key={t.id} className="pe-chip pe-chip--small"><span className="pe-chip-n">{k + 1}</span>{t.title ?? 'Video'}</span>)}</div>
           )}
+          {m.reference_name && <div className="pe-bubble-ref"><span className="pe-chip-ref">✦ Style</span>{m.reference_name}</div>}
           <div>{m.prompt || (first ? <i>No prompt: watch it and decide.</i> : '')}</div>
         </div>
       </div>
@@ -289,11 +322,8 @@ function Turn({ m, first, onEdit }: { m: Message; first: boolean; onEdit?: () =>
         <div className="pe-avatar">✦</div>
         <div className="pe-ai-body">
           {working && (
-            <div className="pe-progress">
-              <div className="pe-progress-line"><span className="pe-dot" />{m.status === 'queued' ? 'Waiting to start…' : (m.stage ?? 'Working…')}<span className="pe-progress-time">{mins(elapsed)}</span></div>
-              <div className="pe-bar"><div style={{ width: `${Math.max(3, m.progress)}%` }} /></div>
-              <p className="pe-progress-note">{first ? 'A full edit takes about 15–20 minutes. You can leave this page: it keeps going.' : m.prompt?.startsWith('Edited by hand') ? 'Putting in your edits: about 5 minutes.' : 'A change takes a few minutes.'}</p>
-            </div>
+            <ProgressCard status={m.status as 'queued' | 'running'} stage={m.stage} history={m.history ?? []} createdAt={m.created_at} sourceS={m.source_s ?? 60}
+              flow={first ? 'new' : m.prompt?.startsWith('Edited by hand') ? 'manual' : 'change'} reference={m.reference_name} />
           )}
           {m.status === 'failed' && <div className="pe-failed">{m.error}</div>}
           {m.status === 'done' && (

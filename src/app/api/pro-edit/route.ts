@@ -27,7 +27,7 @@ export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null)
   try {
     const takes = Array.isArray(body?.takes) ? body.takes.filter((t: unknown) => typeof t === 'string') : []
-    return NextResponse.json(await startChat(user.id, takes, typeof body?.prompt === 'string' ? body.prompt : '', body?.contact))
+    return NextResponse.json(await startChat(user.id, takes, typeof body?.prompt === 'string' ? body.prompt : '', body?.contact, body?.reference))
   } catch (err: unknown) {
     return apiError(err)
   }

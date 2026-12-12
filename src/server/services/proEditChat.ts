@@ -9,7 +9,8 @@
  */
 import sql from '@/lib/db'
 import { r2, R2_BUCKET } from '@/lib/r2'
-import { GetObjectCommand } from '@aws-sdk/client-s3'
+import { GetObjectCommand, HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
+import { randomUUID } from 'node:crypto'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { proEditOn } from './proEdit'
 
@@ -27,6 +28,12 @@ export interface ChatMessage {
   parent_id: string | null
   prompt: string | null
   takes: { id: string; title: string | null }[]
+  /** The creator's style reference reel, when one was sent */
+  reference_name?: string | null
+  /** Every step so far with when it started (the progress card), and the takes' total length (to size the steps) */
+  history?: { text: string; at: string }[]
+  stage_at?: string | null
+  source_s?: number
   status: 'queued' | 'running' | 'done' | 'failed'
   progress: number
   stage: string | null
@@ -127,8 +134,32 @@ export function cleanContact(c: unknown): Contact | undefined {
   return Object.keys(out).length ? out : undefined
 }
 
+const REF_MAX_BYTES = 300 * 1024 * 1024
+const refPrefix = (userId: string) => `pro_edit_refs/${userId}/`
+
+/** Where the browser puts a style reference reel (a signed upload straight to storage: no reading, no credits) */
+export async function referenceUpload(userId: string, name: string, type: string, size: number): Promise<{ key: string; url: string }> {
+  guard()
+  if (!/^video\//.test(type)) fail('Choose a video for the reference.', 400)
+  if (!(size > 0) || size > REF_MAX_BYTES) fail('The reference video must be under 300 MB.', 400)
+  const ext = (String(name).match(/\.(mp4|mov|m4v|webm)$/i)?.[1] ?? 'mp4').toLowerCase()
+  const key = `${refPrefix(userId)}${randomUUID()}.${ext}`
+  const url = await getSignedUrl(r2, new PutObjectCommand({ Bucket: R2_BUCKET, Key: key, ContentType: type }), { expiresIn: 3600 })
+  return { key, url }
+}
+
+/** A reference sent with a new edit: this account's own upload, there in storage */
+async function checkedReference(userId: string, ref: unknown): Promise<{ key: string; name: string } | null> {
+  const r = (ref && typeof ref === 'object' ? ref : null) as { key?: unknown; name?: unknown } | null
+  if (!r || typeof r.key !== 'string') return null
+  if (!r.key.startsWith(refPrefix(userId)) || r.key.includes('..')) fail('Reference not found.', 404)
+  const head = await r2.send(new HeadObjectCommand({ Bucket: R2_BUCKET, Key: r.key })).catch(() => null)
+  if (!head) fail('The reference video did not finish uploading. Add it again.', 409)
+  return { key: r.key, name: clean(r.name).slice(0, 80) || 'Reference reel' }
+}
+
 /** A new chat: these videos (in order: several are edited into one) and what to make of them */
-export async function startChat(userId: string, takeIds: string[], prompt: string, contactIn?: unknown): Promise<{ id: string }> {
+export async function startChat(userId: string, takeIds: string[], prompt: string, contactIn?: unknown, referenceIn?: unknown): Promise<{ id: string }> {
   guard()
   const takes = await ownedTakes(userId, takeIds)
   await readWords(takes.map(t => t.id))
@@ -136,10 +167,12 @@ export async function startChat(userId: string, takeIds: string[], prompt: strin
   const language = await languageOf(takes[0].id)
   const about = `${language}, one speaker talking to camera${takes.length > 1 ? ` (${takes.length} takes)` : ''}${takes[0].title ? `: ${takes[0].title}` : ''}`
   const ids = takes.map(t => t.id)
+  const reference = await checkedReference(userId, referenceIn)
   const [job] = await sql`INSERT INTO pro_edit_jobs (video_id, user_id, prompt, video_ids)
     VALUES (${ids[0]}, ${userId}, ${style || null}, ${sql.json(ids as never)}) RETURNING id`
   const contact = cleanContact(contactIn)
-  await queue({ pro_edit_job_id: job.id, video_id: ids[0], user_id: userId, language, about, ...(style ? { style } : {}), ...(ids.length > 1 ? { video_ids: ids } : {}), ...(contact ? { contact } : {}) })
+  await queue({ pro_edit_job_id: job.id, video_id: ids[0], user_id: userId, language, about, ...(style ? { style } : {}), ...(ids.length > 1 ? { video_ids: ids } : {}), ...(contact ? { contact } : {}),
+    ...(reference ? { reference_key: reference.key, reference_name: reference.name } : {}) })
   return { id: job.id as string }
 }
 
@@ -152,7 +185,8 @@ async function thread(userId: string, chatId: string) {
       SELECT p.*, 0 AS depth FROM pro_edit_jobs p WHERE p.id = ${chatId} AND p.user_id = ${userId} AND p.parent_id IS NULL
       UNION ALL SELECT p.*, t.depth + 1 FROM pro_edit_jobs p JOIN t ON p.parent_id = t.id
     )
-    SELECT t.id, t.parent_id, t.video_id, t.status, t.progress, t.stage->>'text' AS stage, t.error, t.result, t.created_at,
+    SELECT t.id, t.parent_id, t.video_id, t.status, t.progress, t.stage->>'text' AS stage, t.stage AS stage_json, t.error, t.result, t.created_at,
+      (SELECT payload->>'reference_name' FROM jobs WHERE type = 'pro_edit' AND payload->>'pro_edit_job_id' = t.id::text ORDER BY created_at DESC LIMIT 1) AS reference_name,
       coalesce(t.prompt, (SELECT payload->>'style' FROM jobs WHERE type = 'pro_edit' AND payload->>'pro_edit_job_id' = t.id::text ORDER BY created_at DESC LIMIT 1)) AS prompt,
       coalesce(t.video_ids, (SELECT payload->'video_ids' FROM jobs WHERE type = 'pro_edit' AND payload->>'pro_edit_job_id' = t.id::text ORDER BY created_at DESC LIMIT 1)) AS video_ids
     FROM t ORDER BY t.created_at`
@@ -165,13 +199,19 @@ export async function getChat(userId: string, chatId: string): Promise<{ id: str
   guard()
   const rows = await thread(userId, chatId)
   const allIds = [...new Set(rows.flatMap(r => (Array.isArray(r.video_ids) && r.video_ids.length ? r.video_ids : [r.video_id]) as string[]))]
-  const titles = new Map((await sql`SELECT id, title FROM videos WHERE id = ANY(${allIds})`).map(v => [v.id as string, v.title as string | null]))
+  const vids = await sql`SELECT id, title, duration_ms FROM videos WHERE id = ANY(${allIds})`
+  const titles = new Map(vids.map(v => [v.id as string, v.title as string | null]))
+  const lengthMs = new Map(vids.map(v => [v.id as string, Number(v.duration_ms ?? 0)]))
   const messages = await Promise.all(rows.map(async (r): Promise<ChatMessage> => {
     const ids = (Array.isArray(r.video_ids) && r.video_ids.length ? r.video_ids : [r.video_id]) as string[]
     const res = (r.result ?? {}) as { final_key?: string; reply?: string; clip_id?: string; changeable?: boolean; editable?: boolean; length_s?: number; seconds?: number; look?: { name?: string } }
     const m: ChatMessage = {
       id: r.id, parent_id: r.parent_id, prompt: r.prompt ?? null, takes: r.parent_id ? [] : ids.map(id => ({ id, title: titles.get(id) ?? null })),
       status: r.status, progress: Number(r.progress ?? 0), stage: r.stage ?? null, error: r.status === 'failed' ? friendly(r.error) : null, created_at: r.created_at,
+      reference_name: r.reference_name ?? null,
+      history: Array.isArray((r.stage_json as { history?: unknown } | null)?.history) ? (r.stage_json as { history: { text: string; at: string }[] }).history : [],
+      stage_at: (r.stage_json as { at?: string } | null)?.at ?? null,
+      source_s: Math.round(ids.reduce((a, id) => a + (lengthMs.get(id) ?? 0), 0) / 1000),
     }
     if (r.status === 'done') {
       m.video_url = await sign(res.final_key)
