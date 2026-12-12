@@ -1,11 +1,12 @@
 'use client'
 
 // Pro edit as a chat (like ChatGPT): send videos and a prompt, get the edit back; ask for a change in the next
-// message, or open the edit in the editor and change it by hand. The chats are listed on the left.
-import { useCallback, useEffect, useRef, useState } from 'react'
+// message, or change it by hand in the edit screen (EditStudio). The chats are listed on the left.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useVideoUpload, uploadPace } from '@/modules/upload/useVideoUpload'
+import { EditStudio } from './EditStudio'
 import './pro-edit.css'
 
 type Chat = { id: string; title: string; created_at: string; status: string; edits: number }
@@ -13,7 +14,7 @@ type Video = { id: string; title: string | null; duration_ms: number | null; cre
 type Message = {
   id: string; parent_id: string | null; prompt: string | null; takes: { id: string; title: string | null }[]
   status: 'queued' | 'running' | 'done' | 'failed'; progress: number; stage: string | null; error: string | null; created_at: string
-  video_url?: string | null; reply?: string | null; clip_id?: string | null; changeable?: boolean; length_s?: number | null; seconds?: number | null; look?: string | null
+  video_url?: string | null; reply?: string | null; clip_id?: string | null; changeable?: boolean; editable?: boolean; length_s?: number | null; seconds?: number | null; look?: string | null
 }
 
 const START_EXAMPLES = [
@@ -23,6 +24,19 @@ const START_EXAMPLES = [
   'Clean tech explainer that shows how it works',
 ]
 const CHANGE_EXAMPLES = ['Make the captions yellow', 'Make it shorter, about 30 seconds', 'Less graphics, more of me', 'Use a brighter look']
+
+type Contact = { phone: string; handle: string; website: string }
+/** What the worker finds in a prompt by itself (jobs/pro_edit.ts contactOf): shown under the box so the creator sees it */
+function contactInPrompt(text: string): Partial<Contact> {
+  const out: Partial<Contact> = {}
+  const phone = (text.match(/\+?\d[\d\s-]{6,18}\d/g) ?? []).find(m => { const n = m.replace(/\D/g, '').length; return n >= 8 && n <= 13 })
+  if (phone) out.phone = phone.trim()
+  const handle = text.match(/(?<![\w.])@[A-Za-z0-9_.]{2,30}/)?.[0]
+  if (handle) out.handle = handle.replace(/\.+$/, '')
+  const site = text.match(/(?<![@\w.])(?:https?:\/\/)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|in|co|io|app|org|net|shop|store|me|ai)(?:\/[^\s,)]*)?/i)?.[0]
+  if (site) out.website = site.replace(/^https?:\/\//i, '').replace(/[.,]+$/, '')
+  return out
+}
 
 const mins = (ms: number) => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }
 const dur = (ms: number | null) => (ms ? mins(ms) : '')
@@ -38,6 +52,9 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
   const [error, setError] = useState<string | null>(null)
   const [picker, setPicker] = useState(false)
   const [sideOpen, setSideOpen] = useState(false)
+  const [contactOpen, setContactOpen] = useState(false)
+  const [contact, setContact] = useState<Contact>({ phone: '', handle: '', website: '' })
+  const [editing, setEditing] = useState<string | null>(null)
   const [, tick] = useState(0)
   const endRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -94,7 +111,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
     try {
       const res = await fetch(isNew ? '/api/pro-edit' : `/api/pro-edit/${chatId}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(isNew ? { takes: attached, prompt } : { prompt }),
+        body: JSON.stringify(isNew ? { takes: attached, prompt, ...(hasContact ? { contact } : {}) } : { prompt }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) { setError(data.error ?? 'Could not send. Try again.'); return }
@@ -104,6 +121,12 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
     } finally { setSending(false) }
   }
 
+  const hasContact = !!(contact.phone.trim() || contact.handle.trim() || contact.website.trim())
+  const found = useMemo(() => (isNew ? contactInPrompt(text) : {}), [isNew, text])
+  const shown: Partial<Contact> = {
+    ...found, ...(contact.phone.trim() ? { phone: contact.phone.trim() } : {}), ...(contact.handle.trim() ? { handle: `@${contact.handle.trim().replace(/^@+/, '')}` } : {}),
+    ...(contact.website.trim() ? { website: contact.website.trim() } : {}),
+  }
   const title = (id: string) => videos.find(v => v.id === id)?.title ?? 'Video'
   const chatTitle = isNew ? 'New edit' : chats.find(c => c.id === chatId)?.title ?? 'Pro edit'
 
@@ -141,7 +164,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
             <div className="pe-hello"><p>Loading…</p></div>
           ) : (
             <div className="pe-thread">
-              {messages.map((m, i) => <Turn key={m.id} m={m} first={i === 0} />)}
+              {messages.map((m, i) => <Turn key={m.id} m={m} first={i === 0} onEdit={!working && m.id === lastDone?.id && m.editable ? () => setEditing(m.id) : undefined} />)}
               <div ref={endRef} />
             </div>
           )}
@@ -213,15 +236,43 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
               />
               <button type="button" className="pe-send" disabled={sending || uploading || (isNew ? !attached.length : !canChange || !text.trim())} onClick={() => send()} aria-label="Send">↑</button>
             </div>
+            {isNew && (
+              <div className="pe-contact">
+                <button type="button" className={`pe-contact-toggle${contactOpen ? ' pe-contact-toggle--on' : ''}`} onClick={() => setContactOpen(o => !o)}>
+                  ☎ Contact details{hasContact ? ' · added' : ''} <span aria-hidden>{contactOpen ? '▴' : '▾'}</span>
+                </button>
+                {!contactOpen && Object.keys(shown).length > 0 && (
+                  <span className="pe-contact-found">Shown on screen exactly: {[shown.phone, shown.handle, shown.website].filter(Boolean).join(' · ')}</span>
+                )}
+                {contactOpen && (
+                  <div className="pe-contact-fields">
+                    <label><span>Phone / WhatsApp</span>
+                      <input inputMode="tel" placeholder={found.phone ?? '+91 98765 43210'} maxLength={24} value={contact.phone}
+                        onChange={e => setContact(c => ({ ...c, phone: e.target.value.replace(/[^\d+\s-]/g, '') }))} /></label>
+                    <label><span>Instagram</span>
+                      <div className="pe-contact-at"><b>@</b><input placeholder={found.handle?.slice(1) ?? 'yourbrand'} maxLength={31} value={contact.handle}
+                        onChange={e => setContact(c => ({ ...c, handle: e.target.value.replace(/^@+/, '').replace(/[^A-Za-z0-9_.]/g, '') }))} /></div></label>
+                    <label><span>Website</span>
+                      <input inputMode="url" placeholder={found.website ?? 'yourbrand.in'} maxLength={60} value={contact.website}
+                        onChange={e => setContact(c => ({ ...c, website: e.target.value.replace(/\s/g, '') }))} /></label>
+                    <p className="pe-contact-note">Shown exactly as typed on the call-to-action and closing card where you say “call us”, “DM”, “follow”. A number or @handle written in your prompt is picked up too.</p>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-          <p className="pe-foot">{isNew ? 'Several videos are edited into one, in this order.' : 'Ask for a change here, or open the edit in the editor to change any bit by hand.'}</p>
+          <p className="pe-foot">{isNew ? 'Several videos are edited into one, in this order.' : 'Ask for a change here, or press Edit video to change captions, graphics, B-roll, music and the end card yourself.'}</p>
         </div>
       </main>
+      {editing && chatId && (
+        <EditStudio chatId={chatId} editId={editing} onClose={() => setEditing(null)}
+          onApplied={() => { setEditing(null); loadChat(); loadList() }} />
+      )}
     </div>
   )
 }
 
-function Turn({ m, first }: { m: Message; first: boolean }) {
+function Turn({ m, first, onEdit }: { m: Message; first: boolean; onEdit?: () => void }) {
   const working = m.status === 'queued' || m.status === 'running'
   const elapsed = Date.now() - new Date(m.created_at).getTime()
   return (
@@ -241,7 +292,7 @@ function Turn({ m, first }: { m: Message; first: boolean }) {
             <div className="pe-progress">
               <div className="pe-progress-line"><span className="pe-dot" />{m.status === 'queued' ? 'Waiting to start…' : (m.stage ?? 'Working…')}<span className="pe-progress-time">{mins(elapsed)}</span></div>
               <div className="pe-bar"><div style={{ width: `${Math.max(3, m.progress)}%` }} /></div>
-              <p className="pe-progress-note">{first ? 'A full edit takes about 15–20 minutes. You can leave this page: it keeps going.' : 'A change takes a few minutes.'}</p>
+              <p className="pe-progress-note">{first ? 'A full edit takes about 15–20 minutes. You can leave this page: it keeps going.' : m.prompt?.startsWith('Edited by hand') ? 'Putting in your edits: about 5 minutes.' : 'A change takes a few minutes.'}</p>
             </div>
           )}
           {m.status === 'failed' && <div className="pe-failed">{m.error}</div>}
@@ -252,6 +303,7 @@ function Turn({ m, first }: { m: Message; first: boolean }) {
               {m.video_url && <video className="pe-video" src={m.video_url} controls playsInline preload="metadata" />}
               <div className="pe-actions">
                 {m.video_url && <a className="pe-btn pe-btn--main" href={m.video_url} download>Download</a>}
+                {onEdit && <button type="button" className="pe-btn pe-btn--edit" onClick={onEdit}>✎ Edit video</button>}
                 {m.clip_id && <Link className="pe-btn" href={`/editor/${m.clip_id}`}>Open in editor</Link>}
               </div>
               <p className="pe-meta">{[m.length_s ? `${Math.round(m.length_s)} s video` : '', m.look ? `${m.look} look` : '', m.seconds ? `made in ${mins(m.seconds * 1000)}` : ''].filter(Boolean).join(' · ')}</p>

@@ -37,6 +37,8 @@ export interface ChatMessage {
   reply?: string | null
   clip_id?: string | null
   changeable?: boolean
+  /** The edit screen can open it (the worker saved what is in it: elements.json) */
+  editable?: boolean
   length_s?: number | null
   seconds?: number | null
   look?: string | null
@@ -110,8 +112,23 @@ async function queue(payload: Record<string, unknown>) {
   await sql`INSERT INTO jobs (type, payload, status) VALUES ('pro_edit', ${sql.json(payload as never)}, 'queued')`
 }
 
+export interface Contact { phone?: string; handle?: string; website?: string }
+/** The New edit form's contact fields: shown on screen exactly as typed (the worker also finds them in the prompt) */
+export function cleanContact(c: unknown): Contact | undefined {
+  if (!c || typeof c !== 'object') return undefined
+  const o = c as Record<string, unknown>
+  const out: Contact = {}
+  const phone = String(o.phone ?? '').replace(/[^\d+\s-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24)
+  if (phone.replace(/\D/g, '').length >= 6) out.phone = phone
+  const handle = String(o.handle ?? '').trim().replace(/^@*/, '').replace(/[^A-Za-z0-9_.]/g, '').slice(0, 30)
+  if (handle.length >= 2) out.handle = `@${handle}`
+  const website = String(o.website ?? '').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '').replace(/\s/g, '').slice(0, 60)
+  if (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(website)) out.website = website
+  return Object.keys(out).length ? out : undefined
+}
+
 /** A new chat: these videos (in order: several are edited into one) and what to make of them */
-export async function startChat(userId: string, takeIds: string[], prompt: string): Promise<{ id: string }> {
+export async function startChat(userId: string, takeIds: string[], prompt: string, contactIn?: unknown): Promise<{ id: string }> {
   guard()
   const takes = await ownedTakes(userId, takeIds)
   await readWords(takes.map(t => t.id))
@@ -121,7 +138,8 @@ export async function startChat(userId: string, takeIds: string[], prompt: strin
   const ids = takes.map(t => t.id)
   const [job] = await sql`INSERT INTO pro_edit_jobs (video_id, user_id, prompt, video_ids)
     VALUES (${ids[0]}, ${userId}, ${style || null}, ${sql.json(ids as never)}) RETURNING id`
-  await queue({ pro_edit_job_id: job.id, video_id: ids[0], user_id: userId, language, about, ...(style ? { style } : {}), ...(ids.length > 1 ? { video_ids: ids } : {}) })
+  const contact = cleanContact(contactIn)
+  await queue({ pro_edit_job_id: job.id, video_id: ids[0], user_id: userId, language, about, ...(style ? { style } : {}), ...(ids.length > 1 ? { video_ids: ids } : {}), ...(contact ? { contact } : {}) })
   return { id: job.id as string }
 }
 
@@ -150,7 +168,7 @@ export async function getChat(userId: string, chatId: string): Promise<{ id: str
   const titles = new Map((await sql`SELECT id, title FROM videos WHERE id = ANY(${allIds})`).map(v => [v.id as string, v.title as string | null]))
   const messages = await Promise.all(rows.map(async (r): Promise<ChatMessage> => {
     const ids = (Array.isArray(r.video_ids) && r.video_ids.length ? r.video_ids : [r.video_id]) as string[]
-    const res = (r.result ?? {}) as { final_key?: string; reply?: string; clip_id?: string; changeable?: boolean; length_s?: number; seconds?: number; look?: { name?: string } }
+    const res = (r.result ?? {}) as { final_key?: string; reply?: string; clip_id?: string; changeable?: boolean; editable?: boolean; length_s?: number; seconds?: number; look?: { name?: string } }
     const m: ChatMessage = {
       id: r.id, parent_id: r.parent_id, prompt: r.prompt ?? null, takes: r.parent_id ? [] : ids.map(id => ({ id, title: titles.get(id) ?? null })),
       status: r.status, progress: Number(r.progress ?? 0), stage: r.stage ?? null, error: r.status === 'failed' ? friendly(r.error) : null, created_at: r.created_at,
@@ -160,6 +178,7 @@ export async function getChat(userId: string, chatId: string): Promise<{ id: str
       m.reply = res.reply ?? null
       m.clip_id = res.clip_id ?? null
       m.changeable = res.changeable !== false && !!res.final_key
+      m.editable = res.editable === true
       m.length_s = res.length_s ?? null
       m.seconds = res.seconds ?? null
       m.look = res.look?.name ?? null
@@ -186,6 +205,97 @@ export async function sendChange(userId: string, chatId: string, prompt: string)
   const [job] = await sql`INSERT INTO pro_edit_jobs (video_id, user_id, prompt, video_ids, parent_id)
     VALUES (${ids[0]}, ${userId}, ${change}, ${sql.json(ids as never)}, ${last!.id}) RETURNING id`
   await queue({ pro_edit_job_id: job.id, video_id: ids[0], user_id: userId, language, about, style: change, parent_id: last!.id, ...(ids.length > 1 ? { video_ids: ids } : {}) })
+  return { id: job.id as string }
+}
+
+// ── The edit screen: a finished edit changed by hand (captions, graphics' words, B-roll, music, end card) ──────────
+
+export interface Elements {
+  caption_language: 'roman' | 'native'
+  captions: { from: number; to: number; start_ms: number; end_ms: number; text: string }[]
+  graphics: { n: number; template: string; start_ms: number; end_ms: number; placed: boolean; off: boolean; fields: { path: string; label: string; value: string }[] }[]
+  broll: { n: number; start_ms: number; end_ms: number; idea: string; kind: string; off: boolean }[]
+  music: { on: boolean; mood: string | null; volume_db: number | null }
+  end_card: { text: string; subtitle: string; cta: string } | null
+}
+export interface ManualEdits {
+  captions?: { from: number; to: number; text: string }[]
+  graphics?: { n: number; off?: boolean; fields?: Record<string, string> }[]
+  broll?: { n: number; off: boolean }[]
+  music?: { on?: boolean; volume_db?: number }
+  end_card?: { off?: boolean; text?: string; subtitle?: string; cta?: string }
+}
+
+/** What is in one finished edit of this chat, for the edit screen, with its video */
+export async function getElements(userId: string, chatId: string, editId: string): Promise<{ edit_id: string; video_url: string | null; elements: Elements }> {
+  guard()
+  const rows = await thread(userId, chatId)
+  const edit = rows.find(r => r.id === editId)
+  if (!edit || edit.status !== 'done') fail('Not found', 404)
+  const res = (edit!.result ?? {}) as { final_key?: string; editable?: boolean }
+  if (!res.editable) fail('This edit was made before the edit screen existed: ask for the change in the chat instead.', 409)
+  const obj = await r2.send(new GetObjectCommand({ Bucket: R2_BUCKET, Key: `pro_edits/${editId}/elements.json` })).catch(() => null)
+  const text = await obj?.Body?.transformToString().catch(() => null)
+  if (!text) fail('This edit cannot be opened in the edit screen.', 409)
+  return { edit_id: editId, video_url: await sign(res.final_key), elements: JSON.parse(text!) as Elements }
+}
+
+const str = (v: unknown, max: number) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max)
+const idx = (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) < 100000 ? (v as number) : null
+
+/** Only what the edit screen can change, in size */
+function cleanManual(m: unknown): ManualEdits {
+  const o = (m && typeof m === 'object' ? m : {}) as Record<string, unknown>
+  const out: ManualEdits = {}
+  if (Array.isArray(o.captions)) out.captions = o.captions.slice(0, 400).flatMap(c => {
+    const from = idx(c?.from), to = idx(c?.to)
+    return from !== null && to !== null && to >= from ? [{ from, to, text: str(c?.text, 200) }] : []
+  })
+  if (Array.isArray(o.graphics)) out.graphics = o.graphics.slice(0, 80).flatMap(g => {
+    const n = idx(g?.n)
+    if (n === null) return []
+    const fields: Record<string, string> = {}
+    for (const [k, v] of Object.entries((g?.fields && typeof g.fields === 'object' ? g.fields : {}) as Record<string, unknown>).slice(0, 40)) {
+      if (/^[\w.]{1,60}$/.test(k) && !k.split('.').some(p => ['__proto__', 'prototype', 'constructor'].includes(p))) fields[k] = str(v, 160)
+    }
+    return [{ n, ...(typeof g?.off === 'boolean' ? { off: g.off } : {}), ...(Object.keys(fields).length ? { fields } : {}) }]
+  })
+  if (Array.isArray(o.broll)) out.broll = o.broll.slice(0, 80).flatMap(b => idx(b?.n) !== null && typeof b?.off === 'boolean' ? [{ n: b.n as number, off: b.off as boolean }] : [])
+  if (o.music && typeof o.music === 'object') {
+    const mu = o.music as Record<string, unknown>
+    out.music = { ...(typeof mu.on === 'boolean' ? { on: mu.on } : {}), ...(typeof mu.volume_db === 'number' && Number.isFinite(mu.volume_db) ? { volume_db: Math.max(-36, Math.min(-12, mu.volume_db)) } : {}) }
+  }
+  if (o.end_card && typeof o.end_card === 'object') {
+    const e = o.end_card as Record<string, unknown>
+    out.end_card = { ...(e.off === true ? { off: true } : {}) }
+    for (const k of ['text', 'subtitle', 'cta'] as const) if (typeof e[k] === 'string') out.end_card[k] = str(e[k], 120)
+  }
+  for (const k of Object.keys(out) as (keyof ManualEdits)[]) {
+    const v = out[k]
+    if (Array.isArray(v) ? !v.length : !Object.keys(v ?? {}).length) delete out[k]
+  }
+  return out
+}
+
+/** The creator's edits from the edit screen: a new edit made from that one, exactly as typed (no AI in between) */
+export async function sendManual(userId: string, chatId: string, editId: string, manualIn: unknown): Promise<{ id: string }> {
+  guard()
+  const manual = cleanManual(manualIn)
+  if (!Object.keys(manual).length) fail('Nothing was changed.', 400)
+  const rows = await thread(userId, chatId)
+  if (rows.some(r => r.status === 'queued' || r.status === 'running')) fail('Wait for this edit to finish, then make your changes.', 409)
+  const base = rows.find(r => r.id === editId)
+  if (!base || base.status !== 'done') fail('Not found', 404)
+  if (!(base!.result as { editable?: boolean } | null)?.editable) fail('This edit cannot be opened in the edit screen.', 409)
+  const ids = (Array.isArray(base!.video_ids) && base!.video_ids.length ? base!.video_ids : [base!.video_id]) as string[]
+  const language = await languageOf(ids[0])
+  const parts = [manual.captions?.length && `${manual.captions.length} caption${manual.captions.length === 1 ? '' : 's'}`,
+    manual.graphics?.length && `${manual.graphics.length} graphic${manual.graphics.length === 1 ? '' : 's'}`,
+    manual.broll?.length && 'B-roll', manual.music && 'music', manual.end_card && 'end card'].filter(Boolean)
+  const label = `Edited by hand: ${parts.join(', ')}`
+  const [job] = await sql`INSERT INTO pro_edit_jobs (video_id, user_id, prompt, video_ids, parent_id)
+    VALUES (${ids[0]}, ${userId}, ${label}, ${sql.json(ids as never)}, ${base!.id}) RETURNING id`
+  await queue({ pro_edit_job_id: job.id, video_id: ids[0], user_id: userId, language, parent_id: base!.id, manual, ...(ids.length > 1 ? { video_ids: ids } : {}) })
   return { id: job.id as string }
 }
 

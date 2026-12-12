@@ -20,14 +20,14 @@ export async function GET(req: NextRequest) {
   }
 }
 
-// A new chat: { takes: [video ids, in order], prompt }
+// A new chat: { takes: [video ids, in order], prompt, contact?: { phone, handle, website } }
 export async function POST(req: NextRequest) {
   const user = await requireUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const body = await req.json().catch(() => null)
   try {
     const takes = Array.isArray(body?.takes) ? body.takes.filter((t: unknown) => typeof t === 'string') : []
-    return NextResponse.json(await startChat(user.id, takes, typeof body?.prompt === 'string' ? body.prompt : ''))
+    return NextResponse.json(await startChat(user.id, takes, typeof body?.prompt === 'string' ? body.prompt : '', body?.contact))
   } catch (err: unknown) {
     return apiError(err)
   }
