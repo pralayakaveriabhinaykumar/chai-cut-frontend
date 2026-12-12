@@ -18,11 +18,13 @@
  * Its words (spellings, hidden words, lines, hashtags, tone) came in Phase 5 (2026-10-28: lib/brandWords.ts),
  * under a new key too.
  */
-import type { CaptionStyle, AnimationType } from './types'
+import type { CaptionStyle, AnimationType, CaptionGradient } from './types'
 import { cleanCardLook, DEFAULT_CARD_LOOK, type CardLook } from './brandCard'
 import { cleanBrandWords, NO_BRAND_WORDS, type BrandWords } from '../brandWords'
 
 export type LogoCorner = 'tl' | 'tr' | 'bl' | 'br'
+/** The part of a picture shown, as shares of it (and whether it's mirrored): components/editor/PhotoCropper PhotoEdit */
+export interface LogoCrop { x: number; y: number; w: number; h: number; mirror: boolean }
 /** When the logo shows: the whole clip, or only its first / last seconds */
 export type LogoShow = 'all' | 'start' | 'end'
 
@@ -42,6 +44,8 @@ export interface BrandCaptions {
   /** All small letters (the Capitals "aa" — user, 2026-11-12: it did nothing in the brand kit); never with uppercase */
   lowercase?: boolean
   words_per_line: number | null
+  /** The text colour as a gradient (user, 2026-12-12: Look → Text fill in the kit); null or absent: the solid `color` */
+  gradient?: CaptionGradient | null
 }
 
 /**
@@ -60,9 +64,10 @@ export const MAX_MORE_CAPTIONS = 2
 export interface BrandKitData {
   /**
    * main: the Branded card's background and frame bands; accent: the @handle on the card; extra:
-   * up to MAX_EXTRA_COLORS more brand colours — all of them quick picks in the editor's colour choices
+   * up to MAX_EXTRA_COLORS more brand colours — all of them quick picks in the editor's colour choices.
+   * auto: set by a logo (or "Use logo colours") and not changed by hand since — a new logo may replace them (user, 2026-12-12)
    */
-  colors: { main: string; accent: string; extra: string[] }
+  colors: { main: string; accent: string; extra: string[]; auto?: boolean }
   logo: {
     /** Storage path of the uploaded logo (brand/<user>/…); null = no logo */
     path: string | null
@@ -70,6 +75,11 @@ export interface BrandKitData {
     ratio: number | null
     /** The logo's own colours, read when it was uploaded (up to 5): offered under the kit's colours; [] = none read */
     colours: string[]
+    /**
+     * The picture as uploaded, and the part of it the logo shows (user, 2026-12-12: Adjust): the logo itself is that part,
+     * made into its own file, so clips and exports need nothing new. null: the logo is the whole picture.
+     */
+    source?: { path: string; crop: LogoCrop } | null
     corner: LogoCorner
     /** Placed anywhere (dragged on the kit's preview): its top-left as shares of the frame; null = in its corner */
     x: number | null
@@ -191,12 +201,12 @@ export const LOGO_MARGIN = 0.04
 // (size: the caption size a new kit starts at, as the editor's DEFAULT_CAPTION_STYLE — user, 2026-11-16)
 export const DEFAULT_BRAND_CAPTIONS: BrandCaptions = {
   on: false, template: null, animation: 'karaoke', font: null, size: 100, color: '#ffffff', highlight_color: '#ffe700',
-  uppercase: false, words_per_line: null,
+  uppercase: false, words_per_line: null, gradient: null,
 }
 
 export const DEFAULT_BRAND_KIT: BrandKitData = {
   colors: { main: '#1c1c22', accent: '#c8ff00', extra: [] },
-  logo: { path: null, ratio: null, colours: [], corner: 'tr', x: null, y: null, size: 0.18, opacity: 0.9, show: 'all', seconds: 3, safe: true, smart: true },
+  logo: { path: null, ratio: null, colours: [], source: null, corner: 'tr', x: null, y: null, size: 0.18, opacity: 0.9, show: 'all', seconds: 3, safe: true, smart: true },
   captions: DEFAULT_BRAND_CAPTIONS,
   frames: { corners: null },
   lock: false,
@@ -247,6 +257,7 @@ export function cleanBrandKitData(raw: unknown, userId?: string): BrandKitData {
       main: color(d.colors?.main, def.colors.main), accent: color(d.colors?.accent, def.colors.accent),
       extra: (Array.isArray(d.colors?.extra) ? d.colors.extra : []).filter((c: unknown) => typeof c === 'string' && HEX.test(c))
         .map((c: string) => c.toLowerCase()).slice(0, MAX_EXTRA_COLORS),
+      ...(d.colors?.auto === true ? { auto: true } : {}),
     },
     logo: {
       path,
@@ -254,6 +265,7 @@ export function cleanBrandKitData(raw: unknown, userId?: string): BrandKitData {
       colours: path && Array.isArray(logo.colours)
         ? [...new Set((logo.colours as unknown[]).filter((c): c is string => typeof c === 'string' && HEX.test(c)).map(c => c.toLowerCase()))].slice(0, 5)
         : [],
+      source: path ? cleanLogoSource(logo.source, userId) : null,
       corner: (['tl', 'tr', 'bl', 'br'] as const).includes(logo.corner as LogoCorner) ? logo.corner as LogoCorner : def.logo.corner,
       x: placed ? num(logo.x, 0, 1, 0) : null,
       y: placed ? num(logo.y, 0, 1, 0) : null,
@@ -276,6 +288,7 @@ export function cleanBrandKitData(raw: unknown, userId?: string): BrandKitData {
       uppercase: cap.uppercase === true,
       lowercase: cap.lowercase === true && cap.uppercase !== true,
       words_per_line: typeof cap.words_per_line === 'number' ? Math.round(num(cap.words_per_line, 1, 10, 3)) : null,
+      gradient: cleanGradient(cap.gradient),
     },
     fonts: (Array.isArray(d.fonts) ? d.fonts : [])
       .filter((f: any) => f && isBrandFont(f.family))
@@ -323,6 +336,15 @@ export function cleanBrandKitData(raw: unknown, userId?: string): BrandKitData {
   }
 }
 
+/** A logo's kept original and its crop made safe: only the user's own upload, the crop inside the picture */
+function cleanLogoSource(raw: unknown, userId?: string): { path: string; crop: LogoCrop } | null {
+  const s = raw && typeof raw === 'object' ? raw as Record<string, any> : null
+  if (!s || typeof s.path !== 'string' || s.path.includes('..') || !s.path.startsWith(userId ? `brand/${userId}/` : 'brand/')) return null
+  const c = s.crop && typeof s.crop === 'object' ? s.crop : {}
+  const w = num(c.w, 0.05, 1, 1), h = num(c.h, 0.05, 1, 1)
+  return { path: s.path, crop: { x: num(c.x, 0, 1 - w, 0), y: num(c.y, 0, 1 - h, 0), w, h, mirror: c.mirror === true } }
+}
+
 /** A ready text style made safe; anything missing or wrong takes `fallback`'s */
 function cleanTextStyle(raw: unknown, fallback: BrandTextStyle): BrandTextStyle {
   const t = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
@@ -351,7 +373,15 @@ function cleanCaptions(raw: unknown): BrandCaptions {
     uppercase: cap.uppercase === true,
     lowercase: cap.lowercase === true && cap.uppercase !== true,
     words_per_line: typeof cap.words_per_line === 'number' ? Math.round(num(cap.words_per_line, 1, 10, 3)) : null,
+    gradient: cleanGradient(cap.gradient),
   }
+}
+
+/** A caption gradient made safe (modules/captions/gradient.ts gradientOf): two colours and down or right; else none */
+export function cleanGradient(raw: unknown): CaptionGradient | null {
+  const g = raw && typeof raw === 'object' ? raw as Record<string, unknown> : null
+  if (!g || typeof g.from !== 'string' || typeof g.to !== 'string' || !HEX.test(g.from) || !HEX.test(g.to)) return null
+  return { from: g.from.toLowerCase(), to: g.to.toLowerCase(), dir: g.dir === 'right' ? 'right' : 'down' }
 }
 
 /**
@@ -407,13 +437,21 @@ export const captionCaseOf = (c: BrandCaptions): 'title' | 'upper' | 'lower' => 
 export function brandCaptionStyle(c: BrandCaptions): Partial<CaptionStyle> {
   return {
     template: c.template, animation: c.animation, font: c.font, size: c.size, color: c.color,
-    highlight_color: c.highlight_color, uppercase: c.uppercase, words_per_line: c.words_per_line,
+    highlight_color: c.highlight_color, uppercase: c.uppercase, words_per_line: c.words_per_line, gradient: c.gradient ?? null,
   }
 }
 
-/** The caption style a kit gives captions styled `cur`: a kit that names no font leaves them the one they have */
+/**
+ * The caption style a kit gives captions styled `cur`: a kit that names no font leaves them the one they
+ * have — but a kit with a caption look and no font, on English-letter captions in a default font
+ * (Roboto, or a script's Noto font), draws them in the look's own font (font null, as picking the look
+ * in the editor does: applyTemplate). Until 2026-12-12 they stayed Roboto: the look's font never showed.
+ */
 export function brandCaptionStyleOn(c: BrandCaptions, cur: Partial<CaptionStyle>): Partial<CaptionStyle> {
-  return { ...brandCaptionStyle(c), font: c.font ?? cur.font ?? null } as Partial<CaptionStyle>
+  const latin = cur.language === 'roman' || cur.font === 'roboto'
+  const usual = !cur.font || cur.font === 'roboto' || cur.font.startsWith('noto-sans-')
+  const font = c.font ?? (c.template && latin && usual ? null : cur.font ?? null)
+  return { ...brandCaptionStyle(c), font } as Partial<CaptionStyle>
 }
 
 /** When the logo shows on a clip `lengthMs` long: [start, end] ms */
@@ -482,10 +520,37 @@ export function pickLogoCorner(logo: BrandKitData['logo'], avoid: FrameRect[]): 
   return (clear ?? scored.reduce((best, x) => (x.v < best.v - 1e-6 ? x : best))).c
 }
 
-/** Where a kit's logo goes on a clip: placed by hand — there; else in its corner, or the clearest one (logo.smart) */
+/**
+ * Where a kit's logo goes on a clip: placed by hand — there; else in its corner, or the clearest spot (logo.smart):
+ * a clear corner, the kit's first; with none clear, a corner moved just past what it covers (below text at the top,
+ * above it at the bottom — user, 2026-12-12: the logo sat on the hook), else the corner covering least.
+ * The worker's lib/brandKit.ts placedLogo does the same: keep them in step.
+ */
 export function brandLogoBox(logo: BrandKitData['logo'], avoid: FrameRect[] = []): FrameRect {
   if (logo.x !== null || !logo.smart || !avoid.length) return logoBox(logo)
-  return logoBox(logo, 1080, 1920, pickLogoCorner(logo, avoid))
+  const order = [...new Set<LogoCorner>([logo.corner, 'tr', 'tl', 'br', 'bl'])]
+  const cost = (b: FrameRect) => avoid.reduce((t, a) => t + overlapArea(b, a), 0)
+  const spots = order.map(c => logoBox(logo, 1080, 1920, c))
+  for (const [i, c] of order.entries()) {
+    const b = spots[i], hit = avoid.filter(a => overlapArea(b, a) > 1e-4)
+    if (!hit.length) continue
+    const y = c.startsWith('t') ? Math.max(...hit.map(a => a.y + a.h)) + 0.01 : Math.min(...hit.map(a => a.y)) - 0.01 - b.h
+    if (y >= 0 && y + b.h <= 1) spots.push({ ...b, y: r4(y) })
+  }
+  const scored = spots.map(b => ({ b, v: cost(b) }))
+  return (scored.find(x => x.v < 1e-4) ?? scored.reduce((best, x) => (x.v < best.v - 1e-6 ? x : best))).b
+}
+
+/**
+ * The room a text on the clip takes (shares of the 1080 × 1920 frame), for the logo to keep off: one with no place
+ * (x null: the hook) runs across the middle at its y; one placed, from its top-left, as wide as its box or its words
+ */
+export function textBand(o: { x?: number | null; y?: number | null; w?: number | null; h?: number | null; size?: number | null; text?: string | null }): FrameRect {
+  const size = o.size ?? 72, lines = Math.max(1, (o.text ?? '').split('\n').length)
+  const h = o.h && o.h > 0 ? o.h : (size * 1.25 * lines) / 1920
+  if (o.x == null) return { x: 0.05, y: o.y ?? 0.15, w: 0.9, h }
+  const longest = Math.max(1, ...(o.text ?? '').split('\n').map(l => l.length))
+  return { x: o.x, y: o.y ?? 0.1, w: o.w && o.w > 0 ? o.w : Math.min(1 - o.x, (longest * size * 0.55) / 1080), h }
 }
 
 /**
@@ -544,6 +609,35 @@ export function withFoundBrand(cur: BrandKitData, f: FoundBrand): BrandKitData {
     logo: f.logo ? { ...cur.logo, path: f.logo.path, ratio: f.logo.ratio ?? cur.logo.ratio ?? 1, colours: f.logo.colours ?? [] } : cur.logo,
     title: f.font ? { ...cur.title, font: f.font } : cur.title,
   }
+}
+
+/** A colour that reads well beside `hex`: white beside a dark one, black beside a light one */
+export function partnerColour(hex: string): string {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.55 ? '#000000' : '#ffffff'
+}
+
+/** A logo's colours as Primary and Secondary: its first two, or its one colour and a partner for it (user, 2026-12-12) */
+export function logoKitColours(palette: string[]): { main: string; accent: string } | null {
+  if (!palette.length) return null
+  const main = palette[0].toLowerCase()
+  return { main, accent: (palette[1] ?? partnerColour(main)).toLowerCase() }
+}
+
+/**
+ * The colours a newly uploaded logo puts on a kit (user, 2026-12-12): the kit's colours change only when nobody
+ * chose them — still the starting ones, marked as a logo's (colors.auto: kept through Remove), or, on a kit from
+ * before that mark, the previous logo's (by "Use logo colours" or the older rule that kept the starting Secondary).
+ * Null: they stay (the user picked them).
+ */
+export function coloursForNewLogo(cur: BrandKitData, palette: string[]): BrandKitData['colors'] | null {
+  const next = logoKitColours(palette)
+  if (!next || cur.colors.extra.length) return null
+  const main = cur.colors.main.toLowerCase(), accent = cur.colors.accent.toLowerCase()
+  const starting = main === DEFAULT_BRAND_KIT.colors.main && accent === DEFAULT_BRAND_KIT.colors.accent
+  const was = logoKitColours(cur.logo.colours ?? [])
+  const fromLogo = !!was && main === was.main && (accent === was.accent || accent === DEFAULT_BRAND_KIT.colors.accent)
+  return starting || cur.colors.auto === true || fromLogo ? { ...next, extra: [], auto: true } : null
 }
 
 /** What was found, named for the user ("logo, colours, font, name") */

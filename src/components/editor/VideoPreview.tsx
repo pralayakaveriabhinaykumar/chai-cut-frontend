@@ -1468,8 +1468,9 @@ const SPOKEN_POP = 1.08         // karaoke and the colour-only caption styles: t
 const SPOKEN_POP_MS = 80        // (grown and shrunk back this fast; render.py _SPOKEN_POP_MS)
 const DEFAULT_STROKE = 5        // the default captions' outline and soft shadow (px at 1080 wide: render.py)
 const DEFAULT_SHADOW = 3
-/** English letters in these captions are drawn in Roboto: written in English letters, or a script's Noto font (none of its own) — render.py _no_latin_font */
-const noLatinFont = (style: Partial<CaptionStyle>) => style.language === 'roman' || (style.font ?? 'noto-sans-telugu').startsWith('noto-sans-')
+/** English letters in these captions are drawn in Roboto: no font picked, or a script's Noto font (none of its own) — render.py _no_latin_font.
+ *  A font with English letters (the editor's, a brand kit's) draws them, in English-letter captions too (until 2026-12-12 always Roboto there) */
+const noLatinFont = (style: Partial<CaptionStyle>) => (style.font ?? 'noto-sans-telugu').startsWith('noto-sans-')
 /** The spoken word's size at `t` (said from `on` until `off`): grown, and shrinking back once said, as libass \t does */
 function spokenPop(t: number, on: number, off: number): number {
   if (t >= on && t < off) return 1 + (SPOKEN_POP - 1) * Math.min(1, (t - on) / SPOKEN_POP_MS)
@@ -1568,6 +1569,8 @@ function letterFallbacks(text: string, font?: string | null): string {
 function textFamily(o: Pick<TextOverlayType, 'text' | 'font'>, bundled: { family: string } | null): string {
   const more = letterFallbacks(o.text ?? '', o.font)
   if (bundled) return `"${bundled.family}", ${more}sans-serif`
+  // ("Standard": the export draws it in Roboto, bold as this asks — render.py _find_font_path; it was the browser's own sans here)
+  if (!o.font || o.font === 'sans-serif') return `"${exportFont('roboto').family}", ${more}sans-serif`
   if (!more) return o.font ?? 'sans-serif'
   return `${o.font && o.font !== 'sans-serif' ? `${o.font}, ` : ''}${more}sans-serif`
 }
@@ -1655,8 +1658,8 @@ function drawPresetCaptions(
   // script otherwise in its Noto font, as the export: until 2026-11-19 a caption style's Telugu with no
   // font picked fell to the PC's own font here, ~25% bigger than the export's)
   const plain = captionFont(latin && noLatinFont(style) ? 'roboto' : (style.font ?? 'noto-sans-telugu'), scriptW)
-  // A font picked over the caption style's own (user, 2026-11-12) is drawn instead of it.
-  // ⚠️ The export (backend) still draws the style's own font: to be matched there
+  // A font picked over the caption style's own (user, 2026-11-12) is drawn instead of it (the export
+  // the same since 2026-12-12: render.py _picked_font)
   const ownFont = tpl && latin && !style.font
   const baseFont: DrawFont = (ownFont ? templateFont(tpl.font) : null) ?? { family: plain.family, em: plain.em, weight: scriptW, italic: false }
   const liveFont = ownFont && tpl.liveFont ? templateFont(tpl.liveFont) : null

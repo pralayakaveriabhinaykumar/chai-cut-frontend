@@ -559,7 +559,7 @@ function ColourChooser({ text, highlight, showHighlight, highlightLabel, onText,
                 title="The text in one colour" onClick={() => { if (gradient) onGradient(null) }}>Solid</button>
               <button type="button" role="radio" aria-checked={!!gradient} className="cap-seg-btn" data-on={!!gradient || undefined}
                 title="The text running from one colour to another across each line (the spoken word and key words keep their own colour)"
-                onClick={() => { if (!gradient) onGradient({ from: GRADIENT_PRESETS[0].from, to: GRADIENT_PRESETS[0].to, dir: 'down' }) }}>Gradient</button>
+                onClick={() => { if (!gradient) onGradient(kit ? { from: kit.primary, to: kit.secondary, dir: 'down' } : { from: GRADIENT_PRESETS[0].from, to: GRADIENT_PRESETS[0].to, dir: 'down' }) }}>Gradient</button>
             </div>
           </div>
         )}
@@ -583,10 +583,13 @@ function GradientFields({ gradient, onChange, open, onToggle }: {
   open: string | null; onToggle: (k: 'from' | 'to') => void
 }) {
   const set = (g: Partial<CaptionGradient>) => onChange({ ...gradient, ...g })
+  // In a brand kit's settings: its own colours first (user, 2026-12-12)
+  const kit = useContext(KitColoursContext)
+  const presets = kit ? [{ name: 'Primary → Secondary', from: kit.primary, to: kit.secondary }, { name: 'Secondary → Primary', from: kit.secondary, to: kit.primary }, ...GRADIENT_PRESETS] : GRADIENT_PRESETS
   return (
     <div className="flex flex-col gap-2">
       <div className="grid grid-cols-4 gap-1.5">
-        {GRADIENT_PRESETS.map(p => {
+        {presets.map(p => {
           const on = sameGradient({ ...p, dir: gradient.dir }, gradient)
           return (
             <button key={p.name} type="button" className="cp-theme" data-on={on || undefined} aria-pressed={on}

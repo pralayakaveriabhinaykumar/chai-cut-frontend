@@ -1,6 +1,6 @@
 import sql from '@/lib/db'
 import type { AudioTrack, BoxKeyframe, CaptionStyle, Overlay, SegmentLocal, TextOverlay, Transition } from '@chai-cut/shared'
-import { BRAND_ENDS_ON, captionBand, cleanBrandKitData, type BrandKit } from '@/lib/shared/brandKit'
+import { BRAND_ENDS_ON, captionBand, cleanBrandKitData, textBand, type BrandKit } from '@/lib/shared/brandKit'
 import { cleanBrandOn, type BrandOn } from '@/lib/shared/brandOn'
 import { lockHolds } from '@/lib/shared/brandTeam'
 import { brandChanged, brandNewFrames, putBrandOn, takeBrandOff, updateBrand, type BrandTarget } from '@/modules/brand/engine'
@@ -111,7 +111,9 @@ async function load(clipId: string): Promise<Loaded | null> {
       canInsert: timelineEdits && !(Array.isArray(clip.trims) && clip.trims.length) && !(slower !== 0 || segments.some(s => own(s) && (s.speed ?? 1) !== 1)),
       // (the logo keeps off its captions — where they sit, else low down: the editor knows each look's
       // own spot, and the faces, when it's open)
-      avoid: styles[0] && caption.enabled !== false ? [captionBand(caption.position_y ?? 0.84)] : [],
+      // (and its texts: user, 2026-12-12 — the logo sat on the hook)
+      avoid: [...(styles[0] && caption.enabled !== false ? [captionBand(caption.position_y ?? 0.84)] : []),
+        ...(texts as unknown as TextOverlay[]).filter(x => !x.hidden && (x.text ?? '').trim()).map(textBand)],
     },
     brand: cleanBrandOn(clip.brand),
     userId: clip.user_id,
@@ -122,7 +124,7 @@ async function load(clipId: string): Promise<Loaded | null> {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 /** The caption style fields the brand can set (and the database has) */
-const CAPTION_FIELDS = ['template', 'animation', 'font', 'size', 'color', 'highlight_color', 'uppercase', 'words_per_line'] as const
+const CAPTION_FIELDS = ['template', 'animation', 'font', 'size', 'color', 'highlight_color', 'uppercase', 'words_per_line', 'gradient'] as const
 
 /**
  * What the engine changed, written back in one transaction: brand logos, text styles, caption style, frames,
@@ -130,6 +132,7 @@ const CAPTION_FIELDS = ['template', 'animation', 'font', 'size', 'color', 'highl
  */
 async function save(l: Loaded, next: BrandTarget, brand: BrandOn | null) {
   const was = l.target, clipId = was.clipId
+  const hasGradient = await hasColumn('caption_styles', 'gradient')
   const [hasOpacity, hasTemplate, hasEnabled, hasBrand] = await Promise.all([
     hasColumn('overlays', 'opacity'), hasColumn('caption_styles', 'template'), hasColumn('caption_styles', 'enabled'), hasColumn('clips', 'brand'),
   ])
@@ -146,9 +149,11 @@ async function save(l: Loaded, next: BrandTarget, brand: BrandOn | null) {
   })
   const textOf = (t: TextOverlay | undefined) => [t?.font, t?.color, t?.size, t?.start_ms, t?.end_ms]
   const texts = next.texts.filter((t, i) => !same(textOf(t), textOf(was.texts[i])))
-  const fields = CAPTION_FIELDS.filter(k => (k !== 'template' || hasTemplate) && !same(next.caption[k], was.caption[k]))
+  const fields = CAPTION_FIELDS.filter(k => (k !== 'template' || hasTemplate) && (k !== 'gradient' || hasGradient) && !same(next.caption[k], was.caption[k]))
   // (capitals are yes or no: the field takes no empty value)
-  const captionPatch = Object.fromEntries(fields.map(k => [k, next.caption[k] ?? (k === 'uppercase' ? false : null)]))
+  const captionPatch: Record<string, unknown> = Object.fromEntries(fields.map(k => [k, next.caption[k] ?? (k === 'uppercase' ? false : null)]))
+  // (a gradient is stored as JSON)
+  if (captionPatch.gradient) captionPatch.gradient = sql.json(captionPatch.gradient as never)
   // The parts (an end card made or taken off): new ones with their boxes and views, gone ones, and
   // those cut shorter or longer or given another layout; every part's order by time (the export
   // joins them in that order); transitions gone and back

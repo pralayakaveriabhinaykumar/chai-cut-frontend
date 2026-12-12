@@ -68,7 +68,19 @@ const titleFont = (d: BrandKitData) => d.title.font ?? 'sans-serif'
  * The font the kit gives this text: its title font — text in Telugu, Hindi… keeps its own (as Make my
  * clips does: a kit's font has none of those letters, and the export draws a text in its one font)
  */
-const textFontOf = (d: BrandKitData, x: TextOverlay) => (isLatinText(x.text ?? '') ? titleFont(d) : x.font)
+const textFontOf = (d: BrandKitData, x: TextOverlay) => (isLatinText(x.text ?? '') && d.title.font ? d.title.font : x.font)
+/**
+ * A text's font as the kit changes from `old` to `n`: where it's still the old kit's font (or, the old kit naming
+ * none, still the font it had when the brand went on), the new kit's — or, the new kit naming none, its own again.
+ * Telugu, Hindi… text keeps its own. (user, 2026-12-12: a kit with no title font left text in plain sans-serif)
+ */
+function followedFont(x: TextOverlay, old: BrandKitData, n: BrandKitData, before: BrandBefore | null): string | null | undefined {
+  if (!isLatinText(x.text ?? '')) return x.font
+  const own = before?.texts?.[x.id]?.font
+  const kitsNow = old.title.font ? x.font === old.title.font : own !== undefined ? (x.font ?? null) === own : x.font === 'sans-serif'
+  if (!kitsNow) return x.font
+  return n.title.font ?? (old.title.font ? own ?? x.font : x.font)
+}
 /** The caption case a kit's captions give */
 const caseOf = (d: BrandKitData) => captionCaseOf(d.captions)
 /** A frame's band colour under a kit (a Branded card has its own) */
@@ -460,7 +472,8 @@ export function updateBrand(t: BrandTarget, old: BrandKitData, kit: BrandKit, be
       if (!brandLogos(o)) return o
       // (where the brand put it: any corner — a smart spot moves it — kept clear of the apps' buttons
       // or, a kit from before that, not)
-      const placed = brandSpots(old.logo).some(was => near(o.x, was.x) && near(o.y, was.y) && near(o.w, was.w) && near(o.h, was.h))
+      // (a corner spot moved up or down past text counts too: same left edge and size)
+      const placed = brandSpots(old.logo).some(was => near(o.x, was.x) && near(o.w, was.w) && near(o.h, was.h) && (near(o.y, was.y) || old.logo.x === null))
       const box = brandLogoBox(n.logo, t.avoid)
       const h = Math.min(0.9, (o.w * 1080 * (n.logo.ratio ?? 1)) / 1920)
       const [s0, e0] = logoSpan(old.logo, z - a).map(x => x + a)
@@ -484,7 +497,7 @@ export function updateBrand(t: BrandTarget, old: BrandKitData, kit: BrandKit, be
   const texts = t.texts.map(x => {
     if (x.locked || x.tpl_id) return x
     if (n.title.on === false || old.title.on === false) return x
-    const font = x.font === titleFont(old) && isLatinText(x.text ?? '') ? titleFont(n) : x.font
+    const font = followedFont(x, old, n, before) ?? x.font
     const color = x.color === old.title.color ? n.title.color : x.color
     const size = x.size === old.title.size ? n.title.size : x.size
     return font === x.font && color === x.color && size === x.size ? x : { ...x, font, color, size }
