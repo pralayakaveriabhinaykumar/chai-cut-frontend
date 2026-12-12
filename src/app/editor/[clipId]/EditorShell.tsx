@@ -64,7 +64,7 @@ import { EditorBrandMenu } from '@/components/brand/EditorBrandMenu'
 import { KitStyleBar, KitStyleBack } from '@/components/brand/KitStyleBar'
 import { CleanupPanel, type CleanupRow } from '@/components/editor/CleanupPanel'
 import { cleanupCards, isDeleted } from '@/modules/editor/cleanup'
-import { BRAND_ENDS_ON, brandPalette, brandLockOf, brandTextStyle, brandCaptionLooks, brandCaptionStyleOn, captionCaseOf, captionBand, sameEndVideo, type FrameRect, type BrandKit, type BrandTextKind } from '@/lib/shared/brandKit'
+import { BRAND_ENDS_ON, textBand, brandPalette, brandLockOf, brandTextStyle, brandCaptionLooks, brandCaptionStyleOn, captionCaseOf, captionBand, sameEndVideo, type FrameRect, type BrandKit, type BrandTextKind } from '@/lib/shared/brandKit'
 import { brandTextLook } from '@/modules/editor/textStyle'
 import { brandCaptionWords, BRAND_WORDS_ON, type BrandWords } from '@/lib/brandWords'
 import { lockClipLook, lockHolds, lockSetOf, type LockSet } from '@/lib/shared/brandTeam'
@@ -3983,6 +3983,8 @@ export function EditorShell({
     const c = useCaptionStore.getState(), { segments: segs, keyframes: kfs } = useEditorStore.getState()
     const out: FrameRect[] = []
     if (c.captionStyle.enabled !== false) out.push(captionBand(c.captionStyle.position_y ?? captionDefaultY(c.captionStyle)))
+    // (the texts on it too: user, 2026-12-12 — the logo sat on the hook)
+    for (const x of useMediaStore.getState().textOverlays) if (!x.hidden && (x.text ?? '').trim()) out.push(textBand(x))
     const tracked = subjects.filter(s => s.status === 'done' && !s.shot && s.path?.length) as Array<SubjectRow & { path: SubjectPoint[] }>
     if (!tracked.length) return out
     const cuts = subjectCuts(tracked)

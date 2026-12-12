@@ -1,8 +1,10 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { PhotoCropper, bakePhoto, isPhotoEdited, NO_PHOTO_EDIT, type PhotoEdit } from '@/components/editor/PhotoCropper'
 import { urlRatio, type BrandKits } from '@/components/editor/BrandKit'
-import { foundFromLink, foundList, withFoundBrand, MAX_EXTRA_COLORS, DEFAULT_BRAND_KIT, type BrandKit, type BrandKitData, type FoundBrand } from '@/lib/shared/brandKit'
+import { foundFromLink, foundList, withFoundBrand, coloursForNewLogo, logoKitColours, MAX_EXTRA_COLORS, DEFAULT_BRAND_KIT, type BrandKit, type BrandKitData, type FoundBrand } from '@/lib/shared/brandKit'
 
 /**
  * Making a brand in a minute (brand kit rebuild, Phase 1, 2026-10-27), in the kit's workshop
@@ -153,37 +155,69 @@ export function BrandCard({ kit, brand, now, set, found, readOnly = false, start
   const [tookColours, setTookColours] = useState<BrandKitData['colors'] | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const logoColours = d.logo.path ? d.logo.colours : []
+  /** The picture being cropped (user, 2026-12-12): a new one, or the kept original (`sourcePath`) when adjusting */
+  const [crop, setCrop] = useState<{ file: File; sourcePath: string | null; edit: PhotoEdit } | null>(null)
 
   const colourOf = (s: Slot) => (s === 'main' ? d.colors.main : s === 'accent' ? d.colors.accent : d.colors.extra[s] ?? '#ffffff')
   function setColour(s: Slot, c: string) {
     const cur = now(), v = c.toLowerCase()
-    const colors = s === 'main' ? { ...cur.colors, main: v } : s === 'accent' ? { ...cur.colors, accent: v }
-      : { ...cur.colors, extra: cur.colors.extra.map((x, i) => (i === s ? v : x)) }
+    // (picked by hand: no longer the logo's — a new logo leaves them)
+    const colors = s === 'main' ? { ...cur.colors, main: v, auto: false } : s === 'accent' ? { ...cur.colors, accent: v, auto: false }
+      : { ...cur.colors, extra: cur.colors.extra.map((x, i) => (i === s ? v : x)), auto: false }
     set({ ...cur, colors })
   }
   function addColour(c = '#ffffff') {
     const cur = now()
     if (cur.colors.extra.length >= MAX_EXTRA_COLORS) return
-    set({ ...cur, colors: { ...cur.colors, extra: [...cur.colors.extra, c] } })
+    set({ ...cur, colors: { ...cur.colors, extra: [...cur.colors.extra, c], auto: false } })
     setSlot(cur.colors.extra.length)
   }
   function removeColour(i: number) {
     const cur = now()
-    set({ ...cur, colors: { ...cur.colors, extra: cur.colors.extra.filter((_, j) => j !== i) } })
+    set({ ...cur, colors: { ...cur.colors, extra: cur.colors.extra.filter((_, j) => j !== i), auto: false } })
     setSlot('main')
   }
-  async function pickLogo(file: File | undefined) {
-    if (!file) return
+  /** A picture chosen: first, which part of it shows */
+  function pickLogo(file: File | undefined) {
+    if (fileRef.current) fileRef.current.value = ''
+    if (file) { setLogoError(null); setCrop({ file, sourcePath: null, edit: NO_PHOTO_EDIT }) }
+  }
+  /** Adjust: the logo's original picture again, cropped as it is now */
+  async function adjustLogo() {
+    const src = d.logo.source?.path ?? d.logo.path
+    if (!src) return
     setUploading(true); setLogoError(null)
     try {
-      const up = await brand.uploadLogo(file)
+      const res = await fetch(`/api/brand-kits/logo?path=${encodeURIComponent(src)}`)
+      if (!res.ok) throw new Error(res.status === 404 ? 'Only the kit’s owner can adjust this logo. Upload it again to change it.' : 'The logo couldn’t be opened. Try again.')
+      const blob = await res.blob()
+      const file = new File([blob], src.split('/').pop() ?? 'logo.png', { type: blob.type || 'image/png' })
+      setCrop({ file, sourcePath: src, edit: d.logo.source?.crop ?? NO_PHOTO_EDIT })
+    } catch (e) {
+      setLogoError(e instanceof Error ? e.message : String(e))
+    } finally { setUploading(false) }
+  }
+  /** The part picked: made into the logo; the original kept beside it so it can be adjusted again */
+  async function useCrop(edit: PhotoEdit) {
+    if (!crop) return
+    const { file, sourcePath } = crop
+    setCrop(null)
+    setUploading(true); setLogoError(null)
+    try {
+      const cut = isPhotoEdited(edit)
+      // (a new picture cut down: the whole one is stored too, for Adjust)
+      const [up, whole] = await Promise.all([
+        brand.uploadLogo(await bakePhoto(file, edit)),
+        cut && !sourcePath ? brand.uploadLogo(file) : Promise.resolve(null),
+      ])
+      const keptPath = sourcePath ?? whole?.path ?? null
       const cur = now()
       const palette = up.colors?.palette ?? []
-      const logo = { ...cur.logo, path: up.path, ratio: up.ratio, colours: palette }
-      // The kit's colours still the starting ones (never chosen): the logo's take their place; chosen ones stay
-      const untouched = cur.colors.main === DEFAULT_BRAND_KIT.colors.main && cur.colors.accent === DEFAULT_BRAND_KIT.colors.accent && !cur.colors.extra.length
-      if (untouched && palette.length) {
-        set({ ...cur, logo, colors: { main: palette[0], accent: palette[1] ?? cur.colors.accent, extra: [] } }, { logo_url: up.url })
+      const logo = { ...cur.logo, path: up.path, ratio: up.ratio, colours: palette, source: cut && keptPath ? { path: keptPath, crop: edit } : null }
+      // The kit's colours nobody chose (the starting ones, or the last logo's): the new logo's take their place; chosen ones stay
+      const colors = coloursForNewLogo(cur, palette)
+      if (colors) {
+        set({ ...cur, logo, colors }, { logo_url: up.url })
         setTookColours(cur.colors)
         setSlot('main')
       } else {
@@ -194,7 +228,6 @@ export function BrandCard({ kit, brand, now, set, found, readOnly = false, start
       setLogoError(e instanceof Error ? e.message : String(e))
     } finally {
       setUploading(false)
-      if (fileRef.current) fileRef.current.value = ''
     }
   }
 
@@ -202,12 +235,13 @@ export function BrandCard({ kit, brand, now, set, found, readOnly = false, start
   const have = new Set([d.colors.main, d.colors.accent, ...d.colors.extra])
   const offers = [...new Set(found?.colours ?? [])].filter(c => !have.has(c) && !logoColours.includes(c)).slice(0, 6)
   // (the logo's first two are the kit's Primary and Secondary already: nothing to put on)
-  const logoInUse = logoColours.length > 0 && d.colors.main === logoColours[0] && (logoColours.length < 2 || d.colors.accent === logoColours[1])
+  const fromLogo = logoKitColours(logoColours)
+  const logoInUse = !!fromLogo && d.colors.main === fromLogo.main && d.colors.accent === fromLogo.accent
   function useLogoColours() {
     const cur = now()
     if (!logoColours.length) return
     setTookColours(cur.colors)
-    set({ ...cur, colors: { ...cur.colors, main: logoColours[0], accent: logoColours[1] ?? cur.colors.accent } })
+    set({ ...cur, colors: { ...cur.colors, ...logoKitColours(logoColours)!, auto: true } })
     setSlot('main')
   }
   function undoLogoColours() {
@@ -220,6 +254,8 @@ export function BrandCard({ kit, brand, now, set, found, readOnly = false, start
   const current = colourOf(slot)
 
   return (
+    <>
+    {crop && <LogoCropWindow file={crop.file} initial={crop.edit} onCancel={() => setCrop(null)} onUse={useCrop} />}
     <div className="bm-card" inert={readOnly || undefined} style={readOnly ? { opacity: 0.6 } : undefined}>
       {found && <p role="status" className="bm-found">{found.note}</p>}
 
@@ -250,7 +286,13 @@ export function BrandCard({ kit, brand, now, set, found, readOnly = false, start
               {uploading ? 'Uploading…' : d.logo.path ? 'Change' : 'Upload'}
             </button>
             {d.logo.path && (
-              <button type="button" className="bm-btn" data-danger onClick={() => { set({ ...now(), logo: { ...now().logo, path: null, ratio: null, colours: [] } }); setTookColours(null) }}>
+              <button type="button" className="bm-btn" onClick={adjustLogo} disabled={uploading} title="Pick the part of the logo that shows">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 2v14a2 2 0 002 2h14M18 22V8a2 2 0 00-2-2H2" /></svg>
+                Adjust
+              </button>
+            )}
+            {d.logo.path && (
+              <button type="button" className="bm-btn" data-danger onClick={() => { set({ ...now(), logo: { ...now().logo, path: null, ratio: null, colours: [] } }, { logo_url: null }); setTookColours(null) }}>
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 002 2h8a2 2 0 002-2l1-12M9 7V4h6v3" /></svg>
                 Remove
               </button>
@@ -336,6 +378,37 @@ export function BrandCard({ kit, brand, now, set, found, readOnly = false, start
         </span>
       </div>
     </div>
+    </>
+  )
+}
+
+/**
+ * Which part of the logo shows (user, 2026-12-12): the editor's photo crop — drag the box, its corners, a shape —
+ * over the picture, then "Use this part". Esc or Cancel leaves the logo as it was.
+ */
+function LogoCropWindow({ file, initial, onCancel, onUse }: { file: File; initial: PhotoEdit; onCancel: () => void; onUse: (e: PhotoEdit) => void }) {
+  const [edit, setEdit] = useState(initial)
+  const [src, setSrc] = useState<string | null>(null)
+  useEffect(() => { const u = URL.createObjectURL(file); setSrc(u); return () => URL.revokeObjectURL(u) }, [file])
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onCancel() } }
+    window.addEventListener('keydown', esc, true)
+    return () => window.removeEventListener('keydown', esc, true)
+  }, [onCancel])
+  if (typeof document === 'undefined') return null
+  return createPortal(
+    <div className="cfm-backdrop fixed inset-0 flex items-center justify-center p-4" style={{ zIndex: 400 }} onPointerDown={e => { if (e.target === e.currentTarget) onCancel() }}>
+      <div role="dialog" aria-modal="true" aria-labelledby="logo-crop-title" className="editor-theme bm-crop">
+        <p id="logo-crop-title" className="bm-crop-title">Pick the part of your logo</p>
+        <p className="bm-crop-sub">Drag the box, or its corners. Only what&rsquo;s inside shows on your clips.</p>
+        {src && <PhotoCropper src={src} value={edit} onChange={setEdit} />}
+        <div className="flex items-center justify-end gap-2 mt-1">
+          <button type="button" className="bm-btn" data-danger onClick={onCancel}>Cancel</button>
+          <button type="button" className="bs-primary h-9 px-4" onClick={() => onUse(edit)}>Use this part</button>
+        </div>
+      </div>
+    </div>,
+    document.body,
   )
 }
 

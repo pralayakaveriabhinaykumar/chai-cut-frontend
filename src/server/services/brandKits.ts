@@ -499,6 +499,14 @@ export async function readBrandFont(userId: string, family: string): Promise<{ b
   return { body: await res.Body.transformToByteArray(), type: res.ContentType ?? 'font/ttf' }
 }
 
+/** One of the user's own uploaded logo pictures (brand/<user>/…), for Adjust to crop again (user, 2026-12-12) */
+export async function readBrandLogo(userId: string, path: string): Promise<{ body: Uint8Array; type: string }> {
+  if (!path.startsWith(`brand/${userId}/`) || path.includes('..') || path.includes('/fonts/')) throw err('Logo not found', 404)
+  const res = await r2.send(new GetObjectCommand({ Bucket: R2_BUCKET, Key: path })).catch(() => null)
+  if (!res?.Body) throw err('Logo not found', 404)
+  return { body: await res.Body.transformToByteArray(), type: res.ContentType ?? 'image/png' }
+}
+
 const LOGO_TYPES: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }
 const MAX_LOGO_BYTES = 5 * 1024 * 1024
 

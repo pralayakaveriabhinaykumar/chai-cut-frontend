@@ -183,7 +183,8 @@ export function useBrandKits(initial?: BrandKitsLoad): BrandKits {
         tries.current.delete(id)
         turnedDown.current.delete(id)
         setKits(ks => ks.map(k => (k.id !== id ? k : {
-          ...k, logo_url: d.kit.logo_url ?? k.logo_url,
+          // (no logo on screen — removed, user 2026-12-12 — no link either; else the saved one, or the one there)
+          ...k, logo_url: k.data.logo.path ? d.kit.logo_url ?? k.logo_url : null,
           // (someone who can edit a team's kit: the logo they uploaded is kept in the owner's folder now)
           ...(k.role === 'edit' && d.kit.data.logo.path !== k.data.logo.path && !pending.current.has(id)
             ? { data: { ...k.data, logo: { ...k.data.logo, path: d.kit.data.logo.path, ratio: d.kit.data.logo.ratio } } } : {}),
@@ -496,7 +497,8 @@ const withNewFields = (d: BrandKitData): BrandKitData =>
 export function KitBadge({ kit }: { kit: BrandKit }) {
   return (
     <span className="shrink-0 w-10 h-10 rounded-lg flex items-center justify-center overflow-hidden" style={{ background: kit.data.colors.main, boxShadow: '0 0 0 1px rgb(var(--ed-fg) / 0.12)' }}>
-      {kit.logo_url
+      {/* (only while the kit has a logo: a link left from a removed one isn't shown) */}
+      {kit.data.logo.path && kit.logo_url
         // eslint-disable-next-line @next/next/no-img-element
         ? <img src={kit.logo_url} alt="" className="max-w-[80%] max-h-[80%] object-contain" />
         : <span className="text-sm font-bold" style={{ color: kit.data.colors.accent }}>{kit.name.trim().charAt(0).toUpperCase() || 'B'}</span>}
@@ -869,6 +871,7 @@ export function captionPatch(u: Partial<import('@/lib/shared/types').CaptionStyl
   if (u.highlight_color) out.highlight_color = u.highlight_color.toLowerCase()
   if (typeof u.uppercase === 'boolean') out.uppercase = u.uppercase
   if ('words_per_line' in u) out.words_per_line = u.words_per_line ?? null
+  if ('gradient' in u) out.gradient = u.gradient ?? null
   return out
 }
 

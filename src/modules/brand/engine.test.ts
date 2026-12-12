@@ -87,8 +87,10 @@ test('text in Telugu letters: a kit change never gives it the new font; off give
 
 test('a kit with no caption font keeps the font the captions have', () => {
   const k = kit()   // (its captions name no font)
-  const t = clip({ caption: { template: 'plain', color: '#eeeeee', size: 52, animation: 'karaoke', font: 'roboto' } })
-  assert.equal(putBrandOn(t, k).target.caption.font, 'roboto')
+  const t = clip({ caption: { template: 'plain', color: '#eeeeee', size: 52, animation: 'karaoke', font: 'Oswald' } })
+  assert.equal(putBrandOn(t, k).target.caption.font, 'Oswald')
+  // (English captions in the usual Roboto: the kit's caption look draws them in its own font — 2026-12-12)
+  assert.equal(putBrandOn(clip({ caption: { ...t.caption, font: 'roboto' } }), k).target.caption.font, null)
   const named = kit({ captions: { ...k.data.captions, font: 'Poppins' } })
   assert.equal(putBrandOn(t, named).target.caption.font, 'Poppins')
   // the kit later names one: the captions take it; it names none again: they keep what they have
@@ -276,4 +278,50 @@ test("a kit saved with a progress bar loses it; putting the kit on adds none", (
   assert.equal('progress_bar' in d || 'progress' in d, false)
   const on = putBrandOn(clip(), kit({ progress_bar: { on: true } } as never))
   assert.equal('progressBar' in on.target || 'progress_bar' in on.before, false)
+})
+
+test('a kit’s caption gradient: saved with the kit, goes on with the brand, follows the kit, comes off with it', () => {
+  const G = { from: '#ff9500', to: '#e8102d', dir: 'down' as const }
+  assert.deepEqual(cleanBrandKitData({ captions: { on: true, gradient: { ...G, from: '#FF9500' } } }).captions.gradient, G)
+  assert.equal(cleanBrandKitData({ captions: { on: true, gradient: { from: 'red', to: '#000000' } } }).captions.gradient, null)
+  const k = kit({ captions: { ...kit().data.captions, gradient: G } })
+  const on = putBrandOn(clip(), k)
+  assert.deepEqual(on.target.caption.gradient, G)
+  // the kit's gradient changed: the clip follows; made solid: the clip goes solid
+  const k2 = kit({ captions: { ...kit().data.captions, gradient: { ...G, dir: 'right' } } })
+  const followed = updateBrand(on.target, k.data, k2, on.before).target
+  assert.equal(followed.caption.gradient?.dir, 'right')
+  assert.equal(updateBrand(followed, k2.data, kit(), on.before).target.caption.gradient, null)
+  // off: the clip's own (solid) captions back
+  assert.equal(takeBrandOff(on.target, k.data, on.before).caption.gradient ?? null, null)
+})
+
+test('a kit with no title font: text keeps its own font (and follows the kit once it names one)', async () => {
+  const noFont = kit({ title: { ...kit().data.title, font: null } })
+  const on = putBrandOn(clip({ texts: [text('t1', { font: 'Sora', text: 'Hello' })] }), noFont)
+  assert.deepEqual([on.target.texts[0].font, on.target.texts[0].color, on.target.texts[0].size], ['Sora', noFont.data.title.color, noFont.data.title.size])
+  // the kit later names a font: the text (untouched since) takes it; the kit names none again: its own comes back
+  const named = kit({ title: { ...kit().data.title, font: 'Anton' } })
+  const followed = updateBrand(on.target, noFont.data, named, on.before).target
+  assert.equal(followed.texts[0].font, 'Anton')
+  assert.equal(updateBrand(followed, named.data, noFont, on.before).target.texts[0].font, 'Sora')
+  // a font the user picked meanwhile stays theirs
+  const mine = { ...on.target, texts: [{ ...on.target.texts[0], font: 'Lato' }] }
+  assert.equal(updateBrand(mine, noFont.data, named, on.before).target.texts[0].font, 'Lato')
+  // off: still its own
+  assert.equal(takeBrandOff(on.target, noFont.data, on.before).texts[0].font, 'Sora')
+})
+
+test('the logo keeps off text on the clip: a corner moved below the hook when no corner is clear', async () => {
+  const { brandLogoBox, textBand, logoBox } = await import('@/lib/shared/brandKit')
+  const logo = { ...kit().data.logo, smart: true, x: null, y: null }
+  const hook = textBand({ x: null, y: 0.15, size: 64, text: 'Apple foldable phone ki 2 kidneys' })
+  const captions = { x: 0.06, y: 0.76, w: 0.88, h: 0.16 }
+  const box = brandLogoBox(logo, [hook, captions])
+  const overlap = (a: any, b: any) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y))
+  assert.equal(overlap(box, hook) + overlap(box, captions), 0, 'clear of both')
+  assert.equal(box.x, logoBox(logo).x, 'still on the kit’s side')
+  assert.ok(box.y > hook.y + hook.h - 1e-6, 'just below the hook')
+  // nothing in the way: its own corner, as before
+  assert.deepEqual(brandLogoBox(logo, [captions]), logoBox(logo))
 })
