@@ -7,7 +7,7 @@ import { coverFile, drawCover, freeLayers, loadCover, stickerUrl } from '@/modul
 import { FONT_LIST, type FontKind } from '@/modules/thumbnail/fontList'
 import { listFont, loadFamilies, previewFonts, scriptOf } from '@/modules/thumbnail/fonts'
 import { H, W, type Cover, type El } from '@/modules/thumbnail/pen'
-import { FIRST_STYLES, LANGS, MAX_ITEMS, MAX_TEXT, mixedWhos, photosOf, readyWhos, STICKERS, STYLES, styleOrder, TEXT_FIELDS, textsOf, whoKey, type Change, type CoverItem, type Custom, type Rows, type TextField, type ThumbChoice, type ThumbLang, type ThumbReady, type ThumbState } from '@/modules/thumbnail/types'
+import { fieldsOf, firstOf, isDesign, LANGS, MAX_ITEMS, MAX_TEXT, mixedWhos, photosOf, readyWhos, STICKERS, styleName, styleOrder, TEXT_FIELDS, textsOf, whoKey, type Change, type CoverItem, type Custom, type Rows, type TextField, type ThumbChoice, type ThumbLang, type ThumbReady, type ThumbState } from '@/modules/thumbnail/types'
 import { HowItWorks } from './HowItWorks'
 import { api, BTN, Card, drawnFrom, EMPTY, fg, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, ThumbnailIcon, why, type ThumbClip } from './shared'
 
@@ -726,8 +726,10 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
   }
 
   const who = choice.who ?? null, theirs = photosOf(ready, who)
-  const order = styleOrder(ready.plan, theirs[0]), texts = textsOf(ready.plan, choice, ready.brand), fields = STYLES.find(x => x.id === style)?.fields ?? []
-  const more = all || order.indexOf(style) >= FIRST_STYLES
+  const order = styleOrder(ready.plan, theirs[0]), texts = textsOf(ready.plan, choice, ready.brand), fields = fieldsOf(ready.plan, style)
+  // (the AI's designs first, the 20 styles under More styles: user, 2026-12-13)
+  const firstN = firstOf(ready.plan), designing = ready.more && !ready.plan.designs?.length && ready.plan.from !== 'typed'
+  const more = all || order.indexOf(style) >= firstN
   const changed = Object.values(choice.custom ?? {}).some(isCustom) || Object.keys(choice.texts).length > 0
   const add = 'flex flex-col items-center justify-center gap-1 h-16 rounded-lg text-[12px] font-semibold transition-colors hover:bg-[rgb(var(--ed-fg)/0.08)]', edge = { border: `1px solid ${fg(0.14)}` }
   const stickers = (on: string | null, onPick: (x: string) => void, list: readonly string[]) => (
@@ -777,17 +779,19 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
         <>
           {ready.people.length > 1 && s.whos.length > 1 && <WhoMenu s={s} mix={mix} onMix={() => setMix(true)} onWho={k => { setMix(false); s.change({ who: k, photo: 0 }) }} />}
           {/* As many covers a row as the sidebar's width holds: 1, 2 or 3 (user, 2026-12-10), each a share of the 6 first */}
+          {designing && <p role="status" className="text-[12px] flex items-center gap-2" style={{ color: fg(0.65) }}><Spinner />Designing covers for this clip…</p>}
           <div className="grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-3 p-0.5">
             {/* Mixed: the first ones show different people and groups in turn, the one picked first; the rest (and every
                 one once a combination is chosen) the one picked */}
-            {(more ? order : order.slice(0, FIRST_STYLES)).map((id, i) => {
-              const ws = [who, ...s.mixed.filter(w => w !== who)], w = mix && i < FIRST_STYLES ? ws[i % ws.length] : who
-              const name = ready.people.length > 1 ? `${STYLES.find(x => x.id === id)!.name}${w === who ? '' : ` · ${w?.includes('+') ? 'group' : 'another person'}`}` : STYLES.find(x => x.id === id)!.name
+            {(more ? order : order.slice(0, firstN)).map((id, i) => {
+              // (a design has the people the AI put on it: not mixed)
+              const ws = [who, ...s.mixed.filter(w => w !== who)], w = mix && i < firstN && !isDesign(id) ? ws[i % ws.length] : who
+              const name = ready.people.length > 1 ? `${styleName(ready.plan, id)}${w === who ? '' : ` · ${w?.includes('+') ? 'group' : 'another person'}`}` : styleName(ready.plan, id)
               // (marked whether or not the preview shows it: it is the one Download saves)
               return <Card key={`${id}-${w}`} cover={s.coverFor(w)} style={id} width={280} name={name} custom={choice.custom?.[id]} on={id === style && w === who} first={id === style && w === who} onPick={x => pick(x, w === who ? undefined : w)} />
             })}
           </div>
-          {!more && <button type="button" onClick={() => setAll(true)} className={`${BTN} h-9 text-[13px]`} style={edge}>More styles ({order.length - FIRST_STYLES})</button>}
+          {!more && <button type="button" onClick={() => setAll(true)} className={`${BTN} h-9 text-[13px]`} style={edge}>More styles ({order.length - firstN})</button>}
           {ready.changed && <p className="text-[12px]" style={{ color: fg(0.6) }}>The clip was trimmed since. Make again for new words and photos.</p>}
           {sure ? (
             <div className="p-3 rounded-lg flex flex-col gap-2 text-[12px]" style={edge}>

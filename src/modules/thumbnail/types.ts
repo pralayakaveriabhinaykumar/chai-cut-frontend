@@ -20,7 +20,28 @@ export interface ThumbPlan {
   from?: 'ai' | 'typed' | 'title'
   /** The language chosen for the words (none: before 2026-12-10) */
   lang?: ThumbLang
+  /** Covers the AI art director designed (shortcut-b lib/thumbDesign.ts), shown first (user, 2026-12-13); none: covers from before, or none made */
+  designs?: Design[]
 }
+/**
+ * A cover the AI designed: each choice is one the design engine draws (design.ts). Shown as style DESIGN_BASE + its
+ * place in the list, so the choice of style and the user's changes work as for the 20
+ */
+export interface Design {
+  name: string; idea: string
+  words: 'main' | 'question' | 'number'; place: 'top' | 'bottom'; font: 'heavy' | 'sans' | 'serif' | 'round'
+  text: string; key: string; accent: string
+  holder: 'none' | 'box' | 'banner' | 'torn' | 'note' | 'tag' | 'bubble' | 'strip' | 'underline' | 'mark'
+  /** frame: a still of the clip (`url`, signed by the server from the worker's key) */
+  back: { kind: 'blur' | 'frame' | 'color' | 'split' | 'torn' | 'rays' | 'halftone' | 'burst' | 'spotlight' | 'vs'; url?: string; colors: [string, string]; dark: number }
+  people: Array<{ who: string | null; photo: number; side: 'left' | 'center' | 'right'; size: 'big' | 'medium' | 'small' }>
+  outline: string | null; chip: 'none' | 'label' | 'strip'; sticker: boolean
+}
+/** The first design's style id; the designs are 100, 101… (at most MAX_DESIGNS) */
+export const DESIGN_BASE = 100
+export const MAX_DESIGNS = 6
+export const isDesign = (style: number) => style >= DESIGN_BASE && style < DESIGN_BASE + MAX_DESIGNS
+export const designOf = (plan: ThumbPlan, style: number): Design | undefined => (isDesign(style) ? plan.designs?.[style - DESIGN_BASE] : undefined)
 /**
  * The cover's language (user, 2026-12-10): English; the language spoken, in its own letters (native); or in English
  * letters (hybrid, "ee cinema tanadi")
@@ -118,6 +139,17 @@ export const STYLES: Array<{ id: number; name: string; fields: TextField[] }> = 
 ]
 /** How many styles show before "More styles" */
 export const FIRST_STYLES = 6
+/** How many show before "More styles": the designs when there are some (the 20 styles below them), else the first 6 */
+export const firstOf = (plan: ThumbPlan) => plan.designs?.length || FIRST_STYLES
+/** A style's name, or a design's */
+export const styleName = (plan: ThumbPlan, style: number) => designOf(plan, style)?.name ?? STYLES.find(s => s.id === style)?.name ?? 'Cover'
+/** The words a style shows, to type over */
+export function fieldsOf(plan: ThumbPlan, style: number): TextField[] {
+  const d = designOf(plan, style)
+  if (!d) return STYLES.find(s => s.id === style)?.fields ?? []
+  const words: TextField[] = d.words === 'question' ? ['qTop', 'qKey', 'qBottom'] : d.words === 'number' ? ['n', 'nTop', 'nBottom'] : MAIN
+  return [...(d.chip === 'label' ? ['label' as const] : []), ...words, ...(d.chip === 'strip' ? ['strip' as const] : [])]
+}
 
 const FOR_TONE: Record<Tone, number[]> = {
   warning: [2, 1, 15, 6, 12, 14], shock: [1, 5, 19, 2, 4, 13], emotional: [11, 12, 6, 9, 8, 14], funny: [19, 3, 20, 1, 4, 10],
@@ -125,8 +157,11 @@ const FOR_TONE: Record<Tone, number[]> = {
   debate: [2, 9, 1, 12, 5, 15], mystery: [13, 11, 12, 18, 5, 14], calm: [7, 8, 6, 9, 11, 10],
 }
 
-/** All 20 styles, those that suit this clip first */
+/** The designs first (when there are some), then the 20 styles, those that suit this clip first */
 export function styleOrder(plan: ThumbPlan, photo: ThumbPhoto | undefined): number[] {
+  return [...(plan.designs ?? []).slice(0, MAX_DESIGNS).map((_, i) => DESIGN_BASE + i), ...styleOrder20(plan, photo)]
+}
+function styleOrder20(plan: ThumbPlan, photo: ThumbPhoto | undefined): number[] {
   const first = [...(FOR_TONE[plan.tone] ?? FOR_TONE.educational)]
   if (plan.question) first.splice(2, 0, 17)
   if (plan.number) first.splice(2, 0, 16)
@@ -218,12 +253,12 @@ export function cleanChoice(raw: unknown, clipId = ''): ThumbChoice {
   const texts: Partial<Texts> = {}
   for (const k of Object.keys(TEXT_FIELDS) as TextField[]) if (typeof t[k] === 'string') texts[k] = [...(t[k] as string).replace(/\s+/g, ' ')].slice(0, MAX_TEXT).join('')
   const custom: Record<string, Custom> = {}
-  for (const { id } of STYLES) {
+  for (const id of [...STYLES.map(s => s.id), ...Array.from({ length: MAX_DESIGNS }, (_, i) => DESIGN_BASE + i)]) {
     const c = (o.custom as Record<string, unknown> | undefined)?.[id]
     if (c) custom[id] = cleanCustom(c, clipId)
   }
   return {
-    style: STYLES.some(s => s.id === o.style) ? o.style as number : null,
+    style: STYLES.some(s => s.id === o.style) || (Number.isInteger(o.style) && isDesign(o.style as number)) ? o.style as number : null,
     photo: Number.isInteger(o.photo) ? Math.min(9, Math.max(0, o.photo as number)) : 0,
     ...(Object.keys(custom).length ? { custom } : {}),
     ...(typeof o.who === 'string' && WHO.test(o.who) ? { who: o.who } : {}),

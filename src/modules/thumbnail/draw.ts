@@ -1,7 +1,8 @@
 import { loadFamilies, loadFonts } from './fonts'
-import { H, Pen, W, type Cover, type El } from './pen'
+import { drawDesign } from './design'
+import { H, Pen, W, type Cover, type DesignLook, type El } from './pen'
 import { COVERS } from './styles'
-import { photosOf, textsOf, type Custom, type ThumbChoice, type ThumbReady } from './types'
+import { DESIGN_BASE, MAX_DESIGNS, photosOf, textsOf, type Custom, type Design, type ThumbChoice, type ThumbReady } from './types'
 
 export { freeLayers } from './pen'
 
@@ -27,6 +28,26 @@ export const stickerUrl = (name: string) => `/thumbnail/stickers/${name}.webp`
 /** Stickers the styles use themselves */
 const OWN = ['police', 'mic', 'question', 'pin', 'boom', 'point-right', 'point-down']
 
+/**
+ * The AI's designs' pictures. Someone picked for the cover (`who`) is on every design, in its first person's place;
+ * else each design's own people, the one talking in the photo the user chose, if they chose one
+ */
+async function designLooks(t: ThumbReady, choice: ThumbChoice | null, who: string | null | undefined): Promise<Map<number, DesignLook>> {
+  const looks = await Promise.all((t.plan.designs ?? []).slice(0, MAX_DESIGNS).map(async (d: Design, i): Promise<[number, DesignLook]> => {
+    const crew = who ? [{ ...(d.people[0] ?? { side: 'center' as const, size: 'big' as const }), who, photo: who === (choice?.who ?? null) ? choice?.photo ?? 0 : 0 }] : d.people
+    const people = (await Promise.all(crew.map(async m => {
+      // (a pick not cut out: left off, never the one talking twice)
+      if (m.who && t.picks?.[m.who]?.status !== 'done') return []
+      const ps = photosOf(t, m.who), photo = ps[Math.min(m.who === null && choice?.photo ? choice.photo : m.photo, ps.length - 1)]
+      const img = photo ? await picture(photo.url) : null
+      return photo && img ? [{ photo, img, side: m.side, size: m.size }] : []
+    }))).flat()
+    const [bg, frame] = await Promise.all([picture(people[0]?.photo.bg ?? t.photos[0]?.bg), picture(d.back.kind === 'frame' ? d.back.url : null)])
+    return [DESIGN_BASE + i, { d, people, bg, frame }]
+  }))
+  return new Map(looks)
+}
+
 /** Everything a clip's covers are drawn from, loaded: fonts, the chosen photo, its background, the logo, stickers */
 export async function loadCover(t: ThumbReady, choice: ThumbChoice | null, who: string | null | undefined = choice?.who): Promise<Cover> {
   // (the people on it: `who` for a card of someone else, else the cover's own)
@@ -38,12 +59,12 @@ export async function loadCover(t: ThumbReady, choice: ThumbChoice | null, who: 
   const keys = [...new Set(items.flatMap(i => i.key ?? []))]
   // (fonts of the list a line was set in)
   const families = Object.values(choice?.custom ?? {}).flatMap(c => Object.values(c.o).flatMap(v => v.font ?? []))
-  const [person, bg, logo, stickers, photos] = await Promise.all([
+  const [person, bg, logo, stickers, photos, designs] = await Promise.all([
     picture(photo?.url), picture(photo?.bg), picture(t.brand?.logo), Promise.all(names.map(n => picture(stickerUrl(n)))),
-    Promise.all(keys.map(k => picture(t.uploads[k]))), loadFonts([...Object.values(texts), ...items.map(i => i.text ?? '')]), loadFamilies(families, Object.values(texts)),
+    Promise.all(keys.map(k => picture(t.uploads[k]))), designLooks(t, choice, who), loadFonts([...Object.values(texts), ...items.map(i => i.text ?? '')]), loadFamilies(families, Object.values(texts)),
   ])
   if (photo && !person) throw new Error('The photo could not be loaded. Check your connection and try again.')
-  return { photo, person, bg, logo, brand: t.brand, texts, sticker, photos: new Map(keys.flatMap((k, i) => (photos[i] ? [[k, photos[i]!] as const] : []))), stickers: new Map(names.flatMap((n, i) => (stickers[i] ? [[n, stickers[i]!] as const] : []))) }
+  return { photo, person, bg, logo, brand: t.brand, texts, sticker, designs, photos: new Map(keys.flatMap((k, i) => (photos[i] ? [[k, photos[i]!] as const] : []))), stickers: new Map(names.flatMap((n, i) => (stickers[i] ? [[n, stickers[i]!] as const] : []))) }
 }
 
 /** Draws one cover, `width` pixels wide, with the user's changes to it; gives back what is on it, the front one last */
@@ -54,7 +75,9 @@ export function drawCover(canvas: HTMLCanvasElement, cover: Cover, style: number
   const c = canvas.getContext('2d')!
   c.imageSmoothingQuality = 'high'
   const pen = new Pen(c, width / W, cover, custom)
-  ;(COVERS[style] ?? COVERS[1])(pen)
+  const look = cover.designs?.get(style)
+  if (look) drawDesign(pen, look)
+  else (COVERS[style] ?? COVERS[1])(pen)
   return pen.finish()
 }
 

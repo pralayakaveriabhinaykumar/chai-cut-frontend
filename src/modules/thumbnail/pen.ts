@@ -1,5 +1,5 @@
 import { fontOf, listFont, scriptOf, type Face } from './fonts'
-import type { CoverItem, Custom, Rows, TextField, Texts, ThumbBrand, ThumbPhoto } from './types'
+import type { CoverItem, Custom, Design, Rows, TextField, Texts, ThumbBrand, ThumbPhoto } from './types'
 
 // ── Drawing tools for the covers (styles.ts) ──────────────────────────────────
 // Everything is in the 1080 x 1920 cover's own units; `k` is the size it is drawn at (a card, the editor's big
@@ -22,14 +22,18 @@ export interface Cover {
   stickers: Map<string, HTMLImageElement>; sticker: string | null
   /** The photos the user added, by storage key */
   photos: Map<string, HTMLImageElement>
+  /** The AI's designs ready to draw (design.ts), by their style id */
+  designs?: Map<number, DesignLook>
 }
+/** A design and its pictures: its people (each with where and how big), the first one's blurred place, its frame */
+export interface DesignLook { d: Design; people: Array<{ photo: ThumbPhoto; img: HTMLImageElement; side: Design['people'][number]['side']; size: Design['people'][number]['size'] }>; bg: HTMLImageElement | null; frame: HTMLImageElement | null }
 export interface Tone { b?: number; c?: number; s?: number; sepia?: number }
 /** A line of words laid out; `id`: the field it is from (a long one is more than one line) */
 export interface Line { id: string; t: string; key: boolean; px: number; font: string; w: number; a: number; x: number; y0: number; y: number; y1: number }
 export interface RowSet { rows: string[]; key: number; ids?: string[] }
 interface LayOpts { f?: Face; px?: number; keyPx?: number; gap?: number; pad?: number; v?: 'top' | 'mid' | 'end'; left?: boolean }
 interface TextOpts { color: Paint; keyColor?: Paint; stroke?: number; strokeColor?: string; depth?: number; box?: string; round?: number; flat?: boolean; mark?: string; line?: string; shadow?: [string, number, number]; neon?: [string, string] }
-interface PersonOpts { tone?: Tone; outline?: string; r?: number; outline2?: [string, number]; glow?: string; cut?: number; clip?: (c: Ctx) => void; span?: [number, number]; floor?: number; paint?: (c: Ctx) => void }
+interface PersonOpts { /** Someone other than the cover's own photo (a design's second person), and their id on the cover */ photo?: ThumbPhoto; img?: HTMLImageElement; id?: string; tone?: Tone; outline?: string; r?: number; outline2?: [string, number]; glow?: string; cut?: number; clip?: (c: Ctx) => void; span?: [number, number]; floor?: number; paint?: (c: Ctx) => void }
 
 export type ElKind = 'person' | 'text' | 'sticker' | 'ring' | 'arrow' | 'logo' | 'shape' | 'photo'
 /** A thing on the cover as drawn: its middle, size (before `s`) and turn, for picking and dragging it */
@@ -206,7 +210,7 @@ export class Pen {
 
   /** The person with the top of their hair at `top` and a head `head` tall, its middle at `cx` */
   person(cx: number, top: number, head: number, o: PersonOpts = {}) {
-    const p = this.o.photo, img = this.o.person
+    const p = o.photo ?? this.o.photo, img = o.img ?? this.o.person, id = o.id ?? 'person'
     if (!p || !img) return
     if (p.scene || !p.head) { this.scene(img, p, top, o); return }
     if (p.soft) { const small = head * .78; top += (head - small) * .55; head = small }
@@ -227,15 +231,15 @@ export class Pen {
     this.face = { x: cx - tall * .4, y: top, w: tall * .8, h: tall }
     // What can be picked and dragged: the person down to where the words start
     const bx = Math.max(x0, x), bw = Math.min(x1, x + w) - bx
-    this.el('person', 'person', { x: bx, y: top - 20, w: bw, h: Math.min(y + h, floor + 100) - top + 20 }, c => {
-      const L = this.layer(0), v = this.custom.o.person, moved = !!v && (!!v.dx || !!v.dy || !!v.r || (v.s ?? 1) !== 1)
+    this.el(id, 'person', { x: bx, y: top - 20, w: bw, h: Math.min(y + h, floor + 100) - top + 20 }, c => {
+      const L = this.layer(0), v = this.custom.o[id], moved = !!v && (!!v.dx || !!v.dy || !!v.r || (v.s ?? 1) !== 1)
       const key = JSON.stringify([img.src, x, y, w, h, o.tone, o.cut, String(o.paint ?? ''), v, this.k, L.canvas.width, x0, x1, floor])
       const kept = people.get(key)
       if (kept) { L.save(); L.setTransform(1, 0, 0, 1, 0, 0); L.drawImage(kept, 0, 0); L.restore() } else {
       L.save()
       // (moved in the layer, not on the cover: the part that was outside the cover comes in, and the style's
       // own circle or ground line stays where it is)
-      this.change('person', L)
+      this.change(id, L)
       L.drawImage(img, x, y, w, h)
       L.globalCompositeOperation = 'destination-out'
       const fade = (on: boolean | undefined, a: number, b: number, upright = false) => {
@@ -277,7 +281,7 @@ export class Pen {
   private scene(img: HTMLImageElement, p: ThumbPhoto, top: number, o: PersonOpts) {
     const y = Math.max(250, top), h = Math.max(420, Math.min(680, (o.cut ?? 1010) - y - 40)), w = 900, x = (W - w) / 2
     const s = Math.max(w / p.w, h / p.h)
-    this.el('person', 'photo', { x: x - 12, y: y - 12, w: w + 24, h: h + 24 }, c => {
+    this.el(o.id ?? 'person', 'photo', { x: x - 12, y: y - 12, w: w + 24, h: h + 24 }, c => {
       this.save(() => { this.shadow('rgba(0,0,0,.6)', 34, 14); this.round(x - 12, y - 12, w + 24, h + 24, 44, '#fff') })
       c.beginPath(); roundRect(c, x, y, w, h, 34); c.clip(); c.drawImage(img, x + (w - p.w * s) / 2, y + (h - p.h * s) / 2, p.w * s, p.h * s)
     })

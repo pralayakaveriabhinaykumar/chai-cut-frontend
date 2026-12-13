@@ -6,7 +6,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { usePolling } from '@/lib/usePolling'
 import { coverFile, freeLayers, loadCover, stickerUrl } from '@/modules/thumbnail/draw'
 import type { Cover } from '@/modules/thumbnail/pen'
-import { FIRST_STYLES, MAX_TEXT, photosOf, STICKERS, STYLES, styleOrder, TEXT_FIELDS, textsOf, type TextField, type ThumbChoice, type ThumbState } from '@/modules/thumbnail/types'
+import { fieldsOf, firstOf, MAX_TEXT, photosOf, STICKERS, styleName, styleOrder, TEXT_FIELDS, textsOf, type TextField, type ThumbChoice, type ThumbState } from '@/modules/thumbnail/types'
 import { api, Card, drawnFrom, EMPTY, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, ThumbnailIcon, why, type ThumbClip } from './shared'
 
 export { ThumbnailIcon, type ThumbClip } from './shared'
@@ -110,9 +110,10 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo, onCustomi
   const order = ready ? styleOrder(ready.plan, photosOf(ready, choice.who)[0]) : []
   const picked = ready ? styleOf(ready, choice) : 0
   // (a style picked before from "More styles" opens them)
-  const all = more || (!!choice.style && order.indexOf(choice.style) >= FIRST_STYLES)
+  const first = ready ? firstOf(ready.plan) : 6
+  const all = more || (!!choice.style && order.indexOf(choice.style) >= first)
   const texts = ready ? textsOf(ready.plan, choice, ready.brand) : null
-  const fields = STYLES.find(s => s.id === picked)?.fields ?? []
+  const fields = ready && picked ? fieldsOf(ready.plan, picked) : []
   const pickedRef = useRef(picked)
   pickedRef.current = picked
   // A tap picks the cover; a tap on the picked one goes to its words
@@ -211,11 +212,11 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo, onCustomi
           {ready && texts && (
             <>
               <div ref={strip} className={`shrink-0 grid gap-3 p-1 ${all ? 'grid-cols-2 sm:grid-cols-4 lg:grid-cols-6' : 'grid-flow-col auto-cols-[58vw] sm:auto-cols-[168px] overflow-x-auto snap-x snap-mandatory sm:snap-none no-scrollbar'}`}>
-                {(all ? order : order.slice(0, FIRST_STYLES)).map(id => (
-                  <Card key={id} cover={cover} style={id} name={STYLES.find(s => s.id === id)!.name} custom={choice.custom?.[id]} on={id === picked} first={id === picked} onPick={pick} />
+                {(all ? order : order.slice(0, first)).map(id => (
+                  <Card key={id} cover={cover} style={id} name={styleName(ready!.plan, id)} custom={choice.custom?.[id]} on={id === picked} first={id === picked} onPick={pick} />
                 ))}
               </div>
-              {!all && <button type="button" onClick={() => setMore(true)} className={`${quiet} self-start shrink-0`} style={{ border: `1px solid ${line}` }}>More styles ({order.length - FIRST_STYLES})</button>}
+              {!all && <button type="button" onClick={() => setMore(true)} className={`${quiet} self-start shrink-0`} style={{ border: `1px solid ${line}` }}>More styles ({order.length - first})</button>}
 
               <div className="grid gap-5 lg:grid-cols-[1.2fr_1fr]">
                 <div ref={words} className="flex flex-col gap-2.5">

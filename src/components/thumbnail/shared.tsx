@@ -62,7 +62,7 @@ export const Card = memo(function Card({ cover, style, name, custom, on, first, 
   useEffect(() => {
     if (!cover) return
     // One after another, off the typing: 20 pictures in one go would hold the page up
-    const t = setTimeout(() => { if (ref.current) drawCover(ref.current, cover, style, width, custom) }, first ? 0 : 120 + style * 12)
+    const t = setTimeout(() => { if (ref.current) drawCover(ref.current, cover, style, width, custom) }, first ? 0 : 120 + (style % 100) * 12)
     return () => clearTimeout(t)
   }, [cover, style, first, custom, width])
   return (

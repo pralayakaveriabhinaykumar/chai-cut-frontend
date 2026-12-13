@@ -45,3 +45,16 @@ test('a line set in a font of the list keeps it; a font not on it is dropped', (
   const o = cleanChoice({ style: 1, custom: { 1: { o: { key: { font: 'Ramabhadra' }, top: { font: 'Bebas Neue' }, bottom: { font: 'Comic Sans MS' } }, items: [] } } }).custom![1].o
   assert.equal(o.key.font, 'Ramabhadra'); assert.equal(o.top.font, 'Bebas Neue'); assert.equal(o.bottom.font, undefined)
 })
+
+test('the AI designs come first, then the 20 styles; a design id is kept as a choice, with its changes', async () => {
+  const { DESIGN_BASE, fieldsOf, firstOf, styleName } = await import('./types')
+  const d = { name: 'Stage reveal', idea: '', words: 'question', place: 'bottom', font: 'heavy', text: '#ffffff', key: '#ffd60a', accent: '#e8121d', holder: 'banner',
+    back: { kind: 'blur', colors: ['#000000', '#111111'], dark: 0 }, people: [], outline: null, chip: 'label', sticker: false } as const
+  const plan = { tone: 'warning', text: { top: 'a', key: 'b', bottom: 'c' }, question: null, number: null, topic: '', label: '', strip: '', stickers: [], designs: [d, d] } as unknown as ThumbPlan
+  const order = styleOrder(plan, undefined)
+  assert.deepEqual(order.slice(0, 3), [DESIGN_BASE, DESIGN_BASE + 1, styleOrder({ ...plan, designs: undefined }, undefined)[0]]); assert.equal(order.length, 22)
+  assert.equal(firstOf(plan), 2); assert.equal(styleName(plan, DESIGN_BASE + 1), 'Stage reveal'); assert.deepEqual(fieldsOf(plan, DESIGN_BASE), ['label', 'qTop', 'qKey', 'qBottom'])
+  const c = cleanChoice({ style: DESIGN_BASE + 1, custom: { [DESIGN_BASE + 1]: { o: { holder: { dx: 10 } }, items: [] } } })
+  assert.equal(c.style, DESIGN_BASE + 1); assert.equal(c.custom?.[DESIGN_BASE + 1]?.o.holder.dx, 10)
+  assert.equal(cleanChoice({ style: 150 }).style, null)
+})

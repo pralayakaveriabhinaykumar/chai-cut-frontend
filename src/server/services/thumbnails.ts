@@ -76,6 +76,13 @@ function langInfo(l: { indic: boolean; first: ThumbLang } | undefined, r: Row | 
   return { indic, now, pending }
 }
 
+/** The designs' frames as links (the worker saves their keys) */
+const signedPlan = async (p: ThumbPlan): Promise<ThumbPlan> => (!p.designs?.length ? p : {
+  ...p, designs: await Promise.all(p.designs.map(async d => {
+    const { key, ...back } = d.back as typeof d.back & { key?: unknown }
+    return { ...d, back: { ...back, ...(typeof key === 'string' ? { url: await sign(key) } : {}) } }
+  })),
+})
 const signed = (ps: Stored[]) => Promise.all(ps.map(async ({ key, bg_key, ...p }) => ({ ...p, url: await sign(key), bg: await sign(bg_key) })))
 
 /** The people offered on a cover: their best cut-out made, and the one talking (always: the covers are theirs) */
@@ -106,7 +113,7 @@ async function statesOf(userId: string, clips: Clip[]): Promise<ThumbState[]> {
     if (!r) return { clip_id: c.id, status: 'none', lang }
     if (!done.includes(r)) return { clip_id: c.id, status: r.status === 'failed' || r.status === 'done' || r.stopped ? 'failed' : r.status, lang }
     return {
-      clip_id: c.id, status: 'done', more: r.more && !r.stopped, plan: r.plan!, choice: r.choice, brand: brands.get(c.kit) ?? null, lang,
+      clip_id: c.id, status: 'done', more: r.more && !r.stopped, plan: await signedPlan(r.plan!), choice: r.choice, brand: brands.get(c.kit) ?? null, lang,
       photos: await signed(r.photos!),
       // (only those who cut out cleanly, and the one talking; more may come while the others are tried)
       people: await Promise.all(offered(r.people).map(async p => ({ id: p.id, face: await sign(p.face_key), auto: p.auto, share: typeof p.share === 'number' ? p.share : null }))),
