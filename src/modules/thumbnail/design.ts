@@ -31,8 +31,8 @@ function frameOn(c: Ctx, img: HTMLImageElement, blur: boolean) {
 }
 
 /** The background: `hx`, `hy` the first person's face (rays, bursts and lights come from behind it) */
-function back(p: Pen, L: DesignLook, hx: number, hy: number) {
-  const { d } = L, [c0, c1] = d.back.colors, words = d.place === 'top' ? 820 : 1090
+function back(p: Pen, L: DesignLook, hx: number, hy: number, top: boolean) {
+  const { d } = L, [c0, c1] = d.back.colors, words = top ? 820 : 1090
   const blurred = () => p.deco(c => { c.fillStyle = '#20242a'; c.fillRect(0, 0, W, H); if (L.bg) c.drawImage(L.bg, -60, -60, W + 120, H + 120); c.fillStyle = rgba(c0, .16); c.fillRect(0, 0, W, H) })
   switch (d.back.kind) {
     case 'frame': if (L.frame) p.deco(c => frameOn(c, L.frame!, L.people.length > 0)); else blurred(); break
@@ -100,14 +100,16 @@ const turned = (c: Ctx, b: Box, rot: number, draw: () => void) => { c.translate(
 
 /** Draws one designed cover */
 export function drawDesign(p: Pen, L: DesignLook) {
-  const { d } = L, top = d.place === 'top', n = L.people.length
+  // (words on top need room above the head: not when the hair runs off the video's top, which pins the head to the
+  // cover's top, 2026-12-13)
+  const { d } = L, n = L.people.length, top = d.place === 'top' && !L.people.some(m => m.photo.head && m.photo.head.top < 3)
   // Where the people stand: under the words, or above them
   const crew = L.people.map((m, i) => {
     const head = HEAD[m.size] * (n === 2 ? .85 : 1)
     return { ...m, head, cx: n === 2 ? (i ? 770 : 310) : SIDE_X[m.side], top: top ? 830 + (HEAD.big - head) * .3 : 300 + (HEAD.big - head) * .6 }
   })
   const first = crew[0], hx = first?.cx ?? 540, hy = first ? first.top + first.head * .5 : (top ? 1200 : 600)
-  back(p, L, hx, hy)
+  back(p, L, hx, hy, top)
   const floor = top ? H : 1140
   crew.forEach((m, i) => p.person(m.cx, m.top, m.head, {
     photo: m.photo, img: m.img, id: i ? `person${i + 1}` : 'person', outline: d.outline ?? undefined, floor,
