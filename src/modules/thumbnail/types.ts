@@ -157,9 +157,17 @@ const FOR_TONE: Record<Tone, number[]> = {
   debate: [2, 9, 1, 12, 5, 15], mystery: [13, 11, 12, 18, 5, 14], calm: [7, 8, 6, 9, 11, 10],
 }
 
-/** The designs first (when there are some), then the 20 styles, those that suit this clip first */
+/**
+ * The 20 pre-built styles: switched off while the designed covers are tested (user, 2026-12-13). A cover with no designs
+ * (words the user typed, nobody in the clip, or the AI gave none) still gets them: else it would have none
+ */
+export const PREBUILT = false
+/** Designs are still to come for this cover: with PREBUILT off it shows as being made till then (services/thumbnails.ts) */
+export const designsDue = (plan: ThumbPlan, photo: { scene?: boolean } | undefined, more: boolean) => more && !plan.designs?.length && plan.from !== 'typed' && !!photo && !photo.scene
+/** The designs first (when there are some), then the 20 styles, those that suit this clip first (with PREBUILT off: only when there are no designs) */
 export function styleOrder(plan: ThumbPlan, photo: ThumbPhoto | undefined): number[] {
-  return [...(plan.designs ?? []).slice(0, MAX_DESIGNS).map((_, i) => DESIGN_BASE + i), ...styleOrder20(plan, photo)]
+  const designs = (plan.designs ?? []).slice(0, MAX_DESIGNS).map((_, i) => DESIGN_BASE + i)
+  return [...designs, ...(PREBUILT || !designs.length ? styleOrder20(plan, photo) : [])]
 }
 function styleOrder20(plan: ThumbPlan, photo: ThumbPhoto | undefined): number[] {
   const first = [...(FOR_TONE[plan.tone] ?? FOR_TONE.educational)]

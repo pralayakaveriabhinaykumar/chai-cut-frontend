@@ -4,7 +4,7 @@ import sql from '@/lib/db'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import { brandPalette, showHandle, type BrandKitData } from '@/lib/shared/brandKit'
 import { captionCredits, creditsMode } from '@/lib/credits'
-import { cleanChoice, LANGS, uploadPrefix, WHO, type LangInfo, type ThumbBrand, type ThumbLang, type ThumbChoice, type ThumbPhoto, type ThumbPlan, type ThumbState } from '@/modules/thumbnail/types'
+import { cleanChoice, designsDue, LANGS, PREBUILT, uploadPrefix, WHO, type LangInfo, type ThumbBrand, type ThumbLang, type ThumbChoice, type ThumbPhoto, type ThumbPlan, type ThumbState } from '@/modules/thumbnail/types'
 
 // ── Thumbnails of clips (clip board, editor Post tool) ────────────────────────
 // The worker writes the words and cuts out the photos (shortcut-b jobs/thumbnail.ts → clip_thumbnails); the
@@ -112,6 +112,8 @@ async function statesOf(userId: string, clips: Clip[]): Promise<ThumbState[]> {
     const r = rows.find(x => x.clip_id === c.id), lang = langInfo(langs.get(c.id), r && done.includes(r) ? r : undefined)
     if (!r) return { clip_id: c.id, status: 'none', lang }
     if (!done.includes(r)) return { clip_id: c.id, status: r.status === 'failed' || r.status === 'done' || r.stopped ? 'failed' : r.status, lang }
+    // (the 20 styles switched off: being made till its designs come, never the old styles for a moment)
+    if (!PREBUILT && designsDue(r.plan!, r.photos![0], r.more && !r.stopped)) return { clip_id: c.id, status: 'running', lang }
     return {
       clip_id: c.id, status: 'done', more: r.more && !r.stopped, plan: await signedPlan(r.plan!), choice: r.choice, brand: brands.get(c.kit) ?? null, lang,
       photos: await signed(r.photos!),

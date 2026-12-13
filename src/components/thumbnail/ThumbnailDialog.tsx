@@ -216,7 +216,7 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo, onCustomi
                   <Card key={id} cover={cover} style={id} name={styleName(ready!.plan, id)} custom={choice.custom?.[id]} on={id === picked} first={id === picked} onPick={pick} />
                 ))}
               </div>
-              {!all && <button type="button" onClick={() => setMore(true)} className={`${quiet} self-start shrink-0`} style={{ border: `1px solid ${line}` }}>More styles ({order.length - first})</button>}
+              {!all && order.length > first && <button type="button" onClick={() => setMore(true)} className={`${quiet} self-start shrink-0`} style={{ border: `1px solid ${line}` }}>More styles ({order.length - first})</button>}
 
               <div className="grid gap-5 lg:grid-cols-[1.2fr_1fr]">
                 <div ref={words} className="flex flex-col gap-2.5">

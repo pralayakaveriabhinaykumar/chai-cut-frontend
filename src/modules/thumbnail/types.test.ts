@@ -52,7 +52,8 @@ test('the AI designs come first, then the 20 styles; a design id is kept as a ch
     back: { kind: 'blur', colors: ['#000000', '#111111'], dark: 0 }, people: [], outline: null, chip: 'label', sticker: false } as const
   const plan = { tone: 'warning', text: { top: 'a', key: 'b', bottom: 'c' }, question: null, number: null, topic: '', label: '', strip: '', stickers: [], designs: [d, d] } as unknown as ThumbPlan
   const order = styleOrder(plan, undefined)
-  assert.deepEqual(order.slice(0, 3), [DESIGN_BASE, DESIGN_BASE + 1, styleOrder({ ...plan, designs: undefined }, undefined)[0]]); assert.equal(order.length, 22)
+  // (the 20 styles off while the designs are tested; a cover without designs still has them)
+  assert.deepEqual(order, [DESIGN_BASE, DESIGN_BASE + 1]); assert.equal(styleOrder({ ...plan, designs: undefined }, undefined).length, 20)
   assert.equal(firstOf(plan), 2); assert.equal(styleName(plan, DESIGN_BASE + 1), 'Stage reveal'); assert.deepEqual(fieldsOf(plan, DESIGN_BASE), ['label', 'qTop', 'qKey', 'qBottom'])
   const c = cleanChoice({ style: DESIGN_BASE + 1, custom: { [DESIGN_BASE + 1]: { o: { holder: { dx: 10 } }, items: [] } } })
   assert.equal(c.style, DESIGN_BASE + 1); assert.equal(c.custom?.[DESIGN_BASE + 1]?.o.holder.dx, 10)

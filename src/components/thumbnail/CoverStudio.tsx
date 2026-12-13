@@ -791,7 +791,7 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
               return <Card key={`${id}-${w}`} cover={s.coverFor(w)} style={id} width={280} name={name} custom={choice.custom?.[id]} on={id === style && w === who} first={id === style && w === who} onPick={x => pick(x, w === who ? undefined : w)} />
             })}
           </div>
-          {!more && <button type="button" onClick={() => setAll(true)} className={`${BTN} h-9 text-[13px]`} style={edge}>More styles ({order.length - firstN})</button>}
+          {!more && order.length > firstN && <button type="button" onClick={() => setAll(true)} className={`${BTN} h-9 text-[13px]`} style={edge}>More styles ({order.length - firstN})</button>}
           {ready.changed && <p className="text-[12px]" style={{ color: fg(0.6) }}>The clip was trimmed since. Make again for new words and photos.</p>}
           {sure ? (
             <div className="p-3 rounded-lg flex flex-col gap-2 text-[12px]" style={edge}>
