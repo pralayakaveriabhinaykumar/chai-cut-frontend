@@ -32,8 +32,10 @@ export interface Design {
   words: 'main' | 'question' | 'number'; place: 'top' | 'bottom'; font: 'heavy' | 'sans' | 'serif' | 'round'
   text: string; key: string; accent: string
   holder: 'none' | 'box' | 'banner' | 'torn' | 'note' | 'tag' | 'bubble' | 'strip' | 'underline' | 'mark'
-  /** frame: a still of the clip (`url`, signed by the server from the worker's key) */
-  back: { kind: 'blur' | 'frame' | 'color' | 'split' | 'torn' | 'rays' | 'halftone' | 'burst' | 'spotlight' | 'vs'; url?: string; colors: [string, string]; dark: number }
+  /** frame: a still of the clip; photo: a stock photo of what the clip is about (`url` for either, signed by the server from the worker's key) */
+  back: { kind: 'blur' | 'frame' | 'photo' | 'color' | 'split' | 'torn' | 'rays' | 'halftone' | 'burst' | 'spotlight' | 'vs'; url?: string; colors: [string, string]; dark: number }
+  /** Emojis that fit what is said (the emoji library: public/thumbnail/stickers/<name>.webp); none on covers before 2026-12-13 */
+  emojis?: string[]
   people: Array<{ who: string | null; photo: number; side: 'left' | 'center' | 'right'; size: 'big' | 'medium' | 'small' }>
   outline: string | null; chip: 'none' | 'label' | 'strip'; sticker: boolean
 }

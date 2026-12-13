@@ -1,5 +1,5 @@
 import { fontOf } from './fonts'
-import { H, inkOn, light, roundRect, rowsList, rowsOf, W, type Box, type Ctx, type DesignLook, type Line, type Pen, type RowSet } from './pen'
+import { H, inkOn, light, roundRect, rowsList, rowsOf, SAFE, W, type Box, type Ctx, type DesignLook, type Line, type Pen, type RowSet } from './pen'
 
 // ── The design engine: draws a cover the AI art director designed (types.ts Design) ──
 // The AI only picks from lists (a background, where the people stand and how big, what the words sit on, colours); this
@@ -36,6 +36,8 @@ function back(p: Pen, L: DesignLook, hx: number, hy: number, top: boolean) {
   const blurred = () => p.deco(c => { c.fillStyle = '#20242a'; c.fillRect(0, 0, W, H); if (L.bg) c.drawImage(L.bg, -60, -60, W + 120, H + 120); c.fillStyle = rgba(c0, .16); c.fillRect(0, 0, W, H) })
   switch (d.back.kind) {
     case 'frame': if (L.frame) p.deco(c => frameOn(c, L.frame!, L.people.length > 0)); else blurred(); break
+    // (a stock photo of what the clip is about, sharp: the place or thing it shows is the point; tinted to the design)
+    case 'photo': if (L.frame) p.deco(c => { frameOn(c, L.frame!, false); c.fillStyle = rgba(c0, .2); c.fillRect(0, 0, W, H) }); else blurred(); break
     case 'color': p.fill(p.lin(0, 0, 0, H, [[0, c0], [1, c1]])); break
     case 'split':
       p.fill(c0)
@@ -80,7 +82,9 @@ function back(p: Pen, L: DesignLook, hx: number, hy: number, top: boolean) {
       break
     default: blurred()
   }
-  if (d.back.dark > 0) p.fill(`rgba(0,0,0,${d.back.dark})`)
+  // (a photo darkened less: it is there to be seen, and the words get their own fade)
+  const dark = d.back.kind === 'photo' || d.back.kind === 'frame' ? Math.min(d.back.dark, .3) : d.back.dark
+  if (dark > 0) p.fill(`rgba(0,0,0,${dark})`)
 }
 
 /** The words' rows: the title, the question, or the number */
@@ -130,7 +134,7 @@ export function drawDesign(p: Pen, L: DesignLook) {
   zone.h = top ? 790 - zone.y : (strip ? 1560 : 1670) - zone.y
   const filled = ['banner', 'torn', 'note', 'tag', 'bubble', 'strip'].includes(d.holder)
   // (over the picture, the words get a dark fade behind them)
-  if (!filled && (n || d.back.kind === 'frame' || d.back.kind === 'blur')) {
+  if (!filled && (n || d.back.kind === 'frame' || d.back.kind === 'blur' || d.back.kind === 'photo')) {
     if (top) p.fill(p.lin(0, 0, 0, 900, [[0, 'rgba(0,0,0,.9)'], [.65, 'rgba(0,0,0,.6)'], [1, 'rgba(0,0,0,0)']]), 0, 0, W, 900)
     else p.shade(floor - 220, 1640)
   }
@@ -151,11 +155,38 @@ export function drawDesign(p: Pen, L: DesignLook) {
     p.el('strip-box', 'shape', b, c => { c.fillStyle = '#0b0b0b'; c.fillRect(b.x, b.y, b.w, b.h); c.fillStyle = d.accent; c.fillRect(0, b.y, 30, b.h) })
     p.text(p.lay({ rows: [p.o.texts.strip.trim()], key: -1, ids: ['strip'] }, { x: 70, y: 1597, w: 940, h: 72 }, { f: 'sans', px: 60, v: 'mid' }), { color: '#ffffff' })
   }
-  if (d.sticker && n < 2 && first) {
+  const emojis = (d.emojis ?? []).filter(e => p.o.stickers.has(e)).slice(0, 3)
+  if (emojis.length) placeEmojis(p, emojis, crew, R.length ? around(R) : null, !!label, !!strip)
+  else if (d.sticker && n < 2 && first) {
     const x = first.side === 'right' ? 230 : 860, y = top ? first.top + 120 : first.top + first.head * .45
     p.object(x, y, 200, { rot: -.15, white: true, ring: null, arrow: null })
   }
-  p.logo(true, top ? (strip ? 1460 : 1560) : 255)
+  // (no brand logo: user, 2026-12-13, the brand kit's logo showed on every cover)
+}
+
+/**
+ * The emojis that fit what is said, round the face and the words: never on a face, the words, the tab or the strip,
+ * nor on each other, and inside the grid's safe part. Each one the user can move, size or delete
+ */
+function placeEmojis(p: Pen, names: string[], crew: Array<{ cx: number; top: number; head: number }>, words: Box | null, label: boolean, strip: boolean) {
+  const faces: Box[] = crew.map(m => ({ x: m.cx - m.head * .45, y: m.top - 20, w: m.head * .9, h: m.head * 1.05 }))
+  const keep: Box[] = [...faces, ...(words ? [grow(words, 24, 24)] : []), ...(label ? [{ x: 60, y: 245, w: 660, h: 112 }] : []), ...(strip ? [{ x: 0, y: 1575, w: W, h: 105 }] : [])]
+  const spots: Array<[number, number]> = []
+  for (const m of crew) spots.push([m.cx + m.head * .8, m.top + m.head * .25], [m.cx - m.head * .8, m.top + m.head * .5], [m.cx + m.head * .85, m.top + m.head * .95], [m.cx - m.head * .85, m.top + m.head * 1.05])
+  if (words) spots.push([words.x + words.w + 40, words.y + 20], [words.x - 40, words.y + words.h - 20], [words.x + words.w + 30, words.y + words.h], [words.x - 30, words.y])
+  spots.push([180, 420], [900, 420], [180, 1450], [900, 1450], [540, 300])
+  const hit = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+  names.forEach((name, i) => {
+    const s = i ? 180 : 215
+    for (const [sx, sy] of spots) {
+      const x = Math.min(W - s / 2 - 24, Math.max(s / 2 + 24, sx)), y = Math.min(SAFE[1] - s / 2, Math.max(SAFE[0] + s / 2, sy))
+      const box = { x: x - s / 2, y: y - s / 2, w: s, h: s }
+      if (keep.some(k => hit(k, box))) continue
+      keep.push(box)
+      p.sticker(name, x, y, s, i % 2 ? .16 : -.14, { white: true }, `emoji-${name}`)
+      return
+    }
+  })
 }
 
 /** The words on what the design put them on, in colours that read on it */

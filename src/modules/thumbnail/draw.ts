@@ -42,25 +42,29 @@ async function designLooks(t: ThumbReady, choice: ThumbChoice | null, who: strin
       const img = photo ? await picture(photo.url) : null
       return photo && img ? [{ photo, img, side: m.side, size: m.size }] : []
     }))).flat()
-    const [bg, frame] = await Promise.all([picture(people[0]?.photo.bg ?? t.photos[0]?.bg), picture(d.back.kind === 'frame' ? d.back.url : null)])
+    const [bg, frame] = await Promise.all([picture(people[0]?.photo.bg ?? t.photos[0]?.bg), picture(d.back.kind === 'frame' || d.back.kind === 'photo' ? d.back.url : null)])
     return [DESIGN_BASE + i, { d, people, bg, frame }]
   }))
   return new Map(looks)
 }
 
-/** Everything a clip's covers are drawn from, loaded: fonts, the chosen photo, its background, the logo, stickers */
+/**
+ * Everything a clip's covers are drawn from, loaded: fonts, the chosen photo, its background, stickers. Never the brand
+ * kit's logo (user, 2026-12-13: it showed on every cover); its name and colours stay for the styles that use them
+ */
 export async function loadCover(t: ThumbReady, choice: ThumbChoice | null, who: string | null | undefined = choice?.who): Promise<Cover> {
   // (the people on it: `who` for a card of someone else, else the cover's own)
   const theirs = photosOf(t, who), photo = theirs[who === (choice?.who ?? null) ? Math.min(choice?.photo ?? 0, theirs.length - 1) : 0] ?? null
   const texts = textsOf(t.plan, choice, t.brand)
   const sticker = choice?.sticker === 'none' ? null : choice?.sticker ?? t.plan.stickers[0] ?? null
   const items = Object.values(choice?.custom ?? {}).flatMap(c => c.items)
-  const names = [...new Set([...OWN, ...(sticker ? [sticker] : []), ...items.flatMap(i => i.sticker ?? [])])]
+  // (and the emojis the AI put on its designs)
+  const names = [...new Set([...OWN, ...(sticker ? [sticker] : []), ...items.flatMap(i => i.sticker ?? []), ...(t.plan.designs ?? []).flatMap(d => d.emojis ?? [])])]
   const keys = [...new Set(items.flatMap(i => i.key ?? []))]
   // (fonts of the list a line was set in)
   const families = Object.values(choice?.custom ?? {}).flatMap(c => Object.values(c.o).flatMap(v => v.font ?? []))
   const [person, bg, logo, stickers, photos, designs] = await Promise.all([
-    picture(photo?.url), picture(photo?.bg), picture(t.brand?.logo), Promise.all(names.map(n => picture(stickerUrl(n)))),
+    picture(photo?.url), picture(photo?.bg), picture(null), Promise.all(names.map(n => picture(stickerUrl(n)))),
     Promise.all(keys.map(k => picture(t.uploads[k]))), designLooks(t, choice, who), loadFonts([...Object.values(texts), ...items.map(i => i.text ?? '')]), loadFamilies(families, Object.values(texts)),
   ])
   if (photo && !person) throw new Error('The photo could not be loaded. Check your connection and try again.')
