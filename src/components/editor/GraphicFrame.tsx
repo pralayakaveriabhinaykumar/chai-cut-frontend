@@ -12,7 +12,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Overlay } from '@chai-cut/shared'
 import { liveTime } from '@/modules/player/store'
 import { sceneForPreview } from '@/lib/shared/graphics'
-import { boxKey, useGraphicBoxes, usableBox } from '@/modules/editor/graphicBoxes'
+import { boxKey, placedOf, useGraphicBoxes, type Placed } from '@/modules/editor/graphicBoxes'
 
 let rendererVersion: Promise<string | null> | null = null
 /** The renderer this website has (public/scenes/version.json): a graphic drawn with another may look a little different */
@@ -23,8 +23,8 @@ export function hostedRenderer(): Promise<string | null> {
 
 interface Props {
   overlay: Overlay
-  /** Told the part of the frame the graphic takes (0–1: x, y, w, h), once drawn — to pick it by */
-  onBox?: (box: [number, number, number, number] | null) => void
+  /** Told where the graphic shows (midway and through its time), once drawn — to pick it by */
+  onBox?: (placed: Placed) => void
   /** Told when the renderer could not draw it (the preview then plays the graphic as drawn) */
   onError?: (message: string) => void
   /** Told once it shows (until then the graphic as drawn stays under it: no blank flash on picking it) */
@@ -57,9 +57,9 @@ export function GraphicFrame({ overlay, onBox, onError, onReady }: Props) {
   useEffect(() => {
     const on = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow) return
-      const m = e.data as { type?: string; id?: string; box?: [number, number, number, number] | null; message?: string }
+      const m = e.data as { type?: string; id?: string; box?: unknown; timeline?: unknown; message?: string }
       if (m?.type === 'scene:loaded') setLoaded(true)
-      else if (m?.type === 'scene:ready') { ready.current = m.id ?? null; cb.current.onBox?.(m.box ?? null); cb.current.onReady?.() }
+      else if (m?.type === 'scene:ready') { ready.current = m.id ?? null; cb.current.onBox?.(placedOf(m.box, m.timeline)); cb.current.onReady?.() }
       else if (m?.type === 'scene:error') cb.current.onError?.(m.message ?? 'the graphic could not be drawn')
     }
     window.addEventListener('message', on)
@@ -130,11 +130,11 @@ export function GraphicMeasurer({ overlays }: { overlays: Overlay[] }) {
   useEffect(() => {
     const on = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow) return
-      const m = e.data as { type?: string; id?: string; box?: unknown }
+      const m = e.data as { type?: string; id?: string; box?: unknown; timeline?: unknown }
       if (m?.type === 'scene:loaded') setLoaded(true)
       else if ((m?.type === 'scene:ready' || m?.type === 'scene:error') && m.id && m.id === busy.current) {
         busy.current = null
-        setBox(m.id, usableBox(m.box))
+        setBox(m.id, m.type === 'scene:ready' ? placedOf(m.box, m.timeline) : null)
       }
     }
     window.addEventListener('message', on)

@@ -10,11 +10,30 @@ import type { GraphicScene } from '@chai-cut/shared'
 
 export type Box = [number, number, number, number]
 
-interface State { boxes: Record<string, Box | null>; set: (key: string, box: Box | null) => void }
+/** Where a graphic shows: midway, and every 200 ms of its time ([t ms, box | null]) — a designed-words scene puts each
+ *  phrase in its own place, one after another */
+export interface Placed { box: Box | null; timeline: [number, Box | null][] }
+
+interface State { boxes: Record<string, Placed | null>; set: (key: string, placed: Placed | null) => void }
 export const useGraphicBoxes = create<State>(set => ({
   boxes: {},
-  set: (key, box) => set(s => (s.boxes[key] === box ? s : { boxes: { ...s.boxes, [key]: box } })),
+  set: (key, placed) => set(s => (s.boxes[key] === placed ? s : { boxes: { ...s.boxes, [key]: placed } })),
 }))
+
+/** Where it shows at `t` ms into its own time: the measure at or just before t (its midway box when not measured over time) */
+export function boxAt(p: Placed | null | undefined, t: number): Box | null {
+  if (!p) return null
+  if (!p.timeline.length) return p.box
+  let best: Box | null = null
+  for (const [at, b] of p.timeline) { if (at <= t + 1) best = b; else break }
+  return best
+}
+
+/** A measure from the renderer as kept here */
+export function placedOf(box: unknown, timeline: unknown): Placed {
+  const tl = Array.isArray(timeline) ? timeline.filter(x => Array.isArray(x) && typeof x[0] === 'number').map(x => [x[0] as number, usableBox(x[1])] as [number, Box | null]) : []
+  return { box: usableBox(box), timeline: tl.sort((a, b) => a[0] - b[0]) }
+}
 
 const sceneKeys = new WeakMap<object, string>()
 /** The key a graphic's box is kept under: its overlay and its scene as it is now */

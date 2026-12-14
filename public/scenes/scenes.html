@@ -1991,16 +1991,33 @@ window.frame = t => {
 // ── the editor's live preview ──────────────────────────────────────────────────
 // The website runs this same page in a frame over its preview (a pro edit's graphic, editable in the editor): it
 // sends {type: 'scene:setup', id, scene, width, height, fontDir, t} — built again after every change — then
-// {type: 'scene:frame', t} as the playhead moves. Answers 'scene:ready' (with the box the graphic takes, 0–1 of the
-// frame, to pick it by) or 'scene:error'. The export draws with this very page: what the editor shows is what comes out.
+// {type: 'scene:frame', t} as the playhead moves. Answers 'scene:ready' (with where the graphic shows, 0–1 of the
+// frame — midway, and every 200 ms: to pick it by) or 'scene:error'. The export draws with this very page: what the editor shows is what comes out.
+// the part of the frame showing at this moment (0–1: x, y, w, h): only what can be seen — a designed-words scene keeps
+// every phrase in the page and fades each in at its time, so counting hidden ones made one box cover the whole frame
 function contentBox() {
+  const seen = new Map()
+  const shown = e => {
+    if (!e || e === document.body) return 1
+    if (seen.has(e)) return seen.get(e)
+    const cs = getComputedStyle(e)
+    const v = cs.display === 'none' || cs.visibility === 'hidden' ? 0 : parseFloat(cs.opacity || '1') * shown(e.parentElement)
+    seen.set(e, v)
+    return v
+  }
   let x0 = 1, y0 = 1, x1 = 0, y1 = 0
   for (const e of root().querySelectorAll('*')) {
     const b = e.getBoundingClientRect()
-    if (b.width < 2 || b.height < 2) continue
+    if (b.width < 2 || b.height < 2 || shown(e) < 0.06) continue
     x0 = Math.min(x0, b.left / W); y0 = Math.min(y0, b.top / H); x1 = Math.max(x1, b.right / W); y1 = Math.max(y1, b.bottom / H)
   }
-  return x1 > x0 ? [Math.max(0, x0), Math.max(0, y0), Math.min(1, x1) - Math.max(0, x0), Math.min(1, y1) - Math.max(0, y0)] : null
+  return x1 > x0 ? [Math.max(0, x0), Math.max(0, y0), Math.min(1, x1) - Math.max(0, x0), Math.min(1, y1) - Math.max(0, y0)].map(n => Math.round(n * 1e4) / 1e4) : null
+}
+// where it shows through its time: [[t ms, box | null], …] every 200 ms (the editor picks a graphic by where it is now)
+function boxTimeline(dur) {
+  const out = []
+  for (let t = 0; t <= dur; t += 200) { window.frame(t); out.push([t, contentBox()]) }
+  return out
 }
 if (window.parent !== window) {
   let ready = null
@@ -2013,8 +2030,9 @@ if (window.parent !== window) {
         ready = m.id
         window.frame(Math.max(0, m.t || 0))
         // (measured with the graphic at its fullest: mid-way through)
+        const timeline = boxTimeline(m.scene.duration_ms || 0)
         window.frame(Math.max(0, (m.scene.duration_ms || 0) / 2)); const box = contentBox(); window.frame(Math.max(0, m.t || 0))
-        parent.postMessage({ type: 'scene:ready', id: m.id, box }, '*')
+        parent.postMessage({ type: 'scene:ready', id: m.id, box, timeline }, '*')
       } catch (err) { parent.postMessage({ type: 'scene:error', id: m.id, message: String(err && err.message || err) }, '*') }
     } else if (m.type === 'scene:frame' && ready) {
       const a = performance.now()
