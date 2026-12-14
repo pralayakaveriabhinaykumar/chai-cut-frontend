@@ -16,6 +16,13 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       { source: '/mascot/:path*', headers: [{ key: 'Cache-Control', value: 'public, max-age=604800, stale-while-revalidate=2592000' }] },
+      // The pro edit's graphics renderer and its fonts: the editor runs the renderer in a sandboxed frame (its own,
+      // empty origin: an icon's markup can never reach the editor or the account), so the fonts it loads are
+      // cross-origin reads and need saying so; a day in the browser's cache (scripts/sync-scenes.mjs changes them)
+      ...['/scenes/:path*', '/caption-fonts/:path*'].map(source => ({ source, headers: [
+        { key: 'Access-Control-Allow-Origin', value: '*' },
+        { key: 'Cache-Control', value: 'public, max-age=86400, stale-while-revalidate=604800' },
+      ] })),
       // Every page: no other site may show ours inside a frame (clickjacking), HTTPS only, files
       // read as the type they say they are, and no camera or location; the microphone only for our own
       // pages (the editor's Record voice, 2026-11-25), never for a site shown inside ours

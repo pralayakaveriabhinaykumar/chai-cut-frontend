@@ -530,6 +530,42 @@ export interface Overlay {
   opacity?: number | null
   /** Shown mirrored, left to right (user, 2026-11-12) */
   mirror?: boolean
+  /**
+   * A pro edit's motion graphic as data (14 Dec 2026): the video above is the graphic as drawn; this is the scene it
+   * was drawn from — the editor shows it live while it is picked or changed (GraphicFrame) and the export draws a
+   * changed one again (worker lib/graphics.ts). Null / absent for every other photo or video.
+   */
+  graphic?: GraphicLayer | null
+}
+
+/** A picture a graphic shows (a glass card's blurred frame behind it, a scene's world): its R2 key, signed for the preview */
+export interface GraphicPicture { r2?: string; url?: string }
+
+/** The scene the pro edit's graphics renderer draws (public/scenes/scenes.html: window.setup) */
+export interface GraphicScene {
+  id?: string
+  template?: string
+  data?: Record<string, unknown>
+  look?: Record<string, unknown> & { palette?: Record<string, string> }
+  duration_ms?: number
+  width?: number
+  height?: number
+  transparent?: boolean
+  glass_image?: GraphicPicture | string | null
+  bg_image?: GraphicPicture | string | null
+  [k: string]: unknown
+}
+
+export interface GraphicLayer {
+  v: number
+  spec: GraphicScene
+  /** Changed in the editor since it was drawn: the export draws it again */
+  edited?: boolean
+  /** The renderer it was drawn with (scenes.html's hash: public/scenes/version.json is the editor's copy) */
+  renderer?: string
+  drawn_at?: string
+  /** The part of the frame it takes (0–1: x, y, w, h), measured by the live renderer: where a click picks it */
+  box?: [number, number, number, number] | null
 }
 
 // ─── Editor state (client-only, not persisted as a single blob) ────────────────
