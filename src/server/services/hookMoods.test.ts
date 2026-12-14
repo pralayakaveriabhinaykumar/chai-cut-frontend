@@ -14,6 +14,8 @@ test('the moods found: this moment and the others, once each, known moods only',
   assert.deepEqual(foundMoods(funny, [heated, story, { mood: 'heated' }, { mood: 'nonsense' }, null]), ['funny', 'heated', 'story'])
   // (the 10 Dec moods count as found too)
   assert.deepEqual(foundMoods({ mood: 'hot_take' }, [{ mood: 'suspense' }, { mood: 'inspiring' }]), ['hot_take', 'suspense', 'inspiring'])
+  // (and the 13 Dec ones: savage, mass)
+  assert.deepEqual(foundMoods({ mood: 'savage' }, [{ mood: 'mass' }, { mood: 'heated' }]), ['savage', 'mass', 'heated'])
   assert.deepEqual(foundMoods(null, null), [])
 })
 

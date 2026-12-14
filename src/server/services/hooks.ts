@@ -1,4 +1,5 @@
 import { GetObjectCommand } from '@aws-sdk/client-s3'
+import { noEmoji } from '@/lib/shared/noEmoji'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import sql from '@/lib/db'
@@ -20,7 +21,9 @@ const signGet = (key: string) => getSignedUrl(r2, new GetObjectCommand({ Bucket:
 export const hooksOn = (env: Record<string, string | undefined> = process.env) => (env.HOOKS ?? '').trim().toLowerCase() === 'on'
 
 /** The looks a hook can be restyled to (the engine's moods: hook_judge.py MOODS) */
-export const HOOK_MOODS = ['heated', 'shocking', 'emotional', 'funny', 'advice', 'story', 'inspiring', 'suspense', 'hot_take'] as const
+// (savage + mass: hook plan phase 4, 13 Dec; the engine's hook_judge.py MOODS has them)
+export const HOOK_MOODS = ['heated', 'shocking', 'emotional', 'funny', 'advice', 'story', 'inspiring', 'suspense', 'hot_take',
+  'savage', 'mass'] as const
 export type HookMood = typeof HOOK_MOODS[number]
 
 /** The engine refuses a clip shorter than this (hookJob.ts HOOK_MIN_CLIP_MS on the worker) */
@@ -51,7 +54,24 @@ export interface ClipHook {
   looks: HookLook[]
   /** Its moment is no longer inside the clip (the clip was trimmed after it was made): remaking it is free */
   stale: boolean
+  /** The hook's title (14 Dec): put over the hook as an editable text when it goes in the clip. Null: none written */
+  title: HookTitle | null
   created_at: Date
+}
+
+/** A hook's title (clip_hooks.title, written by the worker from the engine's checked title) */
+export interface HookTitle { text: string; roman: string | null }
+
+/**
+ * clip_hooks.title → a title to show, or null. Never an emoji (user, 14 Dec: "dont add the emojis anywhere"): the
+ * engine and the worker strip them already, and this strips any left. A joiner inside Indian words is kept.
+ */
+export function hookTitleOf(v: unknown): HookTitle | null {
+  const o = v as { text?: unknown; roman?: unknown } | null
+  if (!o || typeof o.text !== 'string') return null
+  const text = noEmoji(o.text)
+  if (!text) return null
+  return { text, roman: typeof o.roman === 'string' ? noEmoji(o.roman) || null : null }
 }
 
 /** One look of a hook: a video of its own */
@@ -127,10 +147,11 @@ export async function getHooks(userId: string, clipId: string): Promise<HooksSta
   try {
     // (no credits sweep here: the editor page and /api/credits do it, and the panel asks for the balance when a
     // hook finishes. Here it cost 1.5-15 s on every open, and the hook at the start stayed black meanwhile)
-    const rows = await sql<Array<Omit<ClipHook, 'url' | 'choices_left' | 'moods' | 'fits' | 'looks' | 'stale'> & { storage_path: string | null; plan: unknown; choices: unknown[] | null; choice_index: number; looks: unknown }>>`
+    const rows = await sql<Array<Omit<ClipHook, 'url' | 'choices_left' | 'moods' | 'fits' | 'looks' | 'stale' | 'title'> & { storage_path: string | null; plan: unknown; choices: unknown[] | null; choice_index: number; looks: unknown; title: unknown }>>`
       SELECT h.id, h.kind, h.status, h.progress, h.user_message, h.mood, h.style, h.hook_video_id, h.transition, h.plan, h.choices,
         h.choice_index, h.created_at, v.storage_path, v.duration_ms,
-        to_jsonb(h)->'looks' AS looks  -- (read so: a worker that hasn't added the column yet leaves it out)
+        to_jsonb(h)->'looks' AS looks,  -- (read so: a worker that hasn't added the column yet leaves it out)
+        to_jsonb(h)->'title' AS title   -- (the same: clip_hooks.title, 14 Dec)
       FROM clip_hooks h LEFT JOIN videos v ON v.id = h.hook_video_id
       WHERE h.clip_id = ${clipId} ORDER BY h.created_at DESC LIMIT 20`
     // The looks' own files (the first is the hook's: already joined above)
@@ -139,7 +160,7 @@ export async function getHooks(userId: string, clipId: string): Promise<HooksSta
     const paths = new Map(lookIds.length
       ? (await sql<{ id: string; storage_path: string | null }[]>`SELECT id, storage_path FROM videos WHERE id = ANY(${lookIds})`).map(v => [v.id, v.storage_path])
       : [])
-    const hooks = await Promise.all(rows.map(async ({ storage_path, plan, choices, choice_index, looks, ...r }) => {
+    const hooks = await Promise.all(rows.map(async ({ storage_path, plan, choices, choice_index, looks, title, ...r }) => {
       const url = storage_path && r.status === 'ready' ? await signGet(storage_path) : null
       const own: HookLook[] = url && r.hook_video_id
         ? [{ look: r.style ?? r.mood ?? 'hook', video_id: r.hook_video_id, duration_ms: r.duration_ms, url, transition: r.transition }]
@@ -152,7 +173,8 @@ export async function getHooks(userId: string, clipId: string): Promise<HooksSta
           return p ? { look: String(l.look ?? 'hook'), video_id: l.video_id, duration_ms: l.duration_ms ?? null, url: await signGet(p), transition: l.transition ?? null } : null
         }))).filter((l): l is HookLook => !!l)
         : []
-      return hookRow(r, url, plan, choices, choice_index, listed.length ? listed : own, hookOutOfClip(plan, clip.start_ms, clip.end_ms))
+      return hookRow(r, url, plan, choices, choice_index, listed.length ? listed : own, hookOutOfClip(plan, clip.start_ms, clip.end_ms),
+        r.status === 'ready' ? hookTitleOf(title) : null)
     }))
     return { enabled: true, hooks, prices }
   } catch (e) {
@@ -160,10 +182,11 @@ export async function getHooks(userId: string, clipId: string): Promise<HooksSta
   }
 }
 
-function hookRow(r: Omit<ClipHook, 'url' | 'choices_left' | 'moods' | 'fits' | 'looks' | 'stale'>, url: string | null, plan: unknown, choices: unknown[] | null,
-  choice_index: number, looks: HookLook[], stale: boolean): ClipHook {
+function hookRow(r: Omit<ClipHook, 'url' | 'choices_left' | 'moods' | 'fits' | 'looks' | 'stale' | 'title'>, url: string | null, plan: unknown, choices: unknown[] | null,
+  choice_index: number, looks: HookLook[], stale: boolean, title: HookTitle | null = null): ClipHook {
   return {
     ...r,
+    title,
     url,
     looks,
     choices_left: Math.max(0, (Array.isArray(choices) ? choices.length : 0) - (r.kind === 'make' ? 0 : choice_index + 1)),

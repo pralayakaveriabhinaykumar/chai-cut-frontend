@@ -1,6 +1,8 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { noEmoji } from '@/lib/shared/noEmoji'
+import { hookTitleIn, type HookTitleScript } from '@/lib/shared/hookTitle'
 import { Spinner } from '@/components/ui/spinner'
 
 // ── The Hook tool (hook plan 7.1–7.3, desktop editor only) ────────────────────────────────────────────
@@ -30,6 +32,8 @@ export interface HookItem {
   looks?: HookLook[]
   /** The clip was trimmed so this hook's moment isn't in it any more (a new hook is free) */
   stale?: boolean
+  /** Its title (14 Dec): put over the hook as an ordinary text the user can edit or delete. Never an emoji */
+  title?: { text: string; roman: string | null } | null
 }
 
 export interface HookLook { look: string; video_id: string; duration_ms: number | null; url: string; transition: { kind: string; ms: number } | null }
@@ -42,7 +46,7 @@ const withLook = (h: HookItem, l: HookLook): HookItem => ({ ...h, hook_video_id:
 /** A look's name, in words (the engine's look names: hook_style.py LOOKS) */
 const LOOK_NAMES: Record<string, string> = { funny_freeze: 'Freeze', funny_laugh: 'Laugh' }
 const lookName = (look: string) => LOOK_NAMES[look]
-  ?? look.replace(/^(heated|shocking|emotional|funny|advice|story|inspiring|suspense|hot_take)_/, '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase())
+  ?? look.replace(/^(heated|shocking|emotional|funny|advice|story|inspiring|suspense|hot_take|savage|mass)_/, '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase())
 
 interface HooksState { enabled: boolean; hooks: HookItem[]; prices: { make: number; redo: number } }
 
@@ -52,6 +56,8 @@ const STYLES: Array<{ mood: string; name: string }> = [
   { mood: 'heated', name: 'Heated' }, { mood: 'advice', name: 'Advice' }, { mood: 'story', name: 'Story' },
   // (10 Dec, the new moods: hook_judge.py MOODS)
   { mood: 'inspiring', name: 'Inspiring' }, { mood: 'suspense', name: 'Suspense' }, { mood: 'hot_take', name: 'Hot take' },
+  // (13 Dec, hook plan phase 4: a line aimed at someone; a hero / big-entry moment)
+  { mood: 'savage', name: 'Savage' }, { mood: 'mass', name: 'Mass' },
 ]
 const styleName = (mood: string | null) => STYLES.find(s => s.mood === mood)?.name ?? 'Hook'
 
@@ -65,7 +71,7 @@ const lastState = new Map<string, HooksState>()
 const waitingFor = new Set<string>()
 const making = (h: HookItem | undefined) => !!h && (h.status === 'queued' || h.status === 'running')
 
-export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onReady, onUse, onRemove, beforeMake }: {
+export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onReady, onUse, onRemove, beforeMake, titleScript = 'native', onTitleScript, captionsBusy = false }: {
   clipId: string
   /** The clip's own length (the engine needs 15 s) */
   clipMs: number
@@ -79,6 +85,13 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
   onRemove: () => void
   /** Waits for the editor's unsaved trim to be saved, so the hook is made from the clip as the user sees it */
   beforeMake?: () => Promise<void>
+  /** The title's script (Native / Hybrid) and the switch (14 Dec); no switch without onTitleScript */
+  titleScript?: HookTitleScript
+  onTitleScript?: (hook: HookItem, script: HookTitleScript) => void
+  /** (14 Dec) the clip's captions are being made right now: the hook waits for them (a hook started before them read
+   *  no words and said "no speech"). With no captions at all the worker fills the words from the video's reference
+   *  transcript (jobs/make_hook.ts, lib/hookWords.ts), so a clip without captions may still make a hook. */
+  captionsBusy?: boolean
 }) {
   const [state, setState] = useState<HooksState | null>(() => lastState.get(clipId) ?? null)
   const [error, setError] = useState<string | null>(null)
@@ -199,6 +212,24 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
               <span className="text-[11px]" style={{ color: fg(0.5) }}>
                 {shownLook?.duration_ms ? `${(shownLook.duration_ms / 1000).toFixed(1)} s` : ''}{current ? ' · at the start of your clip' : ' · not in your clip'}
               </span>
+              {shown.title?.text && (
+                // (14 Dec: the title goes over the hook as a normal text; edit or delete it there, like any text)
+                <span className="text-[12px] leading-snug break-words" style={{ color: fg(0.75) }} title="Shown over the hook as a text you can edit or delete">
+                  Title: {hookTitleIn(shown.title, titleScript)}
+                </span>
+              )}
+              {shown.title?.text && shown.title.roman && noEmoji(shown.title.roman) !== noEmoji(shown.title.text) && onTitleScript && (
+                // (user, 14 Dec: the title in the speaker's script, or Hybrid = all in English letters)
+                <div role="radiogroup" aria-label="Title script" className="cap-seg self-start">
+                  {(['native', 'hybrid'] as const).map(sc => (
+                    <button key={sc} type="button" role="radio" aria-checked={titleScript === sc} data-on={titleScript === sc || undefined}
+                      title={sc === 'native' ? 'In the speaker\u2019s own script' : 'All in English letters'}
+                      onClick={() => { if (titleScript !== sc) onTitleScript(shown, sc) }} className="cap-seg-btn">
+                      {sc === 'native' ? 'Native' : 'Hybrid'}
+                    </button>
+                  ))}
+                </div>
+              )}
               {current
                 ? <button type="button" onClick={onRemove} className="self-start mt-1 text-[12px] font-semibold underline-offset-2 hover:underline" style={{ color: fg(0.7) }}>Remove from clip</button>
                 : <button type="button" onClick={() => onUse(shownLook ? withLook(shown, shownLook) : shown)} className="self-start mt-1 text-[12px] font-semibold underline-offset-2 hover:underline" style={{ color: fg(0.85) }}>Put in clip</button>}
@@ -244,6 +275,14 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
               Try another <span style={{ color: fg(0.5) }}>· {prices.redo}</span>
             </button>
           </div>}
+          {/* (14 Dec, user: a new user must SEE why "Try another" does nothing, not only on hover) */}
+          {!shown.stale && shown.choices_left < 1 && (
+            <p className="-mt-1 text-[11px] leading-snug" style={{ color: fg(0.55) }}>
+              {shown.kind === 'make'
+                ? <>Only one strong moment in this clip, so there&apos;s no other hook to try.</>
+                : <>You&apos;ve seen every strong moment in this clip, so there&apos;s no other hook to try.</>}
+            </p>
+          )}
 
           {!shown.stale && <div className="flex flex-col gap-1.5">
             <span className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: fg(0.45) }}>Change style · {prices.redo} credit</span>
@@ -276,10 +315,16 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
       )}
 
       {!shown && !isMaking && (
-        <button type="button" disabled={busy || tooShort} className={mainBtn} style={{ background: 'var(--accent)', color: '#0b0b0b' }}
+        <button type="button" disabled={busy || tooShort || captionsBusy} className={mainBtn} style={{ background: 'var(--accent)', color: '#0b0b0b' }}
           onClick={() => void ask('')}>
           {busy && <Spinner size={14} />} Make hook <span style={{ opacity: 0.7 }}>· {prices.make} credits</span>
         </button>
+      )}
+      {/* (14 Dec, user: say plainly why Make hook waits) */}
+      {!shown && !isMaking && !tooShort && captionsBusy && (
+        <p className="text-[11px] leading-snug" style={{ color: fg(0.55) }}>
+          Captions are being made. You can make the hook as soon as they&apos;re ready.
+        </p>
       )}
       {tooShort && !shown && <p className="text-[11px]" style={{ color: fg(0.5) }}>The clip needs to be at least 15 seconds long for a hook.</p>}
       {!isMaking && !tooShort && (

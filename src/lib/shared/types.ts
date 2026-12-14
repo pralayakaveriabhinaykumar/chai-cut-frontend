@@ -219,7 +219,7 @@ export type TransitionType = 'cut' | 'fade' | 'wipe' | 'fadeblack' | 'fadewhite'
   // Trending (drawn by render.py's custom expressions, and swipeup as a smeared slideup)
   | 'velocity' | 'zoomout' | 'swipeup' | 'shake' | 'glitch' | 'flare' | 'spin' | 'warp'
   // The hook handovers (the hook engine's picks, 2026-12-10; not offered in the Transitions panel)
-  | 'zoomblur' | 'blink' | 'punchin' | 'jcut'
+  | 'zoomblur' | 'blink' | 'punchin' | 'jcut' | 'impact'
 
 export interface Video {
   id: string

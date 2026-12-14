@@ -399,6 +399,9 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
   const [askFrom, setAskFrom] = useState<string | null>(null)
   // The search running now, shown in the middle of the video's scan (user, 2026-11-12: AiScan's "find" look)
   const [askingFor, setAskingFor] = useState('')
+  // Which search each shown answer is for: its question goes with a clip made from it, so the hook can look
+  // for that kind of moment (2026-12-13, ai_suggestion_events → make_hook's ask_hint)
+  const askListFor = useRef(new WeakMap<Suggestion[], string>())
   const askKey = `clipboard.ask.${video.id}`
   // const bestKey = `clipboard.best.${video.id}`   (Best moments: removed 2026-11-09 (user), kept commented)
   useEffect(() => {
@@ -407,7 +410,7 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
     // (user, 2026-11-17: the results were gone after a reload) the newest search's results back on the board —
     // saved, so free; "Search again" asks anew
     const newest = Object.entries(saved).pop()
-    if (newest) { setAiSuggestions(cur => cur ?? newest[1]); setAskFrom(cur => cur ?? newest[0]) }
+    if (newest) { askListFor.current.set(newest[1], newest[0]); setAiSuggestions(cur => cur ?? newest[1]); setAskFrom(cur => cur ?? newest[0]) }
     // const best = readSaved<Suggestion[]>(bestKey)
     // if (best) setSuggestions(prev => prev ?? best)
   }, [askKey])
@@ -1089,10 +1092,14 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
   }
 
   // An AI suggestion as it's logged (for improving clip picking)
-  const suggestionLog = (s: Suggestion) => ({
+  // (query: the Ask AI question, for a clip made from its answer)
+  const suggestionLog = (s: Suggestion, query?: string) => ({
     start_ms: s.start_ms, end_ms: s.end_ms, title: s.title, score: s.score, subscores: s.subscores, reason: s.reason,
     model: 'gemini-2.5-flash',   // one model picks clips everywhere (CLIP_MODEL in services/videos.ts)
+    ...(query ? { query } : {}),
   })
+  // The Ask AI question the shown answer is for
+  const askQuery = () => (aiSuggestions ? askListFor.current.get(aiSuggestions) : undefined)
   // A suggestion played without being made a clip (fire and forget)
   function logPreviewed(s: Suggestion, source: 'best_moments' | 'clip_search') {
     fetch(`/api/videos/${video.id}/suggestion-events`, {
@@ -1112,7 +1119,7 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
         body: JSON.stringify({
           video_id: video.id, start_ms: startMs, end_ms: endMs, layout: 'vertical', ...(title ? { title } : {}),
           // (saved with the clip: it's how the board knows this one is the AI's)
-          ...(from ? { from: { source: from.source, suggestion: suggestionLog(from.s) } } : {}),
+          ...(from ? { from: { source: from.source, suggestion: suggestionLog(from.s, from.source === 'clip_search' ? askQuery() : undefined) } } : {}),
           // (the Brand picker over "Your clips" decides its kit — user, 2026-11-17: Off means none, not the default)
           brand_kit: brands.pick && brands.pick !== 'none' ? brands.pick : 'none',
         }),
@@ -1395,7 +1402,7 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             video_id: video.id, start_ms: s.start_ms, end_ms: s.end_ms, layout: 'vertical', ...(s.title ? { title: s.title } : {}),
-            from: { source: 'clip_search', suggestion: suggestionLog(s) }, brand_kit: kit,
+            from: { source: 'clip_search', suggestion: suggestionLog(s, askQuery()) }, brand_kit: kit,
           }),
         })
         const d = await res.json().catch(() => ({}))
@@ -1441,6 +1448,7 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
       // Asked before: show that answer, no new request
       askAbort.current?.abort(); askAbort.current = null; setLoadingAi(false)
       setAiError(null)
+      askListFor.current.set(askSaved[key], q)
       setAiSuggestions(askSaved[key])
       setAskFrom(q)
       return
@@ -1477,6 +1485,7 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
       const { suggestions } = await res.json() as { suggestions?: Suggestion[] }
       loadAllowance()
       const list = suggestions ?? []
+      askListFor.current.set(list, q)
       setAiSuggestions(list)
       setAskFrom(null)
       // Keep the newest searches only

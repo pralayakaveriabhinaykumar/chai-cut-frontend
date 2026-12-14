@@ -11,6 +11,8 @@ export type SuggestionEvent = 'shown' | 'previewed' | 'used' | 'exported' | 'del
 export interface SuggestionData {
   start_ms: number; end_ms: number; title?: string | null
   score?: number | null; subscores?: unknown; reason?: string | null; model?: string | null
+  /** The Ask AI question the suggestion answered (only when there was one) */
+  query?: string
 }
 interface EventRow {
   user_id: string; video_id: string; clip_id?: string | null
@@ -28,6 +30,7 @@ export function cleanSuggestion(raw: unknown): SuggestionData | null {
   return {
     start_ms, end_ms, title: str(s.title, 200), score: num(s.score),
     subscores: s.subscores && typeof s.subscores === 'object' ? s.subscores : null, reason: str(s.reason, 300), model: str(s.model, 60),
+    ...(typeof s.query === 'string' && s.query.trim() ? { query: s.query.trim().slice(0, 200) } : {}),
   }
 }
 

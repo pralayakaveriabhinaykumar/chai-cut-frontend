@@ -1192,6 +1192,22 @@ function drawTransition(ctx: CanvasRenderingContext2D, a: HTMLCanvasElement, b: 
       ctx.drawImage(b, (W - W * s) / 2, (H - H * s) / 2, W * s, H * s)
       break
     }
+    case 'impact': {
+      // Impact punch (hook only, 2026-12-13): the old picture pushes in to 108%, then a hard cut to the new one
+      // at 118% settling to its own framing with a decaying shake (render.py _tr_impact: the same maths)
+      const ss = (x: number) => { const t = Math.max(0, Math.min(1, x)); return t * t * (3 - 2 * t) }
+      if (e < 0.5) {
+        const s = 1 + 0.08 * ss(e / 0.5)
+        ctx.drawImage(a, (W - W * s) / 2, (H - H * s) / 2, W * s, H * s)
+        break
+      }
+      const u = (e - 0.5) / 0.5
+      const s = 1 + 0.18 * (1 - ss(u))
+      const dx = 0.03 * W * (1 - u) ** 2 * Math.sin(40 * u), dy = 0.02 * H * (1 - u) ** 2 * Math.cos(33 * u)
+      // (the export samples the source at X + dx: the picture moves by −dx, scaled with it)
+      ctx.drawImage(b, (W - W * s) / 2 - dx * s, (H - H * s) / 2 - dy * s, W * s, H * s)
+      break
+    }
     case 'jcut':
       // J-cut: no drawing — the outgoing picture runs on through the window (its last frames, then its
       // held last one) while the incoming part's sound already plays; the picture cuts at the window's end
