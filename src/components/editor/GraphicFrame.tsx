@@ -172,7 +172,7 @@ export function GraphicMeasurer({ overlays }: { overlays: Overlay[] }) {
  * the export's behind.py uses), only the top part (a soft edge at 52–60 % of the height, as behind.py: captions lower
  * down stay in front). Sits above the behind graphics, under everything else.
  */
-export function PersonOver({ source }: { source: React.RefObject<HTMLCanvasElement | null> }) {
+export function PersonOver({ source, z = 21 }: { source: React.RefObject<HTMLCanvasElement | null>; z?: number }) {
   const own = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     let raf = 0
@@ -201,5 +201,5 @@ export function PersonOver({ source }: { source: React.RefObject<HTMLCanvasEleme
     const again = setInterval(kick, 250)   // (paused: the person finder may still be loading)
     return () => { off(); clearInterval(again); if (raf) cancelAnimationFrame(raf) }
   }, [source])
-  return <canvas ref={own} aria-hidden="true" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: 21 }} />
+  return <canvas ref={own} aria-hidden="true" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: z }} />
 }

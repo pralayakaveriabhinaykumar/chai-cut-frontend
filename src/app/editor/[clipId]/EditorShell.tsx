@@ -753,6 +753,8 @@ export function EditorShell({
   }, [])
   const [editingTranscript, setEditingTranscript] = useState(false)
   const [pickerAtMs, setPickerAtMs] = useState<number | null>(null)
+  // the B-roll shot whose video "Replace with my clip" swaps (the media picker open for it)
+  const [replaceShotId, setReplaceShotId] = useState<string | null>(null)
   // The "+" menu opens the picker for one kind only (a video or a photo)
   const [pickerOnly, setPickerOnly] = useState<'video' | 'photo' | null>(null)
   // A text just added from the "+" menu: its box in the Text panel takes focus to type into
@@ -6420,6 +6422,14 @@ export function EditorShell({
     onSound: (id: string, p: { muted?: boolean; volume?: number }) => patchShotBox(id, { ...(p.muted !== undefined ? { muted: p.muted } : {}), ...(p.volume !== undefined ? { volume: p.volume } : {}) }),
     onToggle: (id: string, k: 'hidden' | 'locked') => toggleCtl({ kind: 'broll', id }, k),
     onRemove: (id: string) => { if (!blocked({ kind: 'broll', id })) removeBroll(id) },
+    onReplace: (id: string) => { if (!blocked({ kind: 'broll', id })) setReplaceShotId(id) },
+  }
+  /** "Replace with my clip": the picked video (the part chosen) plays in the shot's place, its time and frame kept */
+  async function replaceShotVideo(id: string, videoId: string, part?: { from_ms: number }) {
+    setReplaceShotId(null)
+    if (!videoLibraryRef.current[videoId]) await loadVideoLibrary()
+    patchShotBox(id, { source_video_id: videoId, source_offset_ms: Math.max(0, Math.round(part?.from_ms ?? 0)), image_path: null })
+    pickShot(id, true)
   }
   function panelRetime(id: string, startMs: number, endMs: number, moved: boolean) {
     if (blocked({ kind: 'broll', id })) return
@@ -9966,6 +9976,16 @@ export function EditorShell({
           onWhole={partAsk.change ? undefined : () => { partAsk.resolve('whole'); setPartAsk(null) }}
           onClose={() => { partAsk.resolve(null); setPartAsk(null) }} />
       )}
+
+      {replaceShotId && (() => {
+        const sg = segments.find(x => x.id === replaceShotId)
+        return (
+          <MediaPickerModal clipId={clip.id} atMs={sg?.start_ms ?? currentTimeMs} only="video" initialTab="videos"
+            pickPart={{ roomMs: sg ? sg.end_ms - sg.start_ms : null }}
+            onInsertVideo={(videoId, part) => void replaceShotVideo(replaceShotId, videoId, part)} onInsertImage={() => setReplaceShotId(null)}
+            onClose={() => setReplaceShotId(null)} />
+        )
+      })()}
 
       {pickerAtMs !== null && (
         <MediaPickerModal clipId={clip.id} atMs={pickerAtMs}

@@ -3062,7 +3062,10 @@ export function OutputCanvas({
       {onFrameFaceChange && activeSegment && isFrameLayout(activeSegment.layout) && FRAME_TEMPLATES[activeSegment.layout].movable !== undefined
         && <MovableAreaBox seg={activeSegment} onChange={onFrameFaceChange} />}
       {/* (the speaker over a graphic behind them: a big word behind the head) */}
-      {activeOverlays.some(o => o.graphic?.behind && !o.hidden) && <PersonOver source={canvasRef} />}
+      {activeOverlays.some(o => o.graphic?.behind && !o.hidden) && (
+        // (a behind graphic picked is lifted to be dragged: the person goes over it still — it lets clicks through)
+        <PersonOver source={canvasRef} z={activeOverlays.some(o => o.graphic?.behind && o.id === activeOverlayId) ? 29 : 21} />
+      )}
       {/* (where each pro edit graphic really is, measured once the editor opens: a click picks the one under it) */}
       <GraphicMeasurer overlays={overlays} />
       {/* Image overlay boxes */}
