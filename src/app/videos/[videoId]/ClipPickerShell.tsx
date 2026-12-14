@@ -224,7 +224,8 @@ const AUTO_BROLL_KEY = 'clipboard.makeBroll'
 // true: Make my clips' B-rolls show "Coming soon" with no switch, and are never asked for (user, 2026-11-29).
 // false = the switch is back as before (the remembered choice too) — switched on again 2026-12-14 (user: test on QA)
 const BROLL_SOON = false
-const BROLL_TIP = 'Free stock footage on top while the speaker talks below, only where it fits what they say — real photos of the place when an Indian place, festival or dish is named (its credit goes in the post caption). You can swap each one in the editor'
+// (full screen since 2026-12-14: user, "full screen. also change make my clips code also")
+const BROLL_TIP = 'Free stock footage fills the screen for a moment while the speaker keeps talking, only where it fits what they say — real photos when an Indian place, festival or dish is named (its credit goes in the post caption). In the editor, AI B-rolls shows why each was picked; swap or remove any'
 // footage playing on top, the speaker below
 const BROLL_ICON = <><rect x="3.5" y="2" width="9" height="12" rx="2" /><path d="M3.5 8h9" /><path className="mmc-i-cut" d="M7 3.6v2.8L9.4 5z" fill="currentColor" stroke="none" /><circle cx="8" cy="11" r="1.3" /></>
 

@@ -9,6 +9,7 @@ import { cleanBrandOn } from '@/lib/shared/brandOn'
 import { lockCaption, lockClipLook, lockHolds, lockSetOf } from '@/lib/shared/brandTeam'
 import type { SegmentLocal, BoxKeyframeLocal, CaptionStyle, TextOverlay, AudioTrack, Transition, Overlay, FrameSettings, FrameItem, CornerStyle, BrollAlt, BrollPick } from '@chai-cut/shared'
 import { brollPhotoCredits, syncPhotoCredits } from '@/lib/brollCredits'
+import { aiBrollCredits, cleanAiBrolls } from '@/lib/aiBrolls'
 import { SPEED_MIN, SPEED_MAX } from '@chai-cut/shared'
 
 interface CreateClipInput {
@@ -141,7 +142,7 @@ async function keptToLock(userId: string, clipId: string, body: SaveClipInput): 
 
 export async function saveClip(userId: string, clipId: string, input: SaveClipInput) {
   // (a locked team kit's colours and fonts: before anything is written)
-  const body = await keptToLock(userId, clipId, input)
+  let body = await keptToLock(userId, clipId, input)
   const { segments, captionStyle, textOverlays, audioTracks, transitions, overlays } = body
   const ms = (v: number) => Math.round(v)
 
@@ -268,6 +269,10 @@ export async function saveClip(userId: string, clipId: string, input: SaveClipIn
   const trims = Array.isArray(body.trims) && await hasColumn('clips', 'trim_ranges')
     ? cleanTrims(body.trims, clipStart, clipEnd)
     : null
+  // (its AI B-rolls made safe first: the editor shows their pictures — lib/aiBrolls.ts)
+  if (body.layers && typeof body.layers === 'object' && 'aiBrolls' in body.layers) {
+    body = { ...body, layers: { ...body.layers, aiBrolls: cleanAiBrolls((body.layers as { aiBrolls?: unknown }).aiBrolls) } }
+  }
   // The editor's note beside the rows (see SaveClipInput.layers), once the database has the field
   const layersJson = body.layers === undefined ? undefined : body.layers === null ? null : JSON.stringify(body.layers)
   const savesLayers = layersJson !== undefined && (layersJson === null || (layersJson.length < 2_000_000 && typeof body.layers === 'object'))
@@ -401,8 +406,13 @@ export async function saveClip(userId: string, clipId: string, input: SaveClipIn
     if (savesLayers) q.push(tx`UPDATE clips SET layers = ${body.layers ? sql.json(body.layers as never) : null} WHERE id = ${clipId}`)
     if (savesBrand) q.push(tx`UPDATE clips SET brand = ${brandJson ? sql.json(brandJson as never) : null} WHERE id = ${clipId}`)
     // The credits of the B-roll's Commons photos in the post caption, as the clip now shows them (a Swap
-    // to or from a photo changes them); a clip that never had any is left alone
-    const credits = brollPhotoCredits(segRows.map((r, i) => ({ start_ms: r.start_ms, frame: sortedSegments[i].frame ? cleanFrame(sortedSegments[i].frame!) : null })))
+    // to or from a photo changes them); a clip that never had any is left alone. Old B-roll: frame photos;
+    // full-screen AI B-roll (2026-12-14): its photos still in the clip and shown (lib/aiBrolls.ts)
+    const shownPhotos = new Set(overlays.filter(o => !o.hidden).map(o => o.id))
+    const credits = [...new Set([
+      ...brollPhotoCredits(segRows.map((r, i) => ({ start_ms: r.start_ms, frame: sortedSegments[i].frame ? cleanFrame(sortedSegments[i].frame!) : null }))),
+      ...aiBrollCredits(cleanAiBrolls((body.layers as { aiBrolls?: unknown } | null | undefined)?.aiBrolls), id => shownPhotos.has(id)),
+    ])]
     const caption = (clip.post_caption as string | null) ?? null
     if (credits.length || / · Wikimedia Commons$/m.test(caption ?? '')) {
       const synced = syncPhotoCredits(caption, credits)
@@ -849,8 +859,13 @@ export async function regenerateClipText(userId: string, clipId: string) {
   const [hasColumns] = await sql`SELECT 1 FROM information_schema.columns WHERE table_name = 'clips' AND column_name = 'post_caption'`
   if (!hasColumns) throw Object.assign(new Error('AI text needs the latest backend. Try again after it restarts.'), { status: 503 })
   // The B-roll's Commons photos keep their credit in the new caption too
-  const frames = await sql<{ start_ms: number; frame: FrameSettings | null }[]>`SELECT start_ms, frame FROM segments WHERE clip_id = ${clipId} AND frame IS NOT NULL`
-  const credits = brollPhotoCredits(frames)
+  const [frames, [note], photos] = await Promise.all([
+    sql<{ start_ms: number; frame: FrameSettings | null }[]>`SELECT start_ms, frame FROM segments WHERE clip_id = ${clipId} AND frame IS NOT NULL`,
+    sql<{ layers: { aiBrolls?: unknown } | null }[]>`SELECT to_jsonb(c)->'layers' AS layers FROM clips c WHERE c.id = ${clipId}`,
+    sql<{ id: string }[]>`SELECT id FROM overlays o WHERE o.clip_id = ${clipId} AND COALESCE((to_jsonb(o)->>'hidden')::boolean, false) = false`,
+  ])
+  const shown = new Set(photos.map(p => p.id))
+  const credits = [...new Set([...brollPhotoCredits(frames), ...aiBrollCredits(cleanAiBrolls(note?.layers?.aiBrolls), id => shown.has(id))])]
   if (credits.length) text = { ...text, post_caption: syncPhotoCredits(text.post_caption, credits) ?? '' }
   await sql`
     UPDATE clips SET title = ${text.title}, hook_text = ${text.hook}, post_caption = ${text.post_caption}, hashtags = ${text.hashtags}

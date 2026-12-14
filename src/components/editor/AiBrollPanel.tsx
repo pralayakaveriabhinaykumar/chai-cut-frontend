@@ -1,0 +1,292 @@
+'use client'
+
+import { useRef, useState } from 'react'
+import type { BrollAlt } from '@chai-cut/shared'
+import type { AiBrollInfo } from '@/lib/aiBrolls'
+
+/**
+ * The editor's AI B-rolls tool (user, 2026-12-14: "make an section naming ai brolls … a button get
+ * brolls … what make my clips make will be shown … and show them in editing panel like media insertion").
+ *   • Get B-rolls: Make my clips' B-roll picking on this clip, as suggestions — each with the words it
+ *     was picked for (user: "for words it picked so that i can understand why"), its searches and every
+ *     candidate; Add puts the chosen one in full screen. Moments where nothing fit are listed too.
+ *   • In this clip: the AI B-rolls the clip has (from Make my clips or added here), each with its
+ *     words, a jump to it, Swap (the other candidates) and Remove.
+ */
+
+export interface AiBrollSuggestion {
+  start_ms: number; end_ms: number
+  said: string
+  queries: string[]
+  photo?: string
+  alts: BrollAlt[]
+  /** The AI's pick; null: none fits */
+  at: number | null
+}
+/** An AI B-roll in the clip: its id (B-roll part or photo), when it shows now, and what was picked and why */
+export interface AiBrollInClip { id: string; start_ms: number; end_ms: number; hidden?: boolean; info: AiBrollInfo }
+
+const label = (ms: number) => {
+  const s = Math.max(0, Math.round(ms / 1000))
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+}
+const quote = (t: string) => `“${t}”`
+const muted = { color: 'rgb(var(--ed-fg) / 0.5)' }
+
+/** Where the candidates came from, as the libraries ask to be named */
+function sourceLine(alts: BrollAlt[]) {
+  const providers = [...new Set(alts.filter(a => a.kind !== 'photo').map(a => a.provider))].map(p => (p === 'pexels' ? 'Pexels' : p === 'coverr' ? 'Coverr' : 'Pixabay'))
+  const photos = alts.some(a => a.kind === 'photo')
+  return [providers.length ? `Videos from ${providers.join(' and ')}` : '', photos ? `${providers.length ? 'photos' : 'Photos'} from Wikimedia Commons (credit in the post caption)` : ''].filter(Boolean).join(' · ')
+}
+
+/** A candidate's picture: a video plays its small preview while the pointer is on it */
+function Thumb({ a, size = 48, picked, onClick, disabled }: { a: BrollAlt; size?: number; picked?: boolean; onClick?: () => void; disabled?: boolean }) {
+  const [hover, setHover] = useState(false)
+  const body = (
+    <>
+      {hover && a.kind !== 'photo' && a.preview
+        ? <video src={a.preview} muted autoPlay loop playsInline className="w-full h-full object-cover" />
+        : <img src={a.thumb} alt="" loading="lazy" referrerPolicy="no-referrer" className="w-full h-full object-cover" />}
+      <span className="absolute left-0.5 bottom-0.5 px-0.5 rounded text-[8px] font-semibold text-white" style={{ background: 'rgba(0,0,0,0.6)' }}>
+        {a.kind === 'photo' ? 'Photo' : 'Video'}
+      </span>
+    </>
+  )
+  const style = { width: size, height: size, boxShadow: picked ? '0 0 0 2px var(--ed-accent)' : 'inset 0 0 0 1px rgb(var(--ed-fg) / 0.12)' }
+  const title = `${a.kind === 'photo' ? 'Photo: ' : 'Video: '}${a.title}${a.credit ? ` (${a.credit})` : ''}`
+  return onClick
+    ? (
+      <button type="button" onClick={onClick} disabled={disabled} aria-pressed={!!picked} title={title}
+        onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)}
+        className="relative shrink-0 rounded-md overflow-hidden disabled:opacity-60" style={style}>{body}</button>
+    )
+    : (
+      <span title={title} onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)}
+        className="relative shrink-0 rounded-md overflow-hidden block" style={style}>{body}</span>
+    )
+}
+
+/** The candidates in a row: one picked */
+function Options({ alts, at, onPick, disabled }: { alts: BrollAlt[]; at: number; onPick: (i: number) => void; disabled?: boolean }) {
+  return (
+    <div className="flex gap-1 overflow-x-auto pb-0.5" role="group" aria-label="Stock videos and photos the AI found for this moment">
+      {alts.map((a, i) => <Thumb key={a.ref} a={a} size={42} picked={i === at} disabled={disabled} onClick={() => onPick(i)} />)}
+    </div>
+  )
+}
+
+/** Why: what the speaker says there, and what the AI searched for */
+function Why({ said, queries, photo }: { said: string; queries: string[]; photo?: string }) {
+  return (
+    <div className="flex flex-col gap-0.5 min-w-0">
+      <span className="text-[11.5px] leading-snug text-[var(--ed-text)] line-clamp-3" title={said}>
+        <b className="font-semibold" style={{ color: 'var(--ed-accent-text)' }}>Why: </b>{quote(said)}
+      </span>
+      <span className="text-[10.5px] truncate" style={muted} title={[...queries, ...(photo ? [`photo: ${photo}`] : [])].join(' / ')}>
+        Searched: {queries.join(' / ')}{photo ? ` · photo of ${quote(photo)}` : ''}
+      </span>
+    </div>
+  )
+}
+
+/**
+ * How much B-roll (user, 2026-12-14: "a progress bar type … the higher the bar the higher the usage …
+ * 5 levels"): brollPick.ts LEVELS — 1 Minimal … 5 Max, 3 as Make my clips
+ */
+export const BROLL_LEVEL_NAMES = ['Minimal', 'Light', 'Balanced', 'Rich', 'Max'] as const
+const LEVEL_NOTES = [
+  'At most 1 B-roll: only the clearest moment, and only a near-perfect match',
+  'Up to 2 B-rolls, clear matches only',
+  'Up to 3 B-rolls, clear matches only — as Make my clips',
+  'Up to 5 B-rolls, closer together: a picture of the general idea is fine',
+  'Up to 8 B-rolls: every moment a picture can show',
+]
+
+/** The 5-step slider: blue up to the knob, a dot at each step (drag, click a step, or the arrow keys) */
+function LevelSlider({ value, onChange, disabled }: { value: number; onChange: (v: number) => void; disabled?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const dragging = useRef(false)
+  const W = 196, H = 34, K = 28, P = 3
+  const span = W - 2 * P - K
+  const cx = (lvl: number) => P + K / 2 + ((lvl - 1) * span) / 4
+  const at = (clientX: number) => {
+    const r = ref.current?.getBoundingClientRect()
+    if (!r) return value
+    return Math.max(1, Math.min(5, Math.round(((clientX - r.left - P - K / 2) / span) * 4) + 1))
+  }
+  const set = (v: number) => { if (!disabled && v !== value) onChange(v) }
+  return (
+    <div ref={ref} role="slider" tabIndex={disabled ? -1 : 0} aria-label="How much B-roll" aria-valuemin={1} aria-valuemax={5} aria-valuenow={value}
+      aria-valuetext={BROLL_LEVEL_NAMES[value - 1]} aria-disabled={disabled || undefined}
+      className="relative shrink-0 select-none outline-none focus-visible:ring-2 focus-visible:ring-[var(--ed-accent)]"
+      style={{ width: W, height: H, borderRadius: H / 2, background: '#3a3a3c', touchAction: 'none', cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.6 : 1 }}
+      onPointerDown={e => { if (disabled) return; dragging.current = true; e.currentTarget.setPointerCapture(e.pointerId); set(at(e.clientX)) }}
+      onPointerMove={e => { if (dragging.current) set(at(e.clientX)) }}
+      onPointerUp={() => { dragging.current = false }} onPointerCancel={() => { dragging.current = false }}
+      onKeyDown={e => {
+        const k = e.key
+        const next = k === 'ArrowRight' || k === 'ArrowUp' ? value + 1 : k === 'ArrowLeft' || k === 'ArrowDown' ? value - 1 : k === 'Home' ? 1 : k === 'End' ? 5 : null
+        if (next === null) return
+        e.preventDefault(); set(Math.max(1, Math.min(5, next)))
+      }}>
+      {/* the blue: from the left to just past the knob */}
+      <span aria-hidden="true" className="absolute left-0 top-0 bottom-0" style={{ width: cx(value) + K / 2 + P, borderRadius: H / 2, background: '#0078d4', transition: 'width 160ms ease' }} />
+      {[1, 2, 3, 4, 5].map(l => (
+        <span key={l} aria-hidden="true" className="absolute" style={{ left: cx(l) - 3, top: H / 2 - 3, width: 6, height: 6, borderRadius: 3, background: l <= value ? 'rgba(255,255,255,0.32)' : 'rgba(255,255,255,0.22)' }} />
+      ))}
+      <span aria-hidden="true" className="absolute" style={{ left: cx(value) - K / 2, top: (H - K) / 2, width: K, height: K, borderRadius: K / 2, background: '#d4d4d6', boxShadow: '0 1px 3px rgba(0,0,0,0.45)', transition: 'left 160ms ease' }} />
+    </div>
+  )
+}
+
+const btn = 'h-7 px-2.5 rounded-md text-[11.5px] font-semibold disabled:opacity-50 transition-colors'
+const accent = { background: 'var(--ed-accent)', color: 'var(--ed-accent-ink, #0b0b0b)' }
+const plain = { background: 'rgb(var(--ed-fg) / 0.08)', color: 'var(--ed-text)' }
+
+function SuggestionCard({ s, busy, onAdd, onDismiss, onSeek }: {
+  s: AiBrollSuggestion; busy: boolean; onAdd: (alt: number) => void; onDismiss: () => void; onSeek: (ms: number) => void
+}) {
+  const [at, setAt] = useState(s.at ?? 0)
+  const [open, setOpen] = useState(s.at !== null)
+  const a = s.alts[at]
+  return (
+    <li className="rounded-lg p-2 flex flex-col gap-2" style={{ background: 'rgb(var(--ed-fg) / 0.04)', border: '1px solid rgb(var(--ed-fg) / 0.08)' }}>
+      <div className="flex gap-2">
+        {s.at !== null && a ? <Thumb a={a} size={56} /> : null}
+        <div className="flex-1 min-w-0 flex flex-col gap-1">
+          <div className="flex items-center gap-1.5">
+            <button type="button" onClick={() => onSeek(s.start_ms)} className="text-[11px] font-semibold tabular-nums hover:underline" style={{ color: 'var(--ed-text)' }}
+              title="Go to this moment">{label(s.start_ms)}–{label(s.end_ms)}</button>
+            {s.at === null && <span className="text-[10.5px] font-semibold" style={{ color: 'rgb(250 204 21)' }}>Nothing fit well</span>}
+          </div>
+          <Why said={s.said} queries={s.queries} photo={s.photo} />
+        </div>
+      </div>
+      {open
+        ? <>
+          <Options alts={s.alts} at={at} onPick={setAt} disabled={busy} />
+          <span className="text-[10px]" style={{ color: 'rgb(var(--ed-fg) / 0.4)' }}>{sourceLine(s.alts)}</span>
+        </>
+        : <button type="button" onClick={() => setOpen(true)} className="self-start text-[11px] font-semibold hover:underline" style={muted}>
+          See the {s.alts.length} options it looked at
+        </button>}
+      <div className="flex gap-1.5">
+        {open && <button type="button" className={btn} style={accent} disabled={busy} onClick={() => onAdd(at)}
+          title="Put it in full screen at this moment">{busy ? 'Adding…' : 'Add'}</button>}
+        <button type="button" className={btn} style={plain} disabled={busy} onClick={onDismiss}>Dismiss</button>
+      </div>
+    </li>
+  )
+}
+
+function InClipRow({ b, busy, onSeek, onSwap, onRemove }: {
+  b: AiBrollInClip; busy: boolean; onSeek: () => void; onSwap: (alt: number) => void; onRemove: () => void
+}) {
+  const [swapping, setSwapping] = useState(false)
+  const a = b.info.alts[b.info.at]
+  return (
+    <li className="rounded-lg p-2 flex flex-col gap-2" style={{ background: 'rgb(var(--ed-fg) / 0.04)', border: '1px solid rgb(var(--ed-fg) / 0.08)', opacity: b.hidden ? 0.6 : 1 }}>
+      <div className="flex gap-2">
+        {a && <Thumb a={a} size={56} />}
+        <div className="flex-1 min-w-0 flex flex-col gap-1">
+          <div className="flex items-center gap-1.5">
+            <button type="button" onClick={onSeek} className="text-[11px] font-semibold tabular-nums hover:underline" style={{ color: 'var(--ed-text)' }}
+              title="Go to it and select it">{label(b.start_ms)}–{label(b.end_ms)}</button>
+            <span className="text-[10.5px]" style={muted}>{b.info.kind === 'photo' ? 'Photo' : 'Video'}{b.hidden ? ' · hidden' : ''}</span>
+          </div>
+          <Why said={b.info.said} queries={b.info.queries} photo={b.info.photo} />
+          {a?.credit && <span className="text-[10px] truncate" style={{ color: 'rgb(var(--ed-fg) / 0.4)' }} title={a.credit}>{a.credit}</span>}
+        </div>
+      </div>
+      {swapping && b.info.alts.length > 1 && (
+        <Options alts={b.info.alts} at={b.info.at} disabled={busy} onPick={i => { if (i !== b.info.at) onSwap(i) }} />
+      )}
+      <div className="flex gap-1.5">
+        <button type="button" className={btn} style={plain} onClick={onSeek}>Play</button>
+        {b.info.alts.length > 1 && (
+          <button type="button" className={btn} style={swapping ? accent : plain} disabled={busy} onClick={() => setSwapping(v => !v)}
+            title="Pick another stock video or photo the AI found for this moment">{busy ? 'Swapping…' : 'Swap'}</button>
+        )}
+        <button type="button" className={btn} style={plain} disabled={busy} onClick={onRemove}>Remove</button>
+      </div>
+    </li>
+  )
+}
+
+export function AiBrollPanel({ level, usedLevel, onLevel, inClip, suggestions, finding, error, busyKey, onFind, onAdd, onDismiss, onSeek, onSelect, onSwap, onRemove }: {
+  /** How much B-roll Get B-rolls finds (1 Minimal … 5 Max), and the level the suggestions shown were found at */
+  level: number
+  usedLevel: number | null
+  onLevel: (level: number) => void
+  inClip: AiBrollInClip[]
+  /** null: not asked yet */
+  suggestions: AiBrollSuggestion[] | null
+  finding: boolean
+  error: string | null
+  /** What is being added or swapped (`s<index>` / an id) */
+  busyKey: string | null
+  onFind: () => void
+  onAdd: (index: number, alt: number) => void
+  onDismiss: (index: number) => void
+  onSeek: (ms: number) => void
+  onSelect: (b: AiBrollInClip) => void
+  onSwap: (b: AiBrollInClip, alt: number) => void
+  onRemove: (b: AiBrollInClip) => void
+}) {
+  const picked = suggestions?.filter(s => s.at !== null).length ?? 0
+  return (
+    <div className="flex flex-col gap-3 p-3">
+      <p className="text-[11.5px] leading-snug" style={muted}>
+        The AI reads what is said and puts a stock video or a real photo over the moments where a picture helps, full screen,
+        as Make my clips does. Free.
+      </p>
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-[12px] font-semibold text-[var(--ed-text)]">How much B-roll</span>
+          <span className="text-[12px] font-bold" style={{ color: 'var(--ed-accent-text)' }}>{BROLL_LEVEL_NAMES[level - 1]}</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-[10.5px]" style={muted}>Less</span>
+          <LevelSlider value={level} onChange={onLevel} disabled={finding} />
+          <span className="text-[10.5px]" style={muted}>More</span>
+        </div>
+        <span className="text-[10.5px] leading-snug" style={muted}>{LEVEL_NOTES[level - 1]}</span>
+      </div>
+      <button type="button" onClick={onFind} disabled={finding} className="h-9 rounded-lg text-[13px] font-bold disabled:opacity-60" style={accent}>
+        {finding ? 'Finding moments… about 20 s' : suggestions ? 'Get B-rolls again' : 'Get B-rolls'}
+      </button>
+      {suggestions && !finding && usedLevel !== null && usedLevel !== level && (
+        <p className="text-[11px]" style={{ color: 'rgb(250 204 21)' }}>These were found at {BROLL_LEVEL_NAMES[usedLevel - 1]}: Get B-rolls again for {BROLL_LEVEL_NAMES[level - 1]}.</p>
+      )}
+      {error && <p role="alert" className="text-[11.5px]" style={{ color: 'rgb(248 113 113)' }}>{error}</p>}
+
+      {suggestions && !finding && (
+        <section className="flex flex-col gap-2" aria-label="Suggestions">
+          <h3 className="text-[12px] font-semibold text-[var(--ed-text)]">
+            Suggestions <span style={muted}>({picked} picked{suggestions.length > picked ? `, ${suggestions.length - picked} where nothing fit` : ''})</span>
+          </h3>
+          {suggestions.length
+            ? <ul className="flex flex-col gap-2">
+              {suggestions.map((s, i) => (
+                <SuggestionCard key={`${s.start_ms}-${s.queries[0] ?? i}`} s={s} busy={busyKey === `s${i}`}
+                  onAdd={alt => onAdd(i, alt)} onDismiss={() => onDismiss(i)} onSeek={onSeek} />
+              ))}
+            </ul>
+            : <p className="text-[11.5px]" style={muted}>No moment in this clip needs a B-roll: nothing described that a picture would show better.</p>}
+        </section>
+      )}
+
+      <section className="flex flex-col gap-2" aria-label="AI B-rolls in this clip">
+        <h3 className="text-[12px] font-semibold text-[var(--ed-text)]">In this clip <span style={muted}>({inClip.length})</span></h3>
+        {inClip.length
+          ? <ul className="flex flex-col gap-2">
+            {inClip.map(b => (
+              <InClipRow key={b.id} b={b} busy={busyKey === b.id} onSeek={() => onSelect(b)} onSwap={alt => onSwap(b, alt)} onRemove={() => onRemove(b)} />
+            ))}
+          </ul>
+          : <p className="text-[11.5px]" style={muted}>None yet. Make my clips adds them when its B-roll switch is on, or use Get B-rolls.</p>}
+      </section>
+    </div>
+  )
+}
