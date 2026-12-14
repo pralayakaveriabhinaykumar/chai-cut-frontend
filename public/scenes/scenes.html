@@ -1,0 +1,2030 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<!--
+  Shortcut's motion-graphics scenes. One scene at a time: window.setup(scene, W, H, fontDir) builds it,
+  window.frame(tMs) draws it at that moment (no CSS animation: every frame is computed from t, so a render is
+  exact and repeatable). render_scenes.cjs screenshots each frame into a video.
+
+  Every video has its own look (scene.look, chosen by the art director agent: agents/look.md): palette, fonts,
+  background, card shape, motion feel, texture. Nothing here is one fixed brand.
+  Indian scripts are drawn with Noto Sans (per-script faces by unicode-range), whatever the Latin font is.
+
+  Templates, filling the frame or its top half ("full" / "top"):
+    chips, kinetic, phone, code, diagram, list, stat, title, versus, quote, meter, countdown, checklist, bars,
+    steps, headline, endcard
+  Over the speaker, on a see-through frame (scene.transparent, "overlay"):
+    lower_third, big_word, sticker, side_card, counter
+-->
+<style id="fonts"></style>
+<!-- realistic 3D: three.js r149 (MIT, vendor/three.LICENSE) -->
+<script src="vendor/three.min.js"></script>
+<style>
+  :root { --bg: #0B0B0E; --card: #16161C; --text: #F4F4F6; --mute: rgba(244,244,246,0.55); --accent: #C8FF00; --accent2: #7CC7FF;
+          --line: rgba(255,255,255,0.09); --radius: 34px; --cardBg: var(--card); --cardBorder: 2px solid var(--line); --cardShadow: none;
+          --onAccent: #0B0B0E; --headCase: none; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; background: transparent; overflow: hidden; }
+  #stage { position: absolute; inset: 0; overflow: hidden; background: var(--bg); color: var(--text); font-family: 'Body', 'IndicB', sans-serif; }
+  #stage.clear { background: transparent; }
+  #bg { position: absolute; inset: -20%; }
+  #photo { position: absolute; inset: 0; background-size: cover; background-position: center; }
+  #tex { position: absolute; inset: 0; pointer-events: none; }
+  #chrome { position: absolute; inset: 0; pointer-events: none; }
+  #root { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .kicker { font-family: 'Mono', 'IndicH', monospace; font-size: calc(var(--u) * 30); letter-spacing: 0.18em; text-transform: uppercase; color: var(--accent); white-space: nowrap; }
+  .head { font-family: 'Head', 'IndicH', sans-serif; font-weight: normal; color: var(--text); line-height: 1.08; letter-spacing: -0.01em; text-align: center; text-transform: var(--headCase); }
+  .body { font-family: 'Body', 'IndicB', sans-serif; color: var(--text); }
+  .indic { letter-spacing: 0 !important; text-transform: none !important; line-height: 1.35; }
+  .chip { display: flex; align-items: center; gap: calc(var(--u) * 18); padding: calc(var(--u) * 22) calc(var(--u) * 34); border-radius: calc(var(--radius) * 2.4);
+    background: var(--cardBg); border: var(--cardBorder); box-shadow: var(--cardShadow); font-family: 'Head', 'IndicH'; font-size: calc(var(--u) * 46); white-space: nowrap; }
+  .dot { width: calc(var(--u) * 18); height: calc(var(--u) * 18); border-radius: 50%; background: var(--accent); box-shadow: 0 0 calc(var(--u) * 24) var(--accent); flex: none; }
+  .card { background: var(--cardBg); border: var(--cardBorder); border-radius: var(--radius); box-shadow: var(--cardShadow); }
+  .glass { backdrop-filter: blur(calc(var(--u) * 22)); }
+  .codeline { font-family: 'Mono', monospace; font-size: calc(var(--u) * 34); white-space: pre; line-height: 1.55; }
+  .k { color: var(--accent); } .s { color: #FFB86B; } .c { color: rgba(255,255,255,0.35); } .f { color: var(--accent2); }
+  .nowrap { white-space: nowrap; }
+</style>
+</head>
+<body>
+<div id="stage"><div id="bg"></div><div id="photo"></div><div id="chrome"></div><div id="root"></div><div id="tex"></div></div>
+<script>
+// ── timing helpers ─────────────────────────────────────────────────────────────
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x))
+const prog = (t, at, dur) => clamp((t - at) / dur)
+const easeOut = p => 1 - Math.pow(1 - p, 3)
+const easeInOut = p => p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2
+const expoOut = p => p >= 1 ? 1 : 1 - Math.pow(2, -10 * p)
+const back = p => { const c = 1.70158, c3 = c + 1; return 1 + c3 * Math.pow(p - 1, 3) + c * Math.pow(p - 1, 2) }
+const elastic = p => p <= 0 ? 0 : p >= 1 ? 1 : Math.pow(2, -10 * p) * Math.sin((p * 10 - 0.75) * (2 * Math.PI) / 3) + 1
+const noise = n => { const x = Math.sin(n * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x) }
+const NON_LATIN = /[^\u0000-ɏḀ-ỿ -⯿️\s]/
+const el = (tag, cls, txt) => {
+  const e = document.createElement(tag); if (cls) e.className = cls
+  if (txt != null) { e.textContent = txt; if (NON_LATIN.test(String(txt))) e.classList.add('indic') }
+  return e
+}
+const px = v => `${v * U}px`
+// a logo or an icon (make_visuals.py puts the SVG in the data as "_icon": brand logos from Simple Icons, concept
+// icons from Lucide): a brand in its own colour (its colour lifted on a ground it would vanish into), an icon in the accent
+function iconEl(ic, size) {
+  if (!ic) return null
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg')
+  svg.setAttribute('viewBox', '0 0 24 24'); svg.style.width = svg.style.height = `${size}px`; svg.style.flex = 'none'
+  if (ic.kind === 'brand') {
+    const p = document.createElementNS(NS, 'path'); p.setAttribute('d', ic.path)
+    const ground = (look.palette || {}).surface || '#16161C'
+    const hex = '#' + String(ic.hex || 'FFFFFF')
+    const lum = h => { const [r, g, b] = hexRgb(h); return 0.299 * r + 0.587 * g + 0.114 * b }
+    p.setAttribute('fill', Math.abs(lum(hex) - lum(ground)) < 60 ? 'var(--text)' : hex)
+    svg.append(p)
+  } else {
+    svg.setAttribute('fill', 'none'); svg.setAttribute('stroke', 'var(--accent)'); svg.setAttribute('stroke-width', '2')
+    svg.setAttribute('stroke-linecap', 'round'); svg.setAttribute('stroke-linejoin', 'round'); svg.innerHTML = ic.svg
+  }
+  return svg
+}
+
+// texts a little bigger when a scene fills the whole frame (not just its top half)
+const big = () => (H > W * 1.2 ? 1.3 : 1.15)   // (the top half too: v6's split graphics read small)
+
+// ── the look's motion feel: how everything comes in ─────────────────────────────
+const FEELS = {
+  snappy:  { dur: 0.6, ease: expoOut, scale0: 0.88, rise: 0.6 },
+  smooth:  { dur: 1.3, ease: easeInOut, scale0: 1, rise: 1.2 },
+  bouncy:  { dur: 1.0, ease: back, scale0: 0.6, rise: 1 },
+  elastic: { dur: 1.6, ease: elastic, scale0: 0.5, rise: 0 },
+  glitch:  { dur: 0.7, ease: easeOut, scale0: 1, rise: 0, glitch: true },
+  // (the design-film feel: expo-out arrivals, small scale, no bounce — HyperFrames' ease by role)
+  calm:    { dur: 0.9, ease: expoOut, scale0: 0.96, rise: 0.5 },
+}
+let F = FEELS.bouncy
+function glitchOn(e, t, p) {
+  if (!F.glitch) return ''
+  if (p >= 1) { e.style.textShadow = ''; return '' }
+  const k = Math.floor(t / 33)
+  e.style.textShadow = `${px(6 * (noise(k) - 0.5) * 2)} 0 var(--accent), ${px(-6 * noise(k + 3))} 0 var(--accent2)`
+  return ` translateX(${px((noise(k + 7) - 0.5) * 40 * (1 - p))})`
+}
+// an element coming in at `at` (ms)
+function pop(e, t, at, dur = 420, rise = 40) {
+  const p = prog(t, at, dur * F.dur), v = F.ease(p)
+  e.style.opacity = clamp(p * 2.4)
+  e.style.transform = `translateY(${px((1 - Math.min(v, 1)) * rise * F.rise)}) scale(${F.scale0 + (1 - F.scale0) * v})` + glitchOn(e, t, p)
+}
+function slideIn(e, t, at, dur = 480, dx = -60) {
+  const p = prog(t, at, dur * F.dur), v = F.ease(p)
+  e.style.opacity = clamp(p * 2)
+  e.style.transform = `translateX(${px((1 - v) * dx)})` + glitchOn(e, t, p)
+}
+function wipe(e, t, at, dur = 500) {   // revealed left to right
+  const p = easeInOut(prog(t, at, dur * F.dur))
+  e.style.clipPath = `inset(0 ${(1 - p) * 100}% 0 0)`
+}
+
+let U = 1, W = 1080, H = 1920, scene = null, draw = () => {}, look = {}, fits = []
+const root = () => document.getElementById('root')
+// a one-line text kept inside `maxW` (fonts differ a lot in width: Anton vs Archivo Black)
+const fit = (e, maxW) => { e.classList.add('nowrap'); fits.push([e, maxW * U]) }
+function fitAll() {
+  for (const [e, max] of fits) {
+    let s = parseFloat(e.style.fontSize) || parseFloat(getComputedStyle(e).fontSize)
+    for (let i = 0; i < 40 && e.scrollWidth > max && s > 12; i++) { s *= 0.93; e.style.fontSize = `${s}px` }
+  }
+}
+
+// ── templates: each builds its DOM and returns draw(t) ─────────────────────────
+const T = {}
+
+T.chips = (d, dur) => {
+  const r = root(); r.style.gap = px(60)
+  const k = el('div', 'kicker', d.kicker || ''); const h = el('div', 'head', d.heading || ''); h.style.fontSize = px(84); h.style.maxWidth = px(900)
+  const wrap = el('div'); Object.assign(wrap.style, { display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: px(24), maxWidth: px(960) })
+  const chips = (d.items || []).slice(0, 8).map(it => { const c = el('div', 'chip'); c.append(iconEl(it._icon, 46 * U) || el('span', 'dot'), el('span', null, it.text)); wrap.append(c); return [c, it.at_ms] })
+  if (d.kicker) r.append(k)
+  r.append(h, wrap)
+  return t => {
+    slideIn(k, t, 0, 400, 0); pop(h, t, 60, 500, 30)
+    chips.forEach(([c, at], i) => pop(c, t, Math.max(250 + i * 90, at ?? 0)))
+  }
+}
+
+T.kinetic = (d, dur) => {
+  const r = root(); r.style.gap = px(6)
+  const words = (d.words || []).slice(0, 6)
+  const size = Number(d.size) || (H < W * 1.2 ? 150 : 190)
+  const es = words.map((w, i) => {
+    const e = el('div', 'head', w.text); e.style.fontSize = px(size); fit(e, 960)
+    if (i === d.accent) e.style.color = 'var(--accent)'
+    r.append(e); return [e, w.at_ms]
+  })
+  return t => es.forEach(([e, at], i) => {
+    const a = Math.max(i * 180, at ?? 0), p = prog(t, a, 300 * F.dur)
+    e.style.opacity = clamp(p * 3); e.style.filter = `blur(${(1 - p) * 18 * U}px)`
+    e.style.transform = `scale(${1 + (1 - easeOut(p)) * 0.9}) translateY(${px((1 - easeOut(p)) * -20)})` + glitchOn(e, t, p)
+  })
+}
+
+T.title = (d, dur) => {
+  const r = root(); r.style.gap = px(36)
+  const k = el('div', 'kicker', d.kicker || ''); const h = el('div', 'head', d.text || ''); h.style.fontSize = px(130); h.style.maxWidth = px(960)
+  const bar = el('div'); Object.assign(bar.style, { height: px(12), width: px(420), background: 'var(--accent)', borderRadius: px(12), transformOrigin: 'left' })
+  r.append(k, h, bar)
+  return t => { slideIn(k, t, 0, 400, -40); pop(h, t, 120, 520, 50); bar.style.transform = `scaleX(${easeInOut(prog(t, 380, 600))})` }
+}
+
+T.list = (d, dur) => {
+  const r = root(); r.style.alignItems = 'stretch'; r.style.padding = `0 ${px(90)}`; r.style.gap = px(30)
+  const h = el('div', 'head', d.heading || ''); h.style.fontSize = px(76); h.style.textAlign = 'left'; h.style.marginBottom = px(20)
+  r.append(h)
+  const rows = (d.items || []).slice(0, 6).map((it, i) => {
+    const row = el('div', 'card'); Object.assign(row.style, { display: 'flex', alignItems: 'center', gap: px(30), padding: `${px(26)} ${px(34)}` })
+    const n = iconEl(it._icon, 60 * U) || (() => { const e = el('div', 'head', String(i + 1).padStart(2, '0')); e.style.fontSize = px(54); e.style.color = 'var(--accent)'; return e })()
+    const tx = el('div', 'head', it.text); tx.style.fontSize = px(46); tx.style.textAlign = 'left'
+    row.append(n, tx); r.append(row); return [row, it.at_ms]
+  })
+  return t => { slideIn(h, t, 0, 450, -50); rows.forEach(([row, at], i) => slideIn(row, t, Math.max(200 + i * 120, at ?? 0), 500, -90)) }
+}
+
+T.stat = (d, dur) => {
+  const r = root(); r.style.gap = px(20)
+  const n = el('div', 'head'); n.style.fontSize = px(H < W * 1.2 ? 240 : 300); n.style.color = 'var(--accent)'; n.textContent = `${d.prefix || ''}${d.value}${d.suffix || ''}`; fit(n, 980)
+  const l = el('div', 'head', d.label || ''); l.style.fontSize = px(64); l.style.maxWidth = px(900)
+  r.append(n, l)
+  const v = Number(d.value) || 0, dec = String(d.value).includes('.') ? 1 : 0
+  return t => { const p = easeOut(prog(t, 100, 1400)); n.textContent = `${d.prefix || ''}${(v * p).toFixed(dec)}${d.suffix || ''}`; pop(n, t, 0, 450); pop(l, t, 500, 450) }
+}
+
+T.code = (d, dur) => {
+  const r = root()
+  // (inside the layout brain's app window or browser: the code without a window of its own)
+  const framed = !(scene && (scene.chrome === 'window' || scene.chrome === 'browser'))
+  const win = el('div', framed ? 'card' : null); Object.assign(win.style, { width: framed ? px(940) : '100%', overflow: 'hidden' })
+  const bar = el('div'); Object.assign(bar.style, { display: 'flex', alignItems: 'center', gap: px(14), padding: `${px(22)} ${px(28)}`, borderBottom: `${px(2)} solid var(--line)` })
+  ;['#FF5F57', '#FEBC2E', '#28C840'].forEach(c => { const b = el('span'); Object.assign(b.style, { width: px(20), height: px(20), borderRadius: '50%', background: c }); bar.append(b) })
+  const fn = el('span', 'kicker', d.file || 'app.js'); fn.style.marginLeft = px(20); fn.style.fontSize = px(26); fn.style.color = 'var(--mute)'; bar.append(fn)
+  const body = el('div'); body.style.padding = `${px(30)} ${px(36)} ${px(40)}`
+  if (framed) win.append(bar)
+  win.append(body); r.append(win)
+  const lines = (d.lines || []).slice(0, 9).map(String)
+  const total = lines.reduce((a, l) => a + l.length, 0) || 1
+  const rows = lines.map(() => { const e = el('div', 'codeline'); body.append(e); return e })
+  // one pass over the line: comments, strings, keywords, function names (chained replaces broke each other's markup)
+  const esc = x => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const KW = /^(const|let|var|import|from|export|default|return|function|async|await|def|class|if|else|for|in|new|use[A-Z]\w*)$/
+  const tint = line => {
+    let out = '', m
+    const re = /(\/\/.*$|#.*$)|('[^']*'?|"[^"]*"?|`[^`]*`?)|([A-Za-z_]\w*)|(\s+|.)/g
+    while ((m = re.exec(line))) {
+      if (m[1]) out += `<span class="c">${esc(m[1])}</span>`
+      else if (m[2]) out += `<span class="s">${esc(m[2])}</span>`
+      else if (m[3]) out += KW.test(m[3]) ? `<span class="k">${m[3]}</span>` : line[re.lastIndex] === '(' ? `<span class="f">${m[3]}</span>` : m[3]
+      else out += esc(m[4])
+    }
+    return out
+  }
+  const caret = '<span style="background:var(--accent);color:var(--bg)">&nbsp;</span>'
+  return t => {
+    pop(win, t, 0, 450, 30)
+    const typed = Math.floor(total * clamp((t - 300) / Math.max(800, dur * 0.7)))
+    let left = typed, caretPlaced = false
+    rows.forEach((e, i) => {
+      const l = lines[i], n = clamp(left, 0, l.length); left -= l.length
+      const typing = !caretPlaced && n < l.length
+      if (typing) caretPlaced = true
+      e.innerHTML = (n ? tint(l.slice(0, n)) : '') + (typing ? caret : '') || '&nbsp;'
+    })
+  }
+}
+
+T.phone = (d, dur) => {
+  const r = root()
+  const ph = el('div'); const pw = (H < W * 1.2 ? 400 : 560) * U, phh = pw * 2.05
+  Object.assign(ph.style, { width: `${pw}px`, height: `${phh}px`, borderRadius: `${pw * 0.14}px`, background: '#050507', border: `${pw * 0.03}px solid #2A2A31`,
+    position: 'relative', overflow: 'hidden', boxShadow: `0 ${px(50)} ${px(140)} rgba(0,0,0,0.6)` })
+  const notch = el('div'); Object.assign(notch.style, { position: 'absolute', top: `${pw * 0.04}px`, left: '50%', width: `${pw * 0.3}px`, height: `${pw * 0.07}px`, marginLeft: `${-pw * 0.15}px`, background: '#000', borderRadius: `${pw}px`, zIndex: 3 })
+  const track = el('div'); Object.assign(track.style, { position: 'absolute', inset: 0, display: 'flex' })
+  const screens = (d.screens || []).slice(0, 5)
+  screens.forEach(s => {
+    const sc = el('div'); Object.assign(sc.style, { flex: 'none', width: `${pw * 0.94}px`, height: '100%', padding: `${pw * 0.2}px ${pw * 0.08}px ${pw * 0.08}px`, display: 'flex', flexDirection: 'column', gap: `${pw * 0.045}px`, background: 'var(--bg)' })
+    const app = el('div', 'kicker', d.app || ''); app.style.fontSize = `${pw * 0.045}px`
+    const ti = el('div', 'head', s.title || ''); ti.style.fontSize = `${pw * 0.1}px`; ti.style.textAlign = 'left'
+    sc.append(app, ti)
+    ;(s.lines || []).slice(0, 4).forEach((ln, i) => {
+      const c = el('div', 'card'); Object.assign(c.style, { padding: `${pw * 0.045}px`, borderRadius: `${pw * 0.05}px`, display: 'flex', gap: `${pw * 0.04}px`, alignItems: 'center', boxShadow: 'none' })
+      const ic = el('div'); Object.assign(ic.style, { width: `${pw * 0.1}px`, height: `${pw * 0.1}px`, borderRadius: `${pw * 0.03}px`, background: i === 0 ? 'var(--accent)' : 'var(--line)', flex: 'none' })
+      const tx = el('div', 'head', ln); tx.style.fontSize = `${pw * 0.052}px`; tx.style.textAlign = 'left'
+      c.append(ic, tx); sc.append(c)
+    })
+    const btn = el('div', 'head', s.button || ''); Object.assign(btn.style, { marginTop: 'auto', background: 'var(--accent)', color: 'var(--onAccent)', borderRadius: `${pw}px`, padding: `${pw * 0.05}px`, fontSize: `${pw * 0.055}px`, minHeight: `${pw * 0.15}px` })
+    sc.append(btn); track.append(sc)
+  })
+  ph.append(notch, track); r.append(ph)
+  return t => {
+    pop(ph, t, 0, 600, 80)
+    let idx = 0, p = 1
+    screens.forEach((s, i) => { if (i > 0 && t >= (s.at_ms ?? i * dur / screens.length)) { idx = i; p = easeInOut(prog(t, s.at_ms ?? i * dur / screens.length, 500)) } })
+    const x = idx === 0 ? 0 : (idx - 1 + p)
+    track.style.transform = `translateX(${-x * pw * 0.94}px)`
+    ph.style.transform += ` rotate(${Math.sin(t / 900) * 1.2}deg)`
+  }
+}
+
+T.diagram = (d, dur) => {
+  // (a row of boxes only in a really wide box: four boxes in a row in a split's top half came out 190 px wide with 31 px
+  // words, user 11 Dec 2026 — a column reads at any size; ≤ 2 boxes may sit side by side)
+  const nN = Math.min(4, (d.nodes || []).length)
+  const r = root(); const wide = W > H * (nN <= 2 ? 0.9 : 1.6)
+  r.style.gap = px(40)
+  const h = el('div', 'head', d.title || ''); h.style.fontSize = px(84); h.style.maxWidth = px(980)
+  const row = el('div'); Object.assign(row.style, { display: 'flex', flexDirection: wide ? 'row' : 'column', alignItems: 'center', gap: px(wide ? 14 : 12) })
+  const nodes = (d.nodes || []).slice(0, 4)
+  const parts = []
+  nodes.forEach((n, i) => {
+    if (i > 0) {
+      const ar = el('div'); const len = (wide ? 50 : 34) * U
+      Object.assign(ar.style, { width: wide ? `${len}px` : px(6), height: wide ? px(6) : `${len}px`, background: 'var(--accent)', transformOrigin: wide ? 'left' : 'top', borderRadius: px(6) })
+      row.append(ar); parts.push(['arrow', ar, n.at_ms])
+    }
+    const boxW = wide ? (Math.min(960, W / U - 40) - (nodes.length - 1) * 70) / nodes.length : Math.min(760, W / U - 80)
+    const c = el('div', 'card'); Object.assign(c.style, { padding: `${px(wide ? 30 : 22)} ${px(18)}`, width: px(boxW), textAlign: 'center' })
+    const ic = iconEl(n._icon, (wide ? Math.min(64, boxW / 4) : 72) * U); if (ic) { ic.style.margin = `0 auto ${px(10)}`; ic.style.display = 'block'; c.append(ic) }
+    const a = el('div', 'head', n.text || ''); a.style.fontSize = px(wide ? Math.max(46, Math.min(60, boxW / 5)) : 66)
+    const b = el('div', 'body', n.sub || ''); Object.assign(b.style, { fontSize: px(wide ? Math.max(36, Math.min(40, boxW / 8)) : 42), color: 'var(--mute)', marginTop: px(8) })
+    c.append(a, b); row.append(c); parts.push(['node', c, n.at_ms])
+  })
+  r.append(h, row)
+  return t => {
+    slideIn(h, t, 0, 400, 0)
+    let k = 0
+    parts.forEach(([kind, e, at]) => {
+      const a = Math.max(200 + k * 260, at ?? 0); k++
+      if (kind === 'node') pop(e, t, a, 450, 30)
+      else e.style.transform = `${wide ? 'scaleX' : 'scaleY'}(${easeInOut(prog(t, a - 200, 350))})`
+    })
+  }
+}
+
+// two sides compared: "once" vs "again and again", bad vs good
+T.versus = (d, dur) => {
+  const r = root(); r.style.gap = px(34)
+  const h = el('div', 'head', d.title || ''); h.style.fontSize = px(68 * big()); h.style.maxWidth = px(980)
+  const row = el('div'); Object.assign(row.style, { display: 'flex', alignItems: 'stretch', gap: px(24), width: px(990) })
+  const sides = ['left', 'right'].map((s, i) => {
+    const sd = d[s] || {}
+    const col = el('div', 'card'); Object.assign(col.style, { flex: 1, padding: `${px(36)} ${px(26)}`, display: 'flex', flexDirection: 'column', gap: px(18), alignItems: 'center' })
+    const win = d.winner === s
+    if (win) { col.style.borderColor = 'var(--accent)'; col.style.borderWidth = px(4) }
+    const lab = el('div', 'head', sd.label || ''); lab.style.fontSize = px(54 * big()); lab.style.color = win ? 'var(--accent)' : 'var(--text)'
+    col.append(lab)
+    const items = (sd.items || []).slice(0, 4).map(x => { const e = el('div', 'body', typeof x === 'string' ? x : x.text); Object.assign(e.style, { fontSize: px(34 * big()), color: 'var(--mute)', textAlign: 'center' }); col.append(e); return e })
+    return [col, sd.at_ms ?? (i ? dur * 0.4 : 150), items]
+  })
+  const vs = el('div', 'head', 'VS'); Object.assign(vs.style, { position: 'absolute', left: '50%', top: '50%', width: px(110), height: px(110), marginLeft: px(-55), marginTop: px(-55), borderRadius: '50%',
+    background: 'var(--accent)', color: 'var(--onAccent)', fontSize: px(44), display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 2 })
+  row.style.position = 'relative'
+  row.append(sides[0][0], sides[1][0], vs); r.append(h, row)
+  return t => {
+    slideIn(h, t, 0, 400, 0)
+    slideIn(sides[0][0], t, sides[0][1], 520, -120); slideIn(sides[1][0], t, sides[1][1], 520, 120)
+    sides.forEach(([, at, items]) => items.forEach((e, j) => pop(e, t, at + 200 + j * 160, 400, 20)))
+    pop(vs, t, Math.min(sides[0][1], sides[1][1]) + 250, 500, 0)
+  }
+}
+
+// a line said, as a quote
+T.quote = (d, dur) => {
+  const r = root(); r.style.gap = px(30); r.style.padding = `0 ${px(80)}`
+  const mark = el('div', 'head', '“'); Object.assign(mark.style, { fontSize: px(260), color: 'var(--accent)', lineHeight: 0.6, height: px(120) })
+  const q = el('div', 'head'); q.style.fontSize = px(H < W * 1.2 ? 70 : 84); q.style.maxWidth = px(940)
+  const words = String(d.text || '').split(/\s+/).filter(Boolean)
+  const hl = String(d.highlight || '').trim()
+  const spans = words.map(w => { const s = el('span', null, w + ' '); if (hl && hl.split(/\s+/).includes(w.replace(/[.,!?]/g, ''))) s.style.color = 'var(--accent)'; q.append(s); return s })
+  if (NON_LATIN.test(d.text || '')) q.classList.add('indic')
+  const by = el('div', 'kicker', d.by ? `— ${d.by}` : ''); by.style.color = 'var(--mute)'
+  r.append(mark, q, by)
+  const step = Math.min(160, (dur * 0.6) / Math.max(1, words.length))
+  return t => {
+    pop(mark, t, 0, 500, 20)
+    spans.forEach((s, i) => { const p = prog(t, 200 + i * step, 260 * F.dur); s.style.opacity = 0.15 + 0.85 * p })
+    slideIn(by, t, 300 + words.length * step, 400, 0)
+  }
+}
+
+// a gauge: a needle sweeping to a value (an accelerator, a level, a score)
+T.meter = (d, dur) => {
+  const r = root(); r.style.gap = px(26)
+  const h = el('div', 'head', d.label || ''); h.style.fontSize = px(92); h.style.maxWidth = px(960)
+  const size = (H < W * 1.2 ? 600 : 860) * U
+  const NS = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', '0 0 200 120'); svg.style.width = `${size}px`; svg.style.height = `${size * 0.6}px`; svg.style.overflow = 'visible'
+  const arc = (a0, a1, rr) => { const p = a => [100 + rr * Math.cos(Math.PI * (1 - a)), 100 - rr * Math.sin(Math.PI * (1 - a))]; const [x0, y0] = p(a0), [x1, y1] = p(a1); return `M${x0} ${y0} A${rr} ${rr} 0 0 1 ${x1} ${y1}` }
+  const track = document.createElementNS(NS, 'path'); track.setAttribute('d', arc(0, 1, 80)); Object.assign(track.style, { fill: 'none', stroke: 'var(--line)', strokeWidth: 16, strokeLinecap: 'round' })
+  const fill = document.createElementNS(NS, 'path'); fill.setAttribute('d', arc(0, 1, 80)); Object.assign(fill.style, { fill: 'none', stroke: 'var(--accent)', strokeWidth: 16, strokeLinecap: 'round' })
+  const L = Math.PI * 80; fill.style.strokeDasharray = `${L}`
+  const needle = document.createElementNS(NS, 'line'); needle.setAttribute('x1', 100); needle.setAttribute('y1', 100); needle.setAttribute('x2', 100); needle.setAttribute('y2', 34)
+  Object.assign(needle.style, { stroke: 'var(--text)', strokeWidth: 5, strokeLinecap: 'round', transformOrigin: '100px 100px' })
+  const hub = document.createElementNS(NS, 'circle'); hub.setAttribute('cx', 100); hub.setAttribute('cy', 100); hub.setAttribute('r', 9); hub.style.fill = 'var(--accent)'
+  svg.append(track, fill, needle, hub)
+  const ends = el('div'); Object.assign(ends.style, { display: 'flex', justifyContent: 'space-between', width: `${size}px`, marginTop: px(-10) })
+  const lo = el('div', 'head', d.from_label || ''), hi = el('div', 'head', d.to_label || '')
+  ;[lo, hi].forEach(e => { e.style.fontSize = px(50); e.style.color = 'var(--mute)'; e.style.maxWidth = '48%' }); hi.style.textAlign = 'right'; lo.style.textAlign = 'left'; ends.append(lo, hi)
+  const val = el('div', 'head', d.value_text || ''); val.style.fontSize = px(96); val.style.color = 'var(--accent)'
+  r.append(h, svg, ends, val)
+  const v = clamp((Number(d.value) || 0) / 100), at = d.at_ms ?? 400
+  return t => {
+    slideIn(h, t, 0, 400, 0); pop(svg, t, 100, 500, 30)
+    // the needle sweeps up, overshoots, settles (with a small tremble when it is high)
+    const p = prog(t, at, 1400 * F.dur), e = back(p) * v + (v > 0.75 ? Math.sin(t / 40) * 0.006 * p : 0)
+    needle.style.transform = `rotate(${-90 + 180 * clamp(e, 0, 1.05)}deg)`
+    fill.style.strokeDashoffset = `${L * (1 - clamp(e))}`
+    val.textContent = d.value_text ? d.value_text : `${Math.round(clamp(e) * 100)}%`
+    pop(val, t, at + 400, 400, 20)
+  }
+}
+
+// a number running from one value to another, then a verdict slams in ("60 days … SHUT")
+T.countdown = (d, dur) => {
+  const r = root(); r.style.gap = px(18)
+  const lab = el('div', 'kicker', d.label || ''); lab.style.fontSize = px(44)
+  const n = el('div', 'head'); n.style.fontSize = px(H < W * 1.2 ? 230 : 300); n.style.color = 'var(--text)'
+  const unit = el('div', 'head', d.unit || ''); unit.style.fontSize = px(60); unit.style.color = 'var(--mute)'
+  const end = el('div', 'head', d.end_text || ''); Object.assign(end.style, { fontSize: px(110), color: 'var(--onAccent)', background: 'var(--accent)', padding: `${px(10)} ${px(40)}`, borderRadius: `calc(var(--radius) * 0.6)`, marginTop: px(20) })
+  fit(end, 980)
+  r.append(lab, n, unit); if (d.end_text) r.append(end)
+  const a = Number(d.from) || 0, b = Number(d.to) || 0, at = d.at_ms ?? 200
+  const runFor = Math.max(900, (d.end_at_ms ?? dur * 0.65) - at)
+  return t => {
+    slideIn(lab, t, 0, 400, 0); pop(n, t, 0, 400, 30); pop(unit, t, 150, 400, 20)
+    const p = easeInOut(prog(t, at, runFor))
+    n.textContent = String(Math.round(a + (b - a) * p))
+    const hit = at + runFor
+    n.style.color = p >= 1 ? 'var(--accent)' : 'var(--text)'
+    const pe = prog(t, hit, 380 * F.dur), s = back(pe)
+    end.style.opacity = clamp(pe * 3); end.style.transform = `scale(${1.8 - 0.8 * s}) rotate(${(1 - pe) * -8}deg)`
+    // the frame shakes once when the verdict lands
+    const sh = t > hit && t < hit + 260 ? Math.sin(t / 14) * 10 * (1 - (t - hit) / 260) : 0
+    r.style.translate = `${px(sh)} 0`
+  }
+}
+
+// ✓ / ✗ items
+T.checklist = (d, dur) => {
+  const r = root(); r.style.alignItems = 'stretch'; r.style.padding = `0 ${px(90)}`; r.style.gap = px(26)
+  const h = el('div', 'head', d.heading || ''); h.style.fontSize = px(72); h.style.textAlign = 'left'; h.style.marginBottom = px(14)
+  r.append(h)
+  const rows = (d.items || []).slice(0, 5).map((it, i) => {
+    const row = el('div', 'card'); Object.assign(row.style, { display: 'flex', alignItems: 'center', gap: px(28), padding: `${px(24)} ${px(30)}` })
+    const ok = it.ok !== false
+    const m = el('div', 'head', ok ? '✓' : '✕'); Object.assign(m.style, { width: px(70), height: px(70), flex: 'none', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center',
+      fontSize: px(46), background: ok ? 'var(--accent)' : '#E5484D', color: ok ? 'var(--onAccent)' : '#fff', fontFamily: 'sans-serif', fontWeight: 900 })
+    const tx = el('div', 'head', it.text); tx.style.fontSize = px(46 * big()); tx.style.textAlign = 'left'
+    if (!ok) tx.style.color = 'var(--mute)'
+    row.append(m, tx); r.append(row); return [row, m, it.at_ms]
+  })
+  return t => {
+    slideIn(h, t, 0, 450, -50)
+    rows.forEach(([row, m, at], i) => { const a = Math.max(200 + i * 160, at ?? 0); slideIn(row, t, a, 480, -80); pop(m, t, a + 220, 420, 0) })
+  }
+}
+
+// bars growing to their values
+T.bars = (d, dur) => {
+  const r = root(); r.style.gap = px(40)
+  const h = el('div', 'head', d.title || ''); h.style.fontSize = px(68); h.style.maxWidth = px(960)
+  const bars = (d.bars || []).slice(0, 5)
+  const max = Math.max(1, ...bars.map(b => Number(b.value) || 0))
+  const area = el('div'); Object.assign(area.style, { display: 'flex', alignItems: 'flex-end', justifyContent: 'center', gap: px(36), height: px(H < W * 1.2 ? 420 : 760), width: px(960) })
+  const cols = bars.map((b, i) => {
+    const col = el('div'); Object.assign(col.style, { display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end', height: '100%', flex: 1, gap: px(14) })
+    const v = el('div', 'head', `${b.value}${d.unit || ''}`); v.style.fontSize = px(44); fit(v, 900 / bars.length)
+    const bar = el('div'); Object.assign(bar.style, { width: '100%', borderRadius: `calc(var(--radius) * 0.5) calc(var(--radius) * 0.5) 0 0`, background: i === bars.length - 1 || b.accent ? 'var(--accent)' : 'var(--line)', transformOrigin: 'bottom' })
+    const lab = el('div', 'body', b.label || ''); Object.assign(lab.style, { fontSize: px(40), color: 'var(--mute)', textAlign: 'center' })
+    col.append(v, bar, lab); area.append(col)
+    return [bar, v, (Number(b.value) || 0) / max, b.at_ms]
+  })
+  r.append(h, area)
+  const full = (H < W * 1.2 ? 300 : 560) * U
+  return t => {
+    slideIn(h, t, 0, 400, 0)
+    cols.forEach(([bar, v, share, at], i) => {
+      const p = F.ease(prog(t, Math.max(200 + i * 180, at ?? 0), 800 * F.dur))
+      bar.style.height = `${full * share * clamp(p, 0, 1.1)}px`; v.style.opacity = clamp(p * 2)
+    })
+  }
+}
+
+// a timeline of steps, the line drawing down as they come
+T.steps = (d, dur) => {
+  const r = root(); r.style.alignItems = 'stretch'; r.style.padding = `0 ${px(110)}`; r.style.gap = px(0)
+  const h = el('div', 'head', d.title || ''); h.style.fontSize = px(70); h.style.textAlign = 'left'; h.style.marginBottom = px(40)
+  r.append(h)
+  const steps = (d.steps || []).slice(0, 5)
+  const rows = steps.map((s, i) => {
+    const row = el('div'); Object.assign(row.style, { display: 'flex', gap: px(36), alignItems: 'flex-start', position: 'relative', paddingBottom: px(i < steps.length - 1 ? 46 : 0) })
+    const dot = el('div', 'head', String(i + 1)); Object.assign(dot.style, { width: px(76), height: px(76), flex: 'none', borderRadius: '50%', background: 'var(--accent)', color: 'var(--onAccent)', fontSize: px(46), display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1 })
+    const ln = el('div'); Object.assign(ln.style, { position: 'absolute', left: px(36), top: px(76), width: px(4), bottom: 0, background: 'var(--accent)', opacity: 0.5, transformOrigin: 'top' })
+    const tx = el('div', 'head', s.text); tx.style.fontSize = px(50); tx.style.textAlign = 'left'; tx.style.paddingTop = px(6)
+    row.append(dot, tx); if (i < steps.length - 1) row.append(ln); r.append(row)
+    return [dot, tx, ln, s.at_ms]
+  })
+  return t => {
+    slideIn(h, t, 0, 400, -40)
+    rows.forEach(([dot, tx, ln, at], i) => { const a = Math.max(200 + i * 300, at ?? 0); pop(dot, t, a, 400, 0); slideIn(tx, t, a + 120, 450, -50); ln.style.transform = `scaleY(${easeInOut(prog(t, a + 300, 500))})` })
+  }
+}
+
+// a news headline: a kicker strip and a big line. Full frame: no box — the kicker as a tag, the line stacked word by
+// word as big as the width allows, an accent rule drawn under it (a small card alone in a dark frame read plain, 9 Dec)
+T.headline = (d, dur) => {
+  const r = root(); r.style.gap = px(0)
+  const tall = H > W * 1.2
+  if (tall) {
+    r.style.alignItems = 'flex-start'; r.style.padding = `0 ${px(70)}`
+    const strip = el('div', 'head', d.kicker || 'BREAKING'); Object.assign(strip.style, { background: 'var(--accent)', color: 'var(--onAccent)', fontSize: px(44), padding: `${px(12)} ${px(26)}`, letterSpacing: '0.1em', borderRadius: px(6), marginBottom: px(40) })
+    const ws = String(d.text || '').split(/\s+/).filter(Boolean)
+    const rows = (ws.length <= 3 ? ws : [ws.slice(0, Math.ceil(ws.length / 2)).join(' '), ws.slice(Math.ceil(ws.length / 2)).join(' ')]).map((w, i) => {
+      const e = el('div', 'head', w); Object.assign(e.style, { fontSize: px(300), lineHeight: e.classList.contains('indic') ? '1.25' : '0.95', textAlign: 'left', color: i === 0 ? 'var(--text)' : 'var(--accent)' })
+      fit(e, 940); return e
+    })
+    const rule = el('div'); Object.assign(rule.style, { width: px(420), height: px(14), background: 'var(--accent)', borderRadius: px(14), marginTop: px(44), transformOrigin: 'left center' })
+    const src = el('div', 'body', d.source || ''); Object.assign(src.style, { fontSize: px(46), color: 'var(--mute)', marginTop: px(30), textAlign: 'left' })
+    r.append(strip, ...rows, rule); if (d.source) r.append(src)
+    return t => {
+      slideIn(strip, t, 0, 420, -60)
+      rows.forEach((e, i) => pop(e, t, 220 + i * 200, 520, 60))
+      rule.style.transform = `scaleX(${easeInOut(prog(t, 300 + rows.length * 200, 600))})`
+      pop(src, t, 500 + rows.length * 200, 420, 10)
+    }
+  }
+  const card = el('div', 'card'); Object.assign(card.style, { width: px(960), padding: `0 0 ${px(40)}`, overflow: 'hidden' })
+  const strip = el('div', 'head', d.kicker || 'BREAKING'); Object.assign(strip.style, { background: 'var(--accent)', color: 'var(--onAccent)', fontSize: px(46), padding: `${px(16)} ${px(30)}`, textAlign: 'left', letterSpacing: '0.08em' })
+  const line = el('div', 'head', d.text || ''); Object.assign(line.style, { fontSize: px(84), padding: `${px(34)} ${px(36)} 0`, textAlign: 'left' })
+  const src = el('div', 'body', d.source || ''); Object.assign(src.style, { fontSize: px(38), color: 'var(--mute)', padding: `${px(20)} ${px(36)} 0` })
+  card.append(strip, line, src); r.append(card)
+  return t => {
+    const p = F.ease(prog(t, 0, 600 * F.dur))
+    card.style.opacity = clamp(p * 2); card.style.transform = `perspective(${px(1600)}) rotateX(${(1 - Math.min(p, 1)) * 40}deg) scale(${0.85 + 0.15 * p})`
+    wipe(strip, t, 250, 500); pop(line, t, 450, 500, 30); pop(src, t, 800, 400, 10)
+  }
+}
+
+// the closing card: the takeaway and the call to action
+T.endcard = (d, dur) => {
+  const r = root(); r.style.gap = px(34); r.style.padding = `0 ${px(70)}`
+  const sub = el('div', 'kicker', d.subtitle || ''); sub.style.fontSize = px(42)
+  const h = el('div', 'head', d.text || ''); h.style.fontSize = px(150); h.style.maxWidth = px(960); h.style.color = 'var(--accent)'
+  const cta = el('div', 'head', d.cta || ''); Object.assign(cta.style, { fontSize: px(52), background: 'var(--text)', color: 'var(--bg)', padding: `${px(24)} ${px(56)}`, borderRadius: px(200), marginTop: px(20) })
+  fit(cta, 960)
+  if (d.subtitle) r.append(sub)
+  r.append(h); if (d.cta) r.append(cta)
+  return t => {
+    slideIn(sub, t, 0, 400, 0); pop(h, t, 60, 600, 40); pop(cta, t, 450, 500, 30)
+    if (t > 1100) cta.style.transform += ` scale(${1 + 0.035 * Math.sin((t - 1100) / 160)})`
+  }
+}
+
+// a grid of logos (a tech stack, the apps used, the brands named), each popping in when it is said
+T.logos = (d, dur) => {
+  const r = root(); r.style.gap = px(44)
+  const h = el('div', 'head', d.title || ''); h.style.fontSize = px(68 * big()); h.style.maxWidth = px(980)
+  const items = (d.items || []).filter(it => it._icon).slice(0, 9)
+  const cols = items.length <= 4 ? 2 : 3
+  const grid = el('div'); Object.assign(grid.style, { display: 'grid', gridTemplateColumns: `repeat(${cols}, ${px(260)})`, gap: px(26), justifyContent: 'center' })
+  const cells = items.map(it => {
+    const c = el('div', 'card'); Object.assign(c.style, { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: px(16), padding: `${px(30)} ${px(16)}` })
+    c.append(iconEl(it._icon, 120 * U)); const t = el('div', 'body', it.text || it._icon.title || ''); Object.assign(t.style, { fontSize: px(40), color: 'var(--mute)', textAlign: 'center' }); c.append(t)
+    grid.append(c); return [c, it.at_ms]
+  })
+  if (d.title) r.append(h)
+  r.append(grid)
+  return t => { slideIn(h, t, 0, 400, 0); cells.forEach(([c, at], i) => pop(c, t, Math.max(200 + i * 140, at ?? 0), 450, 30)) }
+}
+
+// ── over the speaker (a see-through frame): stay in the top band or above the captions ──
+// position "top": y 6–24 % of the frame; "bottom": just above the captions (y ~58–72 %)
+function band(d) {
+  const r = root(); r.style.justifyContent = d.position === 'bottom' ? 'flex-end' : 'flex-start'
+  r.style.padding = d.position === 'bottom' ? `0 ${px(60)} ${px(H * 0.28 / U)}` : `${px(H * 0.06 / U)} ${px(60)} 0`
+  const pl = d.place
+  if (pl && !(scene && scene.box)) {
+    // the layout brain's place (layout.py): a corner, beside the head, above it — the card made to fit its width
+    r.style.justifyContent = 'flex-start'
+    r.style.alignItems = pl.ax === 'left' ? 'flex-start' : pl.ax === 'right' ? 'flex-end' : 'center'
+    r.style.padding = `${pl.y * H}px ${pl.ax === 'right' ? pl.x * W : 0}px 0 ${pl.ax === 'left' ? pl.x * W : 0}px`
+    afterFonts.push(() => { for (const c of r.children) { const w = c.scrollWidth, f = Math.min(Number(pl.scale) || 1, (pl.maxw * W) / Math.max(w, 1)); if (f < 0.999) c.style.zoom = f } })
+    return r
+  }
+  const bx = scene && scene.box
+  if (bx) {   // the showcase page: inside the edit's card (scene.box, fractions), shrunk to its width when wider
+    const l = bx[0] * W + 28 * U, rr = (1 - bx[0] - bx[2]) * W + 28 * U, t = bx[1] * H + 40 * U, b = (1 - bx[1] - bx[3]) * H + 0.14 * H
+    r.style.padding = d.position === 'bottom' ? `0 ${rr}px ${b}px ${l}px` : `${t}px ${rr}px 0 ${l}px`
+    afterFonts.push(() => { const avail = bx[2] * W - 56 * U; for (const c of r.children) { const w = c.scrollWidth; if (w > avail) c.style.zoom = avail / w } })
+  }
+  return r
+}
+
+T.lower_third = (d, dur) => {
+  const r = band({ position: d.position || 'bottom', place: d.place }); if (!d.place) r.style.alignItems = 'flex-start'
+  const box = el('div', 'card'); Object.assign(box.style, { display: 'flex', gap: px(24), alignItems: 'stretch', padding: `${px(22)} ${px(36)} ${px(22)} ${px(22)}`, maxWidth: px(900) })
+  const bar = el('div'); Object.assign(bar.style, { width: px(10), borderRadius: px(10), background: 'var(--accent)', flex: 'none' })
+  const col = el('div'); col.style.display = 'flex'; col.style.flexDirection = 'column'; col.style.gap = px(6)
+  const ti = el('div', 'head', d.title || ''); ti.style.fontSize = px(66); ti.style.textAlign = 'left'
+  const sb = el('div', 'body', d.sub || ''); Object.assign(sb.style, { fontSize: px(44), color: 'var(--mute)' })
+  col.append(ti); if (d.sub) col.append(sb)
+  box.append(bar, col); r.append(box)
+  return t => { slideIn(box, t, 0, 500, -140); wipe(col, t, 150, 600) }
+}
+
+T.big_word = (d, dur) => {
+  // "behind": huge, at head height — laid behind the speaker afterwards (behind.py), so the head covers part of it
+  const behind = d.position === 'behind'
+  const r = behind ? root() : band({ position: d.position || 'top', place: d.place }); r.style.gap = px(0)
+  if (behind) { r.style.justifyContent = 'flex-start'; r.style.paddingTop = px(H * (Number(d.top) || 0.12) / U) }
+  const words = (d.words || (d.text ? [{ text: d.text }] : [])).slice(0, 3)
+  // (a giant serif numeral — "3 things", "step 2" — behind the head, the reference reels' counting device, 11 Dec 2026)
+  if (d.style === 'numeral' && words.length) {
+    const e = el('div', null, String(words[0].text).slice(0, 3))
+    Object.assign(e.style, { fontFamily: "'NumSerif', serif", fontSize: px(behind ? 900 : 560), lineHeight: '0.8', color: 'var(--accent)',
+      textShadow: `0 ${px(20)} ${px(60)} rgba(0,0,0,0.35)`, opacity: 0.92 })
+    if (behind) { r.style.paddingTop = px(H * Math.max(0.02, (Number(d.top) || 0.12) - 0.06) / U) }
+    // (its label above it: under it, it sat on the forehead)
+    const lab = d.label ? el('div', 'head', d.label) : null
+    if (lab) { Object.assign(lab.style, { fontSize: px(64), marginBottom: px(10) }); r.append(lab) }
+    r.append(e)
+    return t => {
+      const p = prog(t, words[0].at_ms || 0, 520 * F.dur), v = back(p)
+      e.style.opacity = String(0.92 * clamp(p * 2)); e.style.transform = `translateY(${px((1 - v) * 80)}) scale(${0.85 + 0.15 * v})`
+      if (lab) cardIn(lab, t, 250, 320, 20)
+    }
+  }
+  const es = words.map((w, i) => {
+    const e = el('div', 'head', w.text); e.style.fontSize = px(behind ? 300 : 170); fit(e, behind ? 1040 : 980)
+    if (behind) e.style.lineHeight = e.classList.contains('indic') ? '1.25' : '0.92'
+    // (no hollow outline words: over a dark shirt or a busy room they could not be read, user 11 Dec 2026)
+    Object.assign(e.style, { color: i === 0 ? 'var(--accent)' : 'var(--text)', textShadow: `0 ${px(8)} ${px(30)} rgba(0,0,0,0.55)` })
+    if (e.classList.contains('indic')) { e.style.color = i === 0 ? 'var(--accent)' : 'var(--text)'; e.style.WebkitTextStroke = '' }
+    r.append(e); return [e, w.at_ms]
+  })
+  return t => es.forEach(([e, at], i) => {
+    const a = Math.max(i * 220, at ?? 0), p = prog(t, a, 320 * F.dur), v = back(p)
+    e.style.opacity = clamp(p * 3); e.style.transform = `scale(${2.2 - 1.2 * v})` + glitchOn(e, t, p)
+  })
+}
+
+T.sticker = (d, dur) => {
+  const r = band({ position: d.position || 'top', place: d.place }); if (!d.place) r.style.alignItems = d.side === 'left' ? 'flex-start' : d.side === 'center' ? 'center' : 'flex-end'
+  const s = el('div', 'head', d.text || ''); Object.assign(s.style, { fontSize: px(80), background: 'var(--accent)', color: 'var(--onAccent)', padding: `${px(18)} ${px(36)}`,
+    borderRadius: `calc(var(--radius) * 0.4)`, border: `${px(5)} solid var(--bg)`, boxShadow: `${px(10)} ${px(10)} 0 var(--bg)` })
+  // (kind "tag": a small flat label — the reference reels' "prompt 01" sticky note: the bright accent, dark small type in
+  // the look's small font, no tilt, no border)
+  if (d.kind === 'tag') Object.assign(s.style, { fontSize: px(40), padding: `${px(8)} ${px(18)}`, borderRadius: px(4), border: 'none', boxShadow: 'none',
+    background: (look.palette && look.palette.accent_on_video) || 'var(--accent)', color: '#111114', fontFamily: "'TyS', 'Body', sans-serif", textTransform: 'none', letterSpacing: '0.02em' })
+  fit(s, 900)
+  r.append(s)
+  const tilt = d.kind === 'tag' ? 0 : d.side === 'left' ? -6 : 6
+  return t => {
+    const p = prog(t, 0, 480 * F.dur), v = back(p)
+    s.style.opacity = clamp(p * 3); s.style.transform = d.kind === 'tag' ? `translateY(${px((1 - v) * 14)})` : `rotate(${tilt + Math.sin(t / 500) * 1.5}deg) scale(${0.3 + 0.7 * v})`
+  }
+}
+
+T.side_card = (d, dur) => {
+  const r = band({ position: d.position || 'top', place: d.place })
+  const c = el('div', 'card'); Object.assign(c.style, { width: px(940), padding: `${px(34)} ${px(42)}`, display: 'flex', flexDirection: 'column', gap: px(18) })
+  // (user, 11 Dec 2026: the cards' words were too small to read on a phone — title 66, lines 50 at 1080 wide)
+  const ti = el('div', 'head', d.title || ''); ti.style.fontSize = px(66); ti.style.textAlign = 'left'
+  c.append(ti)
+  const ls = (d.lines || []).slice(0, 3).map(x => {
+    const it = typeof x === 'string' ? { text: x } : x
+    const row = el('div'); Object.assign(row.style, { display: 'flex', alignItems: 'center', gap: px(16) })
+    const dt = iconEl(it._icon, 52 * U) || el('span', 'dot'); const tx = el('span', 'body', it.text); tx.style.fontSize = px(50)
+    row.append(dt, tx); c.append(row); return [row, it.at_ms]
+  })
+  r.append(c)
+  return t => { pop(c, t, 0, 500, -30); ls.forEach(([row, at], i) => slideIn(row, t, Math.max(250 + i * 200, at ?? 0), 400, -40)) }
+}
+
+// one logo (or icon) popping in beside the speaker when they name it, with its name
+T.logo_pop = (d, dur) => {
+  const r = band({ position: d.position || 'top', place: d.place })
+  const c = el('div', 'card'); Object.assign(c.style, { display: 'flex', alignItems: 'center', gap: px(26), padding: `${px(22)} ${px(38)} ${px(22)} ${px(26)}` })
+  const ic = iconEl(d._icon, 110 * U)
+  const t = el('div', 'head', d.text || (d._icon && d._icon.title) || ''); t.style.fontSize = px(58); t.style.textAlign = 'left'
+  if (ic) c.append(ic)
+  c.append(t); r.append(c)
+  return tt => { pop(c, tt, 0, 520, -20); if (ic) { const q = F.ease(prog(tt, 0, 600 * F.dur)); ic.style.transform = `rotate(${(1 - q) * -25}deg) scale(${0.6 + 0.4 * q})` } }
+}
+
+T.counter = (d, dur) => {
+  const r = band({ position: d.position || 'top', place: d.place })
+  const c = el('div', 'card'); Object.assign(c.style, { padding: `${px(22)} ${px(44)}`, display: 'flex', alignItems: 'center', gap: px(26) })
+  const n = el('div', 'head'); n.style.fontSize = px(120); n.style.color = 'var(--accent)'
+  const l = el('div', 'head', d.label || ''); l.style.fontSize = px(52); l.style.textAlign = 'left'; l.style.maxWidth = px(520)
+  c.append(n, l); r.append(c)
+  const v = Number(d.value) || 0, dec = String(d.value).includes('.') ? 1 : 0
+  return t => { pop(c, t, 0, 450, -20); const p = easeOut(prog(t, 150, 1200)); n.textContent = `${d.prefix || ''}${(v * p).toFixed(dec)}${d.suffix || ''}` }
+}
+
+// ── family A (reports/Talking head reel layouts.md): cards round a full-screen speaker, 10 Dec 2026 ──────────────
+// CARD-IN: scale 0.92→1, blur 8→0 px, 0.30 s, ease-out (Porter Metrics); the exit is the stage's (0.18–0.22 s)
+function cardIn(e, t, at = 0, dur = 300, dy = 0) {
+  const p = prog(t, at, dur), v = easeOut(p)
+  e.style.opacity = clamp(p * 1.6)
+  e.style.filter = p < 1 ? `blur(${(1 - v) * 8 * U}px)` : ''
+  e.style.transform = `translateY(${px((1 - v) * dy)}) scale(${0.92 + 0.08 * v})`
+}
+// real glass over the footage: the frame behind, blurred, seen through the card (make_visuals.py sends it as
+// scene.glass_image; a see-through scene has nothing behind it to blur)
+function glassify(e) {
+  if (!scene || !scene.glass_image) return
+  const pal = look.palette || {}
+  if (light(pal.bg || '#000000')) {
+    // (a light look: frosted white glass, dark words — the reference reels' floating light app windows; dark glass on a
+    // white studio read as a hole, 12 Dec 2026)
+    Object.assign(e.style, { backgroundImage: `linear-gradient(rgba(255,255,255,0.80), rgba(255,255,255,0.80)), url('${scene.glass_image}')`,
+      backgroundAttachment: 'fixed', backgroundSize: `${W}px ${H}px`, border: `${px(1.5)} solid rgba(0,0,0,0.08)`,
+      boxShadow: `0 ${px(18)} ${px(50)} rgba(0,0,0,0.14)` })
+    e.style.setProperty('--text', light(pal.text || '#FFFFFF') ? '#14141A' : pal.text)
+    e.style.setProperty('--mute', 'rgba(20,20,26,0.62)')
+    return
+  }
+  // (0.68 dark: at 0.52 a name card's white words on a cream wall could not be read, 11 Dec 2026)
+  Object.assign(e.style, { backgroundImage: `linear-gradient(rgba(15,16,22,0.68), rgba(15,16,22,0.68)), url('${scene.glass_image}')`,
+    backgroundAttachment: 'fixed', backgroundSize: `${W}px ${H}px`, border: `${px(1.5)} solid rgba(255,255,255,0.28)` })
+  // the glass is always dark: its words are light whatever the look's colours (a light "Paper Editorial" look wrote
+  // near-black "1X" and "First Visit" on dark glass, 12 Dec 2026), and an accent too dark to read there is lifted
+  e.style.setProperty('--text', '#F5F3EF')
+  e.style.setProperty('--mute', 'rgba(245,243,239,0.74)')
+  const acc = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()
+  const m = acc.match(/^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i)
+  if (m) {
+    const [r, g, b] = m.slice(1).map(h => parseInt(h, 16) / 255)
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    if (lum < 0.38) {   // (mixed toward white until it reads on the dark glass)
+      const k = (0.38 - lum) / (1 - lum) + 0.12, mix = c => Math.round((c + (1 - c) * Math.min(0.7, k)) * 255)
+      e.style.setProperty('--accent', `rgb(${mix(r)}, ${mix(g)}, ${mix(b)})`)
+    }
+  }
+}
+
+// a prompt box typing what the speaker asked the AI (a chat input with a send button)
+T.prompt_box = (d, dur) => {
+  const r = band({ position: d.position || 'top', place: d.place })
+  const box = el('div', 'card'); glassify(box)
+  Object.assign(box.style, { width: px(900), minHeight: px(140), display: 'flex', alignItems: 'center', gap: px(22), padding: `${px(26)} ${px(26)} ${px(26)} ${px(36)}`, borderRadius: px(36) })
+  const txt = el('div', 'body'); Object.assign(txt.style, { flex: 1, fontSize: px(46), lineHeight: 1.3, color: 'var(--text)', textAlign: 'left' })
+  const send = el('div'); Object.assign(send.style, { width: px(84), height: px(84), borderRadius: '50%', background: 'var(--accent)', flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--onAccent)', fontSize: px(44), fontFamily: "'Head'" })
+  send.textContent = '↑'
+  const label = d.app ? el('div', 'kicker', d.app) : null
+  if (label) { label.style.fontSize = px(32); label.style.marginBottom = px(14); label.style.color = 'var(--mute)'; r.append(label) }
+  box.append(txt, send); r.append(box)
+  const full = String(d.text || ''), cps = 34
+  return t => {
+    cardIn(box, t, 0, 300, -40); if (label) cardIn(label, t, 0, 300, -40)
+    const n = Math.floor(clamp((t - 250) / 1000 * cps / Math.max(full.length, 1)) * full.length)
+    const caret = Math.floor(t / 420) % 2 ? '<span style="opacity:0.9">|</span>' : '<span style="opacity:0">|</span>'
+    txt.innerHTML = (full.slice(0, n).replace(/&/g, '&amp;').replace(/</g, '&lt;') || `<span style="color:var(--mute)">${d.placeholder || 'Ask anything…'}</span>`) + (n < full.length ? caret : '')
+    if (NON_LATIN.test(full)) txt.classList.add('indic')
+    const sent = full.length ? prog(t, 250 + full.length / cps * 1000 + 150, 250) : 0
+    send.style.transform = `scale(${1 + 0.18 * Math.sin(Math.PI * sent)})`
+  }
+}
+
+// two app tiles linked (A → B, A + B, A vs B, A ✕): the tools named
+T.app_pair = (d, dur) => {
+  const r = band({ position: d.position || 'top', place: d.place })
+  const row = el('div'); Object.assign(row.style, { display: 'flex', alignItems: 'center', gap: px(40) })
+  const items = (d.items || []).slice(0, 2)
+  const tile = it => {
+    const c = el('div'); Object.assign(c.style, { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: px(14) })
+    const sq = el('div', 'card'); glassify(sq)
+    Object.assign(sq.style, { width: px(180), height: px(180), borderRadius: px(44), display: 'flex', alignItems: 'center', justifyContent: 'center' })
+    sq.append(iconEl(it._icon, 110 * U) || (() => { const e = el('div', 'head', String(it.text || '?').slice(0, 2)); e.style.fontSize = px(72); return e })())
+    const nm = el('div', 'body', it.text || ''); Object.assign(nm.style, { fontSize: px(40), color: 'var(--text)', textShadow: `0 ${px(2)} ${px(10)} rgba(0,0,0,0.6)` })
+    c.append(sq, nm); return [c, it.at_ms]
+  }
+  const tiles = items.map(tile)
+  const link = el('div', 'head', { plus: '+', vs: 'VS', cross: '✕', arrow: '→' }[d.link] || '→'); Object.assign(link.style, { fontSize: px(d.link === 'vs' ? 56 : 80), color: 'var(--accent)' })
+  if (tiles[0]) row.append(tiles[0][0]); row.append(link); if (tiles[1]) row.append(tiles[1][0])
+  r.append(row)
+  return t => {
+    tiles.forEach(([c, at], i) => cardIn(c, t, Math.max(i * 140, (at ?? 0)), 300, 30))
+    cardIn(link, t, 160, 260)
+    if (d.link === 'cross' && tiles[0]) tiles[0][0].style.opacity = String(Math.min(Number(tiles[0][0].style.opacity || 1), 1 - 0.55 * prog(t, 700, 300)))
+  }
+}
+
+// a row of 3–5 app tiles at desk level, one per name as it is said (a stack: "ChatGPT, Ps, Ae, Pr")
+T.app_row = (d, dur) => {
+  const r = band({ position: d.position || 'bottom', place: d.place })
+  const row = el('div'); Object.assign(row.style, { display: 'flex', alignItems: 'flex-end', gap: px(30) })
+  const items = (d.items || []).slice(0, 5)
+  const tiles = items.map(it => {
+    const sq = el('div', 'card'); glassify(sq)
+    Object.assign(sq.style, { width: px(156), height: px(156), borderRadius: px(38), display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: `0 ${px(18)} ${px(30)} rgba(0,0,0,0.45)` })
+    // (a tool without a logo: its whole name in a wider tile — "De" for DevTools read as a cut word, user 11 Dec 2026)
+    const ic = iconEl(it._icon, 96 * U)
+    if (ic) sq.append(ic)
+    else { const e = el('div', 'head', String(it.text || '?')); Object.assign(e.style, { fontSize: px(44), whiteSpace: 'nowrap' }); Object.assign(sq.style, { width: 'auto', padding: `0 ${px(34)}` }); sq.append(e) }
+    row.append(sq); return [sq, it.at_ms]
+  })
+  r.append(row)
+  return t => tiles.forEach(([sq, at], i) => cardIn(sq, t, Math.max(i * 130, at ?? 0), 280, 40))
+}
+
+// two glass cards side by side: A vs B, two tools, two numbers (one idea, so the pair is allowed)
+T.card_pair = (d, dur) => {
+  const r = band({ position: d.position || 'bottom', place: d.place })
+  const row = el('div'); Object.assign(row.style, { display: 'flex', gap: px(28), alignItems: 'stretch' })
+  const items = (d.items || []).slice(0, 2)
+  const cards = items.map((it, i) => {
+    const c = el('div', 'card'); glassify(c)
+    Object.assign(c.style, { width: px(400), padding: `${px(30)} ${px(30)}`, display: 'flex', flexDirection: 'column', gap: px(12), textAlign: 'left' })
+    const top = el('div'); Object.assign(top.style, { display: 'flex', alignItems: 'center', gap: px(14) })
+    const ic = iconEl(it._icon, 52 * U); if (ic) top.append(ic)
+    const lab = el('div', 'kicker', it.label || (i === 0 ? (d.left_label || '') : (d.right_label || ''))); lab.style.fontSize = px(32)
+    if (lab.textContent) top.append(lab)
+    const ti = el('div', 'head', it.title || it.text || ''); Object.assign(ti.style, { fontSize: px(it.value ? 92 : 50), textAlign: 'left', color: i === (d.accent ?? 1) ? 'var(--accent)' : 'var(--text)' })
+    if (it.value) ti.textContent = it.value
+    const sb = el('div', 'body', it.value ? (it.title || it.text || '') : (it.sub || '')); Object.assign(sb.style, { fontSize: px(40), color: 'var(--mute)' })
+    if (top.children.length) c.append(top)
+    c.append(ti); if (sb.textContent) c.append(sb)
+    row.append(c); return [c, it.at_ms, ti, it]
+  })
+  r.append(row)
+  // a big value wider than its card: shrunk to fit it — UNLESS it is the one power word the visuals agent marked
+  // "break_out" (one short word: UNSTOPPABLE, 10X, FREE). That one is let out past the card toward the frame's outer
+  // edge (the left card's to the left, the right card's to the right: never over the other card; the cards sit on the
+  // chest, so it stays off the face), shrunk only if it would pass the frame's edge. Before, every long value spilled
+  // out by accident — "UNSTOPPABLE" looked great, a longer word would have run off the screen (user 14 Dec 2026).
+  afterFonts.push(() => {
+    const edge = 36 * U
+    cards.forEach(([c, , ti, it], i) => {
+      if (!it.value) return
+      ti.style.whiteSpace = 'nowrap'
+      const room = c.clientWidth - 60 * U
+      let w = ti.scrollWidth
+      if (w <= room) return
+      const word = String(it.value).trim()
+      if (!(it.break_out && !/\s/.test(word) && word.length <= 14)) {
+        ti.style.fontSize = `${parseFloat(ti.style.fontSize) * room / w}px`
+        return
+      }
+      const left = i === 0 && cards.length > 1
+      const b = c.getBoundingClientRect()
+      const reach = left ? b.right - 30 * U - edge : W - edge - (b.left + 30 * U)
+      if (w > reach) { ti.style.fontSize = `${parseFloat(ti.style.fontSize) * reach / w}px`; w = ti.scrollWidth }
+      // (the left card's word ends where its text ends and runs out to the left)
+      if (left) Object.assign(ti.style, { width: `${w}px`, marginLeft: `${room - w}px` })
+      c.style.overflow = 'visible'
+    })
+  })
+  return t => cards.forEach(([c, at], i) => cardIn(c, t, Math.max(i * 150, at ?? 0), 300, 40))
+}
+
+// an app-store card (icon, name, stars, Get) or a video card (thumbnail, play, title) — an app or a video named
+T.product_card = (d, dur) => {
+  const r = band({ position: d.position || 'bottom', place: d.place })
+  const c = el('div', 'card'); glassify(c)
+  Object.assign(c.style, { width: px(820), overflow: 'hidden', textAlign: 'left' })
+  if (d.kind === 'video') {
+    const th = el('div'); Object.assign(th.style, { height: px(461), position: 'relative', background: d.image ? `center / cover url('${d.image}')` : `linear-gradient(135deg, var(--accent), var(--accent2))` })
+    const play = el('div'); Object.assign(play.style, { position: 'absolute', left: '50%', top: '50%', width: px(130), height: px(92), margin: `${px(-46)} 0 0 ${px(-65)}`, borderRadius: px(26), background: '#FF0033', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: px(46) })
+    play.textContent = '▶'; th.append(play)
+    const row = el('div'); Object.assign(row.style, { padding: `${px(22)} ${px(28)}`, display: 'flex', flexDirection: 'column', gap: px(6) })
+    const ti = el('div', 'head', d.name || ''); ti.style.fontSize = px(46); ti.style.textAlign = 'left'
+    const sb = el('div', 'body', d.sub || ''); Object.assign(sb.style, { fontSize: px(36), color: 'var(--mute)' })
+    row.append(ti); if (d.sub) row.append(sb)
+    c.append(th, row)
+  } else {
+    Object.assign(c.style, { display: 'flex', alignItems: 'center', gap: px(28), padding: px(30) })
+    const ic = el('div'); Object.assign(ic.style, { width: px(160), height: px(160), borderRadius: px(38), flex: 'none', background: 'var(--card)', border: `${px(1.5)} solid var(--line)`, display: 'flex', alignItems: 'center', justifyContent: 'center' })
+    ic.append(iconEl(d._icon, 100 * U) || (() => { const e = el('div', 'head', String(d.name || '?').slice(0, 1)); e.style.fontSize = px(80); e.style.color = 'var(--accent)'; return e })())
+    const col = el('div'); Object.assign(col.style, { flex: 1, display: 'flex', flexDirection: 'column', gap: px(8), minWidth: 0 })
+    const nm = el('div', 'head', d.name || ''); nm.style.fontSize = px(48); nm.style.textAlign = 'left'
+    const sb = el('div', 'body', d.sub || ''); Object.assign(sb.style, { fontSize: px(36), color: 'var(--mute)' })
+    const st = el('div', 'body', '★★★★★' + (d.rating ? `  ${d.rating}` : '')); Object.assign(st.style, { fontSize: px(36), color: '#FFC83D', letterSpacing: '0.06em' })
+    col.append(nm); if (d.sub) col.append(sb); col.append(st)
+    // (a short button only: "WEB APPLICATION" as the button squeezed the app's name off the card, 11 Dec 2026)
+    const get = el('div', 'head', d.cta && String(d.cta).length <= 10 ? d.cta : 'Get'); Object.assign(get.style, { fontSize: px(42), background: 'var(--accent)', color: 'var(--onAccent)', borderRadius: px(60), padding: `${px(14)} ${px(36)}`, flex: 'none' })
+    c.append(ic, col, get)
+  }
+  r.append(c)
+  return t => cardIn(c, t, 0, 350, 60)
+}
+
+// a numbered diamond on the chest with its label: a list said on camera, one point at a time
+T.marker = (d, dur) => {
+  const r = band({ position: d.position || 'bottom', place: d.place })
+  const row = el('div'); Object.assign(row.style, { display: 'flex', alignItems: 'center', gap: px(30) })
+  const dia = el('div'); Object.assign(dia.style, { width: px(124), height: px(124), transform: 'rotate(45deg)', borderRadius: px(18), background: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 'none',
+    boxShadow: `0 ${px(14)} ${px(40)} rgba(0,0,0,0.45)` })
+  const n = el('div', 'head', String(d.n ?? 1)); Object.assign(n.style, { fontSize: px(70), color: 'var(--onAccent)', transform: 'rotate(-45deg)' }); dia.append(n)
+  const lab = el('div', 'head', d.text || ''); Object.assign(lab.style, { fontSize: px(58), textAlign: 'left', textShadow: `0 ${px(4)} ${px(18)} rgba(0,0,0,0.7)`, maxWidth: px(620) })
+  row.append(dia, lab); r.append(row)
+  return t => {
+    const p = prog(t, 0, 220), v = back(p)
+    dia.style.opacity = clamp(p * 2); dia.style.transform = `rotate(45deg) scale(${0.4 + 0.6 * v})`
+    cardIn(lab, t, 120, 300); wipe(lab, t, 120, 380)
+  }
+}
+
+// the call to action: a comment bar typing the keyword ("Comment 'PDF'"), or a follow pill with the handle
+T.cta_bar = (d, dur) => {
+  const r = band({ position: d.position || 'top', place: d.place })
+  if (d.kind === 'follow') {
+    const pill = el('div'); Object.assign(pill.style, { display: 'flex', alignItems: 'center', gap: px(18), padding: `${px(14)} ${px(18)} ${px(14)} ${px(14)}`, borderRadius: px(80), background: 'rgba(255,255,255,0.94)', color: '#111', boxShadow: `0 ${px(18)} ${px(40)} rgba(0,0,0,0.35)` })
+    const av = el('div'); Object.assign(av.style, { width: px(72), height: px(72), borderRadius: '50%', background: 'var(--accent)', flex: 'none' })
+    const h = el('div', null, d.handle || ''); Object.assign(h.style, { fontFamily: "'Body'", fontSize: px(44), fontWeight: 700 })
+    const b = el('div', null, d.button || 'Follow'); Object.assign(b.style, { fontFamily: "'Body'", fontSize: px(38), fontWeight: 700, padding: `${px(12)} ${px(30)}`, borderRadius: px(40), background: '#0095F6', color: '#fff' })
+    pill.append(av, h, b); r.append(pill)
+    return t => { cardIn(pill, t, 0, 300, 40); const q = prog(t, 900, 260); if (q > 0) { b.textContent = q > 0.5 ? 'Following' : (d.button || 'Follow'); b.style.background = q > 0.5 ? '#EFEFEF' : '#0095F6'; b.style.color = q > 0.5 ? '#111' : '#fff' } }
+  }
+  const bar = el('div'); Object.assign(bar.style, { width: px(900), display: 'flex', alignItems: 'center', gap: px(20), padding: `${px(20)} ${px(26)}`, borderRadius: px(60), background: 'rgba(255,255,255,0.95)', color: '#111', boxShadow: `0 ${px(18)} ${px(40)} rgba(0,0,0,0.35)` })
+  const av = el('div'); Object.assign(av.style, { width: px(64), height: px(64), borderRadius: '50%', background: 'var(--accent)', flex: 'none' })
+  const tx = el('div'); Object.assign(tx.style, { flex: 1, fontFamily: "'Body', 'IndicB'", fontSize: px(44), fontWeight: 600, textAlign: 'left' })
+  const heart = el('div', null, '♡'); Object.assign(heart.style, { fontSize: px(46), color: '#E1306C' })
+  bar.append(av, tx, heart); r.append(bar)
+  const full = String(d.text || 'Comment "EDIT"')
+  return t => {
+    cardIn(bar, t, 0, 300, -40)
+    const n = Math.floor(clamp((t - 300) / (full.length / 30 * 1000)) * full.length)
+    tx.textContent = full.slice(0, n) || ' '
+    const q = prog(t, 300 + full.length / 30 * 1000 + 200, 300); heart.textContent = q > 0.5 ? '♥' : '♡'; heart.style.transform = `scale(${1 + 0.4 * Math.sin(Math.PI * q)})`
+  }
+}
+
+// face-tracking HUD: four corner brackets round the face with a mono label ("10x FACE"); never across the face
+T.bracket = (d, dur) => {
+  const r = root(); r.innerHTML = ''; r.style.display = 'block'
+  const f = d.face || [0.35, 0.22, 0.3, 0.17]
+  // (the box ends just under the chin and its label sits above it: under the chin it ran into the captions, 11 Dec 2026)
+  const pad = 0.22, bx = (f[0] - f[2] * pad) * W, by = (f[1] - f[3] * (pad + 0.25)) * H, bw = f[2] * (1 + 2 * pad) * W, bh = f[3] * (1 + 2 * pad + 0.1) * H
+  const labTop = by - 60 * U > 0.1 * H ? -60 * U : 14 * U
+  const g = el('div'); Object.assign(g.style, { position: 'absolute', left: `${bx}px`, top: `${by}px`, width: `${bw}px`, height: `${bh}px` })
+  const L = Math.min(bw, bh) * 0.25, sw = 5 * U
+  const corner = (x, y, rx, ry) => { const c = el('div'); Object.assign(c.style, { position: 'absolute', width: `${L}px`, height: `${L}px`, [x]: 0, [y]: 0,
+    [`border${y === 'top' ? 'Top' : 'Bottom'}`]: `${sw}px solid var(--accent)`, [`border${x === 'left' ? 'Left' : 'Right'}`]: `${sw}px solid var(--accent)` }); g.append(c) }
+  corner('left', 'top'); corner('right', 'top'); corner('left', 'bottom'); corner('right', 'bottom')
+  // (its words stacked above the box — the small line over the label, each shrunk to the box's width: side by side they
+  // ran into each other in a wide font, 12 Dec 2026 — in colours for footage: white, and the accent's bright version)
+  const onVideo = (look.palette && look.palette.accent_on_video) || 'var(--accent)'
+  const above = by > 140 * U
+  const cap = el('div'); Object.assign(cap.style, { position: 'absolute', left: 0, width: `${bw}px`, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: px(4),
+    ...(above ? { bottom: `calc(100% + ${10 * U}px)` } : { top: `${14 * U}px`, left: `${14 * U}px` }) })
+  const shadow = `0 ${px(2)} ${px(10)} rgba(0,0,0,0.85), 0 0 ${px(2)} rgba(0,0,0,0.6)`
+  const sub = el('div', 'kicker', d.sub || ''); Object.assign(sub.style, { fontSize: px(30), color: '#FFFFFF', opacity: 0.92, whiteSpace: 'nowrap', textShadow: shadow })
+  const lab = el('div', 'kicker', d.label || ''); Object.assign(lab.style, { fontSize: px(44), color: onVideo, whiteSpace: 'nowrap', textShadow: shadow })
+  if (d.sub) cap.append(sub)
+  cap.append(lab); g.append(cap)
+  afterFonts.push(() => { for (const e of [lab, sub]) { const w = e.scrollWidth; if (w > bw) e.style.fontSize = `${parseFloat(e.style.fontSize) * bw / w}px` } })
+  r.append(g)
+  return t => {
+    const p = prog(t, 0, 200), v = easeOut(p)
+    g.style.opacity = clamp(p * 2); g.style.transform = `scale(${1.3 - 0.3 * v})`
+    lab.style.opacity = clamp(prog(t, 200, 200)); lab.textContent = String(d.label || '').slice(0, Math.ceil(String(d.label || '').length * clamp((t - 200) / 400)))
+  }
+}
+
+// a camera viewfinder over the whole frame: corner marks, a blinking REC, a running timecode, the format — "I'm
+// recording this", "behind the scenes", a reveal (reference reels r01, r02, r11, r13; 11 Dec 2026). Never on the face.
+T.viewfinder = (d, dur) => {
+  const r = root(); r.innerHTML = ''; r.style.display = 'block'
+  const m = 0.06 * W, L = 110 * U, sw = 5 * U
+  const g = el('div'); Object.assign(g.style, { position: 'absolute', left: `${m}px`, top: `${0.09 * H}px`, right: `${m}px`, bottom: `${0.19 * H}px` }); r.append(g)   // (below the captions' band: its labels stay at the top)
+  const corner = (x, y) => { const c = el('div'); Object.assign(c.style, { position: 'absolute', width: `${L}px`, height: `${L}px`, [x]: 0, [y]: 0,
+    [`border${y === 'top' ? 'Top' : 'Bottom'}`]: `${sw}px solid rgba(255,255,255,0.92)`, [`border${x === 'left' ? 'Left' : 'Right'}`]: `${sw}px solid rgba(255,255,255,0.92)` }); g.append(c) }
+  corner('left', 'top'); corner('right', 'top'); corner('left', 'bottom'); corner('right', 'bottom')
+  const mono = (txt, css) => { const e = el('div', null, txt); Object.assign(e.style, { position: 'absolute', fontFamily: "'Mono', monospace", fontSize: px(34), color: '#fff',
+    letterSpacing: '0.08em', textShadow: `0 ${px(2)} ${px(10)} rgba(0,0,0,0.75)`, ...css }); g.append(e); return e }
+  const rec = mono('● REC', { left: `${L * 0.35}px`, top: `${L * 0.35}px`, color: '#FF3B30' })
+  const tc = mono('00:00:00:00', { right: `${L * 0.35}px`, top: `${L * 0.35}px` })
+  mono(d.format || '4K · 30 FPS', { right: `${L * 0.35}px`, top: `${L * 0.35 + 46 * U}px`, fontSize: px(26), opacity: 0.85 })
+  const lab = d.label ? mono(String(d.label).toUpperCase(), { left: `${L * 0.35}px`, top: `${L * 0.35 + 46 * U}px`, fontSize: px(28) }) : null
+  return t => {
+    const p = easeOut(prog(t, 0, 260)); g.style.opacity = p; g.style.transform = `scale(${1.08 - 0.08 * p})`
+    rec.style.opacity = Math.floor(t / 500) % 2 ? 0.25 : 1
+    const f = Math.floor(t / 33.3), ss = Math.floor(f / 30)
+    tc.textContent = `00:00:${String(ss).padStart(2, '0')}:${String(f % 30).padStart(2, '0')}`
+    if (lab) lab.style.opacity = clamp((t - 300) / 250)
+  }
+}
+
+// newspaper clippings pinned round the speaker, popping in one by one: "everyone is talking about it", headlines, claims
+// (reference reels r02, r10: "headline wall"; 11 Dec 2026). {items: [{text, at_ms}] (2–5 short headlines), kicker}
+T.headline_wall = (d, dur) => {
+  const r = root(); r.innerHTML = ''; r.style.display = 'block'
+  const f = d.face || [0.35, 0.2, 0.3, 0.17]
+  const items = (d.items || []).slice(0, 5)
+  // spots round the head (fractions: x centre, y centre, rotation): above it, then beside it at shoulder height
+  const spots = [[0.27, 0.13, -4], [0.73, 0.15, 3], [0.17, (f[1] + f[3] * 1.3), -3], [0.83, (f[1] + f[3] * 1.35), 4], [0.5, 0.07, 1]]
+  const cards = items.map((it, i) => {
+    const [cx, cy, rot] = spots[i]
+    const c = el('div'); Object.assign(c.style, { position: 'absolute', width: `${0.34 * W}px`, left: `${cx * W - 0.17 * W}px`, top: `${Math.min(cy, 0.62) * H - 70 * U}px`,
+      background: '#F2ECDF', color: '#141210', padding: `${px(18)} ${px(22)}`, borderRadius: px(4), transform: `rotate(${rot}deg)`,
+      boxShadow: `0 ${px(14)} ${px(30)} rgba(0,0,0,0.45)`, fontFamily: "'Paper', serif" })
+    const k = el('div', null, (d.kicker || 'THE DAILY EDIT').toUpperCase()); Object.assign(k.style, { fontSize: px(18), letterSpacing: '0.18em', borderBottom: `${px(2)} solid #141210`, paddingBottom: px(6), marginBottom: px(8) })
+    const h = el('div', null, it.text || ''); Object.assign(h.style, { fontSize: px(40), lineHeight: 1.05, fontWeight: 700 })
+    c.append(k, h); r.append(c); return [c, it.at_ms ?? i * 300, rot]
+  })
+  return t => cards.forEach(([c, at, rot]) => {
+    const p = prog(t, at, 260), v = back(p)
+    c.style.opacity = clamp(p * 3); c.style.transform = `rotate(${rot}deg) scale(${1.35 - 0.35 * v})`
+  })
+}
+
+// a spotlight on the head: the rest of the frame darkened (once per reel: the turn of the story, "listen")
+T.spotlight = (d, dur) => {
+  const r = root(); r.innerHTML = ''; r.style.display = 'block'
+  const f = d.face || [0.35, 0.22, 0.3, 0.17]
+  const cx = (f[0] + f[2] / 2) * W, cy = (f[1] + f[3] * 0.45) * H, rad = f[3] * H * 1.15
+  const v = el('div'); Object.assign(v.style, { position: 'absolute', inset: 0 }); r.append(v)
+  return t => {
+    const p = easeOut(prog(t, 0, 400)), k = 1.6 - 0.6 * p
+    v.style.background = `radial-gradient(circle at ${cx}px ${cy}px, rgba(0,0,0,0) ${rad * k}px, rgba(0,0,0,${0.68 * p}) ${rad * k + 160 * U}px)`
+  }
+}
+
+// ── realistic 3D (three.js): lit, reflective, with depth — the phone, glass panels, an extruded title ─────────────
+// One WebGL canvas in the graphic's box, drawn on every frame from t (preserveDrawingBuffer: the screenshot reads it).
+// Studio lighting from an environment map (bright strip lights in a dark room) gives metal and glass real reflections.
+let waits = []
+function stage3d(r) {
+  const cv = document.createElement('canvas'); Object.assign(cv.style, { position: 'absolute', inset: 0, width: '100%', height: '100%' })
+  r.style.position = r.style.position || 'absolute'; r.append(cv)
+  const rd = new THREE.WebGLRenderer({ canvas: cv, alpha: true, antialias: true, preserveDrawingBuffer: true })
+  rd.setPixelRatio(1); rd.setSize(W, H, false)
+  rd.outputEncoding = THREE.sRGBEncoding; rd.toneMapping = THREE.ACESFilmicToneMapping; rd.toneMappingExposure = 1.05
+  const sc3 = new THREE.Scene()
+  const cam = new THREE.PerspectiveCamera(30, W / H, 0.1, 100)
+  // (the studio: a dark room with strip lights, one in the look's accent)
+  const room = new THREE.Scene()
+  room.add(new THREE.Mesh(new THREE.BoxGeometry(20, 20, 20), new THREE.MeshBasicMaterial({ color: 0x15161a, side: THREE.BackSide })))
+  const strip = (x, y, z, w, h, col, ry = 0) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide })); m.position.set(x, y, z); m.rotation.y = ry; room.add(m) }
+  strip(-6, 2, 2, 1.2, 9, 0xffffff, Math.PI / 2); strip(6, 1, -1, 1.2, 9, 0xffffff, -Math.PI / 2); strip(0, 7, 0, 10, 1.5, 0xdddddd)
+  strip(0, -2, -8, 14, 3, new THREE.Color(look.palette?.accent || '#C8FF00'))
+  const pm = new THREE.PMREMGenerator(rd); sc3.environment = pm.fromScene(room, 0.03).texture
+  sc3.add(new THREE.AmbientLight(0xffffff, 0.25))
+  const key = new THREE.DirectionalLight(0xffffff, 1.2); key.position.set(3, 5, 6); sc3.add(key)
+  return { rd, sc3, cam, cv }
+}
+// what the camera sees at a distance (world units): fit the objects to a tall or a wide box
+const viewAt = (cam, dist) => { const h = 2 * dist * Math.tan(cam.fov * Math.PI / 360); return [h * cam.aspect, h] }
+function rrShape(w, h, r) {
+  const s = new THREE.Shape(), x = -w / 2, y = -h / 2
+  s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r); s.lineTo(x + w, y + h - r); s.quadraticCurveTo(x + w, y + h, x + w - r, y + h)
+  s.lineTo(x + r, y + h); s.quadraticCurveTo(x, y + h, x, y + h - r); s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y); return s
+}
+function loadImg(src) { return new Promise(res => { if (!src) return res(null); const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = src }) }
+// a canvas texture drawn after the fonts load (the scene's own fonts, Indian scripts included)
+function canvasTex(w, h, paint) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h
+  const tx = new THREE.CanvasTexture(c); tx.encoding = THREE.sRGBEncoding; tx.anisotropy = 4
+  afterFonts.push(() => { paint(c.getContext('2d'), w, h); tx.needsUpdate = true })
+  return tx
+}
+const headFont = px => `${px}px Head, IndicH, sans-serif`, bodyFont = px => `${px}px Body, IndicB, sans-serif`
+
+// a 3D phone turning into view, its screen showing the speaker's own frame (or the B-roll), a title above it
+T.phone3d = (d, dur) => {
+  const r = root(); r.innerHTML = ''; r.style.display = 'block'
+  const { rd, sc3, cam } = stage3d(r)
+  const pw = 1.0, ph = 2.05, g = new THREE.Group(); sc3.add(g)
+  const body = new THREE.Mesh(new THREE.ExtrudeGeometry(rrShape(pw, ph, 0.15), { depth: 0.09, bevelEnabled: true, bevelThickness: 0.025, bevelSize: 0.025, bevelSegments: 6, curveSegments: 24 }),
+    new THREE.MeshPhysicalMaterial({ color: 0x2a2c31, metalness: 0.92, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.12 }))
+  body.position.z = -0.09; g.add(body)
+  const scr = document.createElement('canvas'); scr.width = 600; scr.height = 1230
+  const stx = new THREE.CanvasTexture(scr); stx.encoding = THREE.sRGBEncoding
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(pw * 0.93, ph * 0.955), new THREE.MeshBasicMaterial({ map: stx, transparent: true, toneMapped: false }))
+  screen.position.z = 0.03; g.add(screen)
+  const glassTop = new THREE.Mesh(new THREE.PlaneGeometry(pw * 0.93, ph * 0.955), new THREE.MeshPhysicalMaterial({ color: 0xffffff, metalness: 0, roughness: 0.05, transparent: true, opacity: 0.08, clearcoat: 1 }))
+  glassTop.position.z = 0.032; g.add(glassTop)
+  waits.push(loadImg(d.image).then(im => {
+    const c = scr.getContext('2d'), w = scr.width, h = scr.height, rr = 70
+    c.beginPath(); c.moveTo(rr, 0); c.arcTo(w, 0, w, h, rr); c.arcTo(w, h, 0, h, rr); c.arcTo(0, h, 0, 0, rr); c.arcTo(0, 0, w, 0, rr); c.closePath(); c.clip()
+    if (im) { const k = Math.max(w / im.width, h / im.height); c.drawImage(im, (w - im.width * k) / 2, (h - im.height * k) / 2, im.width * k, im.height * k) }
+    else { const gr = c.createLinearGradient(0, 0, w, h); gr.addColorStop(0, look.palette?.accent || '#C8FF00'); gr.addColorStop(1, look.palette?.accent2 || '#7CC7FF'); c.fillStyle = gr; c.fillRect(0, 0, w, h) }
+    c.fillStyle = '#000'; c.beginPath(); c.roundRect ? c.roundRect(w / 2 - 80, 26, 160, 44, 22) : c.rect(w / 2 - 80, 26, 160, 44); c.fill()
+    stx.needsUpdate = true
+  }))
+  // (a soft shadow under it)
+  const sh = document.createElement('canvas'); sh.width = sh.height = 256; const sx = sh.getContext('2d'); const rg = sx.createRadialGradient(128, 128, 10, 128, 128, 128); rg.addColorStop(0, 'rgba(0,0,0,0.55)'); rg.addColorStop(1, 'rgba(0,0,0,0)'); sx.fillStyle = rg; sx.fillRect(0, 0, 256, 256)
+  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 0.6), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sh), transparent: true, depthWrite: false })); shadow.rotation.x = -Math.PI / 2; shadow.position.y = -1.25; sc3.add(shadow)
+  const ti = el('div', 'head', d.title || ''); Object.assign(ti.style, { position: 'absolute', left: 0, right: 0, top: px(30), fontSize: px(84), textAlign: 'center' })
+  const sb = el('div', 'body', d.sub || ''); Object.assign(sb.style, { position: 'absolute', left: 0, right: 0, bottom: px(40), fontSize: px(40), textAlign: 'center', color: 'var(--mute)' })
+  if (d.title) r.append(ti); if (d.sub) r.append(sb)
+  const dist = 6.2 * Math.max(1, (W / H) < 0.62 ? 1 : 0.85)
+  return t => {
+    const p = easeOut(prog(t, 0, 900)), f = t / 1000
+    g.rotation.y = (1 - p) * 0.9 - 0.32 + Math.sin(f * 0.8) * 0.08
+    g.rotation.x = -0.08 + Math.sin(f * 0.6) * 0.03
+    g.position.y = (1 - p) * -0.8 + Math.sin(f * 1.1) * 0.04
+    cam.position.set(0, 0.1, dist - p * 0.5 - f * 0.08); cam.lookAt(0, 0, 0)
+    shadow.material.opacity = p
+    rd.render(sc3, cam)
+    pop(ti, t, 150, 500, 30); pop(sb, t, 500, 450, 20)
+  }
+}
+
+// glass panels floating in depth over a floor grid: each a point said ("the system", "the stack", 2–4 items)
+T.cards3d = (d, dur) => {
+  const r = root(); r.innerHTML = ''; r.style.display = 'block'
+  const { rd, sc3, cam } = stage3d(r)
+  // (the world behind the glass, inside the 3D scene so the glass can bend it: the look's colours as soft light + a grid)
+  const bgc = document.createElement('canvas'); bgc.width = 512; bgc.height = 1024; const bx = bgc.getContext('2d')
+  const base = look.palette?.bg || '#0B0B0E', a1 = look.palette?.accent || '#C8FF00', a2 = look.palette?.accent2 || '#7CC7FF'
+  bx.fillStyle = base; bx.fillRect(0, 0, 512, 1024)
+  ;[[a1, 140, 300, 300], [a2, 380, 640, 340], [a1, 260, 900, 260]].forEach(([c, x, y, rad]) => { const g = bx.createRadialGradient(x, y, 0, x, y, rad); g.addColorStop(0, rgba(c, 0.55)); g.addColorStop(1, rgba(c, 0)); bx.fillStyle = g; bx.fillRect(0, 0, 512, 1024) })
+  const bgt = new THREE.CanvasTexture(bgc); bgt.encoding = THREE.sRGBEncoding
+  // (a Nano Banana world behind: the glass refracts it — the real picture, not painted light)
+  if (scene.bg_image) waits.push(loadImg(scene.bg_image).then(im => { if (im) { bgt.image = im; bgt.needsUpdate = true } }))
+  const wall = new THREE.Mesh(new THREE.PlaneGeometry(14, 28), new THREE.MeshBasicMaterial({ map: bgt, toneMapped: false })); wall.position.z = -6; sc3.add(wall)
+  const grid = new THREE.GridHelper(40, 40, new THREE.Color(a1), new THREE.Color(look.palette?.text || '#ffffff')); grid.position.y = -2.4; grid.material.transparent = true; grid.material.opacity = 0.18; sc3.add(grid)
+  const items = (d.items || []).slice(0, 4), n = Math.max(1, items.length)
+  // (the panels sized to what the camera sees: a tall frame fits narrower panels, stacked)
+  const DIST = 9.5, [vw, vh] = viewAt(cam, DIST), PW = Math.min(2.5, vw * 0.74), PH = Math.min(PW / 2, (vh * 0.72 - (n - 1) * 0.25) / n), GAP = PH + 0.28
+  const panels = items.map((it, i) => {
+    const g = new THREE.Group(); sc3.add(g)
+    const glass = new THREE.Mesh(new THREE.ExtrudeGeometry(rrShape(PW, PH, 0.16), { depth: 0.06, bevelEnabled: true, bevelThickness: 0.02, bevelSize: 0.02, bevelSegments: 4, curveSegments: 16 }),
+      new THREE.MeshPhysicalMaterial({ color: 0xffffff, metalness: 0, roughness: 0.18, transmission: 1, thickness: 0.6, ior: 1.4, transparent: true, clearcoat: 1, clearcoatRoughness: 0.1 }))
+    g.add(glass)
+    const tx = canvasTex(1000, 500, (c, w, h) => {
+      c.clearRect(0, 0, w, h); c.fillStyle = look.palette?.text || '#fff'; c.textBaseline = 'top'
+      c.font = headFont(92); c.fillText(String(it.text || ''), 60, 80, w - 120)
+      c.globalAlpha = 0.7; c.font = bodyFont(48); c.fillText(String(it.sub || ''), 60, 220, w - 120); c.globalAlpha = 1
+      c.fillStyle = a1; c.fillRect(60, 380, 120, 10)
+    })
+    const label = new THREE.Mesh(new THREE.PlaneGeometry(PW, PW / 2), new THREE.MeshBasicMaterial({ map: tx, transparent: true, toneMapped: false })); label.position.z = 0.1; label.scale.y = PH / (PW / 2); g.add(label)
+    return [g, i, it.at_ms]
+  })
+  const ti = el('div', 'head', d.title || ''); Object.assign(ti.style, { position: 'absolute', left: 0, right: 0, top: px(40), fontSize: px(80), textAlign: 'center' })
+  if (d.title) r.append(ti)
+  return t => {
+    const f = t / 1000
+    panels.forEach(([g, i, at]) => {
+      const a = Math.max(250 + i * 180, at ?? 0), p = easeOut(prog(t, a, 600))
+      const row = i - (n - 1) / 2
+      g.position.set((i % 2 ? 1 : -1) * Math.max(0, (vw - PW) * 0.32), -row * GAP - 0.15 + (1 - p) * -1.0, -i * 0.5 + Math.sin(f * 0.9 + i) * 0.05)
+      g.rotation.y = (i % 2 ? -0.28 : 0.28) * (0.6 + 0.4 * (1 - p)) + Math.sin(f * 0.7 + i) * 0.03
+      g.rotation.x = -0.06
+      g.children.forEach(m => { m.material.opacity = p })
+      g.visible = p > 0.001
+    })
+    cam.position.set(Math.sin(f * 0.25) * 0.2, 0, DIST - f * 0.2); cam.lookAt(0, -0.2, -1)
+    rd.render(sc3, cam)
+    pop(ti, t, 0, 500, 30)
+  }
+}
+
+// an extruded 3D title (layers of the word in depth, lit from above, turning a little): the statement of the reel
+T.title3d = (d, dur) => {
+  const r = root(); r.innerHTML = ''; r.style.display = 'block'
+  const { rd, sc3, cam } = stage3d(r)
+  const text = String(d.text || ''), acc = look.palette?.accent || '#C8FF00', txt = look.palette?.text || '#ffffff'
+  const LAYERS = 22, g = new THREE.Group(); sc3.add(g)
+  const words = text.split(/\s+/), two = text.length > 6 && words.length > 1
+  const lines = two ? [words.slice(0, Math.ceil(words.length / 2)).join(' '), words.slice(Math.ceil(words.length / 2)).join(' ')] : [text]
+  const cw = 2048, ch = two ? 1024 : 512
+  const [vw0] = viewAt(cam, 7.5), PW = vw0 * 0.9, PH = PW * ch / cw
+  const mk = (fill, edge) => canvasTex(cw, ch, (c, w, h) => {
+    let size = 380; c.font = headFont(size); while (Math.max(...lines.map(l => c.measureText(l).width)) > w * 0.92 && size > 60) { size -= 10; c.font = headFont(size) }
+    c.textAlign = 'center'; c.textBaseline = 'middle'
+    const ys = lines.length === 2 ? [h * 0.3, h * 0.72] : [h / 2]
+    if (edge) { c.fillStyle = edge; lines.forEach((l, i) => c.fillText(l, w / 2, ys[i])) }
+    else { const gr = c.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.55, fill); gr.addColorStop(1, rgba(fill, 0.85)); c.fillStyle = gr; lines.forEach((l, i) => c.fillText(l, w / 2, ys[i])) }
+  })
+  const side = mk(null, rgba(acc, 1)), front = mk(d.color === 'accent' ? acc : txt, null)
+  for (let i = 0; i < LAYERS; i++) {
+    const k = i / (LAYERS - 1)
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(PW, PH), new THREE.MeshBasicMaterial({ map: i === LAYERS - 1 ? front : side, transparent: true, toneMapped: false,
+      color: i === LAYERS - 1 ? 0xffffff : new THREE.Color().setHSL(0, 0, 0.25 + 0.45 * k) }))
+    m.position.z = (-0.32 + k * 0.32) * PW / 6; g.add(m)
+  }
+  const sb = el('div', 'kicker', d.sub || ''); Object.assign(sb.style, { position: 'absolute', left: 0, right: 0, bottom: px(H < W * 1.2 ? 40 : 360), fontSize: px(40), textAlign: 'center' })
+  if (d.sub) r.append(sb)
+  return t => {
+    const p = easeOut(prog(t, 0, 700)), f = t / 1000
+    g.rotation.y = (1 - p) * -0.7 + Math.sin(f * 0.7) * 0.16; g.rotation.x = 0.18 + Math.sin(f * 0.5) * 0.05
+    g.scale.setScalar(0.85 + 0.15 * p); g.children.forEach(m => { m.material.opacity = clamp(p * 1.4) })
+    cam.position.set(0, 0, 7.5 - f * 0.12); cam.lookAt(0, 0, 0)
+    rd.render(sc3, cam)
+    pop(sb, t, 450, 450, 20)
+  }
+}
+
+// ── family D: full-screen media scenes (the speaker's own frames: make_visuals.py fills data.images / before / after) ──
+function imgBox(src, w, h, radius) {
+  const e = el('div'); Object.assign(e.style, { width: `${w}px`, height: `${h}px`, borderRadius: `${radius}px`, overflow: 'hidden', flex: 'none',
+    background: src ? `center / cover url('${src}')` : 'linear-gradient(135deg, var(--accent), var(--accent2))', boxShadow: `0 ${px(30)} ${px(70)} rgba(0,0,0,0.5)` })
+  return e
+}
+// two phones side by side: before / after ("same clip, minutes later")
+T.before_after = (d, dur) => {
+  const r = root(); r.style.gap = px(40)
+  const ti = el('div', 'head', d.title || ''); ti.style.fontSize = px(76); ti.style.maxWidth = px(960)
+  const row = el('div'); Object.assign(row.style, { display: 'flex', gap: px(44), alignItems: 'flex-end' })
+  const pw = Math.min(430 * U, (W - 160 * U) / 2), ph = pw * 2.05
+  const phone = (src, label, hot) => {
+    const col = el('div'); Object.assign(col.style, { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: px(22) })
+    const tag = el('div', 'head', label); Object.assign(tag.style, { fontSize: px(36), padding: `${px(10)} ${px(28)}`, borderRadius: px(40), background: hot ? 'var(--accent)' : 'var(--card)', color: hot ? 'var(--onAccent)' : 'var(--text)', border: `${px(1.5)} solid var(--line)` })
+    const fr = el('div'); Object.assign(fr.style, { padding: `${pw * 0.035}px`, borderRadius: `${pw * 0.16}px`, background: '#0b0b0d', border: `${pw * 0.012}px solid #34343a`, boxShadow: `0 ${px(40)} ${px(90)} rgba(0,0,0,0.55)` })
+    fr.append(imgBox(src, pw * 0.93, ph * 0.93, pw * 0.13))
+    if (!hot) fr.firstChild.style.filter = 'saturate(0.55) brightness(0.9)'
+    col.append(tag, fr); return col
+  }
+  const L = phone(d.before, d.before_label || 'Before', false), R = phone(d.after, d.after_label || 'After', true)
+  row.append(L, R); if (d.title) r.append(ti); r.append(row)
+  const sub = el('div', 'body', d.sub || ''); Object.assign(sub.style, { fontSize: px(38), color: 'var(--mute)' }); if (d.sub) r.append(sub)
+  return t => { pop(ti, t, 0, 450, 30); cardIn(L, t, 120, 350, 60); cardIn(R, t, 270, 350, 60); pop(sub, t, 700, 400, 20) }
+}
+
+// 3–5 cards fanned like a hand of thumbnails, dealt out from a stack; the named one lifts
+T.fan = (d, dur) => {
+  const r = root(); r.style.justifyContent = 'flex-start'; r.style.paddingTop = px(80)
+  const ti = el('div', 'head', d.title || ''); ti.style.fontSize = px(80); ti.style.maxWidth = px(960)
+  if (d.title) r.append(ti)
+  const deck = el('div'); Object.assign(deck.style, { position: 'relative', width: '100%', flex: 1 })
+  const imgs = (d.images || []).slice(0, 5), n = Math.max(1, imgs.length)
+  const cw = Math.min(300 * U, W * 0.3), chh = cw * 16 / 9
+  const cards = imgs.map((src, i) => {
+    const c = imgBox(src, cw, chh, 26 * U); Object.assign(c.style, { position: 'absolute', left: '50%', top: '50%', marginLeft: `${-cw / 2}px`, marginTop: `${-chh / 2}px`, border: `${px(4)} solid rgba(255,255,255,0.9)`, transformOrigin: '50% 120%' })
+    deck.append(c); return c
+  })
+  r.append(deck)
+  const hot = Number.isInteger(d.hot) ? d.hot : Math.floor(n / 2)
+  return t => {
+    pop(ti, t, 0, 450, 30)
+    cards.forEach((c, i) => {
+      const off = i - (n - 1) / 2, p = easeOut(prog(t, 150 + i * 120, 450)), lift = i === hot ? easeOut(prog(t, 150 + n * 120 + 300, 350)) : 0
+      c.style.opacity = clamp(p * 2)
+      c.style.zIndex = String(i === hot ? 99 : 10 - Math.abs(Math.round(off)))
+      c.style.transform = `translateX(${off * cw * 0.55 * p}px) translateY(${(1 - p) * 200 * U - lift * 60 * U}px) rotate(${off * 7 * p}deg) scale(${1 + 0.08 * lift})`
+    })
+  }
+}
+
+// a wall of thumbnails, columns drifting up and down ("hundreds of creators", social proof); the speaker's own frames
+T.mosaic = (d, dur) => {
+  const r = root(); r.innerHTML = ''; r.style.display = 'block'; r.style.overflow = 'hidden'
+  const imgs = (d.images || []).length ? d.images : [null]
+  const cols = 4, gap = 14 * U, cw = (W - gap * (cols + 1)) / cols, chh = cw * 16 / 9
+  const colEls = []
+  for (let c = 0; c < cols; c++) {
+    const col = el('div'); Object.assign(col.style, { position: 'absolute', left: `${gap + c * (cw + gap)}px`, top: 0, display: 'flex', flexDirection: 'column', gap: `${gap}px` })
+    for (let k = 0; k < Math.ceil(H / chh) + 3; k++) { const b = imgBox(imgs[(c * 3 + k) % imgs.length], cw, chh, 18 * U); b.style.boxShadow = 'none'; col.append(b) }
+    r.append(col); colEls.push(col)
+  }
+  const shade = el('div'); Object.assign(shade.style, { position: 'absolute', inset: 0, background: `radial-gradient(ellipse at 50% 50%, ${rgba(look.palette?.bg || '#000', 0.15)}, ${rgba(look.palette?.bg || '#000', 0.75)})` }); r.append(shade)
+  const ti = el('div', 'head', d.title || ''); Object.assign(ti.style, { position: 'absolute', left: px(60), right: px(60), top: '42%', fontSize: px(110), textAlign: 'center', textShadow: `0 ${px(10)} ${px(40)} rgba(0,0,0,0.7)` })
+  if (d.title) r.append(ti)
+  return t => {
+    colEls.forEach((col, c) => { const dir = c % 2 ? 1 : -1; col.style.transform = `translateY(${-chh + dir * (t / 1000) * 60 * U + (c % 2 ? -chh * 0.5 : 0)}px)` })
+    r.style.opacity = clamp(prog(t, 0, 300)); pop(ti, t, 250, 450, 30)
+  }
+}
+
+// a big magazine-cover card behind the speaker (laid behind the person afterwards, behind.py): masthead above the
+// head, cover lines at the sides, the person in front of it
+T.cover = (d, dur) => {
+  const r = root(); r.innerHTML = ''; r.style.display = 'block'
+  const f = d.face || [0.36, 0.24, 0.28, 0.16]
+  const cx = 0.09 * W, cy = 0.12 * H, cwid = 0.82 * W, chei = 0.55 * H
+  const card = el('div'); Object.assign(card.style, { position: 'absolute', left: `${cx}px`, top: `${cy}px`, width: `${cwid}px`, height: `${chei}px`, borderRadius: px(40),
+    background: `linear-gradient(160deg, ${rgba(look.palette?.accent || '#C8FF00', 0.95)}, ${rgba(look.palette?.accent2 || '#7CC7FF', 0.9)})`, boxShadow: `0 ${px(40)} ${px(100)} rgba(0,0,0,0.45)` })
+  const head = el('div', 'head', d.title || ''); Object.assign(head.style, { position: 'absolute', left: px(30), right: px(30), top: px(28), fontSize: px(150), lineHeight: 0.9, textAlign: 'center', color: 'var(--onAccent)' })
+  fit(head, cwid / U - 60)
+  card.append(head)
+  const lines = (d.lines || []).slice(0, 4)
+  const faceL = (f[0] - f[2] * 0.4) * W - cx, faceR = (f[0] + f[2] * 1.4) * W - cx
+  const ls = lines.map((ln, i) => {
+    const left = i % 2 === 0, e = el('div', 'head', typeof ln === 'string' ? ln : ln.text)
+    Object.assign(e.style, { position: 'absolute', top: `${chei * (0.42 + 0.22 * Math.floor(i / 2))}px`, fontSize: px(44), lineHeight: 1.05, color: 'var(--onAccent)',
+      width: `${Math.max(140 * U, left ? faceL - 40 * U : cwid - faceR - 40 * U)}px`, textAlign: left ? 'left' : 'right', [left ? 'left' : 'right']: px(30) })
+    card.append(e); return e
+  })
+  r.append(card)
+  return t => { cardIn(card, t, 0, 350, -60); slideIn(head, t, 200, 450, 0); ls.forEach((e, i) => pop(e, t, 450 + i * 130, 400, 20)) }
+}
+
+// a light leak / film burn over a cut: warm light washing across for a moment (see-through, laid over the picture)
+T.leak = (d, dur) => {
+  const r = root(); r.innerHTML = ''
+  const burn = d.kind === 'burn'
+  const cols = burn ? ['255,120,20', '255,40,0', '255,210,120'] : (d.colors || ['255,150,60', '255,70,140', '255,220,150'])
+  const blobs = cols.map((c, i) => { const b = el('div'); Object.assign(b.style, { position: 'absolute', borderRadius: '50%', filter: `blur(${px(burn ? 60 : 90)})`, mixBlendMode: 'screen' }); r.append(b); return [b, c, i] })
+  return t => {
+    const p = clamp(t / dur), env = Math.sin(Math.PI * p)   // in and out across the cut
+    blobs.forEach(([b, c, i]) => {
+      // (from one edge across, never parked on the face in the middle)
+      const x = -20 + p * 140 + i * 14, y = 12 + i * 34 + Math.sin(t / 300 + i) * 5
+      const size = (burn ? 700 : 760) * U * (0.7 + 0.2 * i)
+      Object.assign(b.style, { width: `${size}px`, height: `${size * 1.2}px`, left: `${(d.dir === 'left' ? 100 - x : x)}%`, top: `${y}%`,
+        transform: 'translate(-50%,-50%)', background: `radial-gradient(circle, rgba(${c},${(burn ? 0.6 : 0.42) * env}) 0%, rgba(${c},0) 68%)` })
+    })
+  }
+}
+
+// hand-drawn marks on the footage, around the speaker (see-through): a marker circle round the head, an arrow from a
+// handwritten label to them, sparkles by the head. data.face = [x, y, w, h] of the face (fractions; make_visuals.py)
+T.doodle = (d, dur) => {
+  const r = root(); r.innerHTML = ''
+  const [fx, fy, fw, fh] = (d.face || [0.36, 0.22, 0.28, 0.16]).map(Number)
+  const cx = (fx + fw / 2) * W, cy = (fy + fh / 2) * H, rx = fw * W * 0.95, ry = fh * H * 1.05
+  const NS = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', `0 0 ${W} ${H}`); Object.assign(svg.style, { position: 'absolute', inset: 0, width: '100%', height: '100%', overflow: 'visible' })
+  const stroke = (dpath, width) => { const p = document.createElementNS(NS, 'path'); p.setAttribute('d', dpath); Object.assign(p.style, { fill: 'none', stroke: 'var(--accent)', strokeWidth: width * U, strokeLinecap: 'round', strokeLinejoin: 'round', filter: `drop-shadow(0 ${2 * U}px ${4 * U}px rgba(0,0,0,0.45))` }); svg.append(p); return p }
+  const jitter = (i, a) => (noise(i * 3.1 + (d.seed || 1)) - 0.5) * a
+  const marks = []
+  const kind = d.kind || 'circle'
+  if (kind === 'circle') {
+    // a marker loop drawn a little past a full turn, wobbly like a hand did it
+    let path = ''
+    for (let i = 0; i <= 40; i++) { const t = -0.4 + i / 40 * 2.15 * Math.PI, k = 1 + jitter(i, 0.08); path += `${i ? 'L' : 'M'}${cx + Math.cos(t) * rx * k} ${cy + Math.sin(t) * ry * k} ` }
+    marks.push([stroke(path, 14), 0, 700])
+  }
+  const side = cx > W / 2 ? -1 : 1     // the label on the roomier side
+  if (kind === 'arrow' || d.label) {
+    // the label beside the head, inside the frame (it ran off the edge), the arrow short and to the face's edge
+    const lw = 460 * U, lx = Math.min(W - lw / 2 - 30 * U, Math.max(lw / 2 + 30 * U, cx + side * (rx + 170 * U))), ly = Math.max(150 * U, cy - ry - 150 * U)
+    const tipx = cx + side * rx * 0.85, tipy = cy - ry * 0.35
+    const mx = (lx + tipx) / 2 + side * 40 * U, my = (ly + tipy) / 2 - 60 * U
+    marks.push([stroke(`M${lx} ${ly + 40 * U} Q${mx} ${my} ${tipx} ${tipy}`, 12), kind === 'circle' ? 450 : 0, 500])
+    const a1 = Math.atan2(tipy - my, tipx - mx), h = 34 * U
+    marks.push([stroke(`M${tipx - h * Math.cos(a1 - 0.5)} ${tipy - h * Math.sin(a1 - 0.5)} L${tipx} ${tipy} L${tipx - h * Math.cos(a1 + 0.5)} ${tipy - h * Math.sin(a1 + 0.5)}`, 12), kind === 'circle' ? 900 : 450, 220])
+    if (d.label) {
+      const lab = el('div', 'hand', d.label); Object.assign(lab.style, { position: 'absolute', left: `${lx - lw / 2}px`, top: `${ly - 70 * U}px`, width: `${lw}px`, textAlign: 'center',
+        fontFamily: "'Hand', 'IndicH', cursive", fontSize: px(72), color: 'var(--accent)', textShadow: `0 ${3 * U}px ${8 * U}px rgba(0,0,0,0.5)`, transform: `rotate(${side * -4}deg)` })
+      r.append(lab); marks.push([lab, 100, 400, true])
+    }
+  }
+  if (kind === 'sparkle' || d.sparkle) {
+    for (let k = 0; k < 3; k++) {
+      const sx = cx - side * (rx * (0.9 + k * 0.25)), sy = cy - ry * (1.0 - k * 0.45), z = (22 - k * 4) * U
+      marks.push([stroke(`M${sx} ${sy - z} L${sx} ${sy + z} M${sx - z} ${sy} L${sx + z} ${sy}`, 10), 500 + k * 120, 200])
+    }
+  }
+  r.append(svg)
+  marks.forEach(([e, , , isText]) => { if (!isText) { const L = e.getTotalLength(); e.style.strokeDasharray = `${L}`; e.style.strokeDashoffset = `${L}`; e.dataset.len = L } })
+  return t => marks.forEach(([e, at, dur2, isText]) => {
+    const p = easeInOut(prog(t, at, dur2))
+    if (isText) { e.style.opacity = p; e.style.transform = `rotate(${side * -4}deg) scale(${0.8 + 0.2 * back(p)})` }
+    else e.style.strokeDashoffset = `${Number(e.dataset.len) * (1 - p)}`
+  })
+}
+
+// ── type: every phrase said, laid out the way a designer would, around the speaker (typeset.py builds the data) ──
+// See-through, over the speaker. data = { layer: "front" | "behind", phrases: [{ at, until (ms from the scene's start),
+//   style, place: "low" | "high", face: [x, y, w, h] (fractions of the frame, where the face is on screen) | null,
+//   words: [{ text, at, hero }] }] }
+// Styles (the "range" of a senior motion designer, picked per phrase by the typeset agent):
+//   chip    the phrase small, in a serif on a soft plate, each word lighting up as it is said (the calm default)
+//   duo     small italic-serif words with one or two HUGE heavy words in the same line (the signature mixed type)
+//   kicker  small words / one huge word / small words, stacked like a poster
+//   stack   a justified stack of condensed lines, each line as wide as the block (a punchline)
+//   single  one word at a time, big, in the middle of the chest (a fast run)
+//   behind  the hero word HUGE behind the head (layer "behind", laid under the person by behind.py), the rest in
+//           front below the chin
+// Fonts by role (the voice: scene.data.voice, see TYPE_VOICES), every Indian script with its own faces
+// (Anek for heavy / condensed, Tiro for the italic serif): the split is by word, never by letter (conjuncts stay whole).
+const TYPE_VOICES = {
+  editorial: { H: ['type/InterTight-VF', 820], S: 'InstrumentSerif-Italic', P: 'InstrumentSerif-Regular', C: 'Anton-Regular', upper: true },
+  poster:    { H: ['Anton-Regular', 400], S: 'type/PlayfairDisplay-Italic-VF', P: 'type/PlayfairDisplay-VF', C: 'BebasNeue-Regular', upper: true },
+  luxe:      { H: ['type/Fraunces-VF', 760], S: 'type/Fraunces-Italic-VF', P: 'type/Fraunces-VF', C: 'Anton-Regular', upper: false },
+  grotesk:   { H: ['type/BricolageGrotesque-VF', 800], S: 'InstrumentSerif-Italic', P: 'InstrumentSerif-Regular', C: 'BarlowCondensed-Bold', upper: true },
+  // (a pixel / typewriter look — a creator's reference reel with pixel captions, 12 Dec 2026)
+  mono:      { H: ['SpaceMono-Bold', 400], S: 'SpaceMono-Bold', P: 'SpaceMono-Bold', C: 'SpaceMono-Bold', upper: false },
+}
+const TYPE_INDIC = {
+  H: { Telugu: 'type/AnekTelugu-VF', Devanagari: 'type/AnekDevanagari-VF', Tamil: 'type/AnekTamil-VF', Kannada: 'type/AnekKannada-VF', Malayalam: 'type/AnekMalayalam-VF', Bengali: 'NotoSansBengali-ExtraBold' },
+  S: { Telugu: 'type/TiroTelugu-Italic', Devanagari: 'type/TiroDevanagariHindi-Italic', Tamil: 'type/TiroTamil-Italic', Kannada: 'type/TiroKannada-Italic', Malayalam: 'type/AnekMalayalam-VF', Bengali: 'NotoSansBengali-Regular' },
+  P: { Telugu: 'type/TiroTelugu-Regular', Devanagari: 'type/TiroDevanagariHindi-Regular', Tamil: 'type/TiroTamil-Regular', Kannada: 'type/TiroKannada-Regular', Malayalam: 'type/AnekMalayalam-VF', Bengali: 'NotoSansBengali-Regular' },
+}
+TYPE_INDIC.C = TYPE_INDIC.H   // (Anek, narrowed: font-stretch 75 %)
+let VOICE = TYPE_VOICES.editorial, afterFonts = []
+// a font file: on disk (the renderer here and on Modal) or on the website (the editor's live preview: an https folder)
+const fontUrl = (dir, file) => /^https?:/.test(dir || '') ? `${dir}/${file}.ttf` : `file://${dir}/${file}.ttf`
+
+function typeFaces(fontDir, voiceName) {
+  // ('web': the creator's reference reel's own fonts, fetched from Google Fonts — pro_edit.ts webFonts)
+  const wf = look.web_fonts || {}
+  VOICE = voiceName === 'web' && wf.head ? { H: [wf.head.url, 400], S: (wf.small || wf.body || wf.head).url, P: (wf.body || wf.head).url, C: wf.head.url, upper: false }
+    : TYPE_VOICES[voiceName] || TYPE_VOICES.editorial
+  const vf = f => /-VF$/.test(f) ? 'font-weight: 100 900; font-stretch: 75% 125%;' : ''
+  const face = (fam, file, range) => /^https:/.test(file) ? `@font-face { font-family: '${fam}'; src: url('${file}'); font-weight: 100 900; }`
+    : `@font-face { font-family: '${fam}'; src: url('${fontUrl(fontDir, file)}'); ${vf(file)} ${range ? `unicode-range: ${range};` : ''} }`
+  const latin = { H: VOICE.H[0], S: VOICE.S, P: VOICE.P, C: VOICE.C }
+  const out = []
+  for (const role of ['H', 'S', 'P', 'C']) {
+    out.push(face(`Ty${role}`, latin[role]))
+    for (const [s, rg] of SCRIPTS) out.push(face(`Ty${role}i`, TYPE_INDIC[role][s], rg + ', U+200C-200D, U+25CC, U+0964-0965'))
+  }
+  return out.join('\n')
+}
+// the colours over footage: the look's text colour when it is light (a dark one vanishes on video), its accent lifted
+// when it is too dark to read on a face or a shirt
+function inkColours() {
+  const pal = look.palette || {}
+  const ink = light(pal.text || '#FFFFFF') ? pal.text : '#FFFFFF'
+  // (a light accent darkened for the light cards stays bright over the video, where it reads — make_visuals.py)
+  let acc = pal.accent_on_video || pal.accent || '#FFD43B'
+  const [r, g, b] = hexRgb(acc), lum = 0.299 * r + 0.587 * g + 0.114 * b
+  if (lum < 95) { const k = 95 / Math.max(lum, 1); acc = `rgb(${Math.min(255, r * k + 40)},${Math.min(255, g * k + 40)},${Math.min(255, b * k + 40)})` }
+  return { ink, acc, plate: 'rgba(10,10,12,0.6)' }
+}
+function tyWord(text, role, size, colour) {
+  const e = el('span', 'tyw', text)
+  const ind = e.classList.contains('indic')
+  Object.assign(e.style, { display: 'inline-block', whiteSpace: 'nowrap', color: colour, fontFamily: `'Ty${role}', 'Ty${role}i', sans-serif`,
+    fontSize: px(size * (ind ? (role === 'P' || role === 'S' ? 0.9 : 0.84) : 1)), lineHeight: ind ? '1.32' : role === 'H' || role === 'C' ? '0.94' : '1.08',
+    textShadow: role === 'S' || role === 'P' ? `0 ${px(3)} ${px(16)} rgba(0,0,0,0.7), 0 0 ${px(40)} rgba(0,0,0,0.35)` : `0 ${px(6)} ${px(30)} rgba(0,0,0,0.5), 0 0 ${px(60)} rgba(0,0,0,0.35)`, willChange: 'transform, opacity, filter' })
+  if (role === 'H') e.style.fontWeight = ind ? 800 : VOICE.H[1]
+  if (role === 'C') { e.style.fontWeight = 800; e.style.fontStretch = '75%' }
+  if ((role === 'H' || role === 'C') && VOICE.upper && !ind) e.style.textTransform = 'uppercase'
+  if (role === 'C' && !ind) e.style.letterSpacing = '0.005em'
+  return e
+}
+// a word coming in: small words rise out of a blur, a hero word lands from a little bigger, sharpening
+function tyIn(e, t, at, hero) {
+  const p = prog(t, at, hero ? 380 : 280), v = expoOut(p)
+  e.style.opacity = clamp(p * 1.9)
+  const bl = (1 - v) * (hero ? 16 : 9)
+  e.style.filter = bl > 0.25 ? `blur(${px(bl)})` : 'none'
+  e.style.transform = hero ? `scale(${1.32 - 0.32 * v}) translateY(${px((1 - v) * 10)})` : `translateY(${px((1 - v) * 28)})`
+}
+const _len = t => [...String(t)].filter(c => !/\p{M}/u.test(c)).length
+// the free space around the face (px): under the chin to the bottom safe line, and above the head
+function tyZone(f, box) {
+  let safeT = 0.1 * H, safeB = 0.79 * H
+  if (box) { safeT = Math.max(safeT, (box[1] + 0.02) * H); safeB = Math.min(safeB, (box[1] + box[3] - 0.025) * H) }
+  let lowTop = 0.5 * H, highBot = 0
+  if (f) { lowTop = Math.max((f[1] + f[3] * 1.12) * H + 0.03 * H, 0.4 * H); highBot = (f[1] - f[3] * 0.62) * H - 0.012 * H }
+  return { safeT, safeB, lowTop, highBot, lowH: safeB - lowTop, highH: highBot - safeT }
+}
+function tyBox(e, maxW) {   // a word wider than the block is made smaller (a long Telugu word as a hero)
+  const w = e.getBoundingClientRect().width, m = maxW * U
+  if (w > m) e.style.fontSize = `${parseFloat(e.style.fontSize) * m / w}px`
+}
+
+// a caption line's colours against the footage behind it (ph.under, measured by typeset.py): the accent must stand out
+// from that colour and not be the same colour family (yellow words on a yellow wall), else the look's second colour, a
+// lighter or darker shade of the accent, then gold or white; white words on a very light background get a thin dark
+// outline. (User, 12 Dec 2026: a reference reel's caption colour may not show on our video's background.)
+function fitColours(under, ink, acc) {
+  if (!under || !/^#[0-9a-f]{6}$/i.test(under)) return { ink, acc, stroke: null }
+  const rgbOf = c => String(c).startsWith('rgb') ? String(c).match(/\d+(\.\d+)?/g).slice(0, 3).map(Number) : hexRgb(c)
+  const lin = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }
+  const L = c => { const [r, g, b] = rgbOf(c); return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b) }
+  const ratio = (a, b) => { const x = L(a), y = L(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) }
+  const hs = c => { const [r, g, b] = rgbOf(c).map(v => v / 255), mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn
+    const h = d === 0 ? 0 : mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4
+    return [(h * 60 + 360) % 360, mx === 0 ? 0 : d / mx] }
+  const sameFamily = c => { const [h1, s1] = hs(c), [h2, s2] = hs(under); const dh = Math.min(Math.abs(h1 - h2), 360 - Math.abs(h1 - h2)); return s1 > 0.25 && s2 > 0.25 && dh < 28 }
+  const mix = (c, to, k) => { const a = rgbOf(c), b = rgbOf(to); return `rgb(${a.map((v, i) => Math.round(v * (1 - k) + b[i] * k)).join(',')})` }
+  const pal = look.palette || {}
+  const a2 = pal.accent2
+  const tries = [acc, a2, mix(acc, '#FFFFFF', 0.45), mix(acc, '#000000', 0.45), a2 && mix(a2, '#FFFFFF', 0.45), a2 && mix(a2, '#000000', 0.5),
+    '#FFD43B', '#FFFFFF', '#141418'].filter(Boolean)
+  // (the first that stands out and is another colour family; else the clearest of the other families)
+  let best = null, bestR = 0
+  for (const c of tries) {
+    if (sameFamily(c)) continue
+    const r = ratio(c, under)
+    if (r >= 4) { best = c; break }   // (4:1 against the footage: 2.6 let a dim olive through on a black shirt, 12 Dec 2026)
+    if (r > bestR) { best = c; bestR = r }
+  }
+  best = best || acc
+  // (a light ground behind the words — a studio backdrop, a white wall: dark words, like the reference reels shot on
+  // white, and no dark shadows; the accent then has to read on the light ground too)
+  if (L(under) > 0.55) {
+    const dark = !light(pal.text || '#FFFFFF') ? pal.text : '#14141A'
+    if (ratio(best, under) < 3) best = [mix(acc, '#000000', 0.45), a2 && mix(a2, '#000000', 0.5), dark].filter(Boolean).find(c => ratio(c, under) >= 3 && !sameFamily(c)) || dark
+    return { ink: dark, acc: best, stroke: null, darkInk: true }
+  }
+  return { ink, acc: best, stroke: ratio(ink, under) < 2.2 ? `${px(2.5)} rgba(0,0,0,0.6)` : null }
+}
+
+T.type = (d, dur) => {
+  const r = root(); r.innerHTML = ''; r.style.display = 'block'
+  const layer = d.layer || 'front'
+  const { ink: ink0, acc: acc0, plate } = inkColours()
+  const acc = acc0
+  // (the accent for the word being said on a caption plate: lifted until it reads on the dark plate)
+  const accLit = (() => { const m = String(acc).match(/\d+(\.\d+)?/g); let [r_, g_, b_] = m && m.length >= 3 && String(acc).startsWith('rgb') ? m.map(Number) : hexRgb(acc)
+    const lum = 0.299 * r_ + 0.587 * g_ + 0.114 * b_; if (lum < 150) { const k = 150 / Math.max(lum, 1); r_ = Math.min(255, r_ * k + 30); g_ = Math.min(255, g_ * k + 30); b_ = Math.min(255, b_ * k + 30) }
+    return `rgb(${Math.round(r_)},${Math.round(g_)},${Math.round(b_)})` })()
+  const items = []
+  for (const ph of d.phrases || []) {
+    // (a "ghost" phrase: its hero word huge and faded in the behind layer, the phrase itself a plain line in front)
+    const style = ph.style === 'ghost' && layer !== 'behind' ? 'chip' : (ph.style || 'chip')
+    // (this line's colours, fitted to the footage behind it)
+    // (on its own dark plate a line keeps the light words, whatever is behind the plate)
+    const fitted = fitColours(ph.under, ink0, acc0), plated = style === 'chip' || style === 'mini'
+    const { stroke, darkInk } = plated ? { stroke: null, darkInk: false } : fitted
+    const ink = plated ? ink0 : fitted.ink, acc = plated ? acc0 : fitted.acc, acc_ = acc
+    const ws = (ph.words || []).filter(w => String(w.text || '').trim())
+    if (!ws.length) continue
+    if (layer === 'behind' && style !== 'behind' && style !== 'ghost') continue
+    const heroes = ws.filter(w => w.hero)
+    const outer = el('div'); Object.assign(outer.style, { position: 'absolute', left: 0, top: 0, transformOrigin: '50% 50%' })
+    const blk = el('div'); outer.append(blk); r.append(outer)
+    const parts = []     // [element, at, hero, kind]
+    let firstHero = true
+    const accOn = ph.accent !== false
+    const colourOf = w => { if (!w.hero || !accOn) return ink; const c = firstHero ? acc : ink; firstHero = false; return c }
+    if (style === 'mini') {
+      // (a graphic on screen: 1–3 words, bold, no plate, a soft shadow — the reference reels' small caption that never
+      // competes with the graphic, 11 Dec 2026)
+      // (a small dark pill behind it: white words with only a shadow vanished on a cream wall)
+      Object.assign(blk.style, { display: 'flex', flexWrap: 'nowrap', justifyContent: 'center', alignItems: 'baseline', columnGap: px(14), maxWidth: px(990),
+        padding: `${px(6)} ${px(20)} ${px(10)}`, borderRadius: px(16), background: 'rgba(8,8,10,0.58)' })
+      ws.forEach((w, i) => {
+        const e = tyWord(w.text, 'H', 68, ink)
+        Object.assign(e.style, { fontWeight: 760, textTransform: 'none', letterSpacing: '0', textShadow: `0 ${px(3)} ${px(14)} rgba(0,0,0,0.85), 0 0 ${px(3)} rgba(0,0,0,0.6)` })
+        blk.append(e); parts.push([e, w.at, !!w.hero, 'karaoke', i + 1 < ws.length ? ws[i + 1].at : ph.until])
+      })
+    } else if (style === 'chip') {
+      // (user, 11 Dec 2026: the thin serif captions on a light plate were weak and the words not yet said were faded —
+      // now a bold sans on a darker plate, every word fully there, the word being said in the accent)
+      Object.assign(blk.style, { display: 'flex', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'baseline', columnGap: px(18), rowGap: px(2),
+        maxWidth: px(990), padding: `${px(14)} ${px(32)} ${px(18)}`, borderRadius: px(22), background: 'rgba(8,8,10,0.74)' })
+      ws.forEach((w, i) => {
+        const e = tyWord(w.text, 'H', 70, ink)
+        Object.assign(e.style, { textShadow: 'none', fontWeight: 720, textTransform: 'none', letterSpacing: '0' })
+        blk.append(e); parts.push([e, w.at, !!w.hero, 'karaoke', i + 1 < ws.length ? ws[i + 1].at : ph.until])
+      })
+    } else if (style === 'single') {
+      Object.assign(blk.style, { position: 'relative', width: px(1000), height: px(260) })
+      ws.forEach((w, i) => {
+        const e = tyWord(w.text, 'H', w.hero ? 168 : 124, w.hero && accOn ? acc : ink)
+        Object.assign(e.style, { position: 'absolute', left: '50%', top: '50%', translate: '-50% -50%' })
+        blk.append(e); parts.push([e, w.at, w.hero, 'single', i + 1 < ws.length ? ws[i + 1].at : 1e9])
+      })
+    } else if (style === 'stack') {
+      Object.assign(blk.style, { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: px(0), width: px(900) })
+      // at most 3 lines, as even in length as the words allow (a justified stack reads as one block)
+      const L = ws.map(w => _len(w.text) + 1), nL = Math.min(3, ws.length)
+      let best = null
+      const tryCut = (cuts) => {
+        const bounds = [0, ...cuts, ws.length], lens = []
+        for (let k = 0; k + 1 < bounds.length; k++) lens.push(L.slice(bounds[k], bounds[k + 1]).reduce((a, b) => a + b, 0))
+        const score = Math.max(...lens) - Math.min(...lens) + (lens.length < nL ? 3 : 0)
+        if (!best || score < best[0]) best = [score, bounds]
+      }
+      if (nL === 1) tryCut([])
+      for (let a = 1; a < ws.length; a++) { if (nL === 2) tryCut([a]); else for (let b = a + 1; b < ws.length; b++) tryCut([a, b]) }
+      const lines = []
+      for (let k = 0; k + 1 < best[1].length; k++) lines.push(ws.slice(best[1][k], best[1][k + 1]))
+      const zone = tyZone(ph.face, ph.box)
+      lines.forEach((ln, i) => {
+        const hero = ln.some(w => w.hero)
+        const wrap = el('div'); Object.assign(wrap.style, { overflow: 'hidden', lineHeight: 0, padding: `${px(2)} ${px(10)}` })
+        const e = tyWord(ln.map(w => w.text).join(' '), 'C', 160, hero && accOn ? acc_ : ink)
+        // (no hollow middle line: "MEE BRAND" in outline over a dark shirt could not be read, user 11 Dec 2026)
+        wrap.append(e); blk.append(wrap); parts.push([e, ln[0].at, hero, 'line'])
+        afterFonts.push(() => {   // every line as wide as the block (a justified stack), all of it fitting under the chin
+          const w = e.getBoundingClientRect().width, ind = e.classList.contains('indic')
+          const lh = ind ? 1.32 : 0.94
+          const tall = (zone.lowH * 0.96 / lines.length) / lh / U
+          const s = Math.max(72, Math.min(ind ? 400 : 330, tall, parseFloat(e.style.fontSize) * (880 * U) / Math.max(w, 1) / U))
+          e.style.fontSize = px(s)
+        })
+      })
+    } else if (style === 'kicker' || style === 'behind') {
+      Object.assign(blk.style, { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: px(2), width: px(980) })
+      const hi = ws.findIndex(w => w.hero) >= 0 ? ws.findIndex(w => w.hero) : ws.length - 1
+      const lastHero = ws.length - 1 - [...ws].reverse().findIndex(w => w.hero)
+      const hj = heroes.length ? lastHero : hi
+      const row = (list, role, size, colour) => {
+        if (!list.length) return null
+        const rw = el('div'); Object.assign(rw.style, { display: 'flex', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'baseline', columnGap: px(role === 'S' ? 16 : 26), maxWidth: px(980) })
+        for (const w of list) { const e = tyWord(w.text, role, size, colour); rw.append(e); parts.push([e, w.at, role === 'H', role === 'H' ? 'hero' : 'word']) }
+        return rw
+      }
+      const before = ws.slice(0, hi), mid = ws.slice(hi, hj + 1), after = ws.slice(hj + 1)
+      if (style === 'behind' && layer === 'behind') {
+        const rw = row(mid, 'H', 330, ink); blk.append(rw)
+        for (const [e] of parts) afterFonts.push(() => tyBox(e, 1000))
+      } else {
+        const small = style === 'behind' ? [...before, ...after] : null
+        if (small) { const rw = row(small, 'S', 84, acc); if (rw) blk.append(rw) }
+        else {
+          const a = row(before, 'S', 88, accOn ? ink : acc), m = row(mid, 'H', 250, accOn ? acc : ink), z = row(after, 'S', 88, accOn ? ink : acc)
+          for (const x of [a, m, z]) if (x) blk.append(x)
+          for (const [e, , hero] of parts) if (hero) afterFonts.push(() => tyBox(e, 960))
+        }
+      }
+    } else if (style === 'headline') {
+      // (a tutorial reel's title: the small words as one thin line, then the big word with a small accent square after it,
+      // left-aligned — the creator's reference reel, 12 Dec 2026)
+      Object.assign(blk.style, { display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: px(6), width: px(900) })
+      const hi = Math.max(0, ws.findIndex(w => w.hero))
+      const small = ws.filter((_, i) => i !== hi), big = ws[hi]
+      if (small.length) {
+        const rw = el('div'); Object.assign(rw.style, { display: 'flex', flexWrap: 'wrap', columnGap: px(14), maxWidth: px(900) })
+        for (const w of small) { const e = tyWord(w.text, 'S', 56, ink); e.style.opacity = '0.78'; rw.append(e); parts.push([e, w.at, false, 'word']) }
+        blk.append(rw)
+      }
+      const row = el('div'); Object.assign(row.style, { display: 'flex', alignItems: 'baseline', gap: px(14) })
+      const e = tyWord(big.text, 'H', 170, ink); row.append(e); parts.push([e, big.at, true, look.text_fx === 'scramble' ? 'scramble' : 'hero'])
+      const sq = el('span'); Object.assign(sq.style, { display: 'inline-block', width: px(26), height: px(26), flex: 'none',
+        background: (look.palette && look.palette.accent_on_video) || acc0 })
+      row.append(sq); parts.push([sq, big.at + 120, false, 'word'])
+      blk.append(row)
+      afterFonts.push(() => tyBox(e, 840))
+    } else if (style === 'ghost' && layer === 'behind') {
+      // (one word huge and faded behind the person: a watermark of the line — light grey on a light ground)
+      const big = ws.find(w => w.hero) || ws[ws.length - 1]
+      Object.assign(blk.style, { display: 'flex', justifyContent: 'center', width: px(1040) })
+      const e = tyWord(big.text, 'H', 340, ink); e.style.textShadow = 'none'; e.dataset.ghost = '1'
+      blk.append(e); parts.push([e, big.at, true, 'ghost'])
+      afterFonts.push(() => tyBox(e, 1000))
+    } else {   // duo
+      Object.assign(blk.style, { display: 'flex', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'baseline', columnGap: px(20), rowGap: px(0), width: px(940) })
+      for (const w of ws) {
+        const e = tyWord(w.text, w.hero ? 'H' : 'S', w.hero ? 196 : 80, colourOf(w))
+        blk.append(e); parts.push([e, w.at, !!w.hero, w.hero ? 'hero' : 'word'])
+        if (w.hero) afterFonts.push(() => tyBox(e, 920))
+      }
+    }
+    if (!parts.length) { outer.remove(); continue }
+    // (white words on a very light background: a thin dark outline under the fill; dark words on a light ground: no
+    // dark shadows — they read as a smudge on white)
+    if (stroke && style !== 'chip') Object.assign(outer.style, { webkitTextStroke: stroke, paintOrder: 'stroke fill' })
+    if (darkInk && style !== 'chip') for (const [e] of parts) e.style.textShadow = 'none'
+    const item = { ph, style, outer, blk, parts, k: 1, ink }
+    afterFonts.push(() => tyPlace(item, layer))
+    items.push(item)
+  }
+  return t => {
+    for (const it of items) {
+      const { ph, outer, parts, ink } = it
+      const a = ph.at - 90, z = ph.until
+      if (t < a - 40 || t > z + 40) { outer.style.opacity = 0; continue }
+      const pin = expoOut(prog(t, a, 160)), pout = clamp((z - t) / 200)
+      const drift = 1 + 0.025 * clamp((t - a) / Math.max(1, z - a))
+      outer.style.opacity = Math.min(pin, pout)
+      outer.style.filter = pout < 1 ? `blur(${px((1 - pout) * 10)})` : 'none'
+      outer.style.transform = `translate(${it.x}px, ${it.y - (1 - pout) * 16 * U}px) scale(${it.k * drift})`
+      for (const [e, at, hero, kind, next] of parts) {
+        const wa = Math.max(a, at - 60)
+        if (kind === 'karaoke') { const on = t >= wa && t < next - 30; e.style.opacity = 1; e.style.color = on ? accLit : ink; continue }
+        if (kind === 'single') {
+          const on = t >= wa && t < Math.max(wa + 220, next - 40)
+          if (!on) { e.style.opacity = 0; continue }
+          tyIn(e, t, wa, hero); continue
+        }
+        if (kind === 'line') {
+          const p = expoOut(prog(t, wa, 420)); e.style.opacity = p > 0 ? 1 : 0
+          e.style.transform = `translateY(${(1 - p) * 105}%)`; continue
+        }
+        if (kind === 'ghost') {   // (faded in, held faint)
+          const p = expoOut(prog(t, wa, 500)); e.style.opacity = String(0.13 * clamp(p * 1.4)); e.style.transform = `scale(${1.06 - 0.06 * p})`; continue
+        }
+        if (kind === 'scramble') {
+          // (the letters cycle through random glyphs, then settle left to right — a reference reel's "decode" title)
+          const full = e.dataset.txt ?? (e.dataset.txt = e.textContent), dur_ = 420, p = clamp((t - wa) / dur_)
+          e.style.opacity = t >= wa ? 1 : 0; e.style.filter = 'none'; e.style.transform = 'none'
+          if (p < 1) {
+            const G = '#%&@$*+=?/<>01', n = [...full].length, settled = Math.floor(p * n), seed = Math.floor(t / 45)
+            e.textContent = [...full].map((c, i) => i < settled || c === ' ' ? c : G[(i * 7 + seed * 3) % G.length]).join('')
+          } else if (e.textContent !== full) e.textContent = full
+          continue
+        }
+        tyIn(e, t, wa, hero)
+      }
+    }
+  }
+}
+// the showcase page's still parts (treat.py "showcase" lays them over the cards, one frame): a "Raw footage" tag on
+// the small black-and-white card, a pill above the edit's card, and the call to action under it, dark on the light ground.
+// data = { card: [x, y, w, h], raw: [x, y, w, h] (fractions), raw_label, pill, cta }   ("…" in the cta: in the accent)
+T.showcase = (d, dur) => {
+  const r = root(); r.innerHTML = ''; r.style.display = 'block'
+  const { acc } = inkColours()
+  const dark = '#141418'
+  const [cx, cy, cw, ch] = (d.card || [0.24, 0.1, 0.7, 0.7]).map(Number), [rx, ry] = (d.raw || [0.045, 0.24]).map(Number)
+  const tag = (text, x, y, bg, fg, size) => {
+    const t = el('div', null, text)
+    Object.assign(t.style, { position: 'absolute', left: `${x * W}px`, top: `${y * H}px`, padding: `${px(10)} ${px(20)}`, borderRadius: px(40),
+      background: bg, color: fg, fontFamily: "'TyH', 'TyHi', sans-serif", fontWeight: 700, fontSize: px(size), whiteSpace: 'nowrap',
+      boxShadow: `0 ${px(6)} ${px(18)} rgba(0,0,0,0.18)` })
+    r.append(t); return t
+  }
+  tag(d.raw_label || 'Raw footage', rx - 0.01, ry - 0.022, dark, '#FFFFFF', 26)
+  if (d.pill) {
+    const p = tag('', 0, cy - 0.034, dark, '#FFFFFF', 30)
+    const dot = el('span'); Object.assign(dot.style, { display: 'inline-block', width: px(18), height: px(18), borderRadius: '50%', background: acc, marginRight: px(12), verticalAlign: 'middle' })
+    p.append(dot, document.createTextNode(d.pill))
+    afterFonts.push(() => { p.style.left = `${(cx + cw / 2) * W - p.offsetWidth / 2}px` })
+  }
+  if (d.cta) {
+    const box = el('div'); Object.assign(box.style, { position: 'absolute', left: `${0.05 * W}px`, width: `${0.9 * W}px`, top: `${(cy + ch) * H + 34 * U}px`, textAlign: 'center' })
+    const parts = String(d.cta).split(/(["“”][^"“”]+["“”])/)
+    const line = el('div'); Object.assign(line.style, { fontFamily: "'TyH', 'TyHi', sans-serif", fontWeight: 760, fontSize: px(52), color: dark, lineHeight: 1.25 })
+    for (const pt of parts) { if (!pt) continue; const sp = el('span', null, pt); if (/^["“”]/.test(pt)) sp.style.color = acc; line.append(sp) }
+    box.append(line); r.append(box)
+  }
+  return () => {}
+}
+
+// where a phrase sits: under the chin (the chest) by default, above the head when asked and there is room, the
+// plate captions at one steady height; never on the face; inside Instagram's safe area (top 10 %, bottom 21 %)
+function tyPlace(it, layer) {
+  const { ph, style, outer, blk } = it
+  const bw = blk.offsetWidth, bh = blk.offsetHeight
+  const f = ph.face
+  const { safeT, safeB, lowTop, lowH, highH } = tyZone(f, ph.box)
+  // (the showcase page: the words stay inside the edit's card)
+  const bxW = ph.box ? ph.box[2] * W : W, bxC = ph.box ? (ph.box[0] + ph.box[2] / 2) * W : W / 2
+  let k = 1, cy
+  if (style === 'headline') {
+    // (top-left over the head when there is room above it, else low, left-aligned under the chin)
+    k = Math.min(1, (0.86 * bxW) / Math.max(bw, 1))
+    const top = highH > bh * k * 0.9
+    cy = top ? safeT + bh * k / 2 + 0.01 * H : Math.min(safeB - bh * k / 2, lowTop + bh * k / 2 + 0.01 * H)
+    // (its colours for where it landed: the band above the head or the chest — dark words on a light ground, light on dark)
+    const { ink: i0, acc: a0 } = inkColours(), fc = fitColours(top ? (ph.under_hi || ph.under) : ph.under, i0, a0)
+    for (const [e, , , kind] of it.parts) {
+      if (e.tagName === 'SPAN' && !e.textContent) continue   // (the accent square keeps its colour)
+      e.style.color = fc.ink
+      if (fc.darkInk) e.style.textShadow = 'none'
+    }
+    it.ink = fc.ink
+    it.k = k
+    it.x = (ph.box ? ph.box[0] * W : 0) + 0.07 * W
+    it.y = cy - bh / 2
+    outer.style.width = `${bw}px`; outer.style.transformOrigin = '0 50%'
+    return
+  }
+  if (style === 'ghost' && layer === 'behind') {
+    k = Math.min(1, (0.97 * bxW) / Math.max(bw, 1))
+    cy = f ? (f[1] + f[3] * 0.25) * H : 0.32 * H
+    cy = Math.max(safeT + bh * k / 2, cy)
+    it.k = k; it.x = bxC - bw / 2; it.y = cy - bh / 2; outer.style.width = `${bw}px`
+    return
+  }
+  if (style === 'behind' && layer === 'behind') {
+    k = Math.min(1, (0.97 * bxW) / Math.max(bw, 1))
+    // at the forehead: the head hides about a third of a Latin word; an Indian script's word sits higher, the head
+    // only on its lower edge (its middle conjuncts hidden, it read as a broken word)
+    const indicHero = !!blk.querySelector('.indic')
+    cy = f ? (f[1] + f[3] * (indicHero ? -0.22 : 0.06)) * H : 0.3 * H
+    cy = Math.max(safeT + bh * k / 2, cy)
+  } else if ((style === 'chip' || style === 'mini') && ph.pin != null) {   // (a graphic hides the speaker: at the height make_visuals gave)
+    k = Math.min(1, (0.9 * bxW) / Math.max(bw, 1))
+    cy = Math.min(safeB - bh * k / 2, ph.pin * H)
+  } else if ((style === 'chip' || style === 'mini') && ph.y_max != null) {   // (a card on the chest: between the chin and the card)
+    k = Math.min(1, (0.9 * bxW) / Math.max(bw, 1))
+    const top = lowTop, bot = ph.y_max * H - 0.008 * H
+    if (bot - top < bh * k) k = Math.max(0.72, Math.min(k, (bot - top) / Math.max(bh, 1)))
+    cy = Math.max(top + bh * k / 2, bot - bh * k / 2)   // (just above the card, clear of the beard / chin)
+  } else if (style === 'chip' || style === 'mini') {
+    k = Math.min(1, (0.9 * bxW) / Math.max(bw, 1))
+    cy = Math.min(safeB - bh * k / 2, Math.max(lowTop + bh * k / 2, 0.715 * H))
+  } else if (ph.place === 'high' && highH > bh * 0.85) {
+    k = Math.min(1, highH / bh, (0.94 * bxW) / bw)
+    cy = safeT + highH / 2
+  } else {
+    k = Math.min(1, lowH / bh, (0.94 * bxW) / bw)
+    const room = Math.min(lowH, 0.3 * H)
+    cy = lowTop + Math.max(bh * k / 2, room * 0.45)
+    if (style === 'behind') cy = lowTop + bh * k / 2 + 0.01 * H
+    cy = Math.min(cy, safeB - bh * k / 2)
+  }
+  // (a card on screen meanwhile: the plate moved clear of it — under it when there is room above the safe line, else
+  // over it but under the chin, else to the top safe line)
+  if ((style === 'chip' || style === 'mini') && (ph.avoid || []).length) {
+    const half = bh * k / 2, pad = 0.012 * H
+    const hits = y => ph.avoid.some(([a, b]) => y + half > a * H - pad && y - half < b * H + pad)
+    if (hits(cy)) {
+      const cands = [...ph.avoid.map(([, b]) => b * H + pad + half), ...ph.avoid.map(([a]) => a * H - pad - half), safeT + half]
+        .filter(y => y - half >= safeT && y + half <= safeB && !hits(y))
+        .sort((p, q) => Math.abs(p - cy) - Math.abs(q - cy))
+      const lowOk = cands.filter(y => y - half >= lowTop - 0.01 * H)
+      if (lowOk.length) cy = lowOk[0]; else if (cands.length) cy = cands[0]
+    }
+  }
+  it.k = k
+  it.x = bxC - bw / 2
+  it.y = cy - bh / 2
+  outer.style.width = `${bw}px`
+}
+
+// ── the look ───────────────────────────────────────────────────────────────────
+const SCRIPTS =[['Telugu', 'U+0C00-0C7F'], ['Kannada', 'U+0C80-0CFF'], ['Tamil', 'U+0B80-0BFF'], ['Malayalam', 'U+0D00-0D7F'],
+  ['Devanagari', 'U+0900-097F, U+A8E0-A8FF'], ['Bengali', 'U+0980-09FF']]
+const hexRgb = h => { const m = String(h || '').replace('#', ''); const n = parseInt(m.length === 3 ? m.split('').map(c => c + c).join('') : m, 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255] }
+const rgba = (h, a) => `rgba(${hexRgb(h).join(',')},${a})`
+const light = h => { const [r, g, b] = hexRgb(h); return (0.299 * r + 0.587 * g + 0.114 * b) > 150 }
+
+function applyLook(lk, fontDir) {
+  look = lk || {}
+  const pal = Object.assign({ bg: '#0B0B0E', surface: '#16161C', text: '#F4F4F6', accent: '#C8FF00', accent2: '#7CC7FF' }, look.palette || {})
+  const css = document.documentElement.style
+  css.setProperty('--bg', pal.bg); css.setProperty('--card', pal.surface); css.setProperty('--text', pal.text)
+  css.setProperty('--mute', rgba(pal.text, 0.6)); css.setProperty('--accent', pal.accent); css.setProperty('--accent2', pal.accent2)
+  css.setProperty('--line', rgba(pal.text, 0.12)); css.setProperty('--onAccent', light(pal.accent) ? '#0B0B0E' : '#FFFFFF')
+  css.setProperty('--headCase', look.uppercase ? 'uppercase' : 'none')
+  const shape = look.shape || 'rounded'
+  const S = {
+    rounded: [34, 'var(--card)', `${px(2)} solid var(--line)`, `0 ${px(24)} ${px(70)} rgba(0,0,0,0.35)`],
+    sharp:   [0, 'var(--card)', `${px(2)} solid var(--line)`, `0 ${px(24)} ${px(60)} rgba(0,0,0,0.35)`],
+    pill:    [60, 'var(--card)', 'none', `0 ${px(20)} ${px(60)} rgba(0,0,0,0.3)`],
+    brutal:  [0, 'var(--card)', `${px(5)} solid var(--text)`, `${px(12)} ${px(12)} 0 var(--text)`],
+    glass:   [38, rgba(pal.text, 0.09), `${px(1.5)} solid ${rgba(pal.text, 0.25)}`, `0 ${px(24)} ${px(70)} rgba(0,0,0,0.25)`],
+    outline: [22, rgba(pal.bg, 0.35), `${px(3)} solid var(--accent)`, 'none'],
+  }[shape] || [34, 'var(--card)', `${px(2)} solid var(--line)`, 'none']
+  // (a card laid over the footage: a see-through skin is a dark tint of the look's ground, so its white words read on a
+  // light wall — the name card and "BACKEND API" vanished on a cream wall at 9 %, 11 Dec 2026)
+  if (scene && scene.transparent && !scene.card && (shape === 'glass' || shape === 'outline')) S[1] = rgba(pal.bg || '#0B0B0E', 0.74)
+  css.setProperty('--radius', px(S[0])); css.setProperty('--cardBg', S[1]); css.setProperty('--cardBorder', S[2]); css.setProperty('--cardShadow', S[3])
+  if (shape === 'glass') document.querySelectorAll('.card').forEach(e => e.classList.add('glass'))
+  F = FEELS[look.motion] || FEELS.bouncy
+  const wf = look.web_fonts || {}
+  const head = wf.head?.url || String(look.head_font || 'SpaceGrotesk-Bold').replace(/[^\w-]/g, ''), body = (wf.body || wf.head)?.url || String(look.body_font || 'Poppins-Regular').replace(/[^\w-]/g, '')
+  const face = (fam, file, range) => /^https:/.test(file) ? `@font-face { font-family: '${fam}'; src: url('${file}'); font-weight: 100 900; }`
+    : `@font-face { font-family: '${fam}'; src: url('${fontUrl(fontDir, file)}'); ${range ? `unicode-range: ${range};` : ''} }`
+  document.getElementById('fonts').textContent = [face('Head', head), face('Body', body), face('Mono', 'SpaceMono-Bold'), face('Hand', 'GochiHand-Regular'),
+    face('NumSerif', 'DMSerifDisplay-Italic'), face('Paper', 'InstrumentSerif-Regular'),
+    ...SCRIPTS.map(([s, rg]) => face('IndicH', `NotoSans${s}-ExtraBold`, rg + ', U+200C-200D, U+25CC')),
+    ...SCRIPTS.map(([s, rg]) => face('IndicB', `NotoSans${s}-Bold`, rg + ', U+200C-200D, U+25CC')),
+    typeFaces(fontDir, ((scene || {}).data || {}).voice || look.type_voice)].join('\n')
+}
+
+// the ground: the look's background, moving slowly (never in a see-through scene)
+function ground(t) {
+  const bg = document.getElementById('bg'), tex = document.getElementById('tex')
+  if (scene.transparent && !scene.card) { bg.style.background = 'none'; tex.style.background = 'none'; return }
+  const a = look.palette?.accent || '#C8FF00', a2 = look.palette?.accent2 || '#7CC7FF', base = look.palette?.bg || '#0B0B0E'
+  const gx = 50 + Math.sin(t / 2300) * 18, gy = 40 + Math.cos(t / 2900) * 14
+  const glow = `radial-gradient(circle at ${gx}% ${gy}%, ${rgba(a, 0.16)}, transparent 42%), radial-gradient(circle at ${100 - gx}% ${100 - gy}%, ${rgba(a2, 0.12)}, transparent 45%)`
+  const lineC = rgba(look.palette?.text || '#ffffff', 0.08), g = 90 * U
+  const mode = look.background || 'glow'
+  bg.style.background = {
+    solid: base,
+    glow: `${glow}, ${base}`,
+    gradient: `linear-gradient(${160 + Math.sin(t / 3000) * 20}deg, ${base} 0%, ${rgba(a, 0.28)} 55%, ${rgba(a2, 0.35)} 100%), ${base}`,
+    grid: `${glow}, linear-gradient(${lineC} 1px, transparent 1px) 0 ${(t / 40) % g}px / ${g}px ${g}px, linear-gradient(90deg, ${lineC} 1px, transparent 1px) 0 0 / ${g}px ${g}px, ${base}`,
+    dots: `${glow}, radial-gradient(${rgba(look.palette?.text || '#ffffff', 0.16)} ${1.6 * U}px, transparent ${2 * U}px) 0 0 / ${36 * U}px ${36 * U}px, ${base}`,
+    stripes: `${glow}, repeating-linear-gradient(135deg, ${rgba(a, 0.07)} 0 ${20 * U}px, transparent ${20 * U}px ${60 * U}px), ${base}`,
+    paper: `radial-gradient(circle at 30% 20%, rgba(255,255,255,0.5), transparent 60%), ${base}`,
+    image: base,
+    world: base,
+    footage: base,
+    // a soft multi-colour mesh: the look's colours as big drifting blobs (placed by the video's own seed)
+    mesh: (() => {
+      const sd = Number(look.seed) || 1, r = k => noise(sd * 7.1 + k)
+      const blob = (k, c, a, size) => `radial-gradient(circle at ${18 + r(k) * 64 + Math.sin(t / (2600 + k * 300)) * 8}% ${10 + r(k + 9) * 80 + Math.cos(t / (3100 + k * 250)) * 6}%, ${rgba(c, a)}, transparent ${size}%)`
+      return [blob(1, a, 0.42, 48), blob(2, a2, 0.36, 52), blob(3, look.palette?.surface || base, 0.9, 60), blob(4, a, 0.18, 70), base].join(', ')
+    })(),
+    // one pool of light from above, the floor falling to dark: a stage
+    spotlight: `radial-gradient(ellipse 85% 62% at 50% ${-4 + Math.sin(t / 3500) * 3}%, ${rgba(a, 0.5)}, ${rgba(a, 0.12)} 45%, transparent 75%), radial-gradient(ellipse 90% 40% at 50% 110%, ${rgba(a2, 0.14)}, transparent 70%), ${base}`,
+    // soft pastel light orbs drifting over the base (Studio Calm: mint, peach, lavender, sky, rose — fainter on dark)
+    orbs: (() => {
+      const sd = Number(look.seed) || 1, r = k => noise(sd * 3.7 + k), dark = !light(base), al = dark ? 0.28 : 0.62
+      const cols = ['#BDEBD6', '#F8C9A8', '#CFC8FF', '#BFE0FF', '#F6C6D6']
+      return cols.map((c, k) => `radial-gradient(circle at ${12 + r(k) * 76 + Math.sin(t / (3300 + k * 410) + k) * 9}% ${8 + r(k + 5) * 84 + Math.cos(t / (3900 + k * 370) + k) * 7}%, ${rgba(c, al)}, transparent ${34 + r(k + 11) * 14}%)`).join(', ') + `, ${base}`
+    })(),
+    // slow diagonal bands of colour
+    aurora: `linear-gradient(${115 + Math.sin(t / 4000) * 10}deg, transparent 20%, ${rgba(a, 0.22)} 38%, transparent 52%, ${rgba(a2, 0.2)} 66%, transparent 80%), ${glow}, ${base}`,
+  }[mode] || `${glow}, ${base}`
+  const photo = document.getElementById('photo')
+  if (scene.bg_image && mode === 'world') {
+    // (Nano Banana's designed world: shown nearly as it is, a light veil so the graphics read, drifting slowly)
+    photo.style.backgroundImage = `linear-gradient(${rgba(base, 0.28)}, ${rgba(base, 0.42)}), url('${scene.bg_image}')`
+    photo.style.backgroundSize = 'cover'; photo.style.backgroundPosition = 'center'
+    photo.style.transform = `scale(${1.06 + 0.03 * Math.sin(t / 5000)})`; photo.style.filter = `blur(${1.2 * U}px)`
+  } else if (scene.bg_image && (mode === 'image' || mode === 'footage')) {
+    photo.style.backgroundImage = mode === 'footage' ? `linear-gradient(${rgba(base, 0.45)}, ${rgba(base, 0.7)}), url('${scene.bg_image}')` : `linear-gradient(${rgba(base, 0.62)}, ${rgba(base, 0.78)}), url('${scene.bg_image}')`
+    photo.style.transform = `scale(${(mode === 'footage' ? 1.25 : 1.06) + 0.04 * Math.sin(t / 4000)})`
+    photo.style.filter = `blur(${(mode === 'footage' ? 10 : 4) * U}px) saturate(${mode === 'footage' ? 1.35 : 1})`   // (the speaker's own room: only its colours, no shapes)
+  } else photo.style.background = 'none'
+  const texture = look.texture || 'grain'
+  if (texture === 'waves') { waves(t, tex); return }
+  if (tex.firstChild) tex.innerHTML = ''
+  tex.style.mixBlendMode = 'overlay'
+  tex.style.opacity = texture === 'none' ? 0 : texture === 'scanlines' ? 0.18 : texture === 'halftone' ? 0.14 : 0.08
+  tex.style.background = texture === 'scanlines' ? `repeating-linear-gradient(0deg, rgba(0,0,0,0.9) 0 ${2 * U}px, transparent ${2 * U}px ${5 * U}px)`
+    : texture === 'halftone' ? `radial-gradient(#000 ${1.2 * U}px, transparent ${1.6 * U}px) 0 0 / ${8 * U}px ${8 * U}px`
+    : `url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' seed='${Math.floor(t / 66) % 9}'/></filter><rect width='200' height='200' filter='url(%23n)'/></svg>")`
+}
+
+// ── the frame round a graphic (the layout brain's chrome) ─────────────────────────
+let chromeEl = null
+// the content box less the chrome's own bars and margins (fractions of the frame)
+function inner(sc) {
+  let [x, y, w, h] = sc.content_box
+  const u = U / W, v = U / H
+  if (sc.chrome === 'window' || sc.chrome === 'browser') { const bar = (sc.chrome === 'browser' ? 78 : 60) * v; y += bar + 22 * v; h -= bar + 44 * v; x += 30 * u; w -= 60 * u }
+  else if (sc.chrome === 'card') { x += 34 * u; w -= 68 * u; y += 34 * v; h -= 68 * v }
+  else if (sc.chrome === 'sheet') { y += 64 * v; x += 60 * u; w -= 120 * u; h = Math.min(h - 64 * v, 0.78 - y) }
+  return [x, y, w, h]
+}
+function buildChrome(sc) {
+  const c = document.getElementById('chrome'); c.innerHTML = ''
+  if (!sc.chrome || !sc.content_box) return null
+  const [x, y, w, h] = sc.content_box
+  const p = el('div'); c.append(p)
+  Object.assign(p.style, { position: 'absolute', left: `${x * W}px`, top: `${y * H}px`, width: `${w * W}px`, height: `${(sc.chrome === 'sheet' ? 1 - y + 0.02 : h) * H}px`,
+    background: 'var(--card)', border: `${px(1.5)} solid var(--line)`, boxShadow: `0 ${px(30)} ${px(80)} rgba(0,0,0,0.45)`, overflow: 'hidden',
+    borderRadius: sc.chrome === 'sheet' ? `${px(44)} ${px(44)} 0 0` : px(sc.chrome === 'card' ? 44 : 26) })
+  if (sc.chrome === 'window' || sc.chrome === 'browser') {
+    const bar = el('div'); const bh = sc.chrome === 'browser' ? 78 : 60
+    Object.assign(bar.style, { height: px(bh), display: 'flex', alignItems: 'center', gap: px(14), padding: `0 ${px(26)}`, borderBottom: `${px(1.5)} solid var(--line)`, background: 'rgba(255,255,255,0.03)' })
+    ;['#FF5F57', '#FEBC2E', '#28C840'].forEach(col => { const b = el('span'); Object.assign(b.style, { width: px(18), height: px(18), borderRadius: '50%', background: col, flex: 'none' }); bar.append(b) })
+    const d = sc.data || {}
+    if (sc.chrome === 'browser') {
+      const url = el('div', 'body', d.url || d.source || 'shortcutapp.in'); Object.assign(url.style, { flex: 1, marginLeft: px(18), height: px(46), borderRadius: px(23), background: 'rgba(255,255,255,0.07)',
+        display: 'flex', alignItems: 'center', padding: `0 ${px(22)}`, fontSize: px(24), color: 'var(--mute)', whiteSpace: 'nowrap', overflow: 'hidden' })
+      url.textContent = '🔒  ' + url.textContent; bar.append(url)
+    } else {
+      const ti = el('div', 'kicker', d.app || d.file || d.title || d.heading || ''); Object.assign(ti.style, { marginLeft: px(16), fontSize: px(22), color: 'var(--mute)', overflow: 'hidden', textOverflow: 'ellipsis' }); bar.append(ti)
+    }
+    p.append(bar)
+  }
+  if (sc.chrome === 'sheet') {
+    const hd = el('div'); Object.assign(hd.style, { width: px(90), height: px(9), borderRadius: px(9), background: 'var(--mute)', margin: `${px(20)} auto 0`, opacity: 0.6 }); p.append(hd)
+  }
+  return p
+}
+
+// a slow sound-wave texture: the nodal lines of a vibrating plate (a Chladni figure) drifting between modes, faint
+function waves(t, tex) {
+  let cv = tex.querySelector('canvas')
+  if (!cv) { tex.innerHTML = ''; cv = document.createElement('canvas'); cv.width = 216; cv.height = 384; Object.assign(cv.style, { width: '100%', height: '100%', filter: 'blur(0.6px)' }); tex.append(cv) }
+  const dark = !light(look.palette?.bg || '#0B0B0E')
+  tex.style.background = 'none'; tex.style.mixBlendMode = dark ? 'screen' : 'multiply'; tex.style.opacity = dark ? 0.09 : 0.07
+  const c = cv.getContext('2d'), w = cv.width, h = cv.height, im = c.createImageData(w, h)
+  const f = t / 1000, n = 3 + 1.5 * Math.sin(f * 0.21), m = 5 + 1.5 * Math.cos(f * 0.17)
+  const ink = dark ? [200, 200, 255] : [40, 40, 60]
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const u = x / w * Math.PI, v = y / h * Math.PI * 1.6
+    const z = Math.sin(n * u) * Math.sin(m * v) - Math.sin(m * u) * Math.sin(n * v)
+    const a = Math.max(0, 1 - Math.abs(z) * 16), i = (y * w + x) * 4
+    im.data[i] = ink[0]; im.data[i + 1] = ink[1]; im.data[i + 2] = ink[2]; im.data[i + 3] = a * 255
+  }
+  c.putImageData(im, 0, 0)
+}
+
+// ── the stage ──────────────────────────────────────────────────────────────────
+window.setup = (sc, w, h, fontDir) => {
+  scene = sc; W = w; H = h; U = W / 1080; fits = []; afterFonts = []; waits = []
+  document.documentElement.style.setProperty('--u', `${U}px`)
+  const stage = document.getElementById('stage'); stage.style.width = `${W}px`; stage.style.height = `${H}px`
+  stage.classList.toggle('clear', !!sc.transparent && !sc.card)
+  // (a graphic inside the showcase page's card: drawn whole, its corners rounded like the card — see-through outside)
+  stage.style.borderRadius = sc.card ? `${(sc.card_radius || 40) * W / 756}px` : ''
+  applyLook(sc.look, fontDir)
+  const r = root(); r.innerHTML = ''; r.removeAttribute('style'); r.style.translate = ''
+  // (a graphic in a content box lays itself out for that box — a row or a column, its sizes — not for the whole frame:
+  // W and H are the box's while the template is built)
+  const fullW = W, fullH = H, ib = sc.content_box ? inner(sc) : null
+  if (ib) { W = ib[2] * fullW; H = ib[3] * fullH }
+  try { draw = (T[sc.template] || T.title)(sc.data || {}, sc.duration_ms) } finally { W = fullW; H = fullH }
+  // presenter mode: the speaker sits in a window in the lower part of the frame — the graphic keeps to the top 60 %
+  // (set after the template, whose own padding would undo it)
+  // the layout brain's shape (layout.SHAPES): the graphic kept inside its content box — the part of the frame the
+  // speaker's window, the seam or the buttons leave it — framed by its chrome (an app window, a browser, a bottom sheet,
+  // a card); the old presenter layout when no box is given
+  chromeEl = buildChrome(sc)
+  if (sc.content_box) {
+    const [x, y, w, h] = inner(sc)
+    Object.assign(r.style, { inset: 'auto', left: `${x * W}px`, top: `${y * H}px`, width: `${w * W}px`, height: `${h * H}px` })
+  } else if (sc.presenter) r.style.paddingBottom = `${H * 0.46}px`
+  if ((sc.look || {}).shape === 'glass') document.querySelectorAll('.card').forEach(e => e.classList.add('glass'))
+  void r.offsetHeight   // (laid out first, so every face the texts need starts loading)
+  return Promise.all([document.fonts.ready, ...waits]).then(() => {
+    fitAll()
+    // (the type layouts measure their words in their real fonts: line widths first, then each phrase's place)
+    for (const f of afterFonts.filter(f => f.name !== 'placeLater')) f()
+    // a graphic taller than its space (a 4-box diagram above the presenter window ran off the top) shrinks to fit
+    // (measured from the children's own boxes: a centred column overflows upwards too, which scrollHeight misses)
+    if ((!sc.transparent || sc.card) && r.children.length && r.style.display !== 'block') {   // (not a scene that lays itself out: a wall, a 3D stage)   // (a floating card's graphic too: it has its own box)
+      // (measured as it ends, every line filled in: a gauge's verdict is written by draw(), so the card was measured
+      // without it and its last line ran out of a floating card, 11 Dec 2026)
+      try { draw(Math.max(0, (sc.duration_ms || 1000) * 0.9)) } catch (e) { }
+      const cs = getComputedStyle(r), boxes = [...r.children].map(c => c.getBoundingClientRect())
+      const need = Math.max(...boxes.map(b => b.bottom)) - Math.min(...boxes.map(b => b.top))
+      const avail = r.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)
+      // (and wider than its box: a row of three diagram boxes in a split ran off the right edge)
+      const needW = Math.max(...boxes.map(b => b.right)) - Math.min(...boxes.map(b => b.left))
+      const availW = r.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
+      const f0 = Math.min(need > avail ? avail / need : 1, needW > availW ? availW / needW : 1)
+      if (f0 < 1) {
+        const f = Math.max(0.4, f0 * 0.92); for (const c of r.children) c.style.zoom = f
+        const g = parseFloat(cs.rowGap || cs.gap || '0'); if (g) r.style.gap = `${g * f}px`   // (the gaps shrink with it)
+      }
+      // and smaller than its box: grown to fill it (a gauge or a diagram sat small in a big empty panel, its words too
+      // small to read on a phone — user, 11 Dec 2026), never past 1.7×
+      else if (!sc.float) {   // (not a floating card: it is sized to its own contents — the gauge's title was clipped)
+        const g = Math.min(avail / Math.max(need, 1), availW / Math.max(needW, 1)) * 0.9
+        if (g > 1.12) { const f = Math.min(1.7, g); for (const c of r.children) c.style.zoom = f }
+      }
+    }
+    return true
+  })
+}
+window.frame = t => {
+  ground(t)
+  draw(t)
+  const out = scene.duration_ms - t, r = root()
+  const pin = easeOut(prog(t, 0, 260)), pout = clamp(out / 220)
+  r.style.opacity = Math.min(pin, pout)
+  r.style.transform = `scale(${0.97 + 0.03 * pin + (1 - pout) * 0.04})`
+  if (chromeEl) {
+    // (CARD-IN: scale 0.92→1 and blur 8→0 px in 0.3 s; a sheet slides up from the bottom edge; out in 0.18 s)
+    const cin = easeOut(prog(t, 0, scene.chrome === 'sheet' ? 450 : 300)), cout = clamp(out / 180)
+    chromeEl.style.opacity = Math.min(scene.chrome === 'sheet' ? 1 : cin, cout)
+    chromeEl.style.transform = scene.chrome === 'sheet' ? `translateY(${(1 - easeOut(prog(t, 0, 450))) * H * 0.5}px)` : `scale(${0.92 + 0.08 * cin})`
+    chromeEl.style.filter = scene.chrome === 'sheet' ? '' : `blur(${(1 - cin) * 8 * U}px)`
+  }
+  // a floating card over the speaker (the split brain): the card itself rises in and fades out, not only its contents
+  if (scene.float) {
+    const st = document.getElementById('stage'), cin = easeOut(prog(t, 0, 320))
+    st.style.opacity = Math.min(cin, pout)
+    st.style.transform = `translateY(${(1 - cin) * 40 * U}px) scale(${0.96 + 0.04 * cin})`
+  }
+}
+
+// ── the editor's live preview ──────────────────────────────────────────────────
+// The website runs this same page in a frame over its preview (a pro edit's graphic, editable in the editor): it
+// sends {type: 'scene:setup', id, scene, width, height, fontDir, t} — built again after every change — then
+// {type: 'scene:frame', t} as the playhead moves. Answers 'scene:ready' (with the box the graphic takes, 0–1 of the
+// frame, to pick it by) or 'scene:error'. The export draws with this very page: what the editor shows is what comes out.
+function contentBox() {
+  let x0 = 1, y0 = 1, x1 = 0, y1 = 0
+  for (const e of root().querySelectorAll('*')) {
+    const b = e.getBoundingClientRect()
+    if (b.width < 2 || b.height < 2) continue
+    x0 = Math.min(x0, b.left / W); y0 = Math.min(y0, b.top / H); x1 = Math.max(x1, b.right / W); y1 = Math.max(y1, b.bottom / H)
+  }
+  return x1 > x0 ? [Math.max(0, x0), Math.max(0, y0), Math.min(1, x1) - Math.max(0, x0), Math.min(1, y1) - Math.max(0, y0)] : null
+}
+if (window.parent !== window) {
+  let ready = null
+  window.addEventListener('message', async e => {
+    const m = e.data || {}
+    if (m.type === 'scene:setup') {
+      ready = null
+      try {
+        await window.setup(m.scene, m.width, m.height, m.fontDir)
+        ready = m.id
+        window.frame(Math.max(0, m.t || 0))
+        // (measured with the graphic at its fullest: mid-way through)
+        window.frame(Math.max(0, (m.scene.duration_ms || 0) / 2)); const box = contentBox(); window.frame(Math.max(0, m.t || 0))
+        parent.postMessage({ type: 'scene:ready', id: m.id, box }, '*')
+      } catch (err) { parent.postMessage({ type: 'scene:error', id: m.id, message: String(err && err.message || err) }, '*') }
+    } else if (m.type === 'scene:frame' && ready) {
+      const a = performance.now()
+      try { window.frame(Math.max(0, Math.min(m.t, scene.duration_ms))) } catch (err) { /* a frame never breaks the editor */ }
+      // (asked for by a speed check only: how long the frame took here, drawn — style, layout and all — by the next paint)
+      if (m.echo) requestAnimationFrame(() => parent.postMessage({ type: 'scene:drawn', t: m.t, ms: performance.now() - a }, '*'))
+    }
+  })
+  parent.postMessage({ type: 'scene:loaded' }, '*')
+}
+</script>
+</body>
+</html>

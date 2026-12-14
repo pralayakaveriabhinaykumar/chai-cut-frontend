@@ -30,6 +30,7 @@ import { drawWatermark } from './watermark'
 import { isBrandFont } from '@/lib/shared/brandKit'
 import { VIDEO_FONTS } from '@/lib/shared/videoFonts'
 import { ensureBrandFont } from './brandFonts'
+import { GraphicFrame } from './GraphicFrame'
 import type { PartMove } from '@/lib/shared/templates'
 import { CaptionScan } from './CaptionScan'
 import { gradientOf, gradientContext, emptyBox, type TextBox } from '@/modules/captions/gradient'
@@ -3648,6 +3649,13 @@ interface OverlayBoxProps {
 function OverlayBox({ overlay, passive = false, isActive: picked, onChange, onSelect, onDelete }: OverlayBoxProps) {
   const isActive = picked && !passive
   const ref = useRef<HTMLDivElement>(null)
+  // a pro edit's graphic drawn live: shown yet / could not be (then its video, as drawn, stays)
+  const [liveShown, setLiveShown] = useState(false)
+  const [liveFailed, setLiveFailed] = useState(false)
+  useEffect(() => { if (!isActive && !overlay.graphic?.edited) setLiveShown(false) }, [isActive, overlay.graphic?.edited])
+  // where a click picks a graphic: the part of the frame it really takes (its box covers the whole frame — a click on
+  // the speaker picked the card), once the live renderer has measured it
+  const hitBox = !passive && overlay.graphic?.box && overlay.graphic.box[2] > 0.02 && overlay.graphic.box[3] > 0.02 ? overlay.graphic.box : null
   const setGuides = useContext(GuideContext)
   const [hover, setHover] = useState(false)
 
@@ -3715,7 +3723,7 @@ function OverlayBox({ overlay, passive = false, isActive: picked, onChange, onSe
         width: `${overlay.w * 100}%`, height: `${overlay.h * 100}%`,
         boxSizing: 'border-box', cursor: 'move', userSelect: 'none',
         boxShadow: isActive ? `0 0 0 1px ${color}55` : 'none',
-        ...(passive ? { pointerEvents: 'none' as const } : {}),
+        ...(passive || hitBox ? { pointerEvents: 'none' as const } : {}),
         // Above a frame's own draggable boxes (main video: 18, bars: 25, face cam: 26) so a logo or
         // photo over them can be grabbed; under the captions' box (30)
         zIndex: 28,
@@ -3727,10 +3735,21 @@ function OverlayBox({ overlay, passive = false, isActive: picked, onChange, onSe
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
     >
+      {hitBox && <div aria-hidden="true" style={{ position: 'absolute', pointerEvents: 'auto', cursor: 'move',
+        left: `${hitBox[0] * 100}%`, top: `${hitBox[1] * 100}%`, width: `${hitBox[2] * 100}%`, height: `${hitBox[3] * 100}%` }} />}
       {/* Image content: the whole picture stretched to fill its box, whatever its width and height
           (the export stretches it the same way: render.py image overlays) */}
       <div style={{ position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: 'none', ...(overlay.mirror ? { transform: 'scaleX(-1)' } : {}) }}>
-      {overlay.type === 'video' && overlay.preview_url
+      {overlay.type === 'video' && overlay.graphic?.spec && (isActive || overlay.graphic.edited) && !liveFailed
+        // a pro edit's graphic, picked or changed: drawn live by the pro edit's own renderer (its words and colours as
+        // they are now); the graphic as drawn stays under it until the live one shows — and for good when it can't
+        ? <>
+            {overlay.preview_url && !liveShown && !overlay.graphic.edited && <PipVideo overlay={overlay} />}
+            <GraphicFrame overlay={overlay} onReady={() => setLiveShown(true)}
+              onError={m => { console.warn('[graphic] live preview failed:', m); setLiveFailed(true) }}
+              onBox={box => { if (box && JSON.stringify(box) !== JSON.stringify(overlay.graphic?.box)) onChange({ graphic: { ...overlay.graphic!, box } }) }} />
+          </>
+        : overlay.type === 'video' && overlay.preview_url
         ? <PipVideo overlay={overlay} />
         : imageUrl
         // eslint-disable-next-line @next/next/no-img-element

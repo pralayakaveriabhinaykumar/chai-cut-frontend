@@ -218,6 +218,16 @@ export default async function EditorPage({
 
   // Sign overlay image URLs (fast local operation, run in parallel)
   const signOverlays = (list: Overlay[]): Promise<Overlay[]> => Promise.all(list.map(async ov => {
+    // a pro edit's graphic (shown live from its scene: GraphicFrame): its pictures — the blurred frame behind a glass
+    // card, the world behind a scene — signed for the preview (saved back without the link: lib/shared/graphics.ts)
+    if (ov.graphic?.spec) {
+      const spec = { ...ov.graphic.spec }
+      for (const k of ['glass_image', 'bg_image'] as const) {
+        const pic = spec[k]
+        if (pic && typeof pic === 'object' && pic.r2) spec[k] = { r2: pic.r2, url: await sign(pic.r2) }
+      }
+      ov = { ...ov, graphic: { ...ov.graphic, spec } }
+    }
     if (ov.type === 'image' && ov.storage_path) {
       const preview_url = await getSignedUrl(
         r2, new GetObjectCommand({ Bucket: R2_BUCKET, Key: ov.storage_path }), { expiresIn: 43200 }

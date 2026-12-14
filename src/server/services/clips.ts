@@ -1,3 +1,4 @@
+import { graphicForSave } from '@/lib/shared/graphics'
 import { TRANSITION_KINDS } from '@/lib/shared/transitionKinds'
 import { savedTextStyle } from '@/modules/editor/textStyle'
 import sql from '@/lib/db'
@@ -257,6 +258,8 @@ export async function saveClip(userId: string, clipId: string, input: SaveClipIn
   const hasPhotoOpacity = await hasColumn('overlays', 'opacity')
   // A photo / video on top mirrored, once the worker has added the field
   const hasPhotoMirror = await hasColumn('overlays', 'mirror')
+  // A pro edit's graphic as data (editable words and colours, drawn again at export), once the worker has added it
+  const hasGraphic = await hasColumn('overlays', 'graphic')
   /** Degrees, clockwise, -180..180 (nothing when it isn't turned) */
   const turn = (r: unknown) => (typeof r === 'number' && isFinite(r) && Math.round(r * 10) % 3600 !== 0 ? (((r % 360) + 540) % 360) - 180 : null)
   // The clip's start and end, when dragged in the editor (bug #8)
@@ -443,7 +446,7 @@ export async function saveClip(userId: string, clipId: string, input: SaveClipIn
 
     q.push(tx`DELETE FROM overlays WHERE clip_id = ${clipId}`)
     if (overlays.length > 0) {
-      q.push(tx`INSERT INTO overlays ${tx(overlays.map(({ id, type, storage_path, source_video_id, source_offset_ms, x, y, w, h, start_ms, end_ms, z_index, hidden, muted, locked, rotation, opacity, mirror }) => ({
+      q.push(tx`INSERT INTO overlays ${tx(overlays.map(({ id, type, storage_path, source_video_id, source_offset_ms, x, y, w, h, start_ms, end_ms, z_index, hidden, muted, locked, rotation, opacity, mirror, graphic }) => ({
         id, clip_id: clipId, type, storage_path: storage_path ?? null,
         source_video_id: source_video_id ?? null, source_offset_ms: ms(source_offset_ms ?? 0),
         x, y, w, h, start_ms: ms(start_ms), end_ms: ms(end_ms), z_index,
@@ -451,6 +454,7 @@ export async function saveClip(userId: string, clipId: string, input: SaveClipIn
         ...(hasPhotoOpacity ? { opacity: typeof opacity === 'number' && isFinite(opacity) && opacity < 0.999 ? Math.max(0.05, opacity) : null } : {}),
         ...(hasControls ? { hidden: !!hidden, muted: !!muted, locked: !!locked } : {}),
         ...(hasPhotoMirror ? { mirror: !!mirror } : {}),
+        ...(hasGraphic ? { graphic: (() => { const g = type === 'video' ? graphicForSave(graphic) : null; return g ? tx.json(g as never) : null })() } : {}),
       })))}`)
     }
 

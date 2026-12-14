@@ -1,5 +1,6 @@
 'use client'
 
+import { GraphicPanel } from '@/components/editor/GraphicPanel'
 import { Spinner } from '@/components/ui/spinner'
 import { BRAND_TAG } from '@/components/brand/BrandTagIcon'
 import { useFrameAt } from '@/modules/clips/thumbs'
@@ -121,7 +122,7 @@ import { toast, dismissToast, showOnScreen, watchActivity } from '@/components/n
 import { TransitionsPanel, TRANSITION_DEFAULT_MS, TRANSITION_KINDS, playedTransitionMs, type TransitionJoin } from '@/components/editor/TransitionsPanel'
 import { transcriptWindowQuery } from '@/modules/editor/transcriptWindow'
 
-type Tool = 'format' | 'subjects' | 'hook' | 'frames' | 'captions' | 'transitions' | 'text' | 'templates' | 'media' | 'music' | 'cleanup' | 'post' | 'thumbnail' | 'brand'
+type Tool = 'format' | 'subjects' | 'hook' | 'frames' | 'captions' | 'transitions' | 'text' | 'templates' | 'media' | 'music' | 'cleanup' | 'post' | 'thumbnail' | 'brand' | 'graphic'
 /** Media: the user's imported media, or Library (stock footage) */
 type MediaFilter = 'all' | 'video' | 'audio' | 'image'
 /** 'retrying': no answer (the connection); 'refused': the server answered with a failure — both tried again */
@@ -222,6 +223,12 @@ const ACCENT = '#c8ff00'
 const RESET_CHOICE = 'rounded-lg text-left transition-colors bg-[rgb(var(--ed-fg)/0.08)] text-[var(--ed-text)] hover:bg-[#ef4444] hover:text-white focus-visible:bg-[#ef4444] focus-visible:text-white'
 
 const TOOLS: { id: Tool; label: string; title: string; hint: React.ReactNode; icon: React.ReactNode }[] = [
+  // (not on the rail: opens when a pro edit's graphic is picked on the preview or the timeline — GraphicPanel)
+  {
+    id: 'graphic', label: 'Graphic', title: 'Graphic',
+    hint: 'Change the picked graphic\'s words and colours. Drag it on the preview to move it.',
+    icon: <><rect x="3" y="6" width="8" height="12" rx="2" stroke="currentColor" strokeWidth="1.8" fill="none" /><rect x="13" y="6" width="8" height="12" rx="2" stroke="currentColor" strokeWidth="1.8" fill="none" /></>,
+  },
   {
     id: 'format', label: 'Format', title: 'Formats',
     hint: 'Pick a layout and it starts at the playhead. Drag the view to reframe — each change is a ◆.',
@@ -1304,7 +1311,11 @@ export function EditorShell({
   // one lets go of the others, so Hide / Mute / Lock, Trim and Delete are always about what was
   // picked last (they used to act on an earlier pick that was still held: bug #5)
   /** A photo picked (timeline, preview): selected — moved, resized and turned on the preview, trimmed on the timeline (no settings page) */
-  function pickPhoto(id: string, _open = true) { setActiveOverlayId(id); setActiveTextOverlayId(null); setPickedSegIdState(null); setPickedMusicId(null); setLastPick('overlay') }
+  function pickPhoto(id: string, _open = true) {
+    setActiveOverlayId(id); setActiveTextOverlayId(null); setPickedSegIdState(null); setPickedMusicId(null); setLastPick('overlay')
+    // (a pro edit's graphic: its words and colours open beside it)
+    if (useMediaStore.getState().overlays.find(o => o.id === id)?.graphic) openSettings('graphic')
+  }
   // A picked photo or video on top lets go when anything else is clicked — not the photo itself on
   // the preview, its bar on the timeline, the timeline's buttons that act on it (Split, Delete,
   // Hide, Mute, Lock…, and a row's own eye / sound / lock) or a dialog (Delete asks first)
@@ -1314,7 +1325,7 @@ export function EditorShell({
     const away = (e: PointerEvent) => {
       const t = e.target as Element | null
       if (!t || !t.isConnected || !t.closest) return
-      if (t.closest(`[data-photo-id="${id}"], [data-item-id="${id}"], .ed-tl-btn, .lane-ctl, .tl2-row-ctl, [role="dialog"], [role="alertdialog"]`)) return
+      if (t.closest(`[data-photo-id="${id}"], [data-item-id="${id}"], .ed-tl-btn, .lane-ctl, .tl2-row-ctl, [role="dialog"], [role="alertdialog"], [data-graphic-panel]`)) return
       setActiveOverlayId(null)
     }
     window.addEventListener('pointerdown', away, true)
@@ -8966,6 +8977,11 @@ export function EditorShell({
               )
             })()}
 
+            {tool === 'graphic' && (() => {
+              const o = activeOverlayId ? overlays.find(x => x.id === activeOverlayId && x.graphic) ?? null : null
+              return <GraphicPanel overlay={o} onChange={u => { if (o && !blocked({ kind: 'photo', id: o.id })) updateOverlay(o.id, u) }} />
+            })()}
+
             {tool === 'transitions' && (
               <TransitionsPanel joins={transitionJoins} transitions={transitions} currentTimeMs={currentTimeMs}
                 canAddHere={canAddTransitionAt(activeSegment, currentTimeMs)} onAddHere={addTransitionHere}
@@ -9218,7 +9234,7 @@ export function EditorShell({
                   captionsOffAt={t => gapRanges.some(([a, b]) => t >= a && t < b)}
                   // (a picture-in-picture video plays from its library link)
                   overlays={overlays.filter(o => !o.hidden).map(o => (o.type === 'video' && o.source_video_id ? { ...o, preview_url: videoUrls[o.source_video_id] ?? o.preview_url } : o))} activeOverlayId={activeOverlayId}
-                  onOverlayChange={(id, u) => { if (!blocked({ kind: 'photo', id })) updateOverlay(id, u) }} onSelectOverlay={id => { const o = overlays.find(x => x.id === id); if (o?.type === 'image') pickPhoto(id); else { setActiveOverlayId(id); setLastPick('overlay') } }} onDeleteOverlay={askDeleteOverlay}
+                  onOverlayChange={(id, u) => { if (!blocked({ kind: 'photo', id })) updateOverlay(id, u) }} onSelectOverlay={id => { const o = overlays.find(x => x.id === id); if (o?.type === 'image') pickPhoto(id); else { setActiveOverlayId(id); setLastPick('overlay'); if (o?.graphic) openSettings('graphic') } }} onDeleteOverlay={askDeleteOverlay}
                   textOverlays={shownTextOverlays.filter(o => !o.hidden)} activeTextOverlayId={activeTextOverlayId}
                   onTextOverlayChange={(id, u) => {
                     if (blocked({ kind: 'text', id })) return
@@ -10316,7 +10332,7 @@ function AmbientGlow({ videoRef }: { videoRef: React.RefObject<HTMLVideoElement 
 /** The tools down the rail — Brand kit back on it, last, under Thumbnail (user, 2026-10-31; it was only in the top
  *  bar's Brand menu from 2026-10-28, which still opens it too) */
 // (Format isn't on the rail: user, 2026-10-29 — sections are picked and changed on the timeline and the video)
-const RAIL_TOOLS_ALL = TOOLS.filter(t => t.id !== 'format')
+const RAIL_TOOLS_ALL = TOOLS.filter(t => t.id !== 'format' && t.id !== 'graphic')
 /** (Hook only while hooks are switched on) */
 const HIDE_HOOK: Tool[] = ['hook']
 
