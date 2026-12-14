@@ -136,11 +136,16 @@ export interface FrameItem {
   captions?: boolean
 }
 
-/** A stock video B-roll was picked from (as the stock search lists it: server/services/stock.ts StockItem) */
+/** A stock video B-roll was picked from (as the stock search lists it: server/services/stock.ts StockItem),
+ *  or a Wikimedia Commons photo (kind 'photo', as the photo search lists it: StockPhoto) */
 export interface BrollAlt {
   ref: string; provider: string; title: string
+  /** Absent: a video */
+  kind?: 'video' | 'photo'
   thumb: string; preview: string; url: string
   width: number; height: number; duration: number
+  /** A Commons photo's credit ("Author · CC BY-SA 4.0 · Wikimedia Commons"), for the post caption */
+  credit?: string
 }
 export interface BrollPick { query: string; alts: BrollAlt[]; at: number }
 

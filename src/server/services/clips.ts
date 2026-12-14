@@ -8,6 +8,7 @@ import { turnOf } from '@/modules/editor/utils'
 import { cleanBrandOn } from '@/lib/shared/brandOn'
 import { lockCaption, lockClipLook, lockHolds, lockSetOf } from '@/lib/shared/brandTeam'
 import type { SegmentLocal, BoxKeyframeLocal, CaptionStyle, TextOverlay, AudioTrack, Transition, Overlay, FrameSettings, FrameItem, CornerStyle, BrollAlt, BrollPick } from '@chai-cut/shared'
+import { brollPhotoCredits, syncPhotoCredits } from '@/lib/brollCredits'
 import { SPEED_MIN, SPEED_MAX } from '@chai-cut/shared'
 
 interface CreateClipInput {
@@ -146,7 +147,7 @@ export async function saveClip(userId: string, clipId: string, input: SaveClipIn
 
   // Ownership check and the existing caption style in one round trip
   const [[clip], [existingStyle]] = await Promise.all([
-    sql`SELECT c.id, c.start_ms, c.end_ms, to_jsonb(c)->'trim_ranges' AS trim_ranges,
+    sql`SELECT c.id, c.start_ms, c.end_ms, to_jsonb(c)->'trim_ranges' AS trim_ranges, to_jsonb(c)->>'post_caption' AS post_caption,
       (to_jsonb(c)->>'original_start_ms')::int AS original_start_ms, (to_jsonb(c)->>'original_end_ms')::int AS original_end_ms,
       v.user_id, v.duration_ms AS video_duration_ms FROM clips c JOIN videos v ON v.id = c.video_id WHERE c.id = ${clipId}`,
     sql`SELECT id FROM caption_styles WHERE clip_id = ${clipId} LIMIT 1`,
@@ -399,6 +400,14 @@ export async function saveClip(userId: string, clipId: string, input: SaveClipIn
     if (trims) q.push(tx`UPDATE clips SET trim_ranges = ${trims.length ? sql.json(trims as never) : null} WHERE id = ${clipId}`)
     if (savesLayers) q.push(tx`UPDATE clips SET layers = ${body.layers ? sql.json(body.layers as never) : null} WHERE id = ${clipId}`)
     if (savesBrand) q.push(tx`UPDATE clips SET brand = ${brandJson ? sql.json(brandJson as never) : null} WHERE id = ${clipId}`)
+    // The credits of the B-roll's Commons photos in the post caption, as the clip now shows them (a Swap
+    // to or from a photo changes them); a clip that never had any is left alone
+    const credits = brollPhotoCredits(segRows.map((r, i) => ({ start_ms: r.start_ms, frame: sortedSegments[i].frame ? cleanFrame(sortedSegments[i].frame!) : null })))
+    const caption = (clip.post_caption as string | null) ?? null
+    if (credits.length || / · Wikimedia Commons$/m.test(caption ?? '')) {
+      const synced = syncPhotoCredits(caption, credits)
+      if (synced !== caption) q.push(tx`UPDATE clips SET post_caption = ${synced} WHERE id = ${clipId}`)
+    }
     if (hasOriginal) {
       q.push(tx`UPDATE clips SET original_volume = ${Math.max(0, Math.min(1, original!.volume))}, original_muted = ${!!original!.muted} WHERE id = ${clipId}`)
     }
@@ -631,20 +640,28 @@ function slotMap<T>(m: unknown, pick: (v: unknown) => T | undefined): Record<str
 const num = (v: unknown, lo: number, hi: number) => typeof v === 'number' && isFinite(v) ? Math.max(lo, Math.min(hi, v)) : undefined
 
 // B-roll Make my clips laid: its search and the stock videos it chose from (for the editor's Swap) —
-// at most 8, each a stock library's own video (the links importStock accepts), and which one it shows
+// at most 10, each a stock library's own video (the links importStock accepts) or a Wikimedia Commons
+// photo (the ones importPhoto accepts; 2026-12-14), and which one it shows
 const STOCK_REF = /^((pixabay|pexels):\d+|coverr:[A-Za-z0-9_-]{1,64})$/
 const STOCK_HOST = /(^|\.)(pixabay\.com|pexels\.com|coverr\.co)$/
+const PHOTO_REF = /^wikimedia:\d+$/
+const PHOTO_HOST = /^(upload|thumb)\.wikimedia\.org$/
 export function cleanBroll(b: unknown): BrollPick | null {
   const x = b as Partial<BrollPick> | null | undefined
   if (!x || !Array.isArray(x.alts)) return null
   const host = (u: unknown) => { try { return typeof u === 'string' ? new URL(u).hostname : '' } catch { return '' } }
-  const alts: BrollAlt[] = x.alts.slice(0, 8).flatMap((a): BrollAlt[] => {
-    if (!a || typeof a.ref !== 'string' || !STOCK_REF.test(a.ref) || !STOCK_HOST.test(host(a.url))) return []
+  const alts: BrollAlt[] = x.alts.slice(0, 10).flatMap((a): BrollAlt[] => {
+    if (!a || typeof a.ref !== 'string') return []
+    const photo = a.kind === 'photo'
+    const [refOk, hostOk] = photo ? [PHOTO_REF, PHOTO_HOST] : [STOCK_REF, STOCK_HOST]
+    if (!refOk.test(a.ref) || !hostOk.test(host(a.url))) return []
     const text = (v: unknown, n: number) => (typeof v === 'string' ? v.slice(0, n) : '')
-    const link = (v: unknown) => (STOCK_HOST.test(host(v)) ? text(v, 600) : '')
+    const link = (v: unknown) => (hostOk.test(host(v)) ? text(v, 600) : '')
     return [{
-      ref: a.ref, provider: text(a.provider, 16), title: text(a.title, 120), thumb: link(a.thumb), preview: link(a.preview), url: text(a.url, 600),
+      ref: a.ref, provider: text(a.provider, 16), title: text(a.title, 120), ...(photo ? { kind: 'photo' as const } : {}),
+      thumb: link(a.thumb), preview: link(a.preview), url: text(a.url, 600),
       width: Math.round(num(a.width, 0, 10000) ?? 0), height: Math.round(num(a.height, 0, 10000) ?? 0), duration: Math.round(num(a.duration, 0, 36000) ?? 0),
+      ...(photo && typeof a.credit === 'string' ? { credit: a.credit.slice(0, 300) } : {}),
     }]
   })
   if (!alts.length) return null
@@ -713,7 +730,9 @@ function cleanFrame(frame: FrameSettings): FrameSettings {
     }
     if (it.kind === 'photo') {
       if (typeof it.image_path !== 'string') return []
-      return [{ ...base, image_path: it.image_path, motion: it.motion && motions.includes(it.motion) ? it.motion : 'none', corners: corner(it.corners), ...rectOf(it.rect), ...panOf(it.pan), ...lookOf(it), ...fromRowOf(it.from_row) }]
+      // (a B-roll photo Make my clips laid keeps what it chose from, for Swap)
+      const broll = cleanBroll(it.broll)
+      return [{ ...base, image_path: it.image_path, motion: it.motion && motions.includes(it.motion) ? it.motion : 'none', corners: corner(it.corners), ...rectOf(it.rect), ...(broll ? { broll } : {}), ...panOf(it.pan), ...lookOf(it), ...fromRowOf(it.from_row) }]
     }
     return [{
       ...base, text: typeof it.text === 'string' ? it.text.slice(0, 500) : '', captions: !!it.captions,
@@ -829,6 +848,10 @@ export async function regenerateClipText(userId: string, clipId: string) {
   }
   const [hasColumns] = await sql`SELECT 1 FROM information_schema.columns WHERE table_name = 'clips' AND column_name = 'post_caption'`
   if (!hasColumns) throw Object.assign(new Error('AI text needs the latest backend. Try again after it restarts.'), { status: 503 })
+  // The B-roll's Commons photos keep their credit in the new caption too
+  const frames = await sql<{ start_ms: number; frame: FrameSettings | null }[]>`SELECT start_ms, frame FROM segments WHERE clip_id = ${clipId} AND frame IS NOT NULL`
+  const credits = brollPhotoCredits(frames)
+  if (credits.length) text = { ...text, post_caption: syncPhotoCredits(text.post_caption, credits) ?? '' }
   await sql`
     UPDATE clips SET title = ${text.title}, hook_text = ${text.hook}, post_caption = ${text.post_caption}, hashtags = ${text.hashtags}
     WHERE id = ${clipId}

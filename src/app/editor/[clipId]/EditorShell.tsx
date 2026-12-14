@@ -27,6 +27,7 @@ import { PhotoSearch } from '@/components/editor/PhotoSearch'
 // Media ▸ Memes: hidden 2026-11-13 (user) until KLIPY/GIPHY approve saving copies — tab + panel commented below
 // import { MemesPanel } from '@/components/editor/MemesPanel'
 import { useBrollSources, useBorrowedSlots } from '@/modules/editor/brollSources'
+import { brollPhotoCredits, syncPhotoCredits } from '@/lib/brollCredits'
 import { SOUND_DEFAULTS, type SoundItem, type SoundKind } from '@/modules/editor/soundCatalog'
 import { Timeline } from '@/components/editor/timeline/Timeline'
 import { memoStable } from '@/components/editor/memoStable'
@@ -6363,10 +6364,30 @@ export function EditorShell({
     if (!item?.broll || !alt || swappingBroll) return
     setSwappingBroll(itemId)
     try {
-      const videoId = await importStock(alt)
-      updateFrameItem(segId, itemId, { source_video_id: videoId, source_offset_ms: 0, broll: { ...item.broll, at: index } })
+      const broll = { ...item.broll, at: index }
+      if (alt.kind === 'photo') {
+        // A Wikimedia Commons photo (2026-12-14): saved to the user's photos (once), shown with a slow zoom
+        const res = await fetch('/api/stock/photos/import', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ref: alt.ref, url: alt.url, title: alt.title }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(data.error ?? 'Could not add that photo')
+        updateFrameItem(segId, itemId, {
+          kind: 'photo', image_path: data.storage_path, image_url: data.preview_url ?? null, motion: item.kind === 'photo' ? item.motion ?? 'zoom_in' : 'zoom_in',
+          source_video_id: null, broll,
+        })
+      } else {
+        const videoId = await importStock(alt)
+        updateFrameItem(segId, itemId, {
+          kind: 'video', source_video_id: videoId, source_offset_ms: 0, broll,
+          ...(item.kind === 'photo' ? { image_path: null, image_url: null, motion: null, muted: true, volume: 1 } : {}),
+        })
+      }
+      // The post caption keeps the shown photos' credits (the save writes the same: services/clips.ts)
+      setPostText(p => ({ ...p, post_caption: syncPhotoCredits(p.post_caption, brollPhotoCredits(useEditorStore.getState().segments)) }))
     } catch (e) {
-      notifyLocked(e instanceof Error ? e.message : 'Could not add that video')
+      notifyLocked(e instanceof Error ? e.message : alt.kind === 'photo' ? 'Could not add that photo' : 'Could not add that video')
     } finally {
       setSwappingBroll(null)
     }
