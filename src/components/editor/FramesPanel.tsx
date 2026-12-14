@@ -61,7 +61,10 @@ interface Props {
  */
 function BrollSwap({ pick, busy, onPick }: { pick: BrollPick; busy: boolean; onPick: (index: number) => void }) {
   const at = Math.min(pick.at, pick.alts.length - 1)
-  const providers = [...new Set(pick.alts.map(a => a.provider))].map(p => (p === 'pexels' ? 'Pexels' : p === 'coverr' ? 'Coverr' : 'Pixabay'))
+  // (Wikimedia Commons photos too, 2026-12-14: "Videos from Pixabay · photos from Wikimedia Commons")
+  const providers = [...new Set(pick.alts.filter(a => a.kind !== 'photo').map(a => a.provider))].map(p => (p === 'pexels' ? 'Pexels' : p === 'coverr' ? 'Coverr' : 'Pixabay'))
+  const photos = pick.alts.some(a => a.kind === 'photo')
+  const source = [providers.length ? `Videos from ${providers.join(' and ')}` : '', photos ? `${providers.length ? 'photos' : 'Photos'} from Wikimedia Commons (credit in the post caption)` : ''].filter(Boolean).join(' · ')
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center gap-2">
@@ -70,23 +73,24 @@ function BrollSwap({ pick, busy, onPick }: { pick: BrollPick; busy: boolean; onP
         <button onClick={() => onPick((at + 1) % pick.alts.length)} disabled={busy}
           className="ml-auto shrink-0 h-6 px-2 rounded-md text-[11px] font-semibold disabled:opacity-50"
           style={{ background: 'var(--ed-accent)', color: 'var(--ed-accent-ink, #0b0b0b)' }}
-          title="Show the next stock video the AI found for this moment">
+          title="Show the next stock video or photo the AI found for this moment">
           {busy ? 'Adding\u2026' : 'Swap'}
         </button>
       </div>
-      <div className="flex gap-1 overflow-x-auto pb-0.5" role="group" aria-label="Stock videos for this moment">
+      <div className="flex gap-1 overflow-x-auto pb-0.5" role="group" aria-label="Stock videos and photos for this moment">
         {pick.alts.map((a, i) => (
           <button key={a.ref} onClick={() => i !== at && onPick(i)} disabled={busy} aria-pressed={i === at}
-            title={`${a.title}${i === at ? ' (shown)' : ''}`}
-            className="shrink-0 w-12 h-12 rounded-md overflow-hidden disabled:opacity-60"
+            title={`${a.kind === 'photo' ? 'Photo: ' : ''}${a.title}${a.credit ? ` (${a.credit})` : ''}${i === at ? ' (shown)' : ''}`}
+            className="relative shrink-0 w-12 h-12 rounded-md overflow-hidden disabled:opacity-60"
             style={{ boxShadow: i === at ? '0 0 0 2px var(--ed-accent)' : 'inset 0 0 0 1px rgb(var(--ed-fg) / 0.12)' }}>
             {a.thumb
               ? <img src={a.thumb} alt="" loading="lazy" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
               : <span className="block w-full h-full" style={{ background: 'rgb(var(--ed-fg) / 0.08)' }} />}
+            {a.kind === 'photo' && <span className="absolute left-0.5 bottom-0.5 px-0.5 rounded text-[8px] font-semibold text-white" style={{ background: 'rgba(0,0,0,0.6)' }}>Photo</span>}
           </button>
         ))}
       </div>
-      <span className="text-[10px]" style={{ color: 'rgb(var(--ed-fg) / 0.4)' }}>Videos from {providers.join(' and ')}</span>
+      <span className="text-[10px]" style={{ color: 'rgb(var(--ed-fg) / 0.4)' }}>{source}</span>
     </div>
   )
 }
@@ -536,6 +540,10 @@ function FrameContents({ seg, currentTimeMs, videoTitles, selected, onSelectItem
                           <button onClick={() => onReplaceMedia(r.id, 'photo')} className="text-[11px] font-medium hover:underline" style={{ color: 'var(--ed-accent-text)' }}>Change photo</button>
                         </div>
                         <Chips title="Motion" options={MOTIONS} value={r.item.motion ?? 'none'} onChange={motion => onUpdateItem(r.id, { motion })} />
+                        {/* (a B-roll photo Make my clips laid: swap to another photo or video it looked at) */}
+                        {r.item.broll && r.item.broll.alts.length > 1 && onSwapBroll && (
+                          <BrollSwap pick={r.item.broll} busy={swappingBroll === r.id} onPick={index => onSwapBroll(r.id, index)} />
+                        )}
                       </>
                     )}
                     <CornerPicker value={r.item.corners} onChange={corners => onUpdateItem(r.id, { corners })} />

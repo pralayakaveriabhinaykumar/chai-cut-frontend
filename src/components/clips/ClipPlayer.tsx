@@ -25,6 +25,8 @@ import { useFrameAt } from '@/modules/clips/thumbs'
 
 const NO_TRIMS: [number, number][] = []
 const NO_OVERLAYS: Overlay[] = []
+/** Make my clips' B-roll in a frame: a stock video, or (2026-12-14) a Wikimedia Commons photo */
+const isBrollItem = (it: FrameItem) => !!it.broll && !it.hidden && (it.kind === 'video' ? !!it.source_video_id : it.kind === 'photo' && !!it.image_url)
 
 /** The card playing now: starting another pauses it (a gallery plays one reel at a time) */
 let playingNow: { stop: () => void } | null = null
@@ -172,19 +174,24 @@ export function ClipPlayer({ videoUrl, mainVideoId, stockUrls = {}, startMs, end
   // pool does by itself: over a real connection the top stayed black for seconds (user, 2026-11-25).
   // Until its first picture is in, the part shows the speaker full screen, as the talking around it.
   const brollItems = useMemo(() => bySegmentTime.flatMap(sg => isFrameLayout(sg.layout)
-    ? (sg.frame?.items ?? []).filter(it => it.kind === 'video' && it.broll && !it.hidden && it.source_video_id) : []), [bySegmentTime])
+    ? (sg.frame?.items ?? []).filter(isBrollItem) : []), [bySegmentTime])
   const loadsNow = near && (!waitForPlay || local || asked)
   useEffect(() => {
-    if (loadsNow) for (const it of brollItems) framePool.video(it)
+    if (loadsNow) for (const it of brollItems) { if (it.kind === 'photo') framePool.image(it.image_url!); else framePool.video(it) }
   }, [loadsNow, brollItems, framePool])
   const brollReady = useRef(new Set<string>())
   const drawnSegmentAt = useMemo(() => {
     const speakerOnly = new WeakMap<SegmentLocal, SegmentLocal | null>()
-    /** A B-roll's video has its first picture (once it has, a seek's short wait never sends it back) */
+    /** A B-roll's video has its first picture, or its photo is in (once it has, a seek's short wait never sends it back) */
     const ready = (it: FrameItem) => {
       if (brollReady.current.has(it.id)) return true
-      const el = framePool.video(it)
-      if (!el || el.readyState < 2) return false
+      if (it.kind === 'photo') {
+        const img = framePool.image(it.image_url!)
+        if (!img?.complete || !img.naturalWidth) return false
+      } else {
+        const el = framePool.video(it)
+        if (!el || el.readyState < 2) return false
+      }
       brollReady.current.add(it.id)
       return true
     }
@@ -214,8 +221,7 @@ export function ClipPlayer({ videoUrl, mainVideoId, stockUrls = {}, startMs, end
     return (t: number) => {
       const seg = segmentAt(t)
       if (!seg || !isFrameLayout(seg.layout)) return seg
-      const waiting = (seg.frame?.items ?? []).some(it => it.kind === 'video' && it.broll && !it.hidden && it.source_video_id
-        && t >= it.start_ms && t < it.end_ms && !ready(it))
+      const waiting = (seg.frame?.items ?? []).some(it => isBrollItem(it) && t >= it.start_ms && t < it.end_ms && !ready(it))
       if (!waiting) return seg
       if (!speakerOnly.has(seg)) speakerOnly.set(seg, speaker(seg))
       return speakerOnly.get(seg) ?? seg
