@@ -31,17 +31,19 @@ interface Props {
   onError?: (message: string) => void
   /** Told once it shows (until then the graphic as drawn stays under it: no blank flash on picking it) */
   onReady?: () => void
+  /** Its scene takes the overlay's length (false: a full-screen graphic's part — the scene runs across several parts) */
+  timed?: boolean
 }
 
-export function GraphicFrame({ overlay, onBox, onError, onReady }: Props) {
+export function GraphicFrame({ overlay, onBox, onError, onReady, timed = true }: Props) {
   const wrap = useRef<HTMLDivElement>(null)
   const frame = useRef<HTMLIFrameElement>(null)
   const [scale, setScale] = useState(0)
   const [loaded, setLoaded] = useState(false)
   const ready = useRef<string | null>(null)
   // (as long as its bar on the timeline: dragged longer, its scene runs longer — as the export will draw it)
-  const spec = useMemo(() => (overlay.graphic ? timedGraphic(overlay.graphic, graphicNeedMs(overlay)).spec : undefined),
-    [overlay.graphic, overlay.start_ms, overlay.end_ms, overlay.source_offset_ms])
+  const spec = useMemo(() => (overlay.graphic ? (timed ? timedGraphic(overlay.graphic, graphicNeedMs(overlay)).spec : overlay.graphic.spec) : undefined),
+    [overlay.graphic, overlay.start_ms, overlay.end_ms, overlay.source_offset_ms, timed])
   const W = Number(spec?.width) || 1080, H = Number(spec?.height) || 1920
   const cb = useRef({ onBox, onError, onReady }); cb.current = { onBox, onError, onReady }
 

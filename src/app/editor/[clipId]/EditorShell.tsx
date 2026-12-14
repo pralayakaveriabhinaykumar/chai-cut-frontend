@@ -2,7 +2,7 @@
 
 import { EffectsPanel } from '@/components/editor/EffectsPanel'
 import { lookInUse, timedGraphic } from '@/lib/shared/graphicLibrary'
-import { graphicName } from '@/lib/shared/graphics'
+import { graphicName, sceneGraphicsOf } from '@/lib/shared/graphics'
 import type { GraphicLayer } from '@chai-cut/shared'
 import { GraphicPanel } from '@/components/editor/GraphicPanel'
 import { Spinner } from '@/components/ui/spinner'
@@ -755,6 +755,8 @@ export function EditorShell({
   const [pickerAtMs, setPickerAtMs] = useState<number | null>(null)
   // the B-roll shot whose video "Replace with my clip" swaps (the media picker open for it)
   const [replaceShotId, setReplaceShotId] = useState<string | null>(null)
+  // a pro edit's full-screen / split graphic picked (its scene video's id): open in the Graphic panel, drawn live
+  const [sceneGraphicId, setSceneGraphicId] = useState<string | null>(null)
   // The "+" menu opens the picker for one kind only (a video or a photo)
   const [pickerOnly, setPickerOnly] = useState<'video' | 'photo' | null>(null)
   // A text just added from the "+" menu: its box in the Text panel takes focus to type into
@@ -848,6 +850,22 @@ export function EditorShell({
   // put on top of them (B-roll: layers, see shots.ts). `playParts` is the clip as it plays: each
   // section cut where a video plays over it — what the preview draws and what is saved.
   const sections = useMemo(() => segments.filter(s => !isShot(s, mainVideoId)), [segments, mainVideoId])
+  // the full-screen / split graphics in the parts (a pro edit's): editable as a whole, wherever the scene is cut
+  const sceneGraphics = useMemo(() => sceneGraphicsOf(segments), [segments])
+  /** A full-screen / split graphic changed: every part showing that scene video gets it */
+  function setSceneGraphic(videoId: string, g: GraphicLayer) {
+    for (const seg of useEditorStore.getState().segments) {
+      if (!seg.crop_boxes.some(b => b.source_video_id === videoId && b.graphic)) continue
+      if (blocked({ kind: 'broll', id: seg.id })) continue
+      updateSegment(seg.id, { crop_boxes: seg.crop_boxes.map(b => (b.source_video_id === videoId && b.graphic ? { ...b, graphic: g } : b)) })
+    }
+  }
+  /** A graphic from the list (Effects: in this video) picked: the playhead goes there, it opens in the Graphic panel */
+  function pickGraphic(item: { kind: 'overlay' | 'scene'; id: string; start_ms: number; end_ms: number }) {
+    pause(); seekToMs(item.start_ms + Math.min(700, (item.end_ms - item.start_ms) / 2))
+    if (item.kind === 'overlay') { setSceneGraphicId(null); pickPhoto(item.id) }
+    else { setActiveOverlayId(null); setSceneGraphicId(item.id); openSettings('graphic') }
+  }
   const shots = useMemo(() => segments.filter(s => isShot(s, mainVideoId)).sort((a, b) => a.start_ms - b.start_ms), [segments, mainVideoId])
   const playParts = useMemo(() => flattenShots(segments, mainVideoId, false, belowRows, rawClip.start_ms), [segments, mainVideoId, belowRows, rawClip.start_ms])
   /** The gaps deleted parts left in the main row (timeline ms): no captions there */
@@ -1340,7 +1358,7 @@ export function EditorShell({
   // picked last (they used to act on an earlier pick that was still held: bug #5)
   /** A photo picked (timeline, preview): selected — moved, resized and turned on the preview, trimmed on the timeline (no settings page) */
   function pickPhoto(id: string, _open = true) {
-    setActiveOverlayId(id); setActiveTextOverlayId(null); setPickedSegIdState(null); setPickedMusicId(null); setLastPick('overlay')
+    setActiveOverlayId(id); setActiveTextOverlayId(null); setPickedSegIdState(null); setPickedMusicId(null); setLastPick('overlay'); setSceneGraphicId(null)
     // (a pro edit's graphic: its words and colours open beside it)
     if (useMediaStore.getState().overlays.find(o => o.id === id)?.graphic) openSettings('graphic')
   }
@@ -9226,11 +9244,19 @@ export function EditorShell({
                 onFind={findAiBrolls} onAdd={addAiBroll} onDismiss={i => setAiSuggestions(list => (list ? list.filter((_, k) => k !== i) : list))}
                 onSeek={ms => { pause(); seekToMs(ms) }} onSelect={selectAiBroll} onSwap={swapAiBroll} onRemove={removeAiBroll} />
             )}
-            {tool === 'effects' && <EffectsPanel matchLook={lookInUse(overlays)} onAdd={(g, ms) => addGraphicAt(g, ms, currentTimeMs)} />}
+            {tool === 'effects' && <EffectsPanel matchLook={lookInUse([...overlays, ...sceneGraphics])} onAdd={(g, ms) => addGraphicAt(g, ms, currentTimeMs)}
+              inVideo={[
+                ...overlays.filter(o => o.graphic?.spec && !o.hidden).map(o => ({ kind: 'overlay' as const, id: o.id, name: graphicName(o.graphic!.spec), start_ms: o.start_ms, end_ms: o.end_ms, behind: !!o.graphic!.behind })),
+                ...sceneGraphics.map(sg => ({ kind: 'scene' as const, id: sg.videoId, name: graphicName(sg.graphic.spec), start_ms: sg.start_ms, end_ms: sg.end_ms, behind: false })),
+              ].sort((a, b) => a.start_ms - b.start_ms)}
+              onEdit={pickGraphic} />}
 
             {tool === 'graphic' && (() => {
               const o = activeOverlayId ? overlays.find(x => x.id === activeOverlayId && x.graphic) ?? null : null
-              return <GraphicPanel overlay={o} onChange={u => { if (o && !blocked({ kind: 'photo', id: o.id })) updateOverlay(o.id, u) }} />
+              // (a full-screen / split graphic picked from the list: every part showing that scene changes together)
+              const scene = !o && sceneGraphicId ? sceneGraphics.find(x => x.videoId === sceneGraphicId) ?? null : null
+              return <GraphicPanel graphic={o?.graphic ?? scene?.graphic ?? null}
+                onChange={g => { if (o) { if (!blocked({ kind: 'photo', id: o.id })) updateOverlay(o.id, { graphic: g }) } else if (scene) setSceneGraphic(scene.videoId, g) }} />
             })()}
 
             {tool === 'transitions' && (
@@ -9485,6 +9511,7 @@ export function EditorShell({
                   captionsOffAt={t => gapRanges.some(([a, b]) => t >= a && t < b)}
                   // (a picture-in-picture video plays from its library link)
                   overlays={overlays.filter(o => !o.hidden).map(o => (o.type === 'video' && o.source_video_id ? { ...o, preview_url: videoUrls[o.source_video_id] ?? o.preview_url } : o))} activeOverlayId={activeOverlayId}
+                  sceneGraphicId={tool === 'graphic' ? sceneGraphicId : null}
                   onOverlayChange={(id, u) => { if (!blocked({ kind: 'photo', id })) updateOverlay(id, u) }} onSelectOverlay={id => { const o = overlays.find(x => x.id === id); if (o?.type === 'image') pickPhoto(id); else { setActiveOverlayId(id); setLastPick('overlay'); if (o?.graphic) openSettings('graphic') } }} onDeleteOverlay={askDeleteOverlay}
                   textOverlays={shownTextOverlays.filter(o => !o.hidden)} activeTextOverlayId={activeTextOverlayId}
                   onTextOverlayChange={(id, u) => {

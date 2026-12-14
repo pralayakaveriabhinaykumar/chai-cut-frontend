@@ -2259,6 +2259,8 @@ function drawCenteredText(ctx: CanvasRenderingContext2D, o: TextOverlayType) {
 // ── 9:16 output canvas ────────────────────────────────────────────────────────
 
 interface OutputCanvasProps {
+  /** A pro edit's full-screen / split graphic picked (its scene video's id): drawn live in its part's slot */
+  sceneGraphicId?: string | null
   videoRef: RefObject<HTMLVideoElement | null>
   /** The format at a clip time, read on every frame (instead of activeSegment, which follows React renders) */
   segmentAt?: (clipMs: number) => SegmentLocal | null
@@ -2387,6 +2389,7 @@ export function OutputCanvas({
   textOverlays = [], activeTextOverlayId, onTextOverlayChange, onSelectTextOverlay, onDeleteTextOverlay, editTextOverlayId, onEditTextDone,
   onCaptionPositionChange, onCaptionSizeChange, onCaptionTap, transitionCuts, watermark, timelineToVideo, clock, frameMedia, onFrameLaneClick, onFrameItemClick, activeFrameItemId, onFrameItemChange, onDeleteFrameItem, onFrameRowsChange, onFrameRowsSwap, onFrameBarChange, onFrameFaceChange, onFrameMainRectChange, onFrameMainViewChange,
   templates = [], templatePhotoIds, activeTemplateId, onSelectTemplate, onTemplateMove, onDeleteTemplate, onOpenTemplate,
+  sceneGraphicId = null,
 }: OutputCanvasProps) {
   // The fonts texts and frame texts are in, as soon as the picture shows (the export always has its
   // own): they used to load only with the Text, Captions or Brand kit panel, so a clip opened on
@@ -3061,6 +3064,21 @@ export function OutputCanvas({
       {/* The face cam's circle: drag it anywhere (over the Screen too), its corner to resize */}
       {onFrameFaceChange && activeSegment && isFrameLayout(activeSegment.layout) && FRAME_TEMPLATES[activeSegment.layout].movable !== undefined
         && <MovableAreaBox seg={activeSegment} onChange={onFrameFaceChange} />}
+      {/* a pro edit's full-screen / split graphic in this part, picked or changed: drawn live in its slot (the part's
+          canvas shows the graphic as drawn — under this, so nothing flashes) */}
+      {activeSegment && (() => {
+        const box = activeSegment.crop_boxes.find(b => b.graphic?.spec && b.source_video_id && !b.hidden)
+        if (!box || !(box.graphic!.edited || box.source_video_id === sceneGraphicId)) return null
+        const slot = activeSegment.layout === 'split' ? (box.slot_index === 0 ? [0, 0, 1, 0.5] : [0, 0.5, 1, 0.5]) : [0, 0, 1, 1]
+        return (
+          <div aria-hidden="true" style={{ position: 'absolute', left: `${slot[0] * 100}%`, top: `${slot[1] * 100}%`, width: `${slot[2] * 100}%`, height: `${slot[3] * 100}%`, zIndex: 19, pointerEvents: 'none',
+            outline: box.source_video_id === sceneGraphicId ? '2px solid #f97316' : undefined }}>
+            <GraphicFrame timed={false} overlay={{ id: box.id, clip_id: '', type: 'video', storage_path: null, source_video_id: box.source_video_id,
+              source_offset_ms: box.source_offset_ms, x: 0, y: 0, w: 1, h: 1, start_ms: activeSegment.start_ms, end_ms: activeSegment.end_ms,
+              z_index: 0, created_at: '', graphic: box.graphic }} />
+          </div>
+        )
+      })()}
       {/* (the speaker over a graphic behind them: a big word behind the head) */}
       {activeOverlays.some(o => o.graphic?.behind && !o.hidden) && (
         // (a behind graphic picked is lifted to be dragged: the person goes over it still — it lets clicks through)

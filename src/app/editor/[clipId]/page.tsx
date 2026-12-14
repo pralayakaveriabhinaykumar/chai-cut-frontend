@@ -113,6 +113,8 @@ export default async function EditorPage({
             'image_path', cb.image_path, 'image_motion', cb.image_motion,
             'volume', cb.volume, 'muted', cb.muted, 'hidden', (to_jsonb(cb)->>'hidden')::boolean,
             'mirror', (to_jsonb(cb)->>'mirror')::boolean, 'turn', (to_jsonb(cb)->>'turn')::int,
+            -- (a pro edit's full-screen / split graphic in this slot, as data: editable — lib/shared/graphics.ts)
+            'graphic', to_jsonb(cb)->'graphic',
             'box_keyframes', COALESCE(
               (SELECT json_agg(bk.* ORDER BY bk.t_ms) FROM box_keyframes bk WHERE bk.box_id = cb.id),
               '[]'

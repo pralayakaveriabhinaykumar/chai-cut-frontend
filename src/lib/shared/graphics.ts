@@ -134,3 +134,18 @@ export const GRAPHIC_NAMES: Record<string, string> = {
   headline_wall: 'Headlines', cover: 'Cover', diagram: 'Diagram', gauge: 'Gauge',
 }
 export const graphicName = (spec: GraphicScene | null | undefined) => GRAPHIC_NAMES[String(spec?.template ?? '')] ?? 'Graphic'
+
+/** A full-screen / split graphic playing in the video's parts (crop_boxes.graphic): one scene video, maybe over several
+ *  parts (a scene running across a cut is split) — changed once, for all of them */
+export interface SceneGraphic { videoId: string; graphic: GraphicLayer; start_ms: number; end_ms: number; parts: string[] }
+
+export function sceneGraphicsOf(segments: { id: string; start_ms: number; end_ms: number; crop_boxes: { source_video_id: string | null; graphic?: GraphicLayer | null; hidden?: boolean }[] }[]): SceneGraphic[] {
+  const by = new Map<string, SceneGraphic>()
+  for (const seg of segments) for (const b of seg.crop_boxes) {
+    if (!b.source_video_id || !b.graphic?.spec || b.hidden) continue
+    const had = by.get(b.source_video_id)
+    if (had) { had.start_ms = Math.min(had.start_ms, seg.start_ms); had.end_ms = Math.max(had.end_ms, seg.end_ms); had.parts.push(seg.id) }
+    else by.set(b.source_video_id, { videoId: b.source_video_id, graphic: b.graphic, start_ms: seg.start_ms, end_ms: seg.end_ms, parts: [seg.id] })
+  }
+  return [...by.values()].sort((a, b) => a.start_ms - b.start_ms)
+}

@@ -58,13 +58,21 @@ export function LoopPreview({ scene, width = 180 }: { scene: GraphicScene; width
   )
 }
 
+/** A graphic already in the video (on top, or a full-screen / split one in its parts) */
+export interface GraphicInVideo { kind: 'overlay' | 'scene'; id: string; name: string; start_ms: number; end_ms: number; behind: boolean }
+
 interface Props {
   /** The look this project's graphics already use (a pro edit's), to match */
   matchLook: { id: string | null; look: GraphicLook } | null
   onAdd: (graphic: ReturnType<typeof newGraphic>, ms: number, style: GraphicStyle) => void
+  /** The graphics already in the video — each opens in the Graphic panel */
+  inVideo?: GraphicInVideo[]
+  onEdit?: (g: GraphicInVideo) => void
 }
 
-export function EffectsPanel({ matchLook, onAdd }: Props) {
+const clock = (ms: number) => { const s = Math.max(0, Math.round(ms / 100) / 10); return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}` }
+
+export function EffectsPanel({ matchLook, onAdd, inVideo = [], onEdit }: Props) {
   const [looks, setLooks] = useState<Record<string, GraphicLook>>({})
   useEffect(() => { void graphicLooks().then(setLooks) }, [])
   const [styleId, setStyleId] = useState(GRAPHIC_STYLES[0].id)
@@ -77,6 +85,21 @@ export function EffectsPanel({ matchLook, onAdd }: Props) {
 
   return (
     <div className="flex flex-col gap-4 p-4" data-effects-panel>
+      {inVideo.length > 0 && onEdit && (
+        <div className="flex flex-col gap-1.5" data-graphics-in-video>
+          <p className="text-[11px] uppercase tracking-wide" style={{ color: 'rgb(var(--ed-fg) / 0.5)' }}>In this video · {inVideo.length}</p>
+          <div className="flex flex-col gap-1 max-h-56 overflow-y-auto">
+            {inVideo.map(g => (
+              <button key={`${g.kind}:${g.id}`} type="button" onClick={() => onEdit(g)}
+                className="flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs"
+                style={{ background: 'rgb(var(--ed-fg) / 0.05)', border: '1px solid rgb(var(--ed-fg) / 0.1)', color: 'rgb(var(--ed-fg))' }}>
+                <span className="truncate">{g.name}{g.kind === 'scene' ? ' · full screen' : g.behind ? ' · behind you' : ''}</span>
+                <span className="shrink-0 tabular-nums" style={{ color: 'rgb(var(--ed-fg) / 0.5)' }}>{clock(g.start_ms)} · Edit</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="flex gap-3 items-start">
         {preview ? <LoopPreview scene={preview.spec} width={150} /> : <div style={{ width: 150, height: 267, borderRadius: 10, background: '#222' }} />}
         <div className="flex flex-col gap-2 min-w-0">

@@ -5,18 +5,19 @@
  * change its size on the preview, its timing on the timeline, as any video on top.
  */
 import { useEffect, useMemo, useState } from 'react'
-import type { Overlay } from '@chai-cut/shared'
+import type { GraphicLayer } from '@chai-cut/shared'
 import { GRAPHIC_COLOURS, graphicColour, graphicFields, graphicName, withGraphicColour, withGraphicText } from '@/lib/shared/graphics'
 import { hostedRenderer } from './GraphicFrame'
 
 
-export function GraphicPanel({ overlay, onChange }: { overlay: Overlay | null; onChange: (u: Partial<Overlay>) => void }) {
-  const g = overlay?.graphic ?? null
+/** `graphic`: the picked one — a graphic on top (overlays) or a full-screen / split one playing in the video's parts */
+export function GraphicPanel({ graphic, onChange }: { graphic: GraphicLayer | null; onChange: (g: GraphicLayer) => void }) {
+  const g = graphic
   const fields = useMemo(() => graphicFields(g?.spec), [g?.spec])
   const [hosted, setHosted] = useState<string | null>(null)
   useEffect(() => { void hostedRenderer().then(setHosted) }, [])
 
-  if (!overlay || !g) {
+  if (!g) {
     return <div data-graphic-panel className="p-4 text-sm" style={{ color: 'rgb(var(--ed-fg) / 0.6)' }}>
       Pick a graphic on the preview (a card, a sticker, a title from your pro edit) to change its words and colours.
     </div>
@@ -41,7 +42,7 @@ export function GraphicPanel({ overlay, onChange }: { overlay: Overlay | null; o
               className="rounded-md px-2.5 py-1.5 text-sm"
               style={{ background: 'rgb(var(--ed-fg) / 0.06)', color: 'rgb(var(--ed-fg))', border: '1px solid rgb(var(--ed-fg) / 0.12)' }}
               value={f.value} maxLength={120} aria-label={f.label}
-              onChange={e => onChange({ graphic: withGraphicText(g, f.path, e.target.value) })} />
+              onChange={e => onChange(withGraphicText(g, f.path, e.target.value))} />
           </label>
         ))}
       </div>}
@@ -50,7 +51,7 @@ export function GraphicPanel({ overlay, onChange }: { overlay: Overlay | null; o
         {GRAPHIC_COLOURS.map(([k, label]) => (
           <label key={k} className="flex items-center gap-2 text-xs" style={{ color: 'rgb(var(--ed-fg) / 0.7)' }}>
             <input type="color" value={graphicColour(g, k)} aria-label={`${label} colour`}
-              onChange={e => onChange({ graphic: withGraphicColour(g, k, e.target.value) })}
+              onChange={e => onChange(withGraphicColour(g, k, e.target.value))}
               style={{ width: 28, height: 28, border: 0, background: 'transparent', padding: 0, cursor: 'pointer' }} />
             {label}
           </label>

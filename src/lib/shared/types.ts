@@ -315,6 +315,9 @@ export interface CropBox {
   mirror?: boolean
   /** A video on a row: its picture turned this many degrees clockwise (0, 90, 180, 270) before its view — a sideways recording put right */
   turn?: number
+  /** A pro edit's full-screen / split graphic playing in this slot, as data (as overlays.graphic): every slot showing the
+   *  same scene video carries it; changed in the Graphic panel, drawn again at export */
+  graphic?: GraphicLayer | null
 }
 
 export interface BoxKeyframe {
