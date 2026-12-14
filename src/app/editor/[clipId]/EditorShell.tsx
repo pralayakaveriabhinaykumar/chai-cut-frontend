@@ -606,7 +606,8 @@ export function EditorShell({
   // tool rail with the options panel closed (a tool opens it), the video, the Preview column on the
   // right at its usual width (Off) and the timeline at its usual height. Sizes dragged while editing
   // last for that visit only; nothing about the layout is remembered.
-  const [optionsOpen, setOptionsOpen] = useState(!!openTool)
+  // (the Pro editor opens on its graphics: the panel open on Effects — the video's graphics, then the styles to add)
+  const [optionsOpen, setOptionsOpen] = useState(!!openTool || proMode)
   // The brand kit's workshop (in the video's place): open when the tool opens; its X or Done closes it, Edit kit
   // opens it again. Closing the options sidebar leaves it open
   const [kitStudio, setKitStudio] = useState(true)
