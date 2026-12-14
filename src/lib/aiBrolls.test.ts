@@ -1,0 +1,59 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { cleanAiBrolls, withAiBrolls, aiBrollCredits } from './aiBrolls'
+
+const photo = (n: number, credit: string) => ({
+  ref: `wikimedia:${n}`, provider: 'wikimedia', kind: 'photo', title: `Charminar ${n}`, preview: '',
+  thumb: `https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/C${n}.jpg/500px-C${n}.jpg`,
+  url: `https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/C${n}.jpg/1280px-C${n}.jpg`, width: 1280, height: 960, duration: 0, credit,
+})
+const video = {
+  ref: 'pixabay:7', provider: 'pixabay', title: 'rain', thumb: 'https://cdn.pixabay.com/video/7/t.jpg', preview: 'https://cdn.pixabay.com/video/7/p.mp4',
+  url: 'https://cdn.pixabay.com/video/7/v.mp4', width: 1280, height: 720, duration: 9,
+}
+const ravi = 'Ravi Kumar · CC BY-SA 4.0 · Wikimedia Commons'
+
+test('a clip note\'s AI B-rolls are made safe: bad ids, bad pictures and broken entries left out', () => {
+  const out = cleanAiBrolls({
+    'part-1': { kind: 'video', start_ms: 3000.4, end_ms: 6000, said: 'it rained all night', queries: ['rain on a street', 7], alts: [video], at: 0 },
+    'photo-1': { kind: 'photo', start_ms: 12000, end_ms: 14500, said: 'Charminar daggara', queries: ['Charminar crowd'], photo: 'Charminar', alts: [video, photo(1, ravi)], at: 1 },
+    'bad id!': { kind: 'video', start_ms: 0, end_ms: 1, said: '', queries: [], alts: [video], at: 0 },
+    'no-pick': { kind: 'video', start_ms: 0, end_ms: 2000, said: '', queries: [], alts: [video], at: 3 },
+    'evil': { kind: 'video', start_ms: 0, end_ms: 2000, said: '', queries: [], alts: [{ ...video, thumb: 'javascript:alert(1)' }], at: 0 },
+  })
+  assert.deepEqual(Object.keys(out), ['part-1', 'photo-1'])
+  assert.equal(out['part-1'].start_ms, 3000)
+  assert.deepEqual(out['part-1'].queries, ['rain on a street'])
+  assert.equal(out['photo-1'].alts[1].kind, 'photo')
+  assert.equal(out['photo-1'].alts[1].credit, ravi)
+  assert.equal(out['photo-1'].photo, 'Charminar')
+  assert.deepEqual(cleanAiBrolls(null), {})
+  assert.deepEqual(cleanAiBrolls([1, 2]), {})
+})
+
+test('saved with the note: only those still in the clip; none left: the note as it was', () => {
+  const all = cleanAiBrolls({
+    a: { kind: 'video', start_ms: 3000, end_ms: 6000, said: 's', queries: ['q'], alts: [video], at: 0 },
+    b: { kind: 'photo', start_ms: 9000, end_ms: 11000, said: 's', queries: ['q'], alts: [photo(1, ravi)], at: 0 },
+  })
+  const layers = { v: 1 as const, rows: ['r'], cut: [], parts: [] }
+  const saved = withAiBrolls(layers, all, id => id === 'b') as typeof layers & { aiBrolls: Record<string, unknown> }
+  assert.deepEqual(Object.keys(saved.aiBrolls), ['b'])
+  assert.deepEqual(saved.rows, ['r'])
+  assert.equal(withAiBrolls(layers, all, () => false), layers)
+  assert.equal(withAiBrolls(null, {}, () => true), null)
+  // (no note yet: an empty one is made to carry them)
+  assert.deepEqual(Object.keys((withAiBrolls(null, all, () => true) as { aiBrolls: object }).aiBrolls), ['a', 'b'])
+})
+
+test('credits: the photos shown, each once, in time order — not videos, not photos taken out or hidden', () => {
+  const sita = 'Sita · CC BY 4.0 · Wikimedia Commons'
+  const all = cleanAiBrolls({
+    late: { kind: 'photo', start_ms: 20000, end_ms: 22000, said: 's', queries: ['q'], alts: [photo(1, ravi)], at: 0 },
+    early: { kind: 'photo', start_ms: 3000, end_ms: 5000, said: 's', queries: ['q'], alts: [photo(2, sita)], at: 0 },
+    again: { kind: 'photo', start_ms: 30000, end_ms: 32000, said: 's', queries: ['q'], alts: [photo(1, ravi)], at: 0 },
+    gone: { kind: 'photo', start_ms: 40000, end_ms: 42000, said: 's', queries: ['q'], alts: [photo(3, 'X · CC0 · Wikimedia Commons')], at: 0 },
+    vid: { kind: 'video', start_ms: 50000, end_ms: 52000, said: 's', queries: ['q'], alts: [video], at: 0 },
+  })
+  assert.deepEqual(aiBrollCredits(all, id => id !== 'gone'), [`Photo: ${sita}`, `Photo: ${ravi}`])
+})

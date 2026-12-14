@@ -126,8 +126,10 @@ import { AccountBanner } from '@/components/notices/AccountBanner'
 import { toast, dismissToast, showOnScreen, watchActivity } from '@/components/notices/store'
 import { TransitionsPanel, TRANSITION_DEFAULT_MS, TRANSITION_KINDS, playedTransitionMs, type TransitionJoin } from '@/components/editor/TransitionsPanel'
 import { transcriptWindowQuery } from '@/modules/editor/transcriptWindow'
+import { AiBrollPanel, type AiBrollSuggestion, type AiBrollInClip } from '@/components/editor/AiBrollPanel'
+import { cleanAiBrolls, withAiBrolls, aiBrollCredits, type AiBrollInfo } from '@/lib/aiBrolls'
 
-type Tool = 'format' | 'subjects' | 'hook' | 'frames' | 'captions' | 'transitions' | 'text' | 'templates' | 'media' | 'music' | 'cleanup' | 'post' | 'thumbnail' | 'brand' | 'graphic' | 'effects'
+type Tool = 'format' | 'subjects' | 'hook' | 'frames' | 'captions' | 'transitions' | 'text' | 'templates' | 'media' | 'brolls' | 'music' | 'cleanup' | 'post' | 'thumbnail' | 'brand' | 'graphic' | 'effects'
 /** Media: the user's imported media, or Library (stock footage) */
 type MediaFilter = 'all' | 'video' | 'audio' | 'image'
 /** 'retrying': no answer (the connection); 'refused': the server answered with a failure — both tried again */
@@ -141,6 +143,8 @@ export interface AiMade {
   caption_style: (Partial<CaptionStyle> & Record<string, unknown>) | null
   text_overlays: TextOverlay[]
   overlays: Overlay[]
+  /** Its note (which parts are B-roll, its AI B-rolls' words and candidates); absent in copies kept before 2026-12-14 */
+  layers?: unknown
 }
 
 interface Props {
@@ -287,6 +291,12 @@ const TOOLS: { id: Tool; label: string; title: string; hint: React.ReactNode; ic
     id: 'media', label: 'Media', title: 'Media',
     hint: 'Everything you put on top of the clip: your own videos, B-roll (stock footage) and photos. Add them, then set where they play, which part and their sound.',
     icon: <><rect x="2.5" y="6.5" width="13" height="11" rx="2" stroke="currentColor" strokeWidth="1.8" fill="none" /><path d="M15.5 10.5l5-2.5v8l-5-2.5" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" fill="none" /><path d="M6 3.5h11" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></>,
+  },
+  // (user, 2026-12-14: its own section — Get B-rolls, and the AI B-rolls Make my clips put in)
+  {
+    id: 'brolls', label: 'AI B-rolls', title: 'AI B-rolls',
+    hint: 'The AI reads what is said and finds a stock video or a real photo for the moments where a picture helps, full screen — as Make my clips does. See why it picked each one, add, swap or remove them. Free.',
+    icon: <><rect x="2.5" y="5" width="15" height="14" rx="2.5" stroke="currentColor" strokeWidth="1.8" fill="none" /><path d="M8 9.5v5l4-2.5z" fill="currentColor" /><path d="M19.5 2.5l.7 1.6 1.6.7-1.6.7-.7 1.6-.7-1.6-1.6-.7 1.6-.7z" fill="currentColor" /></>,
   },
   {
     id: 'music', label: 'Music', title: 'Music',
@@ -1001,6 +1011,11 @@ export function EditorShell({
     const c = clip as Clip & { title?: string | null; post_caption?: string | null; hashtags?: string[] | null }
     return { title: c.title ?? null, post_caption: c.post_caption ?? null, hashtags: c.hashtags ?? null }
   })
+  // The clip's AI B-rolls (lib/aiBrolls.ts): what each B-roll part or full-frame photo the AI put in was
+  // picked for, by its id — kept in the clip's note (the save reads the ref, so it is always the latest)
+  const [aiBrolls, setAiBrollsState] = useState<Record<string, AiBrollInfo>>(() => cleanAiBrolls((savedClip as unknown as { layers?: { aiBrolls?: unknown } | null }).layers?.aiBrolls))
+  const aiBrollsRef = useRef(aiBrolls)
+  const setAiBrolls = (next: Record<string, AiBrollInfo>) => { aiBrollsRef.current = next; setAiBrollsState(next) }
   // The export's problem (user, 2026-11-12): what failed (title), why in plain words (detail: friendlyError —
   // never the server's raw text) and what Try again does
   const [exportError, setExportErrorState] = useState<{ title: string; detail: string; retry: 'export' | 'cancel' } | null>(null)
@@ -1768,9 +1783,11 @@ export function EditorShell({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           segments: saved.rows,
-          layers: withExportMark(withGroupsSaved(withCaptionParts(withLanes(saved.layers, [...overlays, ...textOverlays, ...audioTracks], belowRowsRef.current), useCaptionStore.getState().captionParts),
+          layers: withAiBrolls(withExportMark(withGroupsSaved(withCaptionParts(withLanes(saved.layers, [...overlays, ...textOverlays, ...audioTracks], belowRowsRef.current), useCaptionStore.getState().captionParts),
             cleanGroups(useGroupStore.getState().groups, id => editor.segments.some(s => s.id === id) || [...overlays, ...textOverlays, ...audioTracks].some(x => x.id === id))),
             editedSinceExportRef.current),
+            // (only those still in the clip: a B-roll part or a photo)
+            aiBrollsRef.current, id => segments.some(s => s.id === id && isShot(s, mainVideoId)) || overlays.some(o => o.id === id)),
           captionStyle, textOverlays, audioTracks, transitions, filters,
           // A photo on a higher track is drawn over one on a lower track (the export orders photos by z_index)
           overlays: overlays.map(o => (o.type === 'image' && o.track != null ? { ...o, z_index: o.track + 1 } : o)),
@@ -3797,7 +3814,8 @@ export function EditorShell({
     if (backTo) {
       // The rows as the AI saved them, through the same path as opening the clip
       const { loaded, trims: madeTrims } = stateFromRows({
-        rows: backTo.segments, layers: null, mainVideoId: (savedClip as unknown as { video_id: string }).video_id,
+        // (its note: its B-roll parts on the B-roll lane — the AI's own note only, nothing added by hand)
+        rows: backTo.segments, layers: backTo.layers ?? null, mainVideoId: (savedClip as unknown as { video_id: string }).video_id,
         startMs: backTo.start_ms, endMs: backTo.end_ms, trimRanges: backTo.trim_ranges,
         overlays: backTo.overlays, textOverlays: backTo.text_overlays, audioTracks: [], transitions: [],
       })
@@ -3814,11 +3832,14 @@ export function EditorShell({
       useCaptionStore.setState(st => ({ captionParts: [], pickedCaptionPart: null, captionStyle: { ...st.captionStyle, ...look } }))
       // The brand as the AI left it (a kit put on by hand since comes off with what it changed); groups were by hand
       setBrandOn(backTo.brand)
+      // Its AI B-rolls as the AI put them in
+      setAiBrolls(cleanAiBrolls((backTo.layers as { aiBrolls?: unknown } | null | undefined)?.aiBrolls))
       useGroupStore.setState({ groups: [] })
     } else {
       useEditorStore.setState({ segments: [], keyframes: {}, trims: [], activeSegmentId: null, activeBoxId: null, clipRange: rangeBack })
       addFormat(0, origEnd - origStart, 'vertical', getVideoAR())
       useMediaStore.setState({ overlays: [], textOverlays: [], audioTracks: [], transitions: [], filters: noFilters, activeOverlayId: null })
+      setAiBrolls({})
       // Explicit defaults (not blanks): the save only writes caption fields that have a value
       useCaptionStore.setState(st => ({
         // (one caption style for the whole clip again: no parts)
@@ -6460,12 +6481,180 @@ export function EditorShell({
         })
       }
       // The post caption keeps the shown photos' credits (the save writes the same: services/clips.ts)
-      setPostText(p => ({ ...p, post_caption: syncPhotoCredits(p.post_caption, brollPhotoCredits(useEditorStore.getState().segments)) }))
+      syncCredits()
     } catch (e) {
       notifyLocked(e instanceof Error ? e.message : alt.kind === 'photo' ? 'Could not add that photo' : 'Could not add that video')
     } finally {
       setSwappingBroll(null)
     }
+  }
+  // ── AI B-rolls (user, 2026-12-14: its own tool — Get B-rolls, and what Make my clips put in) ──────────
+  // Each one full screen: a stock video on the B-roll lane, a Commons photo as a full-frame photo (cropped
+  // to the reel when it is saved: api/stock/photos/reel). What each was picked for is in aiBrolls.
+
+  /** The post caption keeps the shown Commons photos' credits — frame photos and full-screen AI ones (the save writes the same: services/clips.ts) */
+  function syncCredits() {
+    const shown = new Set(useMediaStore.getState().overlays.filter(o => !o.hidden).map(o => o.id))
+    const credits = [...new Set([...brollPhotoCredits(useEditorStore.getState().segments), ...aiBrollCredits(aiBrollsRef.current, id => shown.has(id))])]
+    setPostText(p => {
+      const next = syncPhotoCredits(p.post_caption, credits)
+      return next === p.post_caption ? p : { ...p, post_caption: next }
+    })
+  }
+  const [aiSuggestions, setAiSuggestions] = useState<AiBrollSuggestion[] | null>(null)
+  const [aiFinding, setAiFinding] = useState(false)
+  const [aiError, setAiError] = useState<string | null>(null)
+  // How much B-roll Get B-rolls finds (1 Minimal … 5 Max; 3 = as Make my clips), kept in this browser
+  const [aiLevel, setAiLevelState] = useState(3)
+  const [aiUsedLevel, setAiUsedLevel] = useState<number | null>(null)
+  useEffect(() => {
+    const v = Number(window.localStorage.getItem('aiBrollLevel'))
+    if (Number.isInteger(v) && v >= 1 && v <= 5) setAiLevelState(v)
+  }, [])
+  const setAiLevel = (v: number) => {
+    setAiLevelState(v)
+    try { window.localStorage.setItem('aiBrollLevel', String(v)) } catch { /* private mode */ }
+  }
+  /** What is being added (`s<index>`) or swapped (an id) */
+  const [aiBusy, setAiBusy] = useState<string | null>(null)
+  // The AI B-rolls still in the clip, where they show now (moved or trimmed since, perhaps)
+  const aiInClip = useMemo<AiBrollInClip[]>(() => Object.entries(aiBrolls).flatMap(([id, info]) => {
+    const shot = shots.find(s => s.id === id)
+    if (shot) return [{ id, start_ms: shot.start_ms, end_ms: shot.end_ms, hidden: !!shot.crop_boxes[0]?.hidden, info }]
+    const o = overlays.find(x => x.id === id)
+    return o ? [{ id, start_ms: o.start_ms, end_ms: o.end_ms, hidden: !!o.hidden, info }] : []
+  }).sort((a, b) => a.start_ms - b.start_ms), [aiBrolls, shots, overlays])
+  // A photo taken out or hidden anywhere (the timeline too): its credit leaves the post caption
+  const aiPhotosShown = aiInClip.filter(b => b.info.kind === 'photo' && !b.hidden).map(b => `${b.id}:${b.info.at}`).join()
+  const aiPhotosSeenRef = useRef(aiPhotosShown)
+  useEffect(() => {
+    if (aiPhotosSeenRef.current === aiPhotosShown) return
+    aiPhotosSeenRef.current = aiPhotosShown
+    syncCredits()
+  }, [aiPhotosShown]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** Get B-rolls: Make my clips' picking on the clip as it is now (the words where they are heard, so the times are the timeline's) */
+  async function findAiBrolls() {
+    if (aiFinding) return
+    if (!words.length) { setAiError('This clip has no words yet: make its captions first (Captions), then try again.'); return }
+    setAiFinding(true); setAiError(null)
+    try {
+      const res = await fetch(`/api/clips/${clip.id}/ai-brolls`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          words: words.map(w => ({ word: w.word, start_ms: w.start_ms, end_ms: w.end_ms })),
+          start_ms: rawClip.start_ms, end_ms: rawClip.start_ms + clipLengthMs, level: aiLevel,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error ?? 'Could not find B-rolls right now. Try again in a moment.')
+      setAiSuggestions(Array.isArray(data.suggestions) ? data.suggestions : [])
+      setAiUsedLevel(aiLevel)
+    } catch (e) {
+      setAiError(e instanceof Error ? e.message : 'Could not find B-rolls right now. Try again in a moment.')
+    } finally {
+      setAiFinding(false)
+    }
+  }
+
+  /** One stock video or Commons photo put in full screen over [start, end]: its id (the B-roll part or the photo) */
+  async function putAiBroll(c: AiBrollInfo['alts'][number], start: number, end: number): Promise<string> {
+    if (c.kind === 'photo') {
+      const res = await fetch('/api/stock/photos/reel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ref: c.ref }) })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error ?? 'Could not add that photo')
+      const id = crypto.randomUUID()
+      // (the whole frame: the saved photo is already the reel's shape; under other photos and the logo)
+      setOverlays(prev => [...prev, {
+        id, clip_id: clip.id, type: 'image' as const, storage_path: data.storage_path, preview_url: data.preview_url || undefined,
+        source_video_id: null, source_offset_ms: 0, x: 0, y: 0, w: 1, h: 1, start_ms: start, end_ms: end, z_index: 0,
+        created_at: new Date().toISOString(),
+      }])
+      return id
+    }
+    const videoId = await importStock(c)
+    return placeBroll(videoId, start, end, 'broll', freeTrack(start, end))
+  }
+
+  async function addAiBroll(index: number, alt: number) {
+    const s = aiSuggestions?.[index]
+    const c = s?.alts[alt]
+    if (!s || !c || aiBusy) return
+    const start = Math.max(0, Math.round(s.start_ms)), end = Math.min(MAX_CLIP_MS, Math.round(s.end_ms))
+    if (end - start < 500 || rangeBlocked(start, end)) return
+    setAiBusy(`s${index}`)
+    try {
+      const id = await putAiBroll(c, start, end)
+      setAiBrolls({ ...aiBrollsRef.current, [id]: {
+        kind: c.kind === 'photo' ? 'photo' : 'video', start_ms: start, end_ms: end, said: s.said, queries: s.queries,
+        ...(s.photo ? { photo: s.photo } : {}), alts: s.alts, at: alt,
+      } })
+      setAiSuggestions(list => (list ? list.filter((_, k) => k !== index) : list))
+      syncCredits()
+      seekToMs(start)
+    } catch (e) {
+      notifyLocked(e instanceof Error ? e.message : 'Could not add that B-roll')
+    } finally {
+      setAiBusy(null)
+    }
+  }
+
+  const isAiShot = (id: string) => useEditorStore.getState().segments.some(s => s.id === id && isShot(s, mainVideoId))
+
+  /** Show another of the candidates the AI found for that moment: in place when it's the same kind, else the new one where the old one was */
+  async function swapAiBroll(b: AiBrollInClip, alt: number) {
+    const c = b.info.alts[alt]
+    if (!c || aiBusy) return
+    const shot = isAiShot(b.id)
+    if (blocked(shot ? { kind: 'broll', id: b.id } : { kind: 'photo', id: b.id })) return
+    setAiBusy(b.id)
+    try {
+      const info: AiBrollInfo = { ...b.info, kind: c.kind === 'photo' ? 'photo' : 'video', at: alt }
+      if (c.kind !== 'photo' && shot) {
+        const videoId = await importStock(c)
+        const box = useEditorStore.getState().segments.find(s => s.id === b.id)?.crop_boxes[0]
+        if (box) updateBoxSource(b.id, box.id, videoId, 0)
+        setAiBrolls({ ...aiBrollsRef.current, [b.id]: info })
+      } else if (c.kind === 'photo' && !shot) {
+        const res = await fetch('/api/stock/photos/reel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ref: c.ref }) })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(data.error ?? 'Could not add that photo')
+        updateOverlay(b.id, { storage_path: data.storage_path, preview_url: data.preview_url || undefined })
+        setAiBrolls({ ...aiBrollsRef.current, [b.id]: info })
+      } else {
+        const id = await putAiBroll(c, b.start_ms, b.end_ms)
+        if (shot) removeBrollShot(b.id)
+        else deleteOverlay(b.id)
+        const { [b.id]: _was, ...rest } = aiBrollsRef.current // eslint-disable-line @typescript-eslint/no-unused-vars
+        setAiBrolls({ ...rest, [id]: info })
+      }
+      syncCredits()
+    } catch (e) {
+      notifyLocked(e instanceof Error ? e.message : c.kind === 'photo' ? 'Could not add that photo' : 'Could not add that video')
+    } finally {
+      setAiBusy(null)
+    }
+  }
+
+  function removeAiBroll(b: AiBrollInClip) {
+    if (isAiShot(b.id)) {
+      if (blocked({ kind: 'broll', id: b.id })) return
+      removeBroll(b.id)
+    } else {
+      if (blocked({ kind: 'photo', id: b.id })) return
+      deleteOverlay(b.id)
+      if (activeOverlayId === b.id) setActiveOverlayId(null)
+    }
+    const { [b.id]: _was, ...rest } = aiBrollsRef.current // eslint-disable-line @typescript-eslint/no-unused-vars
+    setAiBrolls(rest)
+    syncCredits()
+  }
+
+  function selectAiBroll(b: AiBrollInClip) {
+    pause()
+    seekToMs(b.start_ms)
+    if (isAiShot(b.id)) pickShot(b.id, true)
+    else pickPhoto(b.id)
   }
   async function addStockBroll(item: StockResult, lengthMs: number, atMs?: number) {
     const at = Math.max(0, Math.min(atMs ?? currentTimeMs, clipLengthMs - 500))
@@ -9022,6 +9211,11 @@ export function EditorShell({
               )
             })()}
 
+            {tool === 'brolls' && (
+              <AiBrollPanel level={aiLevel} usedLevel={aiUsedLevel} onLevel={setAiLevel} inClip={aiInClip} suggestions={aiSuggestions} finding={aiFinding} error={aiError} busyKey={aiBusy}
+                onFind={findAiBrolls} onAdd={addAiBroll} onDismiss={i => setAiSuggestions(list => (list ? list.filter((_, k) => k !== i) : list))}
+                onSeek={ms => { pause(); seekToMs(ms) }} onSelect={selectAiBroll} onSwap={swapAiBroll} onRemove={removeAiBroll} />
+            )}
             {tool === 'effects' && <EffectsPanel matchLook={lookInUse(overlays)} onAdd={(g, ms) => addGraphicAt(g, ms, currentTimeMs)} />}
 
             {tool === 'graphic' && (() => {

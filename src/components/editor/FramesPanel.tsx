@@ -72,7 +72,7 @@ function BrollSwap({ pick, busy, onPick }: { pick: BrollPick; busy: boolean; onP
         {pick.query && <span className="text-[10.5px] truncate flex-1 min-w-0" style={{ color: 'rgb(var(--ed-fg) / 0.45)' }} title={`Searched for \u201c${pick.query}\u201d`}>{'\u201c'}{pick.query}{'\u201d'}</span>}
         <button onClick={() => onPick((at + 1) % pick.alts.length)} disabled={busy}
           className="ml-auto shrink-0 h-6 px-2 rounded-md text-[11px] font-semibold disabled:opacity-50"
-          style={{ background: 'var(--ed-accent)', color: 'var(--ed-accent-ink, #0b0b0b)' }}
+          style={{ background: 'var(--ed-accent, #C8FF00)', color: 'var(--ed-accent-ink, #0b0b0b)' }}
           title="Show the next stock video or photo the AI found for this moment">
           {busy ? 'Adding\u2026' : 'Swap'}
         </button>
@@ -82,7 +82,7 @@ function BrollSwap({ pick, busy, onPick }: { pick: BrollPick; busy: boolean; onP
           <button key={a.ref} onClick={() => i !== at && onPick(i)} disabled={busy} aria-pressed={i === at}
             title={`${a.kind === 'photo' ? 'Photo: ' : ''}${a.title}${a.credit ? ` (${a.credit})` : ''}${i === at ? ' (shown)' : ''}`}
             className="relative shrink-0 w-12 h-12 rounded-md overflow-hidden disabled:opacity-60"
-            style={{ boxShadow: i === at ? '0 0 0 2px var(--ed-accent)' : 'inset 0 0 0 1px rgb(var(--ed-fg) / 0.12)' }}>
+            style={{ boxShadow: i === at ? '0 0 0 2px var(--ed-accent, #C8FF00)' : 'inset 0 0 0 1px rgb(var(--ed-fg) / 0.12)' }}>
             {a.thumb
               ? <img src={a.thumb} alt="" loading="lazy" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
               : <span className="block w-full h-full" style={{ background: 'rgb(var(--ed-fg) / 0.08)' }} />}
