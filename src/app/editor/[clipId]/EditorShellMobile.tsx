@@ -1,5 +1,9 @@
 'use client'
 
+import { EffectsPanel } from '@/components/editor/EffectsPanel'
+import { GraphicPanel } from '@/components/editor/GraphicPanel'
+import { lookInUse, timedGraphic } from '@/lib/shared/graphicLibrary'
+import type { GraphicLayer } from '@chai-cut/shared'
 import React, { useState, useEffect, useRef, useMemo } from 'react'
 import type {
   Clip, Segment, CropBox, BoxKeyframe, CaptionStyle, TextOverlay,
@@ -39,7 +43,7 @@ import { askConfirm } from '@/components/notices/store'
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
-type MobileTab = 'timeline' | 'crop' | 'captions' | 'text' | 'audio' | 'filters' | 'export'
+type MobileTab = 'timeline' | 'crop' | 'captions' | 'text' | 'effects' | 'audio' | 'filters' | 'export'
 type SaveState = 'idle' | 'saving' | 'saved' | 'error' | 'retrying'
 
 interface SegmentRow extends Omit<Segment, never> {
@@ -72,6 +76,8 @@ const TABS: { id: MobileTab; icon: string; label: string }[] = [
   { id: 'crop', icon: '⊡', label: 'Crop' },
   { id: 'captions', icon: 'CC', label: 'Captions' },
   { id: 'text', icon: 'T', label: 'Text' },
+  // (the pro edit's graphics: add one, or change the picked one's words and colours)
+  { id: 'effects', icon: '★', label: 'Effects' },
   { id: 'audio', icon: '♪', label: 'Audio' },
   { id: 'filters', icon: '✦', label: 'Filters' },
   { id: 'export', icon: '↓', label: 'Export' },
@@ -228,6 +234,25 @@ export function EditorShellMobile({
 
   // ── Local UI state ────────────────────────────────────────────────────────────
   const [activeTab, setActiveTab] = useState<MobileTab>('timeline')
+  /** A tap on something on the preview: a graphic opens its words and colours (Effects tab) */
+  function pickOverlay(id: string | null) {
+    setActiveOverlayId(id)
+    if (id && useMediaStore.getState().overlays.find(o => o.id === id)?.graphic) setActiveTab('effects')
+  }
+  /** A graphic from Effects & styles at the playhead, picked to put its words in */
+  function addGraphic(graphic: GraphicLayer, ms: number) {
+    const len = clip.end_ms - clip.start_ms
+    const at = Math.max(0, Math.min(usePlayerStore.getState().currentTimeMs, len - 500))
+    const end = Math.min(len, at + ms)
+    const id = crypto.randomUUID()
+    setOverlays(prev => [...prev, {
+      id, clip_id: clip.id, type: 'video' as const, storage_path: null, source_video_id: null, source_offset_ms: 0,
+      x: 0, y: 0, w: 1, h: 1, start_ms: at, end_ms: end, z_index: prev.length + 1, created_at: new Date().toISOString(), muted: true,
+      graphic: timedGraphic(graphic, end - at),
+    }])
+    setActiveOverlayId(id)
+    seekToMs(at + Math.min(800, (end - at) / 2))
+  }
   // Google Analytics (lib/analytics.ts): each tab opened by name (not the one it opens on)
   const tabSeen = useRef(false)
   useEffect(() => {
@@ -805,7 +830,7 @@ export function EditorShellMobile({
                 skipTransitionRef={skipCanvasTransitionRef}
                 words={displayWords} captionStyle={captionStyle} captionTextCase={captionTextCase} showCaptions={showCaptions}
                 overlays={overlays} activeOverlayId={activeOverlayId}
-                onOverlayChange={updateOverlay} onSelectOverlay={setActiveOverlayId} onDeleteOverlay={askDeleteOverlay}
+                onOverlayChange={updateOverlay} onSelectOverlay={pickOverlay} onDeleteOverlay={askDeleteOverlay}
                 textOverlays={textOverlays} activeTextOverlayId={activeTextOverlayId}
                 onTextOverlayChange={updateTextOverlay} onSelectTextOverlay={setActiveTextOverlayId} onDeleteTextOverlay={askDeleteTextOverlay}
                 onCaptionPositionChange={(y, x) => updateCaptionStyle({ position_y: y, position_x: x })}
@@ -1175,6 +1200,21 @@ export function EditorShellMobile({
               </div>
             )}
 
+            {activeTab === 'effects' && (() => {
+              const g = activeOverlayId ? overlays.find(o => o.id === activeOverlayId && o.graphic) ?? null : null
+              return (
+                <div style={{ padding: 12 }} data-graphic-panel>
+                  {g ? <>
+                    <GraphicPanel overlay={g} onChange={u => updateOverlay(g.id, u)} />
+                    <button type="button" onClick={() => setActiveOverlayId(null)}
+                      style={{ margin: '4px 16px 16px', padding: '8px 12px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.15)', background: 'transparent', color: 'rgba(255,255,255,0.8)', fontSize: 13 }}>
+                      ← All effects
+                    </button>
+                  </> : <EffectsPanel matchLook={lookInUse(overlays)} onAdd={(graphic, ms) => addGraphic(graphic, ms)} />}
+                </div>
+              )
+            })()}
+
             {activeTab === 'audio' && (
               <div style={{ padding: 12 }}>
                 <AudioMixerPanel tracks={audioTracks}
@@ -1211,7 +1251,7 @@ export function EditorShellMobile({
                       skipTransitionRef={skipCanvasTransitionRef}
                       words={displayWords} captionStyle={captionStyle} captionTextCase={captionTextCase} showCaptions={showCaptions}
                       overlays={overlays} activeOverlayId={activeOverlayId}
-                      onOverlayChange={updateOverlay} onSelectOverlay={setActiveOverlayId} onDeleteOverlay={askDeleteOverlay}
+                      onOverlayChange={updateOverlay} onSelectOverlay={pickOverlay} onDeleteOverlay={askDeleteOverlay}
                       textOverlays={textOverlays} activeTextOverlayId={activeTextOverlayId}
                       onTextOverlayChange={updateTextOverlay} onSelectTextOverlay={setActiveTextOverlayId} onDeleteTextOverlay={askDeleteTextOverlay}
                       onCaptionPositionChange={(y, x) => updateCaptionStyle({ position_y: y, position_x: x })}
