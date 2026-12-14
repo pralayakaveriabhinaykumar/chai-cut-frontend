@@ -53,7 +53,7 @@ function Thumb({ a, size = 48, picked, onClick, disabled }: { a: BrollAlt; size?
       </span>
     </>
   )
-  const style = { width: size, height: size, boxShadow: picked ? '0 0 0 2px var(--ed-accent)' : 'inset 0 0 0 1px rgb(var(--ed-fg) / 0.12)' }
+  const style = { width: size, height: size, boxShadow: picked ? '0 0 0 2px var(--ed-accent, #C8FF00)' : 'inset 0 0 0 1px rgb(var(--ed-fg) / 0.12)' }
   const title = `${a.kind === 'photo' ? 'Photo: ' : 'Video: '}${a.title}${a.credit ? ` (${a.credit})` : ''}`
   return onClick
     ? (
@@ -119,7 +119,7 @@ function LevelSlider({ value, onChange, disabled }: { value: number; onChange: (
   return (
     <div ref={ref} role="slider" tabIndex={disabled ? -1 : 0} aria-label="How much B-roll" aria-valuemin={1} aria-valuemax={5} aria-valuenow={value}
       aria-valuetext={BROLL_LEVEL_NAMES[value - 1]} aria-disabled={disabled || undefined}
-      className="relative shrink-0 select-none outline-none focus-visible:ring-2 focus-visible:ring-[var(--ed-accent)]"
+      className="relative shrink-0 select-none outline-none focus-visible:ring-2 focus-visible:ring-[var(--ed-accent,#C8FF00)]"
       style={{ width: W, height: H, borderRadius: H / 2, background: '#3a3a3c', touchAction: 'none', cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.6 : 1 }}
       onPointerDown={e => { if (disabled) return; dragging.current = true; e.currentTarget.setPointerCapture(e.pointerId); set(at(e.clientX)) }}
       onPointerMove={e => { if (dragging.current) set(at(e.clientX)) }}
@@ -141,7 +141,7 @@ function LevelSlider({ value, onChange, disabled }: { value: number; onChange: (
 }
 
 const btn = 'h-7 px-2.5 rounded-md text-[11.5px] font-semibold disabled:opacity-50 transition-colors'
-const accent = { background: 'var(--ed-accent)', color: 'var(--ed-accent-ink, #0b0b0b)' }
+const accent = { background: 'var(--ed-accent, #C8FF00)', color: 'var(--ed-accent-ink, #0b0b0b)' }
 const plain = { background: 'rgb(var(--ed-fg) / 0.08)', color: 'var(--ed-text)' }
 
 function SuggestionCard({ s, busy, onAdd, onDismiss, onSeek }: {
