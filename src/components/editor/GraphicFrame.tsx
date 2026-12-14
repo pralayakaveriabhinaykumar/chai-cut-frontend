@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Overlay } from '@chai-cut/shared'
 import { liveTime } from '@/modules/player/store'
 import { sceneForPreview } from '@/lib/shared/graphics'
+import { boxKey, useGraphicBoxes, usableBox } from '@/modules/editor/graphicBoxes'
 
 let rendererVersion: Promise<string | null> | null = null
 /** The renderer this website has (public/scenes/version.json): a graphic drawn with another may look a little different */
@@ -108,5 +109,55 @@ export function GraphicFrame({ overlay, onBox, onError, onReady }: Props) {
         }}
       />
     </div>
+  )
+}
+
+/**
+ * Measures, once the editor is open, where each pro edit graphic really is (useGraphicBoxes): one hidden renderer
+ * frame, the graphics one after another (~50–100 ms each). Then a click on the preview picks the graphic under the
+ * pointer, not whichever full-frame box lies on top. Only graphics not measured yet (or changed since); nothing saved.
+ */
+export function GraphicMeasurer({ overlays }: { overlays: Overlay[] }) {
+  const frame = useRef<HTMLIFrameElement>(null)
+  const [loaded, setLoaded] = useState(false)
+  const boxes = useGraphicBoxes(s => s.boxes)
+  const setBox = useGraphicBoxes(s => s.set)
+  const busy = useRef<string | null>(null)
+  const todo = overlays.filter(o => o.graphic?.spec && !(boxKey(o.id, o.graphic.spec) in boxes))
+  const next = todo[0] ?? null
+  const nextKey = next?.graphic?.spec ? boxKey(next.id, next.graphic.spec) : null
+
+  useEffect(() => {
+    const on = (e: MessageEvent) => {
+      if (e.source !== frame.current?.contentWindow) return
+      const m = e.data as { type?: string; id?: string; box?: unknown }
+      if (m?.type === 'scene:loaded') setLoaded(true)
+      else if ((m?.type === 'scene:ready' || m?.type === 'scene:error') && m.id && m.id === busy.current) {
+        busy.current = null
+        setBox(m.id, usableBox(m.box))
+      }
+    }
+    window.addEventListener('message', on)
+    return () => window.removeEventListener('message', on)
+  }, [setBox])
+
+  useEffect(() => {
+    if (!loaded || !next || !nextKey || busy.current === nextKey) return
+    busy.current = nextKey
+    const spec = next.graphic!.spec
+    frame.current?.contentWindow?.postMessage({
+      type: 'scene:setup', id: nextKey, scene: sceneForPreview(spec), width: Number(spec.width) || 1080, height: Number(spec.height) || 1920,
+      fontDir: `${window.location.origin}/caption-fonts`, t: 0,
+    }, '*')
+    // (a renderer that never answers does not hold the rest up)
+    const give = setTimeout(() => { if (busy.current === nextKey) { busy.current = null; setBox(nextKey, null) } }, 8000)
+    return () => clearTimeout(give)
+  }, [loaded, next, nextKey, setBox])
+
+  if (!overlays.some(o => o.graphic?.spec)) return null
+  return (
+    <iframe ref={frame} src="/scenes/scenes.html" title="graphic measure" sandbox="allow-scripts" aria-hidden="true" tabIndex={-1}
+      onLoad={() => setLoaded(true)}
+      style={{ position: 'fixed', left: -12000, top: 0, width: 1080, height: 1920, border: 0, visibility: 'hidden', pointerEvents: 'none' }} />
   )
 }

@@ -30,7 +30,8 @@ import { drawWatermark } from './watermark'
 import { isBrandFont } from '@/lib/shared/brandKit'
 import { VIDEO_FONTS } from '@/lib/shared/videoFonts'
 import { ensureBrandFont } from './brandFonts'
-import { GraphicFrame } from './GraphicFrame'
+import { GraphicFrame, GraphicMeasurer } from './GraphicFrame'
+import { boxKey, useGraphicBoxes, usableBox } from '@/modules/editor/graphicBoxes'
 import type { PartMove } from '@/lib/shared/templates'
 import { CaptionScan } from './CaptionScan'
 import { gradientOf, gradientContext, emptyBox, type TextBox } from '@/modules/captions/gradient'
@@ -3060,6 +3061,8 @@ export function OutputCanvas({
       {/* The face cam's circle: drag it anywhere (over the Screen too), its corner to resize */}
       {onFrameFaceChange && activeSegment && isFrameLayout(activeSegment.layout) && FRAME_TEMPLATES[activeSegment.layout].movable !== undefined
         && <MovableAreaBox seg={activeSegment} onChange={onFrameFaceChange} />}
+      {/* (where each pro edit graphic really is, measured once the editor opens: a click picks the one under it) */}
+      <GraphicMeasurer overlays={overlays} />
       {/* Image overlay boxes */}
       {activeOverlays.map(ov => (
         <OverlayBox
@@ -3655,7 +3658,9 @@ function OverlayBox({ overlay, passive = false, isActive: picked, onChange, onSe
   useEffect(() => { if (!isActive && !overlay.graphic?.edited) setLiveShown(false) }, [isActive, overlay.graphic?.edited])
   // where a click picks a graphic: the part of the frame it really takes (its box covers the whole frame — a click on
   // the speaker picked the card), once the live renderer has measured it
-  const hitBox = !passive && overlay.graphic?.box && overlay.graphic.box[2] > 0.02 && overlay.graphic.box[3] > 0.02 ? overlay.graphic.box : null
+  const measured = useGraphicBoxes(s => (overlay.graphic?.spec ? s.boxes[boxKey(overlay.id, overlay.graphic.spec)] : undefined))
+  const setBox = useGraphicBoxes(s => s.set)
+  const hitBox = !passive ? usableBox(measured ?? overlay.graphic?.box) : null
   const setGuides = useContext(GuideContext)
   const [hover, setHover] = useState(false)
 
@@ -3747,7 +3752,7 @@ function OverlayBox({ overlay, passive = false, isActive: picked, onChange, onSe
             {overlay.preview_url && !liveShown && !overlay.graphic.edited && <PipVideo overlay={overlay} />}
             <GraphicFrame overlay={overlay} onReady={() => setLiveShown(true)}
               onError={m => { console.warn('[graphic] live preview failed:', m); setLiveFailed(true) }}
-              onBox={box => { if (box && JSON.stringify(box) !== JSON.stringify(overlay.graphic?.box)) onChange({ graphic: { ...overlay.graphic!, box } }) }} />
+              onBox={box => setBox(boxKey(overlay.id, overlay.graphic!.spec), usableBox(box))} />
           </>
         : overlay.type === 'video' && overlay.preview_url
         ? <PipVideo overlay={overlay} />
