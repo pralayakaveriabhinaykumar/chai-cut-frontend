@@ -68,6 +68,10 @@ interface PieceState {
 }
 export const useGraphicPieces = create<PieceState>(set => ({
   owner: null, pieces: [], picked: null,
-  setPieces: (owner, pieces) => set(s => (s.owner === owner ? { pieces } : { owner, pieces, picked: null })),
+  setPieces: (owner, pieces) => set(s => (s.owner === owner ? (pieces.length === 0 && s.pieces.length === 0 ? s : { pieces }) : { owner, pieces, picked: null })),
   pick: (owner, path) => set(s => ({ owner, picked: path, pieces: s.owner === owner ? s.pieces : [] })),
 }))
+
+/** The one empty piece list (a selector must hand back the same value when nothing changed: a new [] each time made
+ *  React redraw for ever — "maximum update depth", QA 14 Dec 2026) */
+export const NO_PIECES: import('@/lib/shared/graphics').GraphicPiece[] = []

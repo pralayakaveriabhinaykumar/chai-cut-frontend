@@ -14,7 +14,7 @@ import { liveTime, usePlayerStore } from '@/modules/player/store'
 import { personMask } from '@/modules/captions/personMask'
 import { sceneForPreview, pieceEdits, type PieceEdit } from '@/lib/shared/graphics'
 import { graphicNeedMs, timedGraphic } from '@/lib/shared/graphicLibrary'
-import { boxKey, placedOf, useGraphicBoxes, useGraphicPieces, type Placed } from '@/modules/editor/graphicBoxes'
+import { boxKey, placedOf, useGraphicBoxes, useGraphicPieces, NO_PIECES, type Placed } from '@/modules/editor/graphicBoxes'
 import type { GraphicPiece } from '@/lib/shared/graphics'
 
 let rendererVersion: Promise<string | null> | null = null
@@ -231,7 +231,7 @@ export function PersonOver({ source, z = 21 }: { source: React.RefObject<HTMLCan
  */
 export function PieceLayer({ overlay, onEdit }: { overlay: Overlay; onEdit: (path: string, patch: PieceEdit) => void }) {
   const wrap = useRef<HTMLDivElement>(null)
-  const pieces = useGraphicPieces(s => (s.owner === overlay.id ? s.pieces : []))
+  const pieces = useGraphicPieces(s => (s.owner === overlay.id ? s.pieces : NO_PIECES))
   const picked = useGraphicPieces(s => (s.owner === overlay.id ? s.picked : null))
   const pick = useGraphicPieces(s => s.pick)
   const edits = pieceEdits(overlay.graphic)

@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { GraphicLayer } from '@chai-cut/shared'
 import { GRAPHIC_COLOURS, graphicColour, graphicFields, graphicName, hexOf, pieceEdits, withGraphicColour, withGraphicText, withPieceEdit, withoutPieceEdits, type GraphicField, type GraphicPiece, type PieceEdit } from '@/lib/shared/graphics'
-import { useGraphicPieces } from '@/modules/editor/graphicBoxes'
+import { NO_PIECES, useGraphicPieces } from '@/modules/editor/graphicBoxes'
 import { hostedRenderer } from './GraphicFrame'
 
 
@@ -16,7 +16,7 @@ export function GraphicPanel({ graphic, onChange, ownerId = null }: { graphic: G
   /** The overlay it is (its pieces, reported by the live preview, can then be changed one by one) */
   ownerId?: string | null }) {
   const g = graphic
-  const pieces = useGraphicPieces(st => (ownerId && st.owner === ownerId ? st.pieces : []))
+  const pieces = useGraphicPieces(st => (ownerId && st.owner === ownerId ? st.pieces : NO_PIECES))
   const picked = useGraphicPieces(st => (ownerId && st.owner === ownerId ? st.picked : null))
   const pick = useGraphicPieces(st => st.pick)
   const fields = useMemo(() => graphicFields(g?.spec), [g?.spec])
