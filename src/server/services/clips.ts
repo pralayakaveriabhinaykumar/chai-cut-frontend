@@ -1,4 +1,5 @@
 import { graphicForSave } from '@/lib/shared/graphics'
+import { timedGraphic } from '@/lib/shared/graphicLibrary'
 import { TRANSITION_KINDS } from '@/lib/shared/transitionKinds'
 import { savedTextStyle } from '@/modules/editor/textStyle'
 import sql from '@/lib/db'
@@ -463,7 +464,11 @@ export async function saveClip(userId: string, clipId: string, input: SaveClipIn
         ...(hasPhotoOpacity ? { opacity: typeof opacity === 'number' && isFinite(opacity) && opacity < 0.999 ? Math.max(0.05, opacity) : null } : {}),
         ...(hasControls ? { hidden: !!hidden, muted: !!muted, locked: !!locked } : {}),
         ...(hasPhotoMirror ? { mirror: !!mirror } : {}),
-        ...(hasGraphic ? { graphic: (() => { const g = type === 'video' ? graphicForSave(graphic) : null; return g ? tx.json(g as never) : null })() } : {}),
+        // (a graphic dragged longer or much shorter on the timeline takes its new length: the export draws it again)
+        ...(hasGraphic ? { graphic: (() => {
+          const g = type === 'video' ? graphicForSave(graphic) : null
+          return g ? tx.json(timedGraphic(g, (source_offset_ms ?? 0) + (end_ms - start_ms)) as never) : null
+        })() } : {}),
       })))}`)
     }
 

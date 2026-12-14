@@ -8,10 +8,11 @@
  * The frame is sandboxed (scripts only, its own empty origin): the graphic's data comes from the browser and an icon is
  * laid in as markup — nothing in it can reach the editor, the account or its cookies.
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Overlay } from '@chai-cut/shared'
 import { liveTime } from '@/modules/player/store'
 import { sceneForPreview } from '@/lib/shared/graphics'
+import { graphicNeedMs, timedGraphic } from '@/lib/shared/graphicLibrary'
 import { boxKey, placedOf, useGraphicBoxes, type Placed } from '@/modules/editor/graphicBoxes'
 
 let rendererVersion: Promise<string | null> | null = null
@@ -37,7 +38,9 @@ export function GraphicFrame({ overlay, onBox, onError, onReady }: Props) {
   const [scale, setScale] = useState(0)
   const [loaded, setLoaded] = useState(false)
   const ready = useRef<string | null>(null)
-  const spec = overlay.graphic?.spec
+  // (as long as its bar on the timeline: dragged longer, its scene runs longer — as the export will draw it)
+  const spec = useMemo(() => (overlay.graphic ? timedGraphic(overlay.graphic, graphicNeedMs(overlay)).spec : undefined),
+    [overlay.graphic, overlay.start_ms, overlay.end_ms, overlay.source_offset_ms])
   const W = Number(spec?.width) || 1080, H = Number(spec?.height) || 1920
   const cb = useRef({ onBox, onError, onReady }); cb.current = { onBox, onError, onReady }
 
