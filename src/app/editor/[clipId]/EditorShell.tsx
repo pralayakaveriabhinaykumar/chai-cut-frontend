@@ -85,6 +85,7 @@ import { usePlayerStore, liveTime, useLiveTimeMs } from '@/modules/player/store'
 import { trackPresentedFrame } from '@/modules/player/presentedFrame'
 import { useVideoSync } from '@/modules/player/useSync'
 import { useCaptionStore } from '@/modules/captions/store'
+import { hookTitleIn, hookTitleLines, type HookTitleScript } from '@/lib/shared/hookTitle'
 import { cleanParts, playedParts, playedPartAt, applyLook, lookOf, isLookChange, LOOK_KEYS, partsAfterCut, partsAfterInsert, type CaptionPart } from '@/modules/captions/parts'
 import { CAPTION_TEMPLATES } from '@/modules/captions/templates'
 import { useMediaStore } from '@/modules/media/store'
@@ -4573,7 +4574,23 @@ export function EditorShell({
     if (id && h.transition && h.transition.kind !== 'cut' && TRANSITION_KINDS.some(k => k.type === h.transition!.kind)) {
       setTransitionAt(id, h.transition.kind as TransitionType, h.transition.ms || TRANSITION_DEFAULT_MS)
     }
+    // (in the script picked in the Hook panel: Native or Hybrid; by default the captions' own, 14 Dec)
+    if (id && h.title?.text) addHookTitle(hookTitleIn(h.title, hookTitleScript), h.duration_ms)
     seekAfterInsertRef.current = 0
+  }
+  /**
+   * The hook's title (14 Dec), over the hook for its whole length: an ordinary text, so the user edits, moves or
+   * deletes it like any other (and "Remove from clip" takes it out with the hook: it lies inside the hook's time).
+   * Centred near the top in the captions' font, white with the export's black outline; over 4 words it is two
+   * lines (the export shrinks a line that is too wide). Never an emoji.
+   */
+  function addHookTitle(title: string, durationMs: number | null) {
+    const text = hookTitleLines(title)
+    if (!text) return
+    setTextOverlays(prev => [...prev, {
+      id: crypto.randomUUID(), clip_id: clip.id, text, start_ms: 0, end_ms: Math.max(500, durationMs ?? 3000),
+      x: null, y: 0.12, font: captionStyle.font ?? null, size: 72, color: '#ffffff',
+    }])
   }
   useEffect(() => {
     const h = pendingHookRef.current
@@ -4581,6 +4598,29 @@ export function EditorShell({
     pendingHookRef.current = null
     putHookFirst(h)
   }, [clipLengthMs]) // eslint-disable-line react-hooks/exhaustive-deps
+  /**
+   * The hook title's script (user, 14 Dec): 'native' (the speaker's script, e.g. Telugu) or 'hybrid' (all in English
+   * letters, Tenglish). Not picked yet: the captions' own (roman captions → hybrid).
+   */
+  const [hookTitlePick, setHookTitlePick] = useState<HookTitleScript | null>(null)
+  const hookTitleScript: HookTitleScript = hookTitlePick ?? (romanize ? 'hybrid' : 'native')
+  /** The text box of the hook's title in the clip: the one from 0 for the hook's whole length (±50 ms), or none */
+  function hookTitleBox(h: HookItem) {
+    if (!h.duration_ms || !hookInClip()) return undefined
+    return useMediaStore.getState().textOverlays.find(t => Math.abs(t.start_ms) <= 50 && Math.abs(t.end_ms - Math.max(500, h.duration_ms!)) <= 50)
+  }
+  /** Native ↔ Hybrid in the Hook panel: the title over the hook changes with it (asked first if it was edited) */
+  function changeHookTitleScript(h: HookItem, to: HookTitleScript) {
+    setHookTitlePick(to)
+    const box = h.title ? hookTitleBox(h) : undefined
+    if (!h.title || !box) return
+    const next = hookTitleLines(hookTitleIn(h.title, to))
+    if (!next || box.text === next) return
+    const swap = () => setTextOverlays(prev => prev.map(t => (t.id === box.id ? { ...t, text: next } : t)))
+    const untouched = [h.title.text, h.title.roman ?? ''].some(v => v && hookTitleLines(v) === box.text)
+    if (untouched) swap()
+    else confirm({ title: 'Replace your edited title?', body: 'The title goes back to the hook\u2019s own words in this script. Your edits to it will be lost.', confirmLabel: 'Replace', tone: 'warning' }, swap)
+  }
   function removeHook() {
     const was = hookInClip()
     if (was) removeInsert(was.id)
@@ -8485,7 +8525,9 @@ export function EditorShell({
             {tool === 'hook' && hooksOn && (
               <HookPanel clipId={clip.id} clipMs={rawClip.end_ms - rawClip.start_ms} inClipVideoId={hookInClipVideoId}
                 onCreditsChanged={refreshCredits}
-                onReady={hooksReady} onUse={putHookFirst} onRemove={removeHook} beforeMake={saveBeforeHook} />
+                onReady={hooksReady} onUse={putHookFirst} onRemove={removeHook} beforeMake={saveBeforeHook}
+                titleScript={hookTitleScript} onTitleScript={changeHookTitleScript}
+                captionsBusy={transcribing || retranscribing} />
             )}
 
             {tool === 'subjects' && (
