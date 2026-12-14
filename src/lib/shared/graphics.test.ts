@@ -92,3 +92,11 @@ test("the editor's copy of the renderer is the one its version stamp names (scri
   assert.equal(hash, renderer, 'public/scenes/scenes.html was changed by hand: run node scripts/sync-scenes.mjs <worker repo>')
   assert.ok(existsSync(join(dir, 'vendor', 'three.min.js')))
 })
+
+test("a part's full-screen graphic survives loading into the editor (left out, the next save wiped it)", async () => {
+  const { rowsToLocal } = await import('../../modules/editor/utils')
+  const g = card()
+  const [seg] = rowsToLocal([{ id: 's1', clip_id: 'c', start_ms: 0, end_ms: 3000, layout: 'vertical', sort_order: 0,
+    crop_boxes: [{ id: 'b1', segment_id: 's1', slot_index: 0, source_video_id: 'v1', source_offset_ms: 0, graphic: g, box_keyframes: [] }] }] as never)
+  assert.deepEqual((seg as { crop_boxes: { graphic?: unknown }[] }).crop_boxes[0].graphic, g)
+})

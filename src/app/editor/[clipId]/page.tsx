@@ -209,8 +209,13 @@ export default async function EditorPage({
   const outputUrl = clip.status === 'done' && clip.output_storage_path ? (await sign(clip.output_storage_path)) ?? null : null
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const signSegments = (list: any[]) => Promise.all(list.flatMap(seg => [
-    ...(seg.crop_boxes ?? []).map(async (box: { image_path?: string | null; image_url?: string }) => {
+    ...(seg.crop_boxes ?? []).map(async (box: { image_path?: string | null; image_url?: string; graphic?: { spec?: Record<string, unknown> } | null }) => {
       if (box.image_path) box.image_url = await sign(box.image_path)
+      // (a full-screen / split graphic's pictures — the world behind it — signed for the live preview, as overlays')
+      if (box.graphic?.spec) for (const k of ['glass_image', 'bg_image']) {
+        const pic = box.graphic.spec[k] as { r2?: string } | null | undefined
+        if (pic && typeof pic === 'object' && pic.r2) box.graphic.spec[k] = { r2: pic.r2, url: await sign(pic.r2) }
+      }
     }),
     ...((seg.frame as { items?: { image_path?: string | null; image_url?: string | null }[] } | null)?.items ?? []).map(async it => {
       if (it.image_path) it.image_url = (await sign(it.image_path)) ?? null

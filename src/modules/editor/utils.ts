@@ -148,6 +148,8 @@ function toLocal(s: SegmentRow): SegmentLocal {
       ...(b.hidden ? { hidden: true } : {}),
       ...(b.mirror ? { mirror: true } : {}),
       ...(turnOf(b.turn) ? { turn: turnOf(b.turn) } : {}),
+      // (a pro edit's full-screen / split graphic as data: kept — left out, the next save wiped it)
+      ...(b.graphic ? { graphic: b.graphic } : {}),
       keyframes: b.box_keyframes,
     })),
   })
