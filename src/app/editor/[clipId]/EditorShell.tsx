@@ -1,5 +1,9 @@
 'use client'
 
+import { EffectsPanel } from '@/components/editor/EffectsPanel'
+import { lookInUse, timedGraphic } from '@/lib/shared/graphicLibrary'
+import { graphicName } from '@/lib/shared/graphics'
+import type { GraphicLayer } from '@chai-cut/shared'
 import { GraphicPanel } from '@/components/editor/GraphicPanel'
 import { Spinner } from '@/components/ui/spinner'
 import { BRAND_TAG } from '@/components/brand/BrandTagIcon'
@@ -125,7 +129,7 @@ import { transcriptWindowQuery } from '@/modules/editor/transcriptWindow'
 import { AiBrollPanel, type AiBrollSuggestion, type AiBrollInClip } from '@/components/editor/AiBrollPanel'
 import { cleanAiBrolls, withAiBrolls, aiBrollCredits, type AiBrollInfo } from '@/lib/aiBrolls'
 
-type Tool = 'format' | 'subjects' | 'hook' | 'frames' | 'captions' | 'transitions' | 'text' | 'templates' | 'media' | 'brolls' | 'music' | 'cleanup' | 'post' | 'thumbnail' | 'brand' | 'graphic'
+type Tool = 'format' | 'subjects' | 'hook' | 'frames' | 'captions' | 'transitions' | 'text' | 'templates' | 'media' | 'brolls' | 'music' | 'cleanup' | 'post' | 'thumbnail' | 'brand' | 'graphic' | 'effects'
 /** Media: the user's imported media, or Library (stock footage) */
 type MediaFilter = 'all' | 'video' | 'audio' | 'image'
 /** 'retrying': no answer (the connection); 'refused': the server answered with a failure — both tried again */
@@ -228,6 +232,12 @@ const ACCENT = '#c8ff00'
 const RESET_CHOICE = 'rounded-lg text-left transition-colors bg-[rgb(var(--ed-fg)/0.08)] text-[var(--ed-text)] hover:bg-[#ef4444] hover:text-white focus-visible:bg-[#ef4444] focus-visible:text-white'
 
 const TOOLS: { id: Tool; label: string; title: string; hint: React.ReactNode; icon: React.ReactNode }[] = [
+  // The pro edit's motion graphics for any video: a style and a look, added at the playhead (EffectsPanel)
+  {
+    id: 'effects', label: 'Effects', title: 'Effects & styles',
+    hint: 'Cards, labels, big words, calls to action — the pro edit\'s designs. Pick one and a look, add it, put your words in.',
+    icon: <><path d="M12 3l2.2 5.4L20 9l-4.4 3.8L17 19l-5-3-5 3 1.4-6.2L4 9l5.8-.6z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" fill="none" /></>,
+  },
   // (not on the rail: opens when a pro edit's graphic is picked on the preview or the timeline — GraphicPanel)
   {
     id: 'graphic', label: 'Graphic', title: 'Graphic',
@@ -6088,6 +6098,20 @@ export function EditorShell({
   }
 
   /** A stored photo put in at `atMs` for 5 s (its settings open) */
+  /** A graphic from Effects & styles at the playhead: drawn live until the export draws it; opens in the Graphic panel */
+  function addGraphicAt(graphic: GraphicLayer, ms: number, atMs: number) {
+    const at = Math.max(0, Math.min(atMs, clipLengthMs - 500))
+    const end = Math.min(clipLengthMs, at + ms)
+    const id = crypto.randomUUID()
+    setOverlays(prev => [...prev, {
+      id, clip_id: clip.id, type: 'video' as const, storage_path: null, source_video_id: null, source_offset_ms: 0,
+      x: 0, y: 0, w: 1, h: 1, start_ms: at, end_ms: end, z_index: prev.length + 1, created_at: new Date().toISOString(), muted: true,
+      graphic: timedGraphic(graphic, end - at),
+    }])
+    setActiveOverlayId(id); setActiveTextOverlayId(null); setPickedSegIdState(null); setPickedMusicId(null); setLastPick('overlay')
+    openSettings('graphic')
+    seekToMs(at + Math.min(800, (end - at) / 2))
+  }
   function addPhotoPathAt(storagePath: string, previewUrl: string | null, atMs: number) {
     const at = Math.max(0, Math.min(atMs, clipLengthMs - 500))
     const id = crypto.randomUUID()
@@ -9192,6 +9216,7 @@ export function EditorShell({
                 onFind={findAiBrolls} onAdd={addAiBroll} onDismiss={i => setAiSuggestions(list => (list ? list.filter((_, k) => k !== i) : list))}
                 onSeek={ms => { pause(); seekToMs(ms) }} onSelect={selectAiBroll} onSwap={swapAiBroll} onRemove={removeAiBroll} />
             )}
+            {tool === 'effects' && <EffectsPanel matchLook={lookInUse(overlays)} onAdd={(g, ms) => addGraphicAt(g, ms, currentTimeMs)} />}
 
             {tool === 'graphic' && (() => {
               const o = activeOverlayId ? overlays.find(x => x.id === activeOverlayId && x.graphic) ?? null : null
@@ -9771,8 +9796,10 @@ export function EditorShell({
         <StableTimeline
           onBaseHeight={setTimelineBaseH}
           selectedMusicId={pickedMusicId} onSelectMusic={id => pickMusicTrack(id, doubleTap(`m${id}`))}
-          photos={overlays.filter(o => (o.type === 'image' && !tplPhotos.has(o.id)) || (o.type === 'video' && o.source_video_id)).map(o => ({
+          photos={overlays.filter(o => (o.type === 'image' && !tplPhotos.has(o.id)) || (o.type === 'video' && (o.source_video_id || o.graphic))).map(o => ({
             id: o.id, start_ms: o.start_ms, end_ms: o.end_ms, url: o.preview_url, hidden: o.hidden, locked: isLocked({ kind: 'photo', id: o.id }), track: o.track, full: o.x <= 0.001 && o.y <= 0.001 && o.w >= 0.999 && o.h >= 0.999,
+            // (a pro edit's / Effects graphic: named by its design — "Two cards", "Sticker" — not "Video")
+            ...(o.graphic?.spec ? { name: graphicName(o.graphic.spec) } : {}),
             ...(o.type === 'video' ? { video: { url: videoUrls[o.source_video_id!] ?? o.preview_url, offset: o.source_offset_ms ?? 0, muted: !!o.muted } } : {}),
           }))}
           laneCtl={laneCtl} onLaneCtl={toggleLane}

@@ -41,6 +41,8 @@ function copyTree(src, dst, onlyNew = false) {
 
 mkdirSync(to, { recursive: true })
 copyFileSync(join(from, 'scenes.html'), join(to, 'scenes.html'))
+// (the pro edit's looks: colours, fonts, shape, motion — the editor's Effects & styles offers them)
+copyFileSync(join(worker, 'src/scripts/multitake/looks.json'), join(to, 'looks.json'))
 const vendor = copyTree(join(from, 'vendor'), join(to, 'vendor'))
 const added = copyTree(fonts, fontsTo, true)
 // (the part that draws: up to the editor's bridge — the worker's pro_edit_clip.ts drawingHash hashes the same)

@@ -151,7 +151,8 @@ export interface TimelineProps {
   onDropFiles?: (files: File[], atMs: number, lane: string | null) => void
   onDropStock?: (json: string, atMs: number, lane?: string | null) => void
   onDropMedia?: (json: string, atMs: number, lane: string | null) => void
-  photos?: { id: string; start_ms: number; end_ms: number; url?: string; hidden?: boolean; locked?: boolean; track?: number; video?: { url?: string; offset: number; muted?: boolean }; /** covers the whole frame */ full?: boolean }[]
+  photos?: { id: string; start_ms: number; end_ms: number; url?: string; hidden?: boolean; locked?: boolean; track?: number; video?: { url?: string; offset: number; muted?: boolean }; /** covers the whole frame */ full?: boolean
+    /** A graphic's own name ("Two cards"): shown instead of Video / Photo */ name?: string }[]
   /** Something dragged to another row: a track, or a new row above all (`'new'`) or under the main video (`'new-below'`) */
   onTrackDrop?: (ref: TrackRef, target: number | 'new' | 'new-below') => void
   /** How many of the rows of videos, photos and text sit under the main video (tracks 0 … n-1); the rest are above it */
@@ -2135,7 +2136,7 @@ export function Timeline({
       const sel = isSel(ph.id, ph.id === activePhotoId)
       const full = !ph.video && ph.full
       return bar(ph.id, ph.video ? 'video' : 'photo', ph.start_ms, ph.end_ms, sel, dragging === `photo-${ph.id}`, ph.video ? { ...ph, muted: ph.video.muted } : ph,
-        ph.video ? 'Video · window' : full ? 'Photo · full screen' : 'Photo · window', e => handlePhotoDrag(e, ph, 'body'), (e, edge) => handlePhotoDrag(e, ph, edge),
+        ph.name ? `${ph.name} · graphic` : ph.video ? 'Video · window' : full ? 'Photo · full screen' : 'Photo · window', e => handlePhotoDrag(e, ph, 'body'), (e, edge) => handlePhotoDrag(e, ph, edge),
         `Overlay (${ph.video ? 'video' : 'photo'}, ${full ? 'full screen' : 'window'}) · ${msToLabel(ph.start_ms)}–${msToLabel(ph.end_ms)} · click to select, drag to move`,
         ph.video ? (ph.video.url && <VideoThumbnails tile videoUrl={ph.video.url} startMs={ph.video.offset} durationMs={ph.end_ms - ph.start_ms} radius={0} dim={false} />)
           : ph.url ? <div className="absolute inset-0" style={{ backgroundImage: `url("${ph.url}")`, backgroundSize: 'auto 100%', backgroundRepeat: 'repeat-x' }} /> : null,

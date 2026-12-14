@@ -124,3 +124,13 @@ export function sceneForPreview(spec: GraphicScene): GraphicScene {
   }
   return out
 }
+
+/** A graphic's design by name, as the editor shows it ("Two cards", "Sticker") */
+export const GRAPHIC_NAMES: Record<string, string> = {
+  card_pair: 'Two cards', side_card: 'Side card', sticker: 'Sticker', meter: 'Meter', cta_bar: 'Call to action', chips: 'Chips',
+  list: 'List', steps: 'Steps', counter: 'Counter', title: 'Title', lower_third: 'Name tag', bracket: 'Bracket', checklist: 'Checklist',
+  app_pair: 'Two apps', app_row: 'Apps', product_card: 'Product card', type: 'Designed words', doodle: 'Doodle', quote: 'Quote',
+  big_word: 'Big word', marker: 'Numbered point', prompt_box: 'Prompt box', viewfinder: 'REC frame', logo_pop: 'Logo', spotlight: 'Spotlight',
+  headline_wall: 'Headlines', cover: 'Cover', diagram: 'Diagram', gauge: 'Gauge',
+}
+export const graphicName = (spec: GraphicScene | null | undefined) => GRAPHIC_NAMES[String(spec?.template ?? '')] ?? 'Graphic'

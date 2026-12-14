@@ -6,14 +6,9 @@
  */
 import { useEffect, useMemo, useState } from 'react'
 import type { Overlay } from '@chai-cut/shared'
-import { GRAPHIC_COLOURS, graphicColour, graphicFields, withGraphicColour, withGraphicText } from '@/lib/shared/graphics'
+import { GRAPHIC_COLOURS, graphicColour, graphicFields, graphicName, withGraphicColour, withGraphicText } from '@/lib/shared/graphics'
 import { hostedRenderer } from './GraphicFrame'
 
-const TEMPLATE_NAMES: Record<string, string> = {
-  card_pair: 'Two cards', side_card: 'Side card', sticker: 'Sticker', meter: 'Meter', cta_bar: 'Call to action', chips: 'Chips',
-  list: 'List', steps: 'Steps', counter: 'Number', title: 'Title', lower_third: 'Name tag', bracket: 'Bracket', checklist: 'Checklist',
-  app_pair: 'Two apps', app_row: 'Apps', product_card: 'Product card', type: 'Designed words', doodle: 'Doodle', quote: 'Quote',
-}
 
 export function GraphicPanel({ overlay, onChange }: { overlay: Overlay | null; onChange: (u: Partial<Overlay>) => void }) {
   const g = overlay?.graphic ?? null
@@ -26,7 +21,7 @@ export function GraphicPanel({ overlay, onChange }: { overlay: Overlay | null; o
       Pick a graphic on the preview (a card, a sticker, a title from your pro edit) to change its words and colours.
     </div>
   }
-  const name = TEMPLATE_NAMES[String(g.spec.template ?? '')] ?? 'Graphic'
+  const name = graphicName(g.spec)
   const differs = !!(g.renderer && hosted && g.renderer !== hosted)
   return (
     <div data-graphic-panel className="flex flex-col gap-4 p-4">
