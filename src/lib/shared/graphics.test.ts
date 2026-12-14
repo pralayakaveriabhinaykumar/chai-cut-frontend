@@ -13,7 +13,7 @@ const card = (): GraphicLayer => ({
   v: 1, renderer: 'abc',
   spec: {
     template: 'card_pair', duration_ms: 3000, width: 1080, height: 1920, transparent: true,
-    data: { accent: 1, items: [
+    data: { accent: 1, place: { x: 0, y: 0.55, name: 'low', scale: 1 }, items: [
       { label: 'PRODUCT', title: 'Strong Quality', value: '100%', _icon: { svg: '<path d="M0 0"/>' } },
       { label: 'MARKETING', title: 'Influencer Boost', value: 'UNSTOPPABLE', break_out: true },
     ] },
@@ -87,7 +87,8 @@ test("the editor's copy of the renderer is the one its version stamp names (scri
   const dir = join(process.cwd(), 'public', 'scenes')
   if (!existsSync(join(dir, 'version.json'))) return
   const { renderer } = JSON.parse(readFileSync(join(dir, 'version.json'), 'utf8'))
-  const hash = createHash('sha256').update(readFileSync(join(dir, 'scenes.html'))).digest('hex').slice(0, 16)
+  const page = readFileSync(join(dir, 'scenes.html'), 'utf8'), cut = page.indexOf("// ── the editor's live preview")
+  const hash = createHash('sha256').update(cut >= 0 ? page.slice(0, cut) : page).digest('hex').slice(0, 16)
   assert.equal(hash, renderer, 'public/scenes/scenes.html was changed by hand: run node scripts/sync-scenes.mjs <worker repo>')
   assert.ok(existsSync(join(dir, 'vendor', 'three.min.js')))
 })

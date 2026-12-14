@@ -17,6 +17,10 @@ export const GRAPHIC_TEXT_KEYS: Record<string, string> = {
 
 export interface GraphicField { path: string; label: string; value: string }
 
+/** Groups in a graphic's data that are settings, not words (a placement's "name: low" showed as a word to change, QA
+ *  14 Dec 2026) — the worker's lib/proEditManual.ts skips the same */
+const NOT_WORDS = new Set(['place', 'face', 'colors', 'box', 'layout', 'pin', 'avoid', 'look', 'style', 'under', 'under_hi', 'palette', 'chrome'])
+
 /** Every changeable word in the graphic's data, in reading order: { path: 'items.1.value', label: 'Value 2', value } */
 export function graphicFields(spec: GraphicScene | null | undefined): GraphicField[] {
   const out: GraphicField[] = []
@@ -27,7 +31,7 @@ export function graphicFields(spec: GraphicScene | null | undefined): GraphicFie
       if (k.startsWith('_')) continue   // (an icon's SVG, the code's own notes)
       if ((typeof x === 'string' || typeof x === 'number') && GRAPHIC_TEXT_KEYS[k] && String(x).trim()) {
         out.push({ path: [...path, k].join('.'), label: GRAPHIC_TEXT_KEYS[k] + (n != null ? ` ${n + 1}` : ''), value: String(x) })
-      } else if (x && typeof x === 'object') walk(x, [...path, k], Array.isArray(x) ? null : n)
+      } else if (x && typeof x === 'object' && !NOT_WORDS.has(k)) walk(x, [...path, k], Array.isArray(x) ? null : n)
     }
   }
   walk(spec?.data ?? {}, [], null)
