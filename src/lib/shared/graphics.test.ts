@@ -100,3 +100,22 @@ test("a part's full-screen graphic survives loading into the editor (left out, t
     crop_boxes: [{ id: 'b1', segment_id: 's1', slot_index: 0, source_video_id: 'v1', source_offset_ms: 0, graphic: g, box_keyframes: [] }] }] as never)
   assert.deepEqual((seg as { crop_boxes: { graphic?: unknown }[] }).crop_boxes[0].graphic, g)
 })
+
+test('a piece changed on its own: merged into its edits, cleared back to the design, only real piece names', async () => {
+  const { withPieceEdit, withoutPieceEdits, pieceEdits, hexOf } = await import('./graphics')
+  const g = { ...card(), edited: false }
+  const a = withPieceEdit(g, '0.1', { w: 520, radius: 60 })
+  const b = withPieceEdit(a, '0.1', { w: 600, bg: '#111111' })
+  assert.deepEqual(pieceEdits(b)['0.1'], { w: 600, radius: 60, bg: '#111111' })
+  assert.equal(b.edited, true)
+  assert.equal(pieceEdits(g)['0.1'], undefined)                              // (the original untouched)
+  assert.deepEqual(pieceEdits(withPieceEdit(b, '0.1', { w: undefined }))['0.1'], { radius: 60, bg: '#111111' })
+  assert.equal(withPieceEdit(b, '__proto__', { w: 1 }), b)                   // (not a piece name: nothing changes)
+  const c = withPieceEdit(b, '0.1.1', { font_size: 110 })
+  assert.deepEqual(Object.keys(pieceEdits(withoutPieceEdits(c, '0.1'))), ['0.1.1'])
+  assert.deepEqual(pieceEdits(withoutPieceEdits(c)), {})
+  // (words found for the Graphic panel's word fields never include the piece edits)
+  assert.ok(graphicFields(c.spec).every(f => !f.path.startsWith('_edits')))
+  assert.equal(hexOf('rgb(255, 51, 85)'), '#FF3355')
+  assert.equal(hexOf('rgba(0, 0, 0, 0)'), '#000000')
+})

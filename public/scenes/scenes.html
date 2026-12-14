@@ -1963,8 +1963,85 @@ window.setup = (sc, w, h, fontDir) => {
         if (g > 1.12) { const f = Math.min(1.7, g); for (const c of r.children) c.style.zoom = f }
       }
     }
+    // the creator's own changes, piece by piece (the editor's Graphic panel): after the template's fitting, so they win
+    applyEdits((sc.data || {})._edits)
     return true
   })
+}
+
+// ── a graphic's pieces, changed one by one (scene.data._edits: { "<piece>": { w, h, dx, dy, font_size, … } }) ─────
+// A piece is an element under #root, named by its child numbers from there ("0.1.2"): the same scene builds the same
+// tree every time, so a change made in the editor lands on the same piece on every frame and in the export.
+// Sizes and moves are in px of the 1080-wide frame. Moves use the separate `translate` property and sizes `scale` /
+// width / height, so the template's own animations (transform, opacity) still play on top of them.
+function pieceOf(e) {
+  const p = [], r = root()
+  for (let n = e; n && n !== r; n = n.parentElement) { if (!n.parentElement) return null; p.unshift([...n.parentElement.children].indexOf(n)) }
+  return p.join('.')
+}
+function pieceAt(path) {
+  let n = root()
+  for (const i of String(path).split('.')) { if (!/^\d+$/.test(i)) return null; n = n && n.children[+i] }
+  return n || null
+}
+const SAFE_COLOR = /^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\)|transparent)$/i
+const capped = (v, lo, hi) => (typeof v === 'number' && isFinite(v) ? Math.max(lo, Math.min(hi, v)) : null)
+const FAMILIES = { head: "'Head', 'IndicH', sans-serif", body: "'Body', 'IndicB', sans-serif", mono: "'Mono', 'IndicH', monospace" }
+function applyEdits(edits) {
+  if (!edits || typeof edits !== 'object') return
+  for (const [path, e] of Object.entries(edits)) {
+    const n = pieceAt(path)
+    if (!n || !e || typeof e !== 'object') continue
+    const s = n.style
+    const dx = capped(e.dx, -3000, 3000), dy = capped(e.dy, -4000, 4000)
+    if (dx !== null || dy !== null) s.translate = `${(dx || 0) * U}px ${(dy || 0) * U}px`
+    const w = capped(e.w, 4, 3000), h = capped(e.h, 4, 4000)
+    if (w !== null) Object.assign(s, { width: `${w * U}px`, minWidth: `${w * U}px`, maxWidth: 'none', flex: 'none', boxSizing: 'border-box' })
+    if (h !== null) Object.assign(s, { height: `${h * U}px`, minHeight: `${h * U}px`, boxSizing: 'border-box' })
+    const fs = capped(e.font_size, 6, 700); if (fs !== null) s.fontSize = `${fs * U}px`
+    const ls = capped(e.letter_spacing, -20, 80); if (ls !== null) s.letterSpacing = `${ls * U}px`
+    const fw = capped(e.weight, 100, 900); if (fw !== null) s.fontWeight = String(Math.round(fw / 100) * 100)
+    const rd = capped(e.radius, 0, 600); if (rd !== null) s.borderRadius = `${rd * U}px`
+    const sc = capped(e.scale, 0.2, 5); if (sc !== null) s.scale = String(sc)
+    const pd = capped(e.pad, 0, 300); if (pd !== null) s.padding = `${pd * U}px`
+    const op = capped(e.alpha, 0, 1); if (op !== null) s.filter = `opacity(${op})`
+    if (typeof e.color === 'string' && SAFE_COLOR.test(e.color)) s.color = e.color
+    if (typeof e.bg === 'string' && SAFE_COLOR.test(e.bg)) { s.background = e.bg; s.backdropFilter = 'none' }
+    if (typeof e.border === 'string' && SAFE_COLOR.test(e.border)) s.borderColor = e.border
+    if (typeof e.family === 'string' && FAMILIES[e.family]) s.fontFamily = FAMILIES[e.family]
+    if (e.italic === true) s.fontStyle = 'italic'
+    if (e.upper === true) s.textTransform = 'uppercase'; else if (e.upper === false) s.textTransform = 'none'
+    if (['left', 'center', 'right'].includes(e.align)) s.textAlign = e.align
+    if (e.hidden === true) s.visibility = 'hidden'
+    if (typeof e.text === 'string' && n.children.length === 0) n.textContent = e.text.slice(0, 300)
+  }
+}
+// every piece showing now, for the editor to pick (0–1 of the frame) — what it is and how it looks now
+function pieceMap() {
+  const out = [], seen = new Map()
+  const shown = e => {
+    if (!e || e === document.body) return 1
+    if (seen.has(e)) return seen.get(e)
+    const cs = getComputedStyle(e)
+    const v = cs.display === 'none' || cs.visibility === 'hidden' ? 0 : parseFloat(cs.opacity || '1') * shown(e.parentElement)
+    seen.set(e, v)
+    return v
+  }
+  for (const e of root().querySelectorAll('*')) {
+    if (e.closest('svg') && e.tagName.toLowerCase() !== 'svg') continue
+    const b = e.getBoundingClientRect()
+    if (b.width < 3 || b.height < 3 || shown(e) < 0.06) continue
+    const cs = getComputedStyle(e)
+    const text = e.children.length === 0 ? (e.textContent || '').trim() : ''
+    const filled = cs.backgroundColor !== 'rgba(0, 0, 0, 0)' || cs.backgroundImage !== 'none' || parseFloat(cs.borderTopWidth) > 0
+    const kind = e.tagName.toLowerCase() === 'svg' ? 'icon' : e.classList.contains('card') || (filled && e.children.length) ? 'box' : text ? 'text' : filled ? 'shape' : null
+    if (!kind) continue
+    out.push({ path: pieceOf(e), kind, text: text.slice(0, 60), cls: typeof e.className === 'string' ? e.className : '',
+      rect: [b.left / W, b.top / H, b.width / W, b.height / H].map(n => Math.round(n * 1e4) / 1e4),
+      font_size: Math.round(parseFloat(cs.fontSize) / U), weight: parseInt(cs.fontWeight) || 400, color: cs.color, bg: cs.backgroundColor,
+      radius: Math.round(parseFloat(cs.borderTopLeftRadius) / U) || 0, w: Math.round(b.width / U), h: Math.round(b.height / U) })
+  }
+  return out.slice(0, 300)
 }
 window.frame = t => {
   ground(t)
@@ -2034,6 +2111,9 @@ if (window.parent !== window) {
         window.frame(Math.max(0, (m.scene.duration_ms || 0) / 2)); const box = contentBox(); window.frame(Math.max(0, m.t || 0))
         parent.postMessage({ type: 'scene:ready', id: m.id, box, timeline }, '*')
       } catch (err) { parent.postMessage({ type: 'scene:error', id: m.id, message: String(err && err.message || err) }, '*') }
+    } else if (m.type === 'scene:map' && ready) {
+      // the pieces showing at t, for the editor to pick and change one by one
+      try { window.frame(Math.max(0, Math.min(m.t || 0, scene.duration_ms))); parent.postMessage({ type: 'scene:map', id: m.id, t: m.t, pieces: pieceMap() }, '*') } catch (err) { /* never breaks the editor */ }
     } else if (m.type === 'scene:frame' && ready) {
       const a = performance.now()
       try { window.frame(Math.max(0, Math.min(m.t, scene.duration_ms))) } catch (err) { /* a frame never breaks the editor */ }

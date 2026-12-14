@@ -10,11 +10,12 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Overlay } from '@chai-cut/shared'
-import { liveTime } from '@/modules/player/store'
+import { liveTime, usePlayerStore } from '@/modules/player/store'
 import { personMask } from '@/modules/captions/personMask'
-import { sceneForPreview } from '@/lib/shared/graphics'
+import { sceneForPreview, pieceEdits, type PieceEdit } from '@/lib/shared/graphics'
 import { graphicNeedMs, timedGraphic } from '@/lib/shared/graphicLibrary'
-import { boxKey, placedOf, useGraphicBoxes, type Placed } from '@/modules/editor/graphicBoxes'
+import { boxKey, placedOf, useGraphicBoxes, useGraphicPieces, type Placed } from '@/modules/editor/graphicBoxes'
+import type { GraphicPiece } from '@/lib/shared/graphics'
 
 let rendererVersion: Promise<string | null> | null = null
 /** The renderer this website has (public/scenes/version.json): a graphic drawn with another may look a little different */
@@ -33,9 +34,11 @@ interface Props {
   onReady?: () => void
   /** Its scene takes the overlay's length (false: a full-screen graphic's part — the scene runs across several parts) */
   timed?: boolean
+  /** Report its pieces (useGraphicPieces) — while it is picked: each piece can be picked and changed on its own */
+  pieces?: boolean
 }
 
-export function GraphicFrame({ overlay, onBox, onError, onReady, timed = true }: Props) {
+export function GraphicFrame({ overlay, onBox, onError, onReady, timed = true, pieces = false }: Props) {
   const wrap = useRef<HTMLDivElement>(null)
   const frame = useRef<HTMLIFrameElement>(null)
   const [scale, setScale] = useState(0)
@@ -58,6 +61,21 @@ export function GraphicFrame({ overlay, onBox, onError, onReady, timed = true }:
   }, [W])
 
   const sceneT = () => Math.max(0, liveTime.get() - overlay.start_ms + (overlay.source_offset_ms ?? 0))
+  const piecesRef = useRef(pieces); piecesRef.current = pieces
+  const askMap = () => { if (ready.current) frame.current?.contentWindow?.postMessage({ type: 'scene:map', id: ready.current, t: sceneT() }, '*') }
+  // (its pieces where they are now: asked again a moment after the playhead stops — they move as the graphic plays)
+  useEffect(() => {
+    if (!pieces) return
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const off = liveTime.subscribe(() => {
+      if (timer) clearTimeout(timer)
+      if (usePlayerStore.getState().playing) { useGraphicPieces.getState().setPieces(overlay.id, []); return }
+      timer = setTimeout(askMap, 220)
+    })
+    askMap()
+    return () => { off(); if (timer) clearTimeout(timer) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pieces, overlay.id, overlay.start_ms])
 
   // the renderer's answers
   useEffect(() => {
@@ -65,7 +83,8 @@ export function GraphicFrame({ overlay, onBox, onError, onReady, timed = true }:
       if (e.source !== frame.current?.contentWindow) return
       const m = e.data as { type?: string; id?: string; box?: unknown; timeline?: unknown; message?: string }
       if (m?.type === 'scene:loaded') setLoaded(true)
-      else if (m?.type === 'scene:ready') { ready.current = m.id ?? null; cb.current.onBox?.(placedOf(m.box, m.timeline)); cb.current.onReady?.() }
+      else if (m?.type === 'scene:ready') { ready.current = m.id ?? null; cb.current.onBox?.(placedOf(m.box, m.timeline)); cb.current.onReady?.(); if (piecesRef.current) askMap() }
+      else if (m?.type === 'scene:map' && piecesRef.current) useGraphicPieces.getState().setPieces(overlay.id, (m as unknown as { pieces?: GraphicPiece[] }).pieces ?? [])
       else if (m?.type === 'scene:error') cb.current.onError?.(m.message ?? 'the graphic could not be drawn')
     }
     window.addEventListener('message', on)
@@ -204,4 +223,59 @@ export function PersonOver({ source, z = 21 }: { source: React.RefObject<HTMLCan
     return () => { off(); clearInterval(again); if (raf) cancelAnimationFrame(raf) }
   }, [source])
   return <canvas ref={own} aria-hidden="true" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: z }} />
+}
+
+/**
+ * The picked graphic's pieces over the preview: a click picks one (outlined), dragged it moves, its edges and corner
+ * resize it — each change is a piece edit (withPieceEdit), drawn live and by the export the same way.
+ */
+export function PieceLayer({ overlay, onEdit }: { overlay: Overlay; onEdit: (path: string, patch: PieceEdit) => void }) {
+  const wrap = useRef<HTMLDivElement>(null)
+  const pieces = useGraphicPieces(s => (s.owner === overlay.id ? s.pieces : []))
+  const picked = useGraphicPieces(s => (s.owner === overlay.id ? s.picked : null))
+  const pick = useGraphicPieces(s => s.pick)
+  const edits = pieceEdits(overlay.graphic)
+  const W = Number(overlay.graphic?.spec?.width) || 1080
+  /** Pointer moves → frame px (the preview is the frame shrunk) */
+  function drag(e: React.MouseEvent, path: string, mode: 'move' | 'w' | 'h' | 'wh') {
+    e.stopPropagation(); e.preventDefault()
+    const px = (wrap.current?.clientWidth ?? 1) / W
+    const sx = e.clientX, sy = e.clientY
+    const was = edits[path] ?? {}, piece = pieces.find(p => p.path === path)
+    const baseW = was.w ?? piece?.w ?? 0, baseH = was.h ?? piece?.h ?? 0
+    let last = 0
+    const move = (ev: MouseEvent) => {
+      const dx = (ev.clientX - sx) / px, dy = (ev.clientY - sy) / px
+      if (Math.abs(dx) + Math.abs(dy) < 2 || performance.now() - last < 60) return
+      last = performance.now()
+      if (mode === 'move') onEdit(path, { dx: Math.round((was.dx ?? 0) + dx), dy: Math.round((was.dy ?? 0) + dy) })
+      else onEdit(path, { ...(mode !== 'h' ? { w: Math.max(8, Math.round(baseW + dx)) } : {}), ...(mode !== 'w' ? { h: Math.max(8, Math.round(baseH + dy)) } : {}) })
+    }
+    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up) }
+    window.addEventListener('mousemove', move); window.addEventListener('mouseup', up)
+  }
+  // (smallest on top: a word inside a card is picked before the card)
+  const order = [...pieces].sort((a, b) => b.rect[2] * b.rect[3] - a.rect[2] * a.rect[3])
+  return (
+    <div ref={wrap} data-piece-layer style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 5 }}>
+      {order.map(p => {
+        const on = p.path === picked
+        const [x, y, w, h] = p.rect
+        return (
+          <div key={p.path} title={p.text || p.kind}
+            onMouseDown={e => { if (on) drag(e, p.path, 'move'); else { e.stopPropagation(); pick(overlay.id, p.path) } }}
+            style={{ position: 'absolute', left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%`, pointerEvents: 'auto',
+              cursor: on ? 'move' : 'pointer', outline: on ? '2px solid #C8FF00' : '1px dashed rgba(200,255,0,0.0)', outlineOffset: 1 }}
+            onMouseEnter={e => { if (!on) (e.currentTarget.style.outline = '1px dashed rgba(200,255,0,0.7)') }}
+            onMouseLeave={e => { if (!on) (e.currentTarget.style.outline = '1px dashed rgba(200,255,0,0)') }}>
+            {on && ([['w', { right: -5, top: '50%', marginTop: -5, cursor: 'ew-resize' }], ['h', { bottom: -5, left: '50%', marginLeft: -5, cursor: 'ns-resize' }],
+              ['wh', { right: -5, bottom: -5, cursor: 'nwse-resize' }]] as const).map(([m, st]) => (
+              <span key={m} onMouseDown={e => drag(e, p.path, m)}
+                style={{ position: 'absolute', width: 10, height: 10, background: '#C8FF00', border: '1px solid #0B0B0E', borderRadius: 2, ...st }} />
+            ))}
+          </div>
+        )
+      })}
+    </div>
+  )
 }

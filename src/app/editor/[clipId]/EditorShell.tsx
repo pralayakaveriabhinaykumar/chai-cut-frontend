@@ -565,7 +565,17 @@ export function EditorShell({
   const [isFreePlan, setIsFreePlan] = useState(false)
   /** The Free plan's watermark shows on the preview, where the export will put it */
   const showWatermark = useFreeWatermark()
-  const [tool, setTool] = useState<Tool>(openTool ?? 'subjects')
+  // The Pro editor: a pro edit's project opens with only the tools it needs (its graphics first); "All tools" brings the
+  // rest back (remembered) — user, 14 Dec 2026: "so many we don't use"
+  const isProEdit = useMemo(() => /^Pro edit:/.test(String((savedClip as { title?: string | null }).title ?? ''))
+    || initialOverlays.some(o => o.graphic) || initialSegments.some(s => (s.crop_boxes ?? []).some(b => (b as { graphic?: unknown }).graphic)), []) // eslint-disable-line react-hooks/exhaustive-deps
+  const [proMode, setProModeState] = useState(() => isProEdit && (typeof window === 'undefined' || window.localStorage.getItem('shortcut:pro-editor') !== 'off'))
+  const setProMode = (on: boolean) => {
+    setProModeState(on)
+    try { window.localStorage.setItem('shortcut:pro-editor', on ? 'on' : 'off') } catch { /* private mode */ }
+    if (on && PRO_HIDE.includes(tool)) setTool('effects')
+  }
+  const [tool, setTool] = useState<Tool>(openTool ?? (isProEdit ? 'effects' : 'subjects'))
   // The Transition tiles' two pictures of this clip (a quarter and two thirds in), read in the background soon
   // after the editor opens — not when the tool opens, which showed blank tiles for a moment (user, 2026-10-31).
   // (a second and a half in, so the preview's own video loads first; at once if Transitions opens before that)
@@ -8461,6 +8471,17 @@ export function EditorShell({
           <BreadcrumbChevron />
           <span aria-current="page" className="font-semibold text-[var(--ed-text)] shrink-0" title={clipTitle}>Editing board</span>
         </nav>
+        {isProEdit && (proMode ? (
+          <span className="shrink-0 flex items-center gap-2" data-pro-editor="on">
+            <span className="rounded-full px-3 py-1 text-xs font-semibold" style={{ background: 'rgb(200 255 0 / 0.14)', color: '#C8FF00', border: '1px solid rgb(200 255 0 / 0.5)' }}>✦ Pro editor</span>
+            <button type="button" onClick={() => setProMode(false)} title="Show every tool of the editor" className="text-xs underline" style={{ color: 'rgb(var(--ed-fg) / 0.6)' }}>All tools</button>
+          </span>
+        ) : (
+          <button type="button" onClick={() => setProMode(true)} data-pro-editor="off" title="Only the tools a pro edit needs: its graphics, captions, words, media, music"
+            className="shrink-0 rounded-full px-3 py-1 text-xs font-semibold" style={{ color: 'rgb(var(--ed-fg) / 0.75)', border: '1px solid rgb(var(--ed-fg) / 0.2)' }}>
+            ✦ Pro editor
+          </button>
+        ))}
 
         <SaveIndicator state={leaving ? 'saving' : saveState} leaving={leaving} onRetry={handleSave} />
 
@@ -8543,7 +8564,7 @@ export function EditorShell({
       <div className="ed-top flex flex-1 min-h-0 overflow-hidden">
 
         {/* Tool rail: always there, down the left (open or closed, the options panel sits beside it) */}
-        <ToolRail tool={tool} open={optionsOpen} hide={hooksOn ? undefined : HIDE_HOOK}
+        <ToolRail tool={tool} open={optionsOpen} hide={proMode ? PRO_HIDE : hooksOn ? undefined : HIDE_HOOK}
           onPick={id => {
             // (Brand kit pressed again while open: its workshop closes too, back to what was open before it)
             if (id === 'brand' && tool === 'brand') { closeKitStudio(); return }
@@ -9255,7 +9276,7 @@ export function EditorShell({
               const o = activeOverlayId ? overlays.find(x => x.id === activeOverlayId && x.graphic) ?? null : null
               // (a full-screen / split graphic picked from the list: every part showing that scene changes together)
               const scene = !o && sceneGraphicId ? sceneGraphics.find(x => x.videoId === sceneGraphicId) ?? null : null
-              return <GraphicPanel graphic={o?.graphic ?? scene?.graphic ?? null}
+              return <GraphicPanel graphic={o?.graphic ?? scene?.graphic ?? null} ownerId={o?.id ?? null}
                 onChange={g => { if (o) { if (!blocked({ kind: 'photo', id: o.id })) updateOverlay(o.id, { graphic: g }) } else if (scene) setSceneGraphic(scene.videoId, g) }} />
             })()}
 
@@ -10625,6 +10646,8 @@ function AmbientGlow({ videoRef }: { videoRef: React.RefObject<HTMLVideoElement 
 const RAIL_TOOLS_ALL = TOOLS.filter(t => t.id !== 'format' && t.id !== 'graphic')
 /** (Hook only while hooks are switched on) */
 const HIDE_HOOK: Tool[] = ['hook']
+/** The Pro editor's rail: a pro edit's project needs its graphics, captions, words, media, music and transitions only */
+const PRO_HIDE: Tool[] = ['frames', 'subjects', 'hook', 'templates', 'brolls', 'cleanup', 'thumbnail', 'brand']
 
 function ToolRail({ tool, open, onPick, hide }: { tool: Tool; open: boolean; onPick: (t: Tool) => void; hide?: Tool[] }) {
   const RAIL_TOOLS = hide ? RAIL_TOOLS_ALL.filter(t => !hide.includes(t.id)) : RAIL_TOOLS_ALL

@@ -149,3 +149,41 @@ export function sceneGraphicsOf(segments: { id: string; start_ms: number; end_ms
   }
   return [...by.values()].sort((a, b) => a.start_ms - b.start_ms)
 }
+
+/** A piece of a graphic as the renderer reports it (scenes.html pieceMap): where it is now and how it looks */
+export interface GraphicPiece {
+  path: string; kind: 'box' | 'text' | 'icon' | 'shape'; text: string; cls: string
+  rect: [number, number, number, number]; font_size: number; weight: number; color: string; bg: string; radius: number; w: number; h: number
+}
+/** A change to one piece (scene.data._edits[path]): sizes and moves in px of the 1080-wide frame */
+export interface PieceEdit {
+  w?: number; h?: number; dx?: number; dy?: number; font_size?: number; weight?: number; letter_spacing?: number; radius?: number
+  scale?: number; pad?: number; alpha?: number; color?: string; bg?: string; border?: string; family?: 'head' | 'body' | 'mono'
+  italic?: boolean; upper?: boolean; align?: 'left' | 'center' | 'right'; hidden?: boolean; text?: string
+}
+
+export const pieceEdits = (g: GraphicLayer | null | undefined): Record<string, PieceEdit> =>
+  ((g?.spec?.data as { _edits?: Record<string, PieceEdit> } | undefined)?._edits ?? {})
+
+/** The graphic with one piece changed (`patch` merged; a key set to undefined goes back to the design's own) */
+export function withPieceEdit(g: GraphicLayer, path: string, patch: PieceEdit): GraphicLayer {
+  if (!/^\d+(\.\d+)*$/.test(path)) return g
+  const all = { ...pieceEdits(g) }
+  const next: Record<string, unknown> = { ...(all[path] ?? {}), ...patch }
+  for (const k of Object.keys(next)) if (next[k] === undefined || next[k] === null) delete next[k]
+  if (Object.keys(next).length) all[path] = next as PieceEdit; else delete all[path]
+  return { ...g, spec: { ...g.spec, data: { ...(g.spec.data ?? {}), _edits: all } }, edited: true }
+}
+
+/** The graphic with one piece (or every piece: no path) back as designed */
+export function withoutPieceEdits(g: GraphicLayer, path?: string): GraphicLayer {
+  const all = { ...pieceEdits(g) }
+  if (path) delete all[path]
+  return { ...g, spec: { ...g.spec, data: { ...(g.spec.data ?? {}), _edits: path ? all : {} } }, edited: true }
+}
+
+/** A colour the renderer reports ("rgb(…)") as #RRGGBB for a colour picker */
+export function hexOf(css: string): string {
+  const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(css || '')
+  return m ? '#' + [m[1], m[2], m[3]].map(n => Number(n).toString(16).padStart(2, '0')).join('').toUpperCase() : (/^#[0-9a-f]{6}$/i.test(css) ? css.toUpperCase() : '#FFFFFF')
+}

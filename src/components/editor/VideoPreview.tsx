@@ -30,7 +30,8 @@ import { drawWatermark } from './watermark'
 import { isBrandFont } from '@/lib/shared/brandKit'
 import { VIDEO_FONTS } from '@/lib/shared/videoFonts'
 import { ensureBrandFont } from './brandFonts'
-import { GraphicFrame, GraphicMeasurer, PersonOver } from './GraphicFrame'
+import { GraphicFrame, GraphicMeasurer, PersonOver, PieceLayer } from './GraphicFrame'
+import { withPieceEdit } from '@/lib/shared/graphics'
 import { boxAt, boxKey, useGraphicBoxes, usableBox } from '@/modules/editor/graphicBoxes'
 import type { PartMove } from '@/lib/shared/templates'
 import { CaptionScan } from './CaptionScan'
@@ -3773,6 +3774,10 @@ function OverlayBox({ overlay, passive = false, isActive: picked, onChange, onSe
     >
       {hitBox && <div aria-hidden="true" style={{ position: 'absolute', pointerEvents: 'auto', cursor: 'move',
         left: `${hitBox[0] * 100}%`, top: `${hitBox[1] * 100}%`, width: `${hitBox[2] * 100}%`, height: `${hitBox[3] * 100}%` }} />}
+      {/* a picked graphic's pieces: each one picked, moved and resized on its own */}
+      {isActive && overlay.graphic?.spec && !liveFailed && (
+        <PieceLayer overlay={overlay} onEdit={(path, patch) => onChange({ graphic: withPieceEdit(overlay.graphic!, path, patch) })} />
+      )}
       {/* Image content: the whole picture stretched to fill its box, whatever its width and height
           (the export stretches it the same way: render.py image overlays) */}
       <div style={{ position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: 'none', ...(overlay.mirror ? { transform: 'scaleX(-1)' } : {}) }}>
@@ -3781,7 +3786,7 @@ function OverlayBox({ overlay, passive = false, isActive: picked, onChange, onSe
         // they are now); the graphic as drawn stays under it until the live one shows — and for good when it can't
         ? <>
             {overlay.preview_url && !liveShown && !overlay.graphic.edited && <PipVideo overlay={overlay} />}
-            <GraphicFrame overlay={overlay} onReady={() => setLiveShown(true)}
+            <GraphicFrame overlay={overlay} pieces={isActive} onReady={() => setLiveShown(true)}
               onError={m => { console.warn('[graphic] live preview failed:', m); setLiveFailed(true) }}
               onBox={placed => setBox(boxKey(overlay.id, overlay.graphic!.spec), placed)} />
           </>

@@ -53,3 +53,21 @@ export function boxKey(overlayId: string, spec: GraphicScene): string {
 export function usableBox(b: unknown): Box | null {
   return Array.isArray(b) && b.length === 4 && b.every(n => typeof n === 'number' && isFinite(n)) && b[2] > 0.02 && b[3] > 0.02 ? b as Box : null
 }
+
+/**
+ * The piece of a graphic picked to change on its own (a card's box, its big value, its label…), and the pieces the
+ * live renderer reported for the picked graphic (scenes.html pieceMap) — the preview's PieceLayer and the Graphic
+ * panel's piece settings read them. In memory only.
+ */
+interface PieceState {
+  owner: string | null
+  pieces: import('@/lib/shared/graphics').GraphicPiece[]
+  picked: string | null
+  setPieces: (owner: string, pieces: import('@/lib/shared/graphics').GraphicPiece[]) => void
+  pick: (owner: string | null, path: string | null) => void
+}
+export const useGraphicPieces = create<PieceState>(set => ({
+  owner: null, pieces: [], picked: null,
+  setPieces: (owner, pieces) => set(s => (s.owner === owner ? { pieces } : { owner, pieces, picked: null })),
+  pick: (owner, path) => set(s => ({ owner, picked: path, pieces: s.owner === owner ? s.pieces : [] })),
+}))
