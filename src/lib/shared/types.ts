@@ -566,6 +566,9 @@ export interface GraphicLayer {
   drawn_at?: string
   /** The part of the frame it takes (0–1: x, y, w, h), measured by the live renderer: where a click picks it */
   box?: [number, number, number, number] | null
+  /** Behind the speaker (a big word behind the head): the person is laid back over it — the preview's PersonOver, the
+   *  export's behind.py */
+  behind?: boolean
 }
 
 // ─── Editor state (client-only, not persisted as a single blob) ────────────────

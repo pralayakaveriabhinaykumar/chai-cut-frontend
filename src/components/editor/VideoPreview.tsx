@@ -30,7 +30,7 @@ import { drawWatermark } from './watermark'
 import { isBrandFont } from '@/lib/shared/brandKit'
 import { VIDEO_FONTS } from '@/lib/shared/videoFonts'
 import { ensureBrandFont } from './brandFonts'
-import { GraphicFrame, GraphicMeasurer } from './GraphicFrame'
+import { GraphicFrame, GraphicMeasurer, PersonOver } from './GraphicFrame'
 import { boxAt, boxKey, useGraphicBoxes, usableBox } from '@/modules/editor/graphicBoxes'
 import type { PartMove } from '@/lib/shared/templates'
 import { CaptionScan } from './CaptionScan'
@@ -3061,6 +3061,8 @@ export function OutputCanvas({
       {/* The face cam's circle: drag it anywhere (over the Screen too), its corner to resize */}
       {onFrameFaceChange && activeSegment && isFrameLayout(activeSegment.layout) && FRAME_TEMPLATES[activeSegment.layout].movable !== undefined
         && <MovableAreaBox seg={activeSegment} onChange={onFrameFaceChange} />}
+      {/* (the speaker over a graphic behind them: a big word behind the head) */}
+      {activeOverlays.some(o => o.graphic?.behind && !o.hidden) && <PersonOver source={canvasRef} />}
       {/* (where each pro edit graphic really is, measured once the editor opens: a click picks the one under it) */}
       <GraphicMeasurer overlays={overlays} />
       {/* Image overlay boxes */}
@@ -3737,8 +3739,9 @@ function OverlayBox({ overlay, passive = false, isActive: picked, onChange, onSe
         boxShadow: isActive ? `0 0 0 1px ${color}55` : 'none',
         ...(passive || hitBox || clickThrough ? { pointerEvents: 'none' as const } : {}),
         // Above a frame's own draggable boxes (main video: 18, bars: 25, face cam: 26) so a logo or
-        // photo over them can be grabbed; under the captions' box (30)
-        zIndex: 28,
+        // photo over them can be grabbed; under the captions' box (30). A graphic behind the speaker: under the
+        // person laid back over it (PersonOver, 21) — picked, on top so it can be moved
+        zIndex: overlay.graphic?.behind && !isActive ? 20 : 28,
         // Turned round its middle (the export turns it the same way)
         ...(overlay.rotation ? { transform: `rotate(${overlay.rotation}deg)` } : {}),
       }}

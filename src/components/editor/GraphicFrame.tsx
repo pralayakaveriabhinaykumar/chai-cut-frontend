@@ -11,6 +11,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Overlay } from '@chai-cut/shared'
 import { liveTime } from '@/modules/player/store'
+import { personMask } from '@/modules/captions/personMask'
 import { sceneForPreview } from '@/lib/shared/graphics'
 import { graphicNeedMs, timedGraphic } from '@/lib/shared/graphicLibrary'
 import { boxKey, placedOf, useGraphicBoxes, type Placed } from '@/modules/editor/graphicBoxes'
@@ -163,4 +164,42 @@ export function GraphicMeasurer({ overlays }: { overlays: Overlay[] }) {
       onLoad={() => setLoaded(true)}
       style={{ position: 'fixed', left: -12000, top: 0, width: 1080, height: 1920, border: 0, visibility: 'hidden', pointerEvents: 'none' }} />
   )
+}
+
+/**
+ * The speaker laid back over graphics that sit behind them (graphic.behind: a big word behind the head): the preview's
+ * own picture, cut to the person by the editor's person finder (modules/captions/personMask.ts — MediaPipe, the model
+ * the export's behind.py uses), only the top part (a soft edge at 52–60 % of the height, as behind.py: captions lower
+ * down stay in front). Sits above the behind graphics, under everything else.
+ */
+export function PersonOver({ source }: { source: React.RefObject<HTMLCanvasElement | null> }) {
+  const own = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    let raf = 0
+    const draw = () => {
+      raf = 0
+      const src = source.current, c = own.current
+      if (!src || !c) return
+      if (c.width !== src.width || c.height !== src.height) { c.width = src.width; c.height = src.height }
+      const ctx = c.getContext('2d')!
+      ctx.clearRect(0, 0, c.width, c.height)
+      const m = personMask(src, liveTime.get())
+      if (!m) return   // (no mask yet: the words stay in front, as the export would show them without one)
+      ctx.globalCompositeOperation = 'source-over'
+      ctx.drawImage(src, 0, 0)
+      ctx.globalCompositeOperation = 'destination-in'
+      ctx.drawImage(m, 0, 0, c.width, c.height)
+      const fade = ctx.createLinearGradient(0, c.height * 0.52, 0, c.height * 0.60)
+      fade.addColorStop(0, 'rgba(0,0,0,1)'); fade.addColorStop(1, 'rgba(0,0,0,0)')
+      ctx.fillStyle = fade
+      ctx.fillRect(0, 0, c.width, c.height)
+      ctx.globalCompositeOperation = 'source-over'
+    }
+    const kick = () => { if (!raf) raf = requestAnimationFrame(() => requestAnimationFrame(draw)) }
+    const off = liveTime.subscribe(kick)
+    kick()
+    const again = setInterval(kick, 250)   // (paused: the person finder may still be loading)
+    return () => { off(); clearInterval(again); if (raf) cancelAnimationFrame(raf) }
+  }, [source])
+  return <canvas ref={own} aria-hidden="true" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: 21 }} />
 }

@@ -109,7 +109,7 @@ export function graphicForSave(g: GraphicLayer | null | undefined): GraphicLayer
   const box = Array.isArray(g.box) && g.box.length === 4 && g.box.every(n => typeof n === 'number' && isFinite(n) && n >= -1 && n <= 2)
     ? g.box.map(n => Math.round(n * 10000) / 10000) as [number, number, number, number] : null
   return { v: Number(g.v) || 1, spec, edited: !!g.edited, ...(g.renderer ? { renderer: String(g.renderer) } : {}),
-    ...(g.drawn_at ? { drawn_at: String(g.drawn_at) } : {}), ...(box ? { box } : {}) }
+    ...(g.drawn_at ? { drawn_at: String(g.drawn_at) } : {}), ...(box ? { box } : {}), ...(g.behind ? { behind: true } : {}) }
 }
 
 /** The scene as the live renderer takes it: its pictures as their signed links */

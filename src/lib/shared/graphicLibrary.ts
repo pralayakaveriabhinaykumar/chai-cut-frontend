@@ -15,6 +15,8 @@ export interface GraphicStyle {
   template: string
   data: Record<string, unknown>
   ms: number
+  /** Laid behind the speaker (the person is cut out over it) */
+  behind?: boolean
 }
 
 export const GRAPHIC_STYLES: GraphicStyle[] = [
@@ -36,6 +38,8 @@ export const GRAPHIC_STYLES: GraphicStyle[] = [
     data: { n: 1, text: 'Start small' } },
   { id: 'big_word', name: 'Big word', hint: 'One to three huge words', group: 'Words', template: 'big_word', ms: 2500,
     data: { words: [{ text: 'FREE', at_ms: 0 }], position: 'top' } },
+  { id: 'behind_word', name: 'Word behind you', hint: 'A huge word behind your head', group: 'Words', template: 'big_word', ms: 2500, behind: true,
+    data: { words: [{ text: 'FOCUS', at_ms: 0 }], position: 'behind' } },
   { id: 'prompt', name: 'Prompt box', hint: 'A prompt typing itself', group: 'Words', template: 'prompt_box', ms: 3500,
     data: { text: 'Write me a hook for my reel', app: 'ChatGPT' } },
   { id: 'comment', name: 'Comment to get', hint: 'Comment "WORD" and get it', group: 'Calls to action', template: 'cta_bar', ms: 3000,
@@ -56,7 +60,7 @@ export function newGraphic(style: GraphicStyle, look: GraphicLook, lookId: strin
     duration_ms: ms, width: 1080, height: 1920, transparent: true, placement: 'overlay', start_ms: 0, end_ms: ms,
     look: { ...structuredClone(look), id: lookId },
   }
-  return { v: 1, spec, edited: true }
+  return { v: 1, spec, edited: true, ...(style.behind ? { behind: true } : {}) }
 }
 
 /** The look a project's graphics already use (a pro edit's: new ones then match it), or null */
