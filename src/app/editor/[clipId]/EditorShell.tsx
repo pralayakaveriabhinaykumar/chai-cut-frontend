@@ -2,7 +2,7 @@
 
 import { EffectsPanel } from '@/components/editor/EffectsPanel'
 import { lookInUse, timedGraphic } from '@/lib/shared/graphicLibrary'
-import { graphicName } from '@/lib/shared/graphics'
+import { graphicName, sceneGraphicsOf } from '@/lib/shared/graphics'
 import type { GraphicLayer } from '@chai-cut/shared'
 import { GraphicPanel } from '@/components/editor/GraphicPanel'
 import { Spinner } from '@/components/ui/spinner'
@@ -565,7 +565,17 @@ export function EditorShell({
   const [isFreePlan, setIsFreePlan] = useState(false)
   /** The Free plan's watermark shows on the preview, where the export will put it */
   const showWatermark = useFreeWatermark()
-  const [tool, setTool] = useState<Tool>(openTool ?? 'subjects')
+  // The Pro editor: a pro edit's project opens with only the tools it needs (its graphics first); "All tools" brings the
+  // rest back (remembered) — user, 14 Dec 2026: "so many we don't use"
+  const isProEdit = useMemo(() => /^Pro edit:/.test(String((savedClip as { title?: string | null }).title ?? ''))
+    || initialOverlays.some(o => o.graphic) || initialSegments.some(s => (s.crop_boxes ?? []).some(b => (b as { graphic?: unknown }).graphic)), []) // eslint-disable-line react-hooks/exhaustive-deps
+  const [proMode, setProModeState] = useState(() => isProEdit && (typeof window === 'undefined' || window.localStorage.getItem('shortcut:pro-editor') !== 'off'))
+  const setProMode = (on: boolean) => {
+    setProModeState(on)
+    try { window.localStorage.setItem('shortcut:pro-editor', on ? 'on' : 'off') } catch { /* private mode */ }
+    if (on && PRO_HIDE.includes(tool)) setTool('effects')
+  }
+  const [tool, setTool] = useState<Tool>(openTool ?? (isProEdit ? 'effects' : 'subjects'))
   // The Transition tiles' two pictures of this clip (a quarter and two thirds in), read in the background soon
   // after the editor opens — not when the tool opens, which showed blank tiles for a moment (user, 2026-10-31).
   // (a second and a half in, so the preview's own video loads first; at once if Transitions opens before that)
@@ -596,7 +606,8 @@ export function EditorShell({
   // tool rail with the options panel closed (a tool opens it), the video, the Preview column on the
   // right at its usual width (Off) and the timeline at its usual height. Sizes dragged while editing
   // last for that visit only; nothing about the layout is remembered.
-  const [optionsOpen, setOptionsOpen] = useState(!!openTool)
+  // (the Pro editor opens on its graphics: the panel open on Effects — the video's graphics, then the styles to add)
+  const [optionsOpen, setOptionsOpen] = useState(!!openTool || proMode)
   // The brand kit's workshop (in the video's place): open when the tool opens; its X or Done closes it, Edit kit
   // opens it again. Closing the options sidebar leaves it open
   const [kitStudio, setKitStudio] = useState(true)
@@ -753,6 +764,10 @@ export function EditorShell({
   }, [])
   const [editingTranscript, setEditingTranscript] = useState(false)
   const [pickerAtMs, setPickerAtMs] = useState<number | null>(null)
+  // the B-roll shot whose video "Replace with my clip" swaps (the media picker open for it)
+  const [replaceShotId, setReplaceShotId] = useState<string | null>(null)
+  // a pro edit's full-screen / split graphic picked (its scene video's id): open in the Graphic panel, drawn live
+  const [sceneGraphicId, setSceneGraphicId] = useState<string | null>(null)
   // The "+" menu opens the picker for one kind only (a video or a photo)
   const [pickerOnly, setPickerOnly] = useState<'video' | 'photo' | null>(null)
   // A text just added from the "+" menu: its box in the Text panel takes focus to type into
@@ -846,6 +861,22 @@ export function EditorShell({
   // put on top of them (B-roll: layers, see shots.ts). `playParts` is the clip as it plays: each
   // section cut where a video plays over it — what the preview draws and what is saved.
   const sections = useMemo(() => segments.filter(s => !isShot(s, mainVideoId)), [segments, mainVideoId])
+  // the full-screen / split graphics in the parts (a pro edit's): editable as a whole, wherever the scene is cut
+  const sceneGraphics = useMemo(() => sceneGraphicsOf(segments), [segments])
+  /** A full-screen / split graphic changed: every part showing that scene video gets it */
+  function setSceneGraphic(videoId: string, g: GraphicLayer) {
+    for (const seg of useEditorStore.getState().segments) {
+      if (!seg.crop_boxes.some(b => b.source_video_id === videoId && b.graphic)) continue
+      if (blocked({ kind: 'broll', id: seg.id })) continue
+      updateSegment(seg.id, { crop_boxes: seg.crop_boxes.map(b => (b.source_video_id === videoId && b.graphic ? { ...b, graphic: g } : b)) })
+    }
+  }
+  /** A graphic from the list (Effects: in this video) picked: the playhead goes there, it opens in the Graphic panel */
+  function pickGraphic(item: { kind: 'overlay' | 'scene'; id: string; start_ms: number; end_ms: number }) {
+    pause(); seekToMs(item.start_ms + Math.min(700, (item.end_ms - item.start_ms) / 2))
+    if (item.kind === 'overlay') { setSceneGraphicId(null); pickPhoto(item.id) }
+    else { setActiveOverlayId(null); setSceneGraphicId(item.id); openSettings('graphic') }
+  }
   const shots = useMemo(() => segments.filter(s => isShot(s, mainVideoId)).sort((a, b) => a.start_ms - b.start_ms), [segments, mainVideoId])
   const playParts = useMemo(() => flattenShots(segments, mainVideoId, false, belowRows, rawClip.start_ms), [segments, mainVideoId, belowRows, rawClip.start_ms])
   /** The gaps deleted parts left in the main row (timeline ms): no captions there */
@@ -1338,7 +1369,7 @@ export function EditorShell({
   // picked last (they used to act on an earlier pick that was still held: bug #5)
   /** A photo picked (timeline, preview): selected — moved, resized and turned on the preview, trimmed on the timeline (no settings page) */
   function pickPhoto(id: string, _open = true) {
-    setActiveOverlayId(id); setActiveTextOverlayId(null); setPickedSegIdState(null); setPickedMusicId(null); setLastPick('overlay')
+    setActiveOverlayId(id); setActiveTextOverlayId(null); setPickedSegIdState(null); setPickedMusicId(null); setLastPick('overlay'); setSceneGraphicId(null)
     // (a pro edit's graphic: its words and colours open beside it)
     if (useMediaStore.getState().overlays.find(o => o.id === id)?.graphic) openSettings('graphic')
   }
@@ -6420,6 +6451,14 @@ export function EditorShell({
     onSound: (id: string, p: { muted?: boolean; volume?: number }) => patchShotBox(id, { ...(p.muted !== undefined ? { muted: p.muted } : {}), ...(p.volume !== undefined ? { volume: p.volume } : {}) }),
     onToggle: (id: string, k: 'hidden' | 'locked') => toggleCtl({ kind: 'broll', id }, k),
     onRemove: (id: string) => { if (!blocked({ kind: 'broll', id })) removeBroll(id) },
+    onReplace: (id: string) => { if (!blocked({ kind: 'broll', id })) setReplaceShotId(id) },
+  }
+  /** "Replace with my clip": the picked video (the part chosen) plays in the shot's place, its time and frame kept */
+  async function replaceShotVideo(id: string, videoId: string, part?: { from_ms: number }) {
+    setReplaceShotId(null)
+    if (!videoLibraryRef.current[videoId]) await loadVideoLibrary()
+    patchShotBox(id, { source_video_id: videoId, source_offset_ms: Math.max(0, Math.round(part?.from_ms ?? 0)), image_path: null })
+    pickShot(id, true)
   }
   function panelRetime(id: string, startMs: number, endMs: number, moved: boolean) {
     if (blocked({ kind: 'broll', id })) return
@@ -8433,6 +8472,17 @@ export function EditorShell({
           <BreadcrumbChevron />
           <span aria-current="page" className="font-semibold text-[var(--ed-text)] shrink-0" title={clipTitle}>Editing board</span>
         </nav>
+        {isProEdit && (proMode ? (
+          <span className="shrink-0 flex items-center gap-2" data-pro-editor="on">
+            <span className="rounded-full px-3 py-1 text-xs font-semibold" style={{ background: 'rgb(200 255 0 / 0.14)', color: '#C8FF00', border: '1px solid rgb(200 255 0 / 0.5)' }}>✦ Pro editor</span>
+            <button type="button" onClick={() => setProMode(false)} title="Show every tool of the editor" className="text-xs underline" style={{ color: 'rgb(var(--ed-fg) / 0.6)' }}>All tools</button>
+          </span>
+        ) : (
+          <button type="button" onClick={() => setProMode(true)} data-pro-editor="off" title="Only the tools a pro edit needs: its graphics, captions, words, media, music"
+            className="shrink-0 rounded-full px-3 py-1 text-xs font-semibold" style={{ color: 'rgb(var(--ed-fg) / 0.75)', border: '1px solid rgb(var(--ed-fg) / 0.2)' }}>
+            ✦ Pro editor
+          </button>
+        ))}
 
         <SaveIndicator state={leaving ? 'saving' : saveState} leaving={leaving} onRetry={handleSave} />
 
@@ -8515,7 +8565,7 @@ export function EditorShell({
       <div className="ed-top flex flex-1 min-h-0 overflow-hidden">
 
         {/* Tool rail: always there, down the left (open or closed, the options panel sits beside it) */}
-        <ToolRail tool={tool} open={optionsOpen} hide={hooksOn ? undefined : HIDE_HOOK}
+        <ToolRail tool={tool} open={optionsOpen} hide={proMode ? PRO_HIDE : hooksOn ? undefined : HIDE_HOOK}
           onPick={id => {
             // (Brand kit pressed again while open: its workshop closes too, back to what was open before it)
             if (id === 'brand' && tool === 'brand') { closeKitStudio(); return }
@@ -9216,11 +9266,19 @@ export function EditorShell({
                 onFind={findAiBrolls} onAdd={addAiBroll} onDismiss={i => setAiSuggestions(list => (list ? list.filter((_, k) => k !== i) : list))}
                 onSeek={ms => { pause(); seekToMs(ms) }} onSelect={selectAiBroll} onSwap={swapAiBroll} onRemove={removeAiBroll} />
             )}
-            {tool === 'effects' && <EffectsPanel matchLook={lookInUse(overlays)} onAdd={(g, ms) => addGraphicAt(g, ms, currentTimeMs)} />}
+            {tool === 'effects' && <EffectsPanel matchLook={lookInUse([...overlays, ...sceneGraphics])} onAdd={(g, ms) => addGraphicAt(g, ms, currentTimeMs)}
+              inVideo={[
+                ...overlays.filter(o => o.graphic?.spec && !o.hidden).map(o => ({ kind: 'overlay' as const, id: o.id, name: graphicName(o.graphic!.spec), start_ms: o.start_ms, end_ms: o.end_ms, behind: !!o.graphic!.behind })),
+                ...sceneGraphics.map(sg => ({ kind: 'scene' as const, id: sg.videoId, name: graphicName(sg.graphic.spec), start_ms: sg.start_ms, end_ms: sg.end_ms, behind: false })),
+              ].sort((a, b) => a.start_ms - b.start_ms)}
+              onEdit={pickGraphic} />}
 
             {tool === 'graphic' && (() => {
               const o = activeOverlayId ? overlays.find(x => x.id === activeOverlayId && x.graphic) ?? null : null
-              return <GraphicPanel overlay={o} onChange={u => { if (o && !blocked({ kind: 'photo', id: o.id })) updateOverlay(o.id, u) }} />
+              // (a full-screen / split graphic picked from the list: every part showing that scene changes together)
+              const scene = !o && sceneGraphicId ? sceneGraphics.find(x => x.videoId === sceneGraphicId) ?? null : null
+              return <GraphicPanel graphic={o?.graphic ?? scene?.graphic ?? null} ownerId={o?.id ?? (scene ? `scene:${scene.videoId}` : null)}
+                onChange={g => { if (o) { if (!blocked({ kind: 'photo', id: o.id })) updateOverlay(o.id, { graphic: g }) } else if (scene) setSceneGraphic(scene.videoId, g) }} />
             })()}
 
             {tool === 'transitions' && (
@@ -9475,6 +9533,8 @@ export function EditorShell({
                   captionsOffAt={t => gapRanges.some(([a, b]) => t >= a && t < b)}
                   // (a picture-in-picture video plays from its library link)
                   overlays={overlays.filter(o => !o.hidden).map(o => (o.type === 'video' && o.source_video_id ? { ...o, preview_url: videoUrls[o.source_video_id] ?? o.preview_url } : o))} activeOverlayId={activeOverlayId}
+                  sceneGraphicId={tool === 'graphic' ? sceneGraphicId : null}
+                  onSceneGraphicChange={setSceneGraphic}
                   onOverlayChange={(id, u) => { if (!blocked({ kind: 'photo', id })) updateOverlay(id, u) }} onSelectOverlay={id => { const o = overlays.find(x => x.id === id); if (o?.type === 'image') pickPhoto(id); else { setActiveOverlayId(id); setLastPick('overlay'); if (o?.graphic) openSettings('graphic') } }} onDeleteOverlay={askDeleteOverlay}
                   textOverlays={shownTextOverlays.filter(o => !o.hidden)} activeTextOverlayId={activeTextOverlayId}
                   onTextOverlayChange={(id, u) => {
@@ -9966,6 +10026,16 @@ export function EditorShell({
           onWhole={partAsk.change ? undefined : () => { partAsk.resolve('whole'); setPartAsk(null) }}
           onClose={() => { partAsk.resolve(null); setPartAsk(null) }} />
       )}
+
+      {replaceShotId && (() => {
+        const sg = segments.find(x => x.id === replaceShotId)
+        return (
+          <MediaPickerModal clipId={clip.id} atMs={sg?.start_ms ?? currentTimeMs} only="video" initialTab="videos"
+            pickPart={{ roomMs: sg ? sg.end_ms - sg.start_ms : null }}
+            onInsertVideo={(videoId, part) => void replaceShotVideo(replaceShotId, videoId, part)} onInsertImage={() => setReplaceShotId(null)}
+            onClose={() => setReplaceShotId(null)} />
+        )
+      })()}
 
       {pickerAtMs !== null && (
         <MediaPickerModal clipId={clip.id} atMs={pickerAtMs}
@@ -10578,6 +10648,8 @@ function AmbientGlow({ videoRef }: { videoRef: React.RefObject<HTMLVideoElement 
 const RAIL_TOOLS_ALL = TOOLS.filter(t => t.id !== 'format' && t.id !== 'graphic')
 /** (Hook only while hooks are switched on) */
 const HIDE_HOOK: Tool[] = ['hook']
+/** The Pro editor's rail: a pro edit's project needs its graphics, captions, words, media, music and transitions only */
+const PRO_HIDE: Tool[] = ['frames', 'subjects', 'hook', 'templates', 'brolls', 'cleanup', 'thumbnail', 'brand']
 
 function ToolRail({ tool, open, onPick, hide }: { tool: Tool; open: boolean; onPick: (t: Tool) => void; hide?: Tool[] }) {
   const RAIL_TOOLS = hide ? RAIL_TOOLS_ALL.filter(t => !hide.includes(t.id)) : RAIL_TOOLS_ALL

@@ -1205,7 +1205,7 @@ export function EditorShellMobile({
               return (
                 <div style={{ padding: 12 }} data-graphic-panel>
                   {g ? <>
-                    <GraphicPanel overlay={g} onChange={u => updateOverlay(g.id, u)} />
+                    <GraphicPanel graphic={g.graphic ?? null} ownerId={g.id} onChange={graphic => updateOverlay(g.id, { graphic })} />
                     <button type="button" onClick={() => setActiveOverlayId(null)}
                       style={{ margin: '4px 16px 16px', padding: '8px 12px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.15)', background: 'transparent', color: 'rgba(255,255,255,0.8)', fontSize: 13 }}>
                       ← All effects

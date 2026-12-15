@@ -148,6 +148,18 @@ export async function referenceUpload(userId: string, name: string, type: string
   return { key, url }
 }
 
+const clipPrefix = (userId: string) => `pro_edit_clips/${userId}/`
+/** Where the browser puts the creator's own clip for a B-roll shot (Edit video: "Use my clip"; a signed upload) */
+export async function clipUpload(userId: string, name: string, type: string, size: number): Promise<{ key: string; url: string }> {
+  guard()
+  if (!/^video\//.test(type)) fail('Choose a video clip.', 400)
+  if (!(size > 0) || size > REF_MAX_BYTES) fail('The clip must be under 300 MB.', 400)
+  const ext = (String(name).match(/\.(mp4|mov|m4v|webm)$/i)?.[1] ?? 'mp4').toLowerCase()
+  const key = `${clipPrefix(userId)}${randomUUID()}.${ext}`
+  const url = await getSignedUrl(r2, new PutObjectCommand({ Bucket: R2_BUCKET, Key: key, ContentType: type }), { expiresIn: 3600 })
+  return { key, url }
+}
+
 /** A reference sent with a new edit: this account's own upload, there in storage */
 async function checkedReference(userId: string, ref: unknown): Promise<{ key: string; name: string } | null> {
   const r = (ref && typeof ref === 'object' ? ref : null) as { key?: unknown; name?: unknown } | null
@@ -261,7 +273,8 @@ export interface Elements {
 export interface ManualEdits {
   captions?: { from: number; to: number; text: string }[]
   graphics?: { n: number; off?: boolean; fields?: Record<string, string> }[]
-  broll?: { n: number; off: boolean }[]
+  /** own_key: the creator's own clip in that shot's place (an upload under pro_edit_clips/<user>/) */
+  broll?: { n: number; off: boolean; own_key?: string }[]
   music?: { on?: boolean; volume_db?: number }
   end_card?: { off?: boolean; text?: string; subtitle?: string; cta?: string }
 }
@@ -300,7 +313,8 @@ function cleanManual(m: unknown): ManualEdits {
     }
     return [{ n, ...(typeof g?.off === 'boolean' ? { off: g.off } : {}), ...(Object.keys(fields).length ? { fields } : {}) }]
   })
-  if (Array.isArray(o.broll)) out.broll = o.broll.slice(0, 80).flatMap(b => idx(b?.n) !== null && typeof b?.off === 'boolean' ? [{ n: b.n as number, off: b.off as boolean }] : [])
+  if (Array.isArray(o.broll)) out.broll = o.broll.slice(0, 80).flatMap(b => idx(b?.n) !== null && typeof b?.off === 'boolean'
+    ? [{ n: b.n as number, off: b.off as boolean, ...(typeof b?.own_key === 'string' && b.own_key.length < 300 ? { own_key: b.own_key } : {}) }] : [])
   if (o.music && typeof o.music === 'object') {
     const mu = o.music as Record<string, unknown>
     out.music = { ...(typeof mu.on === 'boolean' ? { on: mu.on } : {}), ...(typeof mu.volume_db === 'number' && Number.isFinite(mu.volume_db) ? { volume_db: Math.max(-36, Math.min(-12, mu.volume_db)) } : {}) }
@@ -322,6 +336,13 @@ export async function sendManual(userId: string, chatId: string, editId: string,
   guard()
   const manual = cleanManual(manualIn)
   if (!Object.keys(manual).length) fail('Nothing was changed.', 400)
+  // the creator's own clips: this account's uploads, finished
+  for (const b of manual.broll ?? []) {
+    if (!b.own_key) continue
+    if (!b.own_key.startsWith(clipPrefix(userId)) || b.own_key.includes('..')) fail('Clip not found.', 404)
+    const head = await r2.send(new HeadObjectCommand({ Bucket: R2_BUCKET, Key: b.own_key })).catch(() => null)
+    if (!head) fail('A clip did not finish uploading. Add it again.', 409)
+  }
   const rows = await thread(userId, chatId)
   if (rows.some(r => r.status === 'queued' || r.status === 'running')) fail('Wait for this edit to finish, then make your changes.', 409)
   const base = rows.find(r => r.id === editId)

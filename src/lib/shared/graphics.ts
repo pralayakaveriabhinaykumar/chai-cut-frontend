@@ -109,7 +109,7 @@ export function graphicForSave(g: GraphicLayer | null | undefined): GraphicLayer
   const box = Array.isArray(g.box) && g.box.length === 4 && g.box.every(n => typeof n === 'number' && isFinite(n) && n >= -1 && n <= 2)
     ? g.box.map(n => Math.round(n * 10000) / 10000) as [number, number, number, number] : null
   return { v: Number(g.v) || 1, spec, edited: !!g.edited, ...(g.renderer ? { renderer: String(g.renderer) } : {}),
-    ...(g.drawn_at ? { drawn_at: String(g.drawn_at) } : {}), ...(box ? { box } : {}) }
+    ...(g.drawn_at ? { drawn_at: String(g.drawn_at) } : {}), ...(box ? { box } : {}), ...(g.behind ? { behind: true } : {}) }
 }
 
 /** The scene as the live renderer takes it: its pictures as their signed links */
@@ -134,3 +134,75 @@ export const GRAPHIC_NAMES: Record<string, string> = {
   headline_wall: 'Headlines', cover: 'Cover', diagram: 'Diagram', gauge: 'Gauge',
 }
 export const graphicName = (spec: GraphicScene | null | undefined) => GRAPHIC_NAMES[String(spec?.template ?? '')] ?? 'Graphic'
+
+/** A full-screen / split graphic playing in the video's parts (crop_boxes.graphic): one scene video, maybe over several
+ *  parts (a scene running across a cut is split) — changed once, for all of them */
+export interface SceneGraphic { videoId: string; graphic: GraphicLayer; start_ms: number; end_ms: number; parts: string[] }
+
+export function sceneGraphicsOf(segments: { id: string; start_ms: number; end_ms: number; crop_boxes: { source_video_id: string | null; graphic?: GraphicLayer | null; hidden?: boolean }[] }[]): SceneGraphic[] {
+  const by = new Map<string, SceneGraphic>()
+  for (const seg of segments) for (const b of seg.crop_boxes) {
+    if (!b.source_video_id || !b.graphic?.spec || b.hidden) continue
+    const had = by.get(b.source_video_id)
+    if (had) { had.start_ms = Math.min(had.start_ms, seg.start_ms); had.end_ms = Math.max(had.end_ms, seg.end_ms); had.parts.push(seg.id) }
+    else by.set(b.source_video_id, { videoId: b.source_video_id, graphic: b.graphic, start_ms: seg.start_ms, end_ms: seg.end_ms, parts: [seg.id] })
+  }
+  return [...by.values()].sort((a, b) => a.start_ms - b.start_ms)
+}
+
+/** A piece of a graphic as the renderer reports it (scenes.html pieceMap): where it is now and how it looks */
+export interface GraphicPiece {
+  path: string; kind: 'box' | 'text' | 'icon' | 'shape'; text: string; cls: string
+  rect: [number, number, number, number]; font_size: number; weight: number; color: string; bg: string; radius: number; w: number; h: number
+  /** Its own turn in degrees (edits' rotate); `rect` is where it is unturned */
+  rotate?: number
+}
+/** A change to one piece (scene.data._edits[path]): sizes and moves in px of the 1080-wide frame */
+export interface PieceEdit {
+  w?: number; h?: number; dx?: number; dy?: number; font_size?: number; weight?: number; letter_spacing?: number; radius?: number
+  scale?: number; pad?: number; alpha?: number; color?: string; bg?: string; border?: string; family?: 'head' | 'body' | 'mono'
+  italic?: boolean; upper?: boolean; align?: 'left' | 'center' | 'right'; hidden?: boolean; text?: string
+  /** Turned round its middle, degrees */
+  rotate?: number
+}
+
+export const pieceEdits = (g: GraphicLayer | null | undefined): Record<string, PieceEdit> =>
+  ((g?.spec?.data as { _edits?: Record<string, PieceEdit> } | undefined)?._edits ?? {})
+
+/** The graphic with one piece changed (`patch` merged; a key set to undefined goes back to the design's own) */
+export function withPieceEdit(g: GraphicLayer, path: string, patch: PieceEdit): GraphicLayer {
+  if (!/^\d+(\.\d+)*$/.test(path)) return g
+  const all = { ...pieceEdits(g) }
+  const next: Record<string, unknown> = { ...(all[path] ?? {}), ...patch }
+  for (const k of Object.keys(next)) if (next[k] === undefined || next[k] === null) delete next[k]
+  if (Object.keys(next).length) all[path] = next as PieceEdit; else delete all[path]
+  return { ...g, spec: { ...g.spec, data: { ...(g.spec.data ?? {}), _edits: all } }, edited: true }
+}
+
+/** The graphic with one piece (or every piece: no path) back as designed */
+export function withoutPieceEdits(g: GraphicLayer, path?: string): GraphicLayer {
+  const all = { ...pieceEdits(g) }
+  if (path) delete all[path]
+  return { ...g, spec: { ...g.spec, data: { ...(g.spec.data ?? {}), _edits: path ? all : {} } }, edited: true }
+}
+
+/** A colour the renderer reports ("rgb(…)") as #RRGGBB for a colour picker */
+export function hexOf(css: string): string {
+  const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(css || '')
+  return m ? '#' + [m[1], m[2], m[3]].map(n => Number(n).toString(16).padStart(2, '0')).join('').toUpperCase() : (/^#[0-9a-f]{6}$/i.test(css) ? css.toUpperCase() : '#FFFFFF')
+}
+
+/**
+ * A text piece's words changed: the graphic's own field when the words are one (kept in its data, so the template lays
+ * them out as before — a card's value, a title), else set on the piece itself.
+ */
+export function withPieceText(g: GraphicLayer, piece: Pick<GraphicPiece, 'path' | 'text'>, text: string): GraphicLayer {
+  const ed = pieceEdits(g)[piece.path]
+  const now = (ed?.text ?? piece.text).trim()
+  const field = graphicFields(g.spec).find(f => f.value.trim() === now) ?? null
+  return field ? withGraphicText(g, field.path, text) : withPieceEdit(g, piece.path, { text })
+}
+
+/** The pieces hidden by hand (shown again from the Graphic panel: hidden ones can't be clicked on the preview) */
+export const hiddenPieces = (g: GraphicLayer | null | undefined): string[] =>
+  Object.entries(pieceEdits(g)).filter(([, e]) => e?.hidden).map(([p]) => p)

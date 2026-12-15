@@ -92,3 +92,55 @@ test("the editor's copy of the renderer is the one its version stamp names (scri
   assert.equal(hash, renderer, 'public/scenes/scenes.html was changed by hand: run node scripts/sync-scenes.mjs <worker repo>')
   assert.ok(existsSync(join(dir, 'vendor', 'three.min.js')))
 })
+
+test("a part's full-screen graphic survives loading into the editor (left out, the next save wiped it)", async () => {
+  const { rowsToLocal } = await import('../../modules/editor/utils')
+  const g = card()
+  const [seg] = rowsToLocal([{ id: 's1', clip_id: 'c', start_ms: 0, end_ms: 3000, layout: 'vertical', sort_order: 0,
+    crop_boxes: [{ id: 'b1', segment_id: 's1', slot_index: 0, source_video_id: 'v1', source_offset_ms: 0, graphic: g, box_keyframes: [] }] }] as never)
+  assert.deepEqual((seg as { crop_boxes: { graphic?: unknown }[] }).crop_boxes[0].graphic, g)
+})
+
+test('a piece changed on its own: merged into its edits, cleared back to the design, only real piece names', async () => {
+  const { withPieceEdit, withoutPieceEdits, pieceEdits, hexOf } = await import('./graphics')
+  const g = { ...card(), edited: false }
+  const a = withPieceEdit(g, '0.1', { w: 520, radius: 60 })
+  const b = withPieceEdit(a, '0.1', { w: 600, bg: '#111111' })
+  assert.deepEqual(pieceEdits(b)['0.1'], { w: 600, radius: 60, bg: '#111111' })
+  assert.equal(b.edited, true)
+  assert.equal(pieceEdits(g)['0.1'], undefined)                              // (the original untouched)
+  assert.deepEqual(pieceEdits(withPieceEdit(b, '0.1', { w: undefined }))['0.1'], { radius: 60, bg: '#111111' })
+  assert.equal(withPieceEdit(b, '__proto__', { w: 1 }), b)                   // (not a piece name: nothing changes)
+  const c = withPieceEdit(b, '0.1.1', { font_size: 110 })
+  assert.deepEqual(Object.keys(pieceEdits(withoutPieceEdits(c, '0.1'))), ['0.1.1'])
+  assert.deepEqual(pieceEdits(withoutPieceEdits(c)), {})
+  // (words found for the Graphic panel's word fields never include the piece edits)
+  assert.ok(graphicFields(c.spec).every(f => !f.path.startsWith('_edits')))
+  assert.equal(hexOf('rgb(255, 51, 85)'), '#FF3355')
+  assert.equal(hexOf('rgba(0, 0, 0, 0)'), '#000000')
+})
+
+test('words typed on the preview: into the graphic\'s own field when they are one, else onto the piece; hidden pieces listed', async () => {
+  const { withPieceText, withPieceEdit, pieceEdits, hiddenPieces, graphicFields } = await import('./graphics')
+  const g = card()
+  // "UNSTOPPABLE" is a card's value: the field changes (the template lays it out again), no piece edit
+  const a = withPieceText(g, { path: '0.1.1', text: 'UNSTOPPABLE' }, 'LIMITLESS')
+  assert.ok(graphicFields(a.spec).some(f => f.value === 'LIMITLESS'))
+  assert.deepEqual(pieceEdits(a), {})
+  // a word that is no field (drawn by the template itself): set on the piece
+  const b = withPieceText(g, { path: '0.0.3', text: 'Step 1' }, 'Step one')
+  assert.deepEqual(pieceEdits(b)['0.0.3'], { text: 'Step one' })
+  assert.equal(b.edited, true)
+  const c = withPieceEdit(withPieceEdit(b, '0.1', { hidden: true }), '0.0', { w: 300 })
+  assert.deepEqual(hiddenPieces(c), ['0.1'])
+})
+
+test('a click on a graphic picks the smallest piece under it (a word before the card round it)', async () => {
+  const { pieceUnder } = await import('../../modules/editor/graphicBoxes')
+  const piece = (path: string, rect: [number, number, number, number]) => ({ path, kind: 'box' as const, text: '', cls: '', rect, font_size: 0, weight: 400, color: '', bg: '', radius: 0, w: 0, h: 0 })
+  const ps = [piece('0', [0.1, 0.5, 0.8, 0.3]), piece('0.1', [0.2, 0.55, 0.3, 0.2]), piece('0.1.1', [0.25, 0.6, 0.2, 0.05])]
+  assert.equal(pieceUnder(ps, 0.3, 0.62)?.path, '0.1.1')
+  assert.equal(pieceUnder(ps, 0.3, 0.7)?.path, '0.1')
+  assert.equal(pieceUnder(ps, 0.8, 0.75)?.path, '0')
+  assert.equal(pieceUnder(ps, 0.5, 0.1), null)
+})

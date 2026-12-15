@@ -189,6 +189,8 @@ export async function saveClip(userId: string, clipId: string, input: SaveClipIn
   }))
   // A video on a row mirrored / turned (user, 2026-11-12), once the worker has added the fields
   const hasBoxLook = await hasColumn('crop_boxes', 'turn')
+  // A pro edit's full-screen / split graphic in a slot, as data (editable; drawn again at export), once the worker has it
+  const hasBoxGraphic = await hasColumn('crop_boxes', 'graphic')
   const boxRows = sortedSegments.flatMap(seg => seg.crop_boxes.map(box => ({
     id: box.id, segment_id: seg.id, slot_index: box.slot_index,
     source_video_id: box.source_video_id ?? null, source_offset_ms: ms(box.source_offset_ms ?? 0),
@@ -198,6 +200,7 @@ export async function saveClip(userId: string, clipId: string, input: SaveClipIn
     muted: !!box.muted,
     ...(hasControls ? { hidden: !!box.hidden } : {}),
     ...(hasBoxLook ? { mirror: !!box.mirror, turn: turnOf(box.turn) } : {}),
+    ...(hasBoxGraphic ? { graphic: (() => { const g = box.source_video_id ? graphicForSave(box.graphic) : null; return g ? sql.json(g as never) : null })() } : {}),
   })))
   const keyframeRows = sortedSegments.flatMap(seg => seg.crop_boxes.flatMap(box =>
     (box.keyframes ?? []).map((kf: BoxKeyframeLocal) => ({ box_id: box.id, t_ms: ms(kf.t_ms), x: kf.x, y: kf.y, w: kf.w, h: kf.h }))))
@@ -334,6 +337,7 @@ export async function saveClip(userId: string, clipId: string, input: SaveClipIn
           image_path = EXCLUDED.image_path, image_motion = EXCLUDED.image_motion,
           volume = EXCLUDED.volume, muted = EXCLUDED.muted, hidden = EXCLUDED.hidden
           ${hasBoxLook ? tx`, mirror = EXCLUDED.mirror, turn = EXCLUDED.turn` : tx``}
+          ${hasBoxGraphic ? tx`, graphic = EXCLUDED.graphic` : tx``}
         WHERE crop_boxes.segment_id IN (SELECT id FROM segments WHERE clip_id = ${clipId})
       ` : tx`
         INSERT INTO crop_boxes ${tx(boxRows)}
@@ -342,6 +346,7 @@ export async function saveClip(userId: string, clipId: string, input: SaveClipIn
           image_path = EXCLUDED.image_path, image_motion = EXCLUDED.image_motion,
           volume = EXCLUDED.volume, muted = EXCLUDED.muted
           ${hasBoxLook ? tx`, mirror = EXCLUDED.mirror, turn = EXCLUDED.turn` : tx``}
+          ${hasBoxGraphic ? tx`, graphic = EXCLUDED.graphic` : tx``}
         WHERE crop_boxes.segment_id IN (SELECT id FROM segments WHERE clip_id = ${clipId})
       `)
       // Boxes left over from a layout with more slots (e.g. Split → Vertical)

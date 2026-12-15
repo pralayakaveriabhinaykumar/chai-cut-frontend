@@ -315,6 +315,9 @@ export interface CropBox {
   mirror?: boolean
   /** A video on a row: its picture turned this many degrees clockwise (0, 90, 180, 270) before its view — a sideways recording put right */
   turn?: number
+  /** A pro edit's full-screen / split graphic playing in this slot, as data (as overlays.graphic): every slot showing the
+   *  same scene video carries it; changed in the Graphic panel, drawn again at export */
+  graphic?: GraphicLayer | null
 }
 
 export interface BoxKeyframe {
@@ -566,6 +569,9 @@ export interface GraphicLayer {
   drawn_at?: string
   /** The part of the frame it takes (0–1: x, y, w, h), measured by the live renderer: where a click picks it */
   box?: [number, number, number, number] | null
+  /** Behind the speaker (a big word behind the head): the person is laid back over it — the preview's PersonOver, the
+   *  export's behind.py */
+  behind?: boolean
 }
 
 // ─── Editor state (client-only, not persisted as a single blob) ────────────────

@@ -30,8 +30,9 @@ import { drawWatermark } from './watermark'
 import { isBrandFont } from '@/lib/shared/brandKit'
 import { VIDEO_FONTS } from '@/lib/shared/videoFonts'
 import { ensureBrandFont } from './brandFonts'
-import { GraphicFrame, GraphicMeasurer } from './GraphicFrame'
-import { boxAt, boxKey, useGraphicBoxes, usableBox } from '@/modules/editor/graphicBoxes'
+import { GraphicFrame, GraphicMeasurer, PersonOver, PieceLayer } from './GraphicFrame'
+import type { GraphicLayer } from '@chai-cut/shared'
+import { boxAt, boxKey, pieceUnder, useGraphicBoxes, useGraphicPieces, usableBox } from '@/modules/editor/graphicBoxes'
 import type { PartMove } from '@/lib/shared/templates'
 import { CaptionScan } from './CaptionScan'
 import { gradientOf, gradientContext, emptyBox, type TextBox } from '@/modules/captions/gradient'
@@ -2259,6 +2260,10 @@ function drawCenteredText(ctx: CanvasRenderingContext2D, o: TextOverlayType) {
 // ── 9:16 output canvas ────────────────────────────────────────────────────────
 
 interface OutputCanvasProps {
+  /** A pro edit's full-screen / split graphic picked (its scene video's id): drawn live in its part's slot */
+  sceneGraphicId?: string | null
+  /** The picked full-screen / split graphic changed on the preview (one of its pieces moved, resized, typed in) */
+  onSceneGraphicChange?: (videoId: string, g: GraphicLayer) => void
   videoRef: RefObject<HTMLVideoElement | null>
   /** The format at a clip time, read on every frame (instead of activeSegment, which follows React renders) */
   segmentAt?: (clipMs: number) => SegmentLocal | null
@@ -2387,6 +2392,8 @@ export function OutputCanvas({
   textOverlays = [], activeTextOverlayId, onTextOverlayChange, onSelectTextOverlay, onDeleteTextOverlay, editTextOverlayId, onEditTextDone,
   onCaptionPositionChange, onCaptionSizeChange, onCaptionTap, transitionCuts, watermark, timelineToVideo, clock, frameMedia, onFrameLaneClick, onFrameItemClick, activeFrameItemId, onFrameItemChange, onDeleteFrameItem, onFrameRowsChange, onFrameRowsSwap, onFrameBarChange, onFrameFaceChange, onFrameMainRectChange, onFrameMainViewChange,
   templates = [], templatePhotoIds, activeTemplateId, onSelectTemplate, onTemplateMove, onDeleteTemplate, onOpenTemplate,
+  sceneGraphicId = null,
+  onSceneGraphicChange,
 }: OutputCanvasProps) {
   // The fonts texts and frame texts are in, as soon as the picture shows (the export always has its
   // own): they used to load only with the Text, Captions or Brand kit panel, so a clip opened on
@@ -3061,6 +3068,33 @@ export function OutputCanvas({
       {/* The face cam's circle: drag it anywhere (over the Screen too), its corner to resize */}
       {onFrameFaceChange && activeSegment && isFrameLayout(activeSegment.layout) && FRAME_TEMPLATES[activeSegment.layout].movable !== undefined
         && <MovableAreaBox seg={activeSegment} onChange={onFrameFaceChange} />}
+      {/* a pro edit's full-screen / split graphic in this part, picked or changed: drawn live in its slot (the part's
+          canvas shows the graphic as drawn — under this, so nothing flashes) */}
+      {activeSegment && (() => {
+        const box = activeSegment.crop_boxes.find(b => b.graphic?.spec && b.source_video_id && !b.hidden)
+        if (!box || !(box.graphic!.edited || box.source_video_id === sceneGraphicId)) return null
+        const slot: [number, number, number, number] = activeSegment.layout === 'split' ? (box.slot_index === 0 ? [0, 0, 1, 0.5] : [0, 0.5, 1, 0.5]) : [0, 0, 1, 1]
+        const picked = box.source_video_id === sceneGraphicId
+        // (one owner for the scene, whichever part of it shows: its pieces and their changes are the scene's)
+        const owner = `scene:${box.source_video_id}`
+        return (
+          <div aria-hidden={!picked} style={{ position: 'absolute', left: `${slot[0] * 100}%`, top: `${slot[1] * 100}%`, width: `${slot[2] * 100}%`, height: `${slot[3] * 100}%`, zIndex: picked ? 27 : 19, pointerEvents: 'none',
+            outline: picked ? '2px solid #f97316' : undefined }}>
+            <GraphicFrame timed={false} pieces={picked && !!onSceneGraphicChange} overlay={{ id: owner, clip_id: '', type: 'video', storage_path: null, source_video_id: box.source_video_id,
+              source_offset_ms: box.source_offset_ms, x: 0, y: 0, w: 1, h: 1, start_ms: activeSegment.start_ms, end_ms: activeSegment.end_ms,
+              z_index: 0, created_at: '', graphic: box.graphic }} />
+            {picked && onSceneGraphicChange && (
+              <PieceLayer owner={owner} graphic={box.graphic!} frame={slot} onGuides={setGuides}
+                onChange={g => onSceneGraphicChange(box.source_video_id!, g)} />
+            )}
+          </div>
+        )
+      })()}
+      {/* (the speaker over a graphic behind them: a big word behind the head) */}
+      {activeOverlays.some(o => o.graphic?.behind && !o.hidden) && (
+        // (a behind graphic picked is lifted to be dragged: the person goes over it still — it lets clicks through)
+        <PersonOver source={canvasRef} z={activeOverlays.some(o => o.graphic?.behind && o.id === activeOverlayId) ? 29 : 21} />
+      )}
       {/* (where each pro edit graphic really is, measured once the editor opens: a click picks the one under it) */}
       <GraphicMeasurer overlays={overlays} />
       {/* Image overlay boxes */}
@@ -3670,6 +3704,9 @@ function OverlayBox({ overlay, passive = false, isActive: picked, onChange, onSe
   const clickThrough = !passive && !!measured && !hitBox && !isActive
   const setGuides = useContext(GuideContext)
   const [hover, setHover] = useState(false)
+  // a piece of this graphic picked: its own handles show, the whole graphic's step aside
+  const piecePicked = useGraphicPieces(s => s.owner === overlay.id && !!s.picked)
+  const showHandles = isActive && !piecePicked
 
   function cRect() {
     const r = ref.current?.parentElement?.getBoundingClientRect()
@@ -3680,10 +3717,24 @@ function OverlayBox({ overlay, passive = false, isActive: picked, onChange, onSe
     if ((e.target as HTMLElement).dataset.handle) return
     e.stopPropagation()
     onSelect()
+    // a graphic: the piece under the click is picked (as soon as its pieces are known) — one click on a word picks the
+    // word, as on the editor's own text; a click on none of its pieces lets the picked piece go
+    if (overlay.graphic?.spec) {
+      const r = ref.current?.getBoundingClientRect()
+      const gp = useGraphicPieces.getState()
+      if (r && r.width && r.height) {
+        const fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height
+        const hit = gp.owner === overlay.id ? pieceUnder(gp.pieces, fx, fy) : null
+        if (hit) gp.pick(overlay.id, hit.path)
+        else if (gp.owner === overlay.id && gp.pieces.length) gp.pick(overlay.id, null)
+        else gp.aimAt(overlay.id, fx, fy)
+      }
+    }
     const sx = e.clientX, sy = e.clientY
     const start = { x: overlay.x, y: overlay.y }
     let moved = false
     function move(ev: MouseEvent) {
+      if (!moved) useGraphicPieces.getState().clearAim()
       moved = true
       const { w, h } = cRect()
       let x = Math.max(0, Math.min(1 - overlay.w, start.x + (ev.clientX - sx) / w))
@@ -3737,8 +3788,9 @@ function OverlayBox({ overlay, passive = false, isActive: picked, onChange, onSe
         boxShadow: isActive ? `0 0 0 1px ${color}55` : 'none',
         ...(passive || hitBox || clickThrough ? { pointerEvents: 'none' as const } : {}),
         // Above a frame's own draggable boxes (main video: 18, bars: 25, face cam: 26) so a logo or
-        // photo over them can be grabbed; under the captions' box (30)
-        zIndex: 28,
+        // photo over them can be grabbed; under the captions' box (30). A graphic behind the speaker: under the
+        // person laid back over it (PersonOver, 21) — picked, on top so it can be moved
+        zIndex: overlay.graphic?.behind && !isActive ? 20 : 28,
         // Turned round its middle (the export turns it the same way)
         ...(overlay.rotation ? { transform: `rotate(${overlay.rotation}deg)` } : {}),
       }}
@@ -3749,6 +3801,11 @@ function OverlayBox({ overlay, passive = false, isActive: picked, onChange, onSe
     >
       {hitBox && <div aria-hidden="true" style={{ position: 'absolute', pointerEvents: 'auto', cursor: 'move',
         left: `${hitBox[0] * 100}%`, top: `${hitBox[1] * 100}%`, width: `${hitBox[2] * 100}%`, height: `${hitBox[3] * 100}%` }} />}
+      {/* a picked graphic's pieces: each one picked, moved and resized on its own */}
+      {isActive && overlay.graphic?.spec && !liveFailed && (
+        <PieceLayer owner={overlay.id} graphic={overlay.graphic} onChange={g => onChange({ graphic: g })}
+          frame={[overlay.x, overlay.y, overlay.w, overlay.h]} onGuides={setGuides} />
+      )}
       {/* Image content: the whole picture stretched to fill its box, whatever its width and height
           (the export stretches it the same way: render.py image overlays) */}
       <div style={{ position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: 'none', ...(overlay.mirror ? { transform: 'scaleX(-1)' } : {}) }}>
@@ -3757,7 +3814,7 @@ function OverlayBox({ overlay, passive = false, isActive: picked, onChange, onSe
         // they are now); the graphic as drawn stays under it until the live one shows — and for good when it can't
         ? <>
             {overlay.preview_url && !liveShown && !overlay.graphic.edited && <PipVideo overlay={overlay} />}
-            <GraphicFrame overlay={overlay} onReady={() => setLiveShown(true)}
+            <GraphicFrame overlay={overlay} pieces={isActive} onReady={() => setLiveShown(true)}
               onError={m => { console.warn('[graphic] live preview failed:', m); setLiveFailed(true) }}
               onBox={placed => setBox(boxKey(overlay.id, overlay.graphic!.spec), placed)} />
           </>
@@ -3774,13 +3831,13 @@ function OverlayBox({ overlay, passive = false, isActive: picked, onChange, onSe
       {/* Not picked: just the picture (a faint outline when pointed at); picked: its frame, ✕ and handles.
           The frame is drawn over the picture, never round it: a border of the box itself took 2 px off
           each side of the picture, so a logo showed about a tenth smaller than the export draws it */}
-      <div aria-hidden="true" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', border: `2px solid ${isActive ? color : hover && !passive ? `${color}66` : 'transparent'}` }} />
-      {isActive && (
+      <div aria-hidden="true" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', border: `2px solid ${showHandles ? color : isActive ? `${color}44` : hover && !passive ? `${color}66` : 'transparent'}` }} />
+      {showHandles && (
         <RotateHandle boxRef={ref} rotation={overlay.rotation ?? 0} onRotate={deg => onChange({ rotation: deg || null })} />
       )}
 
       {/* Delete button — top-right corner, when picked */}
-      {isActive && <button
+      {showHandles && <button
         data-handle="1"
         onMouseDown={e => { e.stopPropagation(); onDelete() }}
         style={{
@@ -3795,7 +3852,7 @@ function OverlayBox({ overlay, passive = false, isActive: picked, onChange, onSe
       </button>}
 
       {/* Resize handles, when picked */}
-      {isActive && HANDLES.map(({ cursor, pos: hPos, dir }) => (
+      {showHandles && HANDLES.map(({ cursor, pos: hPos, dir }) => (
         <div
           key={dir}
           data-handle="1"

@@ -31,6 +31,31 @@ export function EditStudio({ chatId, editId, onClose, onApplied }: { chatId: str
   const [caps, setCaps] = useState<Record<number, string>>({})
   const [gfx, setGfx] = useState<Record<number, { off?: boolean; fields: Record<string, string> }>>({})
   const [broll, setBroll] = useState<Record<number, boolean>>({})
+  // the creator's own clips in shots' places (uploaded straight to storage: "Use my clip")
+  const [own, setOwn] = useState<Record<number, { key?: string; name: string; pct: number; error?: string }>>({})
+  function addMyClip(n: number, file: File) {
+    setOwn(o => ({ ...o, [n]: { name: file.name, pct: 0 } }))
+    void (async () => {
+      try {
+        const r = await fetch('/api/pro-edit/clip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: file.name, type: file.type || 'video/mp4', size: file.size }) })
+        const j = await r.json().catch(() => ({}))
+        if (!r.ok || !j.url) throw new Error(j.error || 'Could not start the upload.')
+        await new Promise<void>((res, rej) => {
+          const x = new XMLHttpRequest()
+          x.open('PUT', j.url)
+          x.setRequestHeader('Content-Type', file.type || 'video/mp4')
+          x.upload.onprogress = e => { if (e.lengthComputable) setOwn(o => ({ ...o, [n]: { ...o[n], name: file.name, pct: Math.round((e.loaded / e.total) * 100) } })) }
+          x.onload = () => (x.status < 300 ? res() : rej(new Error('The upload failed.')))
+          x.onerror = () => rej(new Error('The upload failed.'))
+          x.send(file)
+        })
+        setOwn(o => ({ ...o, [n]: { name: file.name, pct: 100, key: j.key } }))
+        setBroll(b => ({ ...b, [n]: false }))
+      } catch (e) {
+        setOwn(o => ({ ...o, [n]: { name: file.name, pct: 0, error: e instanceof Error ? e.message : 'The upload failed.' } }))
+      }
+    })()
+  }
   const [musicOn, setMusicOn] = useState<boolean | null>(null)
   const [musicDb, setMusicDb] = useState<number | null>(null)
   const [end, setEnd] = useState<{ off?: boolean; text?: string; subtitle?: string; cta?: string }>({})
@@ -77,7 +102,8 @@ export function EditStudio({ chatId, editId, onClose, onApplied }: { chatId: str
       return off !== undefined || Object.keys(fields).length ? [{ n: gr.n, ...(off !== undefined ? { off } : {}), ...(Object.keys(fields).length ? { fields } : {}) }] : []
     })
     if (g.length) m.graphics = g
-    const b = orig.broll.flatMap(s => broll[s.n] !== undefined && broll[s.n] !== s.off ? [{ n: s.n, off: broll[s.n] }] : [])
+    const b = orig.broll.flatMap(s => own[s.n]?.key ? [{ n: s.n, off: false, own_key: own[s.n].key }]
+      : broll[s.n] !== undefined && broll[s.n] !== s.off ? [{ n: s.n, off: broll[s.n] }] : [])
     if (b.length) m.broll = b
     const mu: Record<string, unknown> = {}
     if (musicOn !== null && musicOn !== orig.music.on) mu.on = musicOn
@@ -88,7 +114,7 @@ export function EditStudio({ chatId, editId, onClose, onApplied }: { chatId: str
     else for (const k of ['text', 'subtitle', 'cta'] as const) if (end[k] !== undefined && end[k]!.trim() !== (orig.end_card?.[k] ?? '').trim()) e[k] = end[k]
     if (Object.keys(e).length) m.end_card = e
     return m
-  }, [orig, graphics, caps, gfx, broll, musicOn, musicDb, end])
+  }, [orig, graphics, caps, gfx, broll, own, musicOn, musicDb, end])
   const counts = {
     captions: (manual?.captions as unknown[] | undefined)?.length ?? 0, graphics: (manual?.graphics as unknown[] | undefined)?.length ?? 0,
     broll: (manual?.broll as unknown[] | undefined)?.length ?? 0, music: manual?.music ? 1 : 0, end: manual?.end_card ? 1 : 0,
@@ -209,7 +235,7 @@ export function EditStudio({ chatId, editId, onClose, onApplied }: { chatId: str
 
               {tab === 'broll' && (
                 <>
-                  <p className="es-hint">Remove a cutaway you don&apos;t want: you stay on screen there instead.</p>
+                  <p className="es-hint">Remove a cutaway you don&apos;t want (you stay on screen there instead), or use your own clip in its place.</p>
                   {orig.broll.length === 0 && <p className="es-empty">No B-roll in this edit.</p>}
                   {orig.broll.map(b => {
                     const off = broll[b.n] ?? b.off
@@ -218,6 +244,10 @@ export function EditStudio({ chatId, editId, onClose, onApplied }: { chatId: str
                         <button type="button" className="es-time" onClick={() => seek(b.start_ms)}>{clock(b.start_ms)}</button>
                         <span className="es-idea">{b.idea || 'Cutaway'}<small>{((b.end_ms - b.start_ms) / 1000).toFixed(1)} s{b.kind ? ` · ${b.kind}` : ''}</small></span>
                         <label className="es-switch"><input type="checkbox" checked={!off} onChange={x => setBroll(s => ({ ...s, [b.n]: !x.target.checked }))} /><span />{off ? 'Removed' : 'Kept'}</label>
+                        <label className="es-own">
+                          <input type="file" accept="video/*" hidden onChange={x => { const f = x.target.files?.[0]; x.target.value = ''; if (f) addMyClip(b.n, f) }} />
+                          {own[b.n]?.key ? `✓ ${own[b.n].name.slice(0, 22)}` : own[b.n]?.error ? own[b.n].error : own[b.n] ? `Uploading ${own[b.n].pct}%` : '⇄ Use my clip'}
+                        </label>
                       </div>
                     )
                   })}

@@ -49,7 +49,7 @@ export interface PanelVideo {
  * Every change goes through the editor's own actions, so locks, undo and saving work as for the
  * timeline.
  */
-export function VideoPanel({ kind = 'video', videos, selectedId, clipLengthMs, currentTimeMs, onSelect, onSeek, onRetime, onSlip, onSound, onToggle, onRemove, onAdd }: {
+export function VideoPanel({ kind = 'video', videos, selectedId, clipLengthMs, currentTimeMs, onSelect, onSeek, onRetime, onSlip, onSound, onToggle, onRemove, onAdd, onReplace }: {
   /** 'video': the user's own videos (Video panel); 'broll': stock footage (under the B-roll search) */
   kind?: 'video' | 'broll'
   videos: PanelVideo[]
@@ -67,6 +67,8 @@ export function VideoPanel({ kind = 'video', videos, selectedId, clipLengthMs, c
   onRemove: (id: string) => void
   /** The "+ Add a video" button (the B-roll panel adds from its search instead) */
   onAdd?: () => void
+  /** "Replace with my clip": another of the user's videos (or one uploaded) in this shot's place, same time */
+  onReplace?: (id: string) => void
 }) {
   const broll = kind === 'broll'
   const color = broll ? BROLL_COLOR : VIDEO_COLOR
@@ -115,6 +117,13 @@ export function VideoPanel({ kind = 'video', videos, selectedId, clipLengthMs, c
                     className="shrink-0 w-7 h-7 flex items-center justify-center rounded-md text-xs transition-colors hover:bg-[rgb(var(--ed-fg)/0.1)]"
                     style={{ color: muted(0.5) }}>✕</button>
                 </div>
+                {on && onReplace && (
+                  <button type="button" onClick={e => { e.stopPropagation(); onReplace(v.id) }}
+                    className="mx-3 mt-2 rounded-md px-3 py-1.5 text-xs font-semibold"
+                    style={{ border: `1px solid ${color}`, color: 'rgb(var(--ed-fg))', background: 'transparent' }}>
+                    ⇄ Replace with my clip
+                  </button>
+                )}
                 {on && <VideoSettings v={v} color={color} clipLengthMs={clipLengthMs} currentTimeMs={currentTimeMs}
                   onSeek={onSeek} onRetime={onRetime} onSlip={onSlip} onSound={onSound} onToggle={onToggle} />}
               </div>

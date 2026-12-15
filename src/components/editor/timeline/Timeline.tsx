@@ -1909,7 +1909,7 @@ export function Timeline({
             </svg>
           )}
           {kind === 'video' || kind === 'broll'
-            ? <BarName id={key} name={name} short={`${kind === 'broll' ? 'B-roll' : 'Video'}${/ · (full screen|window)$/.exec(name)?.[0] ?? ''}`} />
+            ? <BarName id={key} name={name} short={/ · graphic$/.test(name) ? name.replace(/ · graphic$/, '') : `${kind === 'broll' ? 'B-roll' : 'Video'}${/ · (full screen|window)$/.exec(name)?.[0] ?? ''}`} />
             : <span className="truncate">{name}</span>}
           {sel && <span className="tl2-bar-len">{lenLabel(end - start)}</span>}
           <StateBadges st={st} />
