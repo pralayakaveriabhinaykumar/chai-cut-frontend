@@ -78,8 +78,10 @@ export interface BrollMoment {
   indian?: boolean
   /** One Indian place, festival, dish or dance named there, as a Wikimedia Commons search ("Charminar") */
   photo?: string
-  /** How much a picture helps there, Gemini's word: 3 a lot (a clear scene), 2 it helps, 1 a little */
+  /** How much a picture helps there — Gemini's score of the line: 3 a lot (a clear scene), 2 it helps, 1 a little */
   priority?: number
+  /** Where its words end (clip-relative ms): the shot may start later, up to 1.5 s before this, to make room */
+  room_end_ms?: number
 }
 /** A stock video, as the editor's stock search lists it (server/services/stock.ts StockItem) — or a
  *  Wikimedia Commons photo, as its photo search lists it (StockPhoto) */
@@ -117,14 +119,20 @@ export const brollPhotosOn = () => process.env.BROLL_PHOTOS !== 'off'
 /** Another AI for the B-roll asks (AI Edit sends them to Claude); missing = Gemini */
 export type BrollAsk = (input: string | GeminiPart[], opts: { json: true; temperature: number }) => Promise<string>
 
-/** What to look for, by level: the clearest moment only … every moment a picture can show */
+/**
+ * What counts, by level (2026-12-15: Gemini scores EVERY line 0–3 instead of listing the lines it likes —
+ * a list came out different each time it was asked, and Make my clips missed moments the editor's AI
+ * B-rolls found in the same clip): the score a line needs to be looked into
+ */
 const PICK_HOW: Record<BrollLevel, string> = {
-  1: 'Pick at most 1 line: only the single moment where the speaker describes a concrete thing, place or action that a stock video would show best. Picking nothing is better than a weak pick.',
-  2: 'Pick up to 2 lines where the speaker describes a concrete thing, place or action that a stock video could show (e.g. "a crowded cinema hall", "rain on a city street", "cooking biryani"), only the clearest. Picking nothing is better than a weak pick.',
-  3: 'Find EVERY line where the speaker describes a concrete thing, place, action or situation that a stock video or photo could clearly show (e.g. "a crowded cinema hall", "rain on a city street", "cooking biryani", "an empty shop", "a vegetable market"). There is no fixed number: a clip full of things you can picture gets many, a clip of opinions gets few or none. Picking nothing is better than a weak pick.',
-  4: 'Find every line where the speaker describes a thing, place, action or situation that a stock video could show (e.g. "a crowded cinema hall", "cooking biryani", "working late at a desk", "a busy street", "counting money"). There is no fixed number. A line that is only loosely visual is fine when a picture of its general idea would still fit.',
-  5: 'Find as many moments as a stock video could show — every thing, place, action or situation described, including general ones (e.g. "working late at a desk", "a busy street", "counting money", "travelling", "a film set"). There is no fixed number: use every line that has something a picture can show.',
+  1: 'Be very strict: a 3 only for a line describing one concrete thing, place or action that a stock video would show perfectly.',
+  2: 'Be strict: a 3 only for a line describing a concrete thing, place or action a stock video shows clearly (e.g. "a crowded cinema hall", "rain on a city street", "cooking biryani").',
+  3: 'A line describing a concrete thing, place, action or situation a stock video or photo could clearly show (e.g. "a crowded cinema hall", "rain on a city street", "cooking biryani", "an empty shop", "a vegetable market", "robots in a factory", "counting money") gets a 2 or a 3.',
+  4: 'A line describing a thing, place, action or situation a stock video could show gets a 2 or a 3 (e.g. "working late at a desk", "a busy street", "counting money"); one whose general idea a picture would still fit gets a 2.',
+  5: 'Every thing, place, action or situation described counts, general ones too (e.g. "working late at a desk", "a busy street", "counting money", "travelling", "a film set"): give every line with something a picture can show at least a 1.',
 }
+/** The score a line needs to become a moment, by level */
+const MIN_SCORE: Record<BrollLevel, number> = { 1: 3, 2: 3, 3: 2, 4: 2, 5: 1 }
 
 export async function pickBrollMoments(words: FinderWord[], clipStart: number, clipEnd: number, ask: BrollAsk = askGemini, level: BrollLevel = BROLL_LEVEL_DEFAULT): Promise<BrollMoment[]> {
   const { max, apartMs } = LEVELS[level]
@@ -136,17 +144,30 @@ export async function pickBrollMoments(words: FinderWord[], clipStart: number, c
 Clip lines (L<number> [seconds from clip start] text):
 ${text}
 
-${PICK_HOW[level]}${level >= 3 ? ' Go through every line: most talk has something a picture can show every 8-15 seconds — a product, a place, an object, an activity, a crowd, a screen, a machine.' : ''} Skip moments where the speaker's own face or reaction matters (a joke's punchline, strong emotion, a direct address to the viewer), anything about a specific real person, talk about a film, show or story — its characters, scenes, actors or how someone acted (stock footage cannot show that film) — and moments about people's feelings, relationships or the speaker's own life (a mother and son, friendship, love, a struggle): footage of strangers looks random there.
-For each, write 2 or 3 short English stock-footage searches (2-4 words each), the most exact first, then a broader one. Talk about a brand's product (an iPhone, a Galaxy phone, a MacBook, a Tesla) is fine, but search for the plain thing, never the brand: "smartphone in hand", "phone camera close up", "computer chip", "laptop on desk", "electric car". When the talk is about India or an Indian place, food, festival or custom, say so in the search (e.g. "Hyderabad street traffic", "Indian wedding dance").
-"indian": true when what would be shown is Indian (Indian people, an Indian place, food, festival or custom), else false.
-"photo": only when the line names or clearly describes ONE specific Indian place, landmark, temple, festival, dish, dance or craft: the title of its English Wikipedia article, spelled the way Wikipedia spells it (e.g. "Charminar", "Venkateswara Temple, Tirumala", "Makar Sankranti", "Hyderabadi biryani", "Kuchipudi", "Rangoli" for muggulu/kolam, "Bathukamma"). Leave it out otherwise, and never a person's name.
-"priority": 3 when a picture would help a lot there (the line paints a clear scene), 2 when it would help, 1 when only a little.
-Return ONLY JSON: [{"start_line": n, "end_line": n, "queries": ["...", "..."], "indian": false, "priority": 2}]. [] is fine.`
+Score EVERY line, L${lines[0].index} to L${lines[lines.length - 1].index}, by how much a stock picture of what is said there would help:
+- 0: nothing a picture can show, or a line to skip (below)
+- 1: a picture would help only a little
+- 2: a picture of it would help
+- 3: the line paints a clear scene that a picture shows well
+${PICK_HOW[level]} Most talk has something a picture can show every 8-15 seconds — a product, a place, an object, an activity, a crowd, a screen, a machine — so look at each line on its own.
+Score 0: lines where the speaker's own face or reaction matters (a joke's punchline, strong emotion, a direct address to the viewer), anything about a specific real person, talk about a film, show or story — its characters, scenes, actors or how someone acted (stock footage cannot show that film) — and lines about people's feelings, relationships or the speaker's own life (a mother and son, friendship, love, a struggle): footage of strangers looks random there.
+For every line scored 1 or more, also give:
+- "queries": 2 or 3 short English stock-footage searches (2-4 words each), the most exact first, then a broader one. Talk about a brand's product (an iPhone, a Galaxy phone, a MacBook, a Tesla) is fine, but search for the plain thing, never the brand: "smartphone in hand", "phone camera close up", "computer chip", "laptop on desk", "electric car". When the talk is about India or an Indian place, food, festival or custom, say so in the search (e.g. "Hyderabad street traffic", "Indian wedding dance").
+- "indian": true when what would be shown is Indian (Indian people, an Indian place, food, festival or custom), else false.
+- "photo": only when the line names or clearly describes ONE specific Indian place, landmark, temple, festival, dish, dance or craft: the title of its English Wikipedia article, spelled the way Wikipedia spells it (e.g. "Charminar", "Venkateswara Temple, Tirumala", "Makar Sankranti", "Hyderabadi biryani", "Kuchipudi", "Rangoli" for muggulu/kolam, "Bathukamma"). Leave it out otherwise, and never a person's name.
+- "end_line": the last line of the same scene, when it goes on into the next line(s); else the line itself.
+Return ONLY JSON, one entry per line, in order: [{"line": 0, "score": 0}, {"line": 1, "score": 3, "end_line": 1, "queries": ["...", "..."], "indian": false}, ...]`
 
   const out = await ask(prompt, { json: true, temperature: 0 })
   const match = out.match(/\[[\s\S]*\]/)
   if (!match) return []
-  const raw = JSON.parse(match[0]) as Array<{ start_line?: number; end_line?: number; queries?: unknown; query?: unknown; indian?: unknown; photo?: unknown; priority?: unknown }>
+  const raw = (JSON.parse(match[0]) as Array<{ line?: number; start_line?: number; end_line?: number; score?: unknown; priority?: unknown; queries?: unknown; query?: unknown; indian?: unknown; photo?: unknown }>)
+    .map(r => {
+      // (the score; an older answer's "priority", or 2 for an entry with neither)
+      const sc = Math.round(Number(r.score ?? r.priority ?? 2))
+      return { ...r, first: Number(r.line ?? r.start_line), score: Number.isFinite(sc) ? Math.max(0, Math.min(3, sc)) : 2 }
+    })
+    .filter(r => r.score >= MIN_SCORE[level])
   const dur = clipEnd - clipStart
   const moments: BrollMoment[] = []
   // over its own words for at least 1.5 s (a line said in the hook is not shown over the next one's words)
@@ -156,12 +177,12 @@ Return ONLY JSON: [{"start_line": n, "end_line": n, "queries": ["...", "..."], "
   }
   // in the order they are said; a shot too close to the one before starts later within its own line
   // (2026-12-14) — or, when its line leaves no room for that, right after it (the final choice keeps one)
-  raw.sort((x, y) => Number(x.start_line) - Number(y.start_line))
+  raw.sort((x, y) => x.first - y.first)
   for (const r of raw) {
-    const a = lines[Number(r.start_line)], b = lines[Number(r.end_line ?? r.start_line)]
+    const a = lines[r.first], b = lines[Number(r.end_line ?? r.first)] ?? a
     const list = Array.isArray(r.queries) ? r.queries : [r.query]
     const queries = [...new Set(list.filter((q): q is string => typeof q === 'string').map(q => q.trim().slice(0, 60)).filter(Boolean))].slice(0, 3)
-    if (!a || !b || !queries.length) continue
+    if (!a || !b || b.index < a.index || !queries.length) continue
     const saidEnd = b.end_ms - clipStart
     const from = Math.max(HOOK_MS, a.start_ms - clipStart)
     const spaced = Math.max(from, ...moments.map(m => m.end_ms + apartMs))
@@ -171,11 +192,13 @@ Return ONLY JSON: [{"start_line": n, "end_line": n, "queries": ["...", "..."], "
     if (end === null) continue
     const said = lines.slice(a.index, b.index + 1).map(l => l.text).join(' ').slice(0, 300)
     const photo = typeof r.photo === 'string' ? r.photo.trim().slice(0, 40) : ''
-    const p = Math.round(Number(r.priority))
-    moments.push({ start_ms: Math.round(start), end_ms: Math.round(end), queries, said, indian: r.indian === true, ...(photo ? { photo } : {}), priority: p >= 1 && p <= 3 ? p : 2 })
+    moments.push({
+      start_ms: Math.round(start), end_ms: Math.round(end), queries, said, indian: r.indian === true, ...(photo ? { photo } : {}),
+      priority: Math.max(1, r.score), room_end_ms: Math.round(Math.min(saidEnd, dur - TAIL_MS)),
+    })
   }
   const cap = Number.isFinite(max) ? max * 3 : Math.min(MOMENTS_MAX, Math.max(2, Math.ceil(dur / 5000)))
-  // too many: the highest priority, then the earliest
+  // too many: the highest score, then the earliest
   const kept = moments.length <= cap ? moments
     : [...moments].sort((x, y) => (y.priority ?? 2) - (x.priority ?? 2) || x.start_ms - y.start_ms).slice(0, cap)
   return kept.sort((x, y) => x.start_ms - y.start_ms)
@@ -255,8 +278,12 @@ type Match = 'exact' | 'clear' | 'loose' | 'none'
 const TAKES: Record<BrollLevel, Match[]> = { 1: ['exact'], 2: ['exact', 'clear'], 3: ['exact', 'clear'], 4: ['exact', 'clear', 'loose'], 5: ['exact', 'clear', 'loose'] }
 
 type ChooseMoment = { said: string; queries: string[]; indian?: boolean; photo?: string; candidates: StockCandidate[] }
-/** One moment's pick with its grade, and what a viewer should see there (Gemini's "needs") */
-export interface GradedPick { pick: number | null; match: Match | null; needs: string }
+/**
+ * One moment's pick with its grade, what a viewer should see there (Gemini's "needs"), and a backup: another
+ * candidate that also fits and looks different (used when the pick fails its check or looks like a shot
+ * already placed in the clip — 2026-12-15, user: three robot faces in one clip)
+ */
+export interface GradedPick { pick: number | null; match: Match | null; needs: string; backup?: number | null; backupMatch?: Match | null }
 
 export async function chooseBroll(moments: ChooseMoment[], ask: BrollAsk = askGemini, level: BrollLevel = BROLL_LEVEL_DEFAULT): Promise<Array<number | null>> {
   return (await gradeBroll(moments, ask, level)).map(g => g.pick)
@@ -282,12 +309,13 @@ export async function gradeBroll(moments: ChooseMoment[], ask: BrollAsk = askGem
     }
     shown.push(ok)
   }
-  if (!shown.some(s => s.length)) return moments.map(() => ({ pick: null, match: null, needs: '' }))
+  if (!shown.some(s => s.length)) return moments.map(() => ({ pick: null, match: null, needs: '', backup: null, backupMatch: null }))
   parts.push({ text: `Each candidate picture is the first frame of a stock VIDEO, or a real PHOTO. It would fill the whole vertical video (cropped to its middle) for 2-3 seconds while the speaker, unseen, says the words of its moment.
 ${CHOOSE_HOW[level]}
 Never pick:
 - an animal, unless the speaker is talking about that animal (animals or objects never stand in for people: a monkey with its baby is not "a mother and son")
 - a picture whose main subject is a person's face (it would look like someone in the video), text or logos as the main subject, a map, a diagram or a drawing
+- a cartoon, flat drawing, clip-art or flat animated illustration (2026-12-15: animated robot arms on a drawn conveyor got in) — real footage or a realistic 3D render is fine
 - a product with another brand's logo or name clearly visible (a generic phone, laptop or car is fine)
 - when the moment is about India: anything that does not clearly look Indian (Western people, families, offices, homes or streets are wrong)
 - anything unsafe for work.
@@ -297,18 +325,26 @@ For each moment, in this order:
 - "sees": what the picture you would pick really shows — from the picture itself, not its tags (a few words)
 - "match": "exact" (the very thing said), "clear" (clearly the point of what is said), "loose" (only its general idea, setting or mood) or "none" (nothing relates, or it shows something else)
 - "pick": that candidate, or null
+- "backup": another candidate that also fits and LOOKS DIFFERENT from the pick (a different subject or setting, not the same kind of picture again), or null; "backup_match": its grade, as "match"
 Be honest in "match": a festival crowd is not a film villain, a busy street is not an empty shop.
-Return ONLY JSON: [{"moment": "M1", "needs": "...", "sees": "...", "match": "clear", "pick": "C2"}, {"moment": "M2", "needs": "...", "sees": "...", "match": "none", "pick": null}, ...], one entry per moment.` })
+Return ONLY JSON: [{"moment": "M1", "needs": "...", "sees": "...", "match": "clear", "pick": "C2", "backup": "C4", "backup_match": "clear"}, {"moment": "M2", "needs": "...", "sees": "...", "match": "none", "pick": null, "backup": null}, ...], one entry per moment.` })
   const out = await ask(parts, { json: true, temperature: 0 })
   const match = out.match(/\[[\s\S]*\]/)
-  const raw = match ? (JSON.parse(match[0]) as Array<{ moment?: unknown; pick?: unknown; match?: unknown; needs?: unknown }>) : []
+  const raw = match ? (JSON.parse(match[0]) as Array<{ moment?: unknown; pick?: unknown; match?: unknown; needs?: unknown; backup?: unknown; backup_match?: unknown }>) : []
   return moments.map((_, mi) => {
     const r = raw.find(x => String(x.moment ?? '').replace(/\D/g, '') === String(mi + 1))
-    const ci = typeof r?.pick === 'string' ? Number(r.pick.replace(/\D/g, '')) - 1 : NaN
     // a pick with no grade, or one this level does not take, is left out
-    const grade = typeof r?.match === 'string' ? r.match.trim().toLowerCase() as Match : null
-    const ok = !!grade && TAKES[level].includes(grade) && Number.isInteger(ci) && shown[mi].includes(ci)
-    return { pick: ok ? ci : null, match: ok ? grade : null, needs: typeof r?.needs === 'string' ? r.needs.slice(0, 120) : '' }
+    const taken = (c: unknown, g: unknown): { ci: number; grade: Match } | null => {
+      const ci = typeof c === 'string' ? Number(c.replace(/\D/g, '')) - 1 : NaN
+      const grade = typeof g === 'string' ? g.trim().toLowerCase() as Match : null
+      return grade && TAKES[level].includes(grade) && Number.isInteger(ci) && shown[mi].includes(ci) ? { ci, grade } : null
+    }
+    const pick = taken(r?.pick, r?.match)
+    const backup = pick ? taken(r?.backup, r?.backup_match) : null
+    return {
+      pick: pick?.ci ?? null, match: pick?.grade ?? null, needs: typeof r?.needs === 'string' ? r.needs.slice(0, 120) : '',
+      backup: backup && backup.ci !== pick!.ci ? backup.ci : null, backupMatch: backup && backup.ci !== pick!.ci ? backup.grade : null,
+    }
   })
 }
 
@@ -333,7 +369,7 @@ export async function verifyVideo(m: { said: string; indian?: boolean }, c: Stoc
     const out = await watch([
       { text: `A vertical clip shows this stock video full screen for 2-3 seconds (its first 3 seconds) while the speaker, unseen, says (may be Telugu/Hindi/Tamil mixed with English): "${m.said}"
 A viewer should see: ${needs || 'what the speaker is talking about'}.${m.indian ? '\nThe talk is about India: what is shown must clearly look Indian.' : ''}
-Watch the video. Does its first 3 seconds clearly show that, all the way through — not something else, not a cut to another scene, no animal standing in for people, no person's face as the main subject, no text or logos as the main subject, nothing unsafe?
+Watch the video. Does its first 3 seconds clearly show that, all the way through — not something else, not a cut to another scene, no animal standing in for people, no person's face as the main subject, no text or logos as the main subject, not a cartoon, flat drawing, clip-art or flat animated illustration (real footage or a realistic 3D render is fine), nothing unsafe?
 Return ONLY JSON: {"shows": "what the video really shows (a few words)", "fits": true}` },
       { inlineData: { mimeType: 'video/mp4', data: body.toString('base64') } },
     ], { json: true, temperature: 0 })
@@ -345,65 +381,124 @@ Return ONLY JSON: {"shows": "what the video really shows (a few words)", "fits":
   }
 }
 
+/** Why a moment got no shot: nothing fit clearly / what fit failed its check / no room left / it looked like a shot already placed */
+export type BrollSkip = 'no-match' | 'failed-check' | 'no-room' | 'look-alike'
+/** A moment's outcome: the candidate placed and its window (it may have moved later within its words), or why not */
+export type BrollOutcome = { pick: number; start_ms: number; end_ms: number } | { pick: null; why: BrollSkip }
+type Window = { start_ms: number; end_ms: number }
+type SelectItem = { start_ms: number; end_ms: number; match: Match | null; priority?: number; room_end_ms?: number; look?: string }
+
+/** Two pictures of the same kind (2026-12-15, user: three robot faces in one clip): the same first subject word, or two in common */
+export function looksAlike(a: string, b: string): boolean {
+  const x = subjectWords(a).slice(0, 4), y = subjectWords(b).slice(0, 4)
+  if (!x.length || !y.length) return false
+  return x[0] === y[0] || x.filter(w => y.includes(w)).length >= 2
+}
+
 /**
- * Which picks are placed: the best first — exact before clear before loose, then the higher priority,
- * then the earlier — each only if it stays apartMs from every one placed, the B-roll stays within the
- * level's share of the clip (the speaker on screen for the rest) and the level's number is not passed.
+ * Which picks are placed, and where: the best first — exact before clear before loose, then the higher
+ * score, then the earlier — each only if it stays apartMs from every one placed (one too close moves later
+ * within its own words when they leave 1.5 s: room_end_ms), does not look like one placed (look: its tags),
+ * keeps the B-roll within the level's share of the clip (the speaker on screen for the rest), and does not
+ * pass the level's number. `adjust`: the caller's own check of a window (the worker's: not over a frame),
+ * which may trim it, or null to refuse it.
  */
-export function selectBroll(items: Array<{ start_ms: number; end_ms: number; match: Match | null; priority?: number }>, clipMs: number, level: BrollLevel = BROLL_LEVEL_DEFAULT): boolean[] {
+export function selectBroll(items: Array<SelectItem | null>, clipMs: number, level: BrollLevel = BROLL_LEVEL_DEFAULT,
+  adjust?: (w: Window) => Window | null): Array<Window | Exclude<BrollSkip, 'failed-check'>> {
   const { max, apartMs, share } = LEVELS[level]
   const rank = (m: Match | null) => (m === 'exact' ? 0 : m === 'clear' ? 1 : m === 'loose' ? 2 : 9)
-  const order = items.map((_, i) => i).filter(i => !!items[i].match && TAKES[level].includes(items[i].match!))
-    .sort((a, b) => rank(items[a].match) - rank(items[b].match) || (items[b].priority ?? 2) - (items[a].priority ?? 2) || items[a].start_ms - items[b].start_ms)
-  const placed: number[] = []
+  const ok = (x: SelectItem | null): x is SelectItem => !!x?.match && TAKES[level].includes(x.match)
+  const out: Array<Window | Exclude<BrollSkip, 'failed-check'>> = items.map(() => 'no-match')
+  const order = items.map((_, i) => i).filter(i => ok(items[i]))
+    .sort((a, b) => rank(items[a]!.match) - rank(items[b]!.match) || (items[b]!.priority ?? 2) - (items[a]!.priority ?? 2) || items[a]!.start_ms - items[b]!.start_ms)
+  const placed: Array<{ w: Window; look?: string }> = []
   let used = 0
-  for (const i of order) {
-    const x = items[i], len = x.end_ms - x.start_ms
-    if (placed.length >= max || used + len > share * clipMs) continue
-    if (placed.some(j => x.start_ms < items[j].end_ms + apartMs && items[j].start_ms < x.end_ms + apartMs)) continue
-    placed.push(i)
-    used += len
+  const free = (w: Window) => placed.every(p => w.start_ms >= p.w.end_ms + apartMs || p.w.start_ms >= w.end_ms + apartMs)
+  const checkW = (w: Window | null) => {
+    const v = w && adjust ? adjust(w) : w
+    return v && v.end_ms - v.start_ms >= MIN_MS && free(v) ? v : null
   }
-  return items.map((_, i) => placed.includes(i))
+  for (const i of order) {
+    const x = items[i]!
+    if (x.look && placed.some(p => p.look && looksAlike(p.look, x.look!))) { out[i] = 'look-alike'; continue }
+    if (placed.length >= max) { out[i] = 'no-room'; continue }
+    const len = x.end_ms - x.start_ms
+    let w = checkW({ start_ms: x.start_ms, end_ms: x.end_ms })
+    // too close to one placed: later within its own words, right after the gap
+    for (const s of placed.map(p => p.w.end_ms + apartMs).filter(s => s > x.start_ms).sort((a, b) => a - b)) {
+      if (w) break
+      const end = Math.min(s + len, s + MAX_MS, x.room_end_ms ?? x.end_ms)
+      w = checkW({ start_ms: Math.round(s), end_ms: Math.round(end) })
+    }
+    if (!w || used + (w.end_ms - w.start_ms) > share * clipMs) { out[i] = 'no-room'; continue }
+    placed.push({ w, look: x.look })
+    used += w.end_ms - w.start_ms
+    out[i] = w
+  }
+  return out
 }
 
 /** Moments graded per call (each with up to a dozen pictures) */
 const GRADE_BATCH = 4
 
 /**
- * The picks that get placed, per moment (null: none). Each moment's candidates are graded (Gemini looks
- * at their pictures, 4 moments a call); the best that would be placed (selectBroll) are checked — a video
- * is watched (verifyVideo) — and one that fails is dropped and the next best looked at, until what would
- * be placed has all passed. `clipMs`: the clip's length (the moments' times are clip-relative).
+ * What is placed, per moment (clip-relative windows; the reason when nothing is). Each moment's candidates
+ * are graded (Gemini looks at their pictures, 4 moments a call): a pick and a backup that looks different.
+ * The best that would be placed (selectBroll) are checked — a video is watched (verifyVideo); one that
+ * fails, or looks like a shot already placed, gives way to its backup — until what would be placed has all
+ * passed. `clipMs`: the clip's length; `adjust`: the caller's own check of a window (selectBroll).
  */
-export async function chooseAndVerify(moments: Array<ChooseMoment & { start_ms: number; end_ms: number; priority?: number }>, clipMs: number,
-  ask: BrollAsk = askGemini, level: BrollLevel = BROLL_LEVEL_DEFAULT, watch: BrollWatch = askGemini): Promise<Array<number | null>> {
+export async function chooseAndVerify(moments: Array<ChooseMoment & { start_ms: number; end_ms: number; priority?: number; room_end_ms?: number }>, clipMs: number,
+  ask: BrollAsk = askGemini, level: BrollLevel = BROLL_LEVEL_DEFAULT, watch: BrollWatch = askGemini,
+  adjust?: (w: Window) => Window | null): Promise<BrollOutcome[]> {
   const batches: number[][] = []
   for (let i = 0; i < moments.length; i += GRADE_BATCH) batches.push(moments.slice(i, i + GRADE_BATCH).map((_, k) => i + k))
   const graded: GradedPick[] = new Array(moments.length)
   await Promise.all(batches.map(async b => {
     const got = await gradeBroll(b.map(i => moments[i]), ask, level).catch(e => {
       console.warn('[broll] grading failed for', b.length, 'moments:', e instanceof Error ? e.message : e)
-      return b.map(() => ({ pick: null, match: null, needs: '' }))
+      return b.map((): GradedPick => ({ pick: null, match: null, needs: '' }))
     })
     b.forEach((i, k) => { graded[i] = got[k] })
   }))
-  const checked = new Map<number, boolean>()
-  for (let round = 0; round < 4; round++) {
-    const items = moments.map((m, i) => ({ start_ms: m.start_ms, end_ms: m.end_ms, priority: m.priority, match: checked.get(i) === false ? null : graded[i].match }))
-    const chosen = selectBroll(items, clipMs, level)
-    const todo = chosen.flatMap((on, i) => (on && !checked.has(i) ? [i] : []))
-    if (!todo.length) return chosen.map((on, i) => (on ? graded[i].pick : null))
+  // each moment's options: its pick, then its backup
+  const opts = graded.map(g => [
+    ...(g.pick !== null && g.match ? [{ ci: g.pick, match: g.match }] : []),
+    ...(g.backup != null && g.backupMatch ? [{ ci: g.backup, match: g.backupMatch }] : []),
+  ])
+  const at = moments.map(() => 0)
+  const failed = moments.map(() => false)
+  const passed = new Map<string, boolean>()
+  let res: ReturnType<typeof selectBroll> = []
+  for (let round = 0; round < 8; round++) {
+    res = selectBroll(moments.map((m, i) => {
+      const o = opts[i][at[i]]
+      return o ? { start_ms: m.start_ms, end_ms: m.end_ms, room_end_ms: m.room_end_ms, priority: m.priority, match: o.match, look: m.candidates[o.ci]?.title } : null
+    }), clipMs, level, adjust)
+    let changed = false
+    // a look-alike tries its backup
+    res.forEach((r, i) => { if (r === 'look-alike' && at[i] + 1 < opts[i].length) { at[i]++; changed = true } })
+    // what would be placed is checked (a video watched); one that fails tries its backup
+    const todo = res.flatMap((r, i) => (typeof r === 'object' && !passed.has(`${i}:${at[i]}`) ? [i] : []))
     await Promise.all(todo.map(async i => {
-      const c = moments[i].candidates[graded[i].pick!]
+      const c = moments[i].candidates[opts[i][at[i]].ci]
       const ok = c.kind === 'photo' || await verifyVideo(moments[i], c, graded[i].needs, watch)
-      if (!ok) console.log(`[broll] "${moments[i].queries[0]}": ${c.ref} did not pass its check, not placed`)
-      checked.set(i, ok)
+      passed.set(`${i}:${at[i]}`, ok)
+      if (!ok) {
+        console.log(`[broll] "${moments[i].queries[0]}": ${c.ref} did not pass its check${at[i] + 1 < opts[i].length ? ', trying its backup' : ''}`)
+        failed[i] = true
+        at[i]++
+        changed = true
+      }
     }))
+    if (!changed) break
   }
-  // (rounds used up: only what has passed)
-  const items = moments.map((m, i) => ({ start_ms: m.start_ms, end_ms: m.end_ms, priority: m.priority, match: checked.get(i) === true ? graded[i].match : null }))
-  return selectBroll(items, clipMs, level).map((on, i) => (on ? graded[i].pick : null))
+  return res.map((r, i): BrollOutcome => {
+    if (typeof r === 'object' && passed.get(`${i}:${at[i]}`)) return { pick: opts[i][at[i]].ci, start_ms: r.start_ms, end_ms: r.end_ms }
+    if (!opts[i].length) return { pick: null, why: 'no-match' }
+    if (failed[i] && (at[i] >= opts[i].length || typeof r === 'object')) return { pick: null, why: 'failed-check' }
+    return { pick: null, why: r === 'look-alike' ? 'look-alike' : r === 'no-room' ? 'no-room' : 'failed-check' }
+  })
 }
 
 /** A candidate's picture as base64 JPEG (null when it can't be fetched) */

@@ -57,13 +57,15 @@ export async function suggestBrolls(userId: string, clipId: string, words: Finde
     const moments = await pickBrollMoments(words, startMs, endMs, undefined, level)
     const searched = await Promise.all(moments.map(async m => ({ ...m, candidates: await searchCandidates(m.queries, m) })))
     const found = searched.filter(m => m.candidates.length)
-    // graded, the best checked (a video watched), placed with the speaker on screen most of the clip (2026-12-15)
-    const picks = found.length ? await chooseAndVerify(found, endMs - startMs, undefined, level) : []
+    // graded, the best checked (a video watched, a look-alike swapped for its backup), placed with the speaker
+    // on screen most of the clip, one too close moved later within its words (2026-12-15)
+    const outcomes = found.length ? await chooseAndVerify(found, endMs - startMs, undefined, level) : []
     return searched.map(m => {
-      const i = found.indexOf(m)
+      const o = outcomes[found.indexOf(m)]
+      const placed = o && o.pick !== null ? o : null
       return {
-        start_ms: m.start_ms, end_ms: m.end_ms, said: m.said, queries: m.queries, ...(m.photo ? { photo: m.photo } : {}),
-        alts: m.candidates, at: i >= 0 ? picks[i] ?? null : null,
+        start_ms: placed?.start_ms ?? m.start_ms, end_ms: placed?.end_ms ?? m.end_ms, said: m.said, queries: m.queries, ...(m.photo ? { photo: m.photo } : {}),
+        alts: m.candidates, at: placed ? placed.pick : null,
       }
     })
   })
