@@ -9277,7 +9277,7 @@ export function EditorShell({
               const o = activeOverlayId ? overlays.find(x => x.id === activeOverlayId && x.graphic) ?? null : null
               // (a full-screen / split graphic picked from the list: every part showing that scene changes together)
               const scene = !o && sceneGraphicId ? sceneGraphics.find(x => x.videoId === sceneGraphicId) ?? null : null
-              return <GraphicPanel graphic={o?.graphic ?? scene?.graphic ?? null} ownerId={o?.id ?? null}
+              return <GraphicPanel graphic={o?.graphic ?? scene?.graphic ?? null} ownerId={o?.id ?? (scene ? `scene:${scene.videoId}` : null)}
                 onChange={g => { if (o) { if (!blocked({ kind: 'photo', id: o.id })) updateOverlay(o.id, { graphic: g }) } else if (scene) setSceneGraphic(scene.videoId, g) }} />
             })()}
 
@@ -9534,6 +9534,7 @@ export function EditorShell({
                   // (a picture-in-picture video plays from its library link)
                   overlays={overlays.filter(o => !o.hidden).map(o => (o.type === 'video' && o.source_video_id ? { ...o, preview_url: videoUrls[o.source_video_id] ?? o.preview_url } : o))} activeOverlayId={activeOverlayId}
                   sceneGraphicId={tool === 'graphic' ? sceneGraphicId : null}
+                  onSceneGraphicChange={setSceneGraphic}
                   onOverlayChange={(id, u) => { if (!blocked({ kind: 'photo', id })) updateOverlay(id, u) }} onSelectOverlay={id => { const o = overlays.find(x => x.id === id); if (o?.type === 'image') pickPhoto(id); else { setActiveOverlayId(id); setLastPick('overlay'); if (o?.graphic) openSettings('graphic') } }} onDeleteOverlay={askDeleteOverlay}
                   textOverlays={shownTextOverlays.filter(o => !o.hidden)} activeTextOverlayId={activeTextOverlayId}
                   onTextOverlayChange={(id, u) => {

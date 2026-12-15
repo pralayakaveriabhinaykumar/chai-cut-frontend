@@ -6,7 +6,7 @@
  */
 import { useEffect, useMemo, useState } from 'react'
 import type { GraphicLayer } from '@chai-cut/shared'
-import { GRAPHIC_COLOURS, graphicColour, graphicFields, graphicName, hexOf, pieceEdits, withGraphicColour, withGraphicText, withPieceEdit, withoutPieceEdits, type GraphicField, type GraphicPiece, type PieceEdit } from '@/lib/shared/graphics'
+import { GRAPHIC_COLOURS, graphicColour, graphicFields, graphicName, hexOf, hiddenPieces, pieceEdits, withGraphicColour, withGraphicText, withPieceEdit, withPieceText, withoutPieceEdits, type GraphicPiece, type PieceEdit } from '@/lib/shared/graphics'
 import { NO_PIECES, useGraphicPieces } from '@/modules/editor/graphicBoxes'
 import { hostedRenderer } from './GraphicFrame'
 
@@ -37,10 +37,13 @@ export function GraphicPanel({ graphic, onChange, ownerId = null }: { graphic: G
       <div>
         <p className="text-sm font-semibold" style={{ color: 'rgb(var(--ed-fg))' }}>{name}</p>
         <p className="text-xs mt-1" style={{ color: 'rgb(var(--ed-fg) / 0.55)' }}>
-          Change the words and colours here — the preview shows it as it will come out. Drag it on the preview to move it,
-          its corners to resize; drag its bar on the timeline to change when it shows.
+          {ownerId
+            ? 'Click any word or box on the preview: drag it to move, pull its handles to resize, the round one to turn it, double-click words to type. What you see is what exports.'
+            : 'Change the words and colours here — the preview shows it as it will come out.'}
         </p>
       </div>
+
+      {ownerId && picked && <PieceSettings g={g} pieces={pieces} picked={picked} onPick={path => pick(ownerId, path)} onChange={onChange} only="picked" />}
 
       {fields.length > 0 && <div className="flex flex-col gap-3">
         {fields.map(f => (
@@ -66,7 +69,7 @@ export function GraphicPanel({ graphic, onChange, ownerId = null }: { graphic: G
         ))}
       </div>
 
-      {ownerId && <PieceSettings g={g} fields={fields} pieces={pieces} picked={picked} onPick={path => pick(ownerId, path)} onChange={onChange} />}
+      {ownerId && <PieceSettings g={g} pieces={pieces} picked={picked} onPick={path => pick(ownerId, path)} onChange={onChange} only="list" />}
 
       {g.edited && <p className="text-xs" style={{ color: 'rgb(var(--ed-fg) / 0.55)' }}>Changed — drawn again when you export.</p>}
 
@@ -98,18 +101,19 @@ function Colour({ label, value, onChange }: { label: string; value: string; onCh
 }
 
 /** One piece of the graphic, changed on its own: picked on the preview (PieceLayer) or from the list here */
-function PieceSettings({ g, fields, pieces, picked, onPick, onChange }: {
-  g: GraphicLayer; fields: GraphicField[]; pieces: GraphicPiece[]; picked: string | null; onPick: (path: string | null) => void; onChange: (g: GraphicLayer) => void
+function PieceSettings({ g, pieces, picked, onPick, onChange, only }: {
+  g: GraphicLayer; pieces: GraphicPiece[]; picked: string | null; onPick: (path: string | null) => void; onChange: (g: GraphicLayer) => void
+  /** The picked piece's settings (shown first), or the list of pieces */
+  only: 'picked' | 'list'
 }) {
   const edits = pieceEdits(g)
   const p = pieces.find(x => x.path === picked) ?? null
   const ed: PieceEdit = (picked && edits[picked]) || {}
   const set = (patch: PieceEdit) => { if (picked) onChange(withPieceEdit(g, picked, patch)) }
-  // a text piece's words: the graphic's own field when it is one (kept in its data), else set on the piece itself
-  const field = p?.kind === 'text' ? fields.find(f => f.value.trim() === (ed.text ?? p.text).trim()) ?? null : null
   const changedCount = Object.keys(edits).length
-  return (
-    <div className="flex flex-col gap-2.5" data-piece-settings>
+  const hidden = hiddenPieces(g)
+  if (only === 'list') return (
+    <div className="flex flex-col gap-2.5" data-piece-list>
       <div className="flex items-center justify-between">
         <p className="text-[11px] uppercase tracking-wide" style={{ color: 'rgb(var(--ed-fg) / 0.5)' }}>Pieces{changedCount ? ` · ${changedCount} changed` : ''}</p>
         {changedCount > 0 && <button type="button" className="text-[11px] underline" style={{ color: 'rgb(var(--ed-fg) / 0.6)' }} onClick={() => onChange(withoutPieceEdits(g))}>Reset all</button>}
@@ -126,6 +130,17 @@ function PieceSettings({ g, fields, pieces, picked, onPick, onChange }: {
           ))}
         </div>
       )}
+      {hidden.length > 0 && (
+        <div className="flex items-center justify-between text-[11px]" style={{ color: 'rgb(var(--ed-fg) / 0.6)' }}>
+          <span>{hidden.length === 1 ? '1 piece hidden' : `${hidden.length} pieces hidden`}</span>
+          <button type="button" className="underline" data-show-hidden
+            onClick={() => onChange(hidden.reduce((acc, path) => withPieceEdit(acc, path, { hidden: undefined }), g))}>Show again</button>
+        </div>
+      )}
+    </div>
+  )
+  return (
+    <div className="flex flex-col gap-2.5" data-piece-settings>
       {p && (
         <div className="flex flex-col gap-2.5 rounded-md p-2.5" style={{ border: '1px solid rgb(200 255 0 / 0.35)' }}>
           <div className="flex items-center justify-between">
@@ -134,8 +149,8 @@ function PieceSettings({ g, fields, pieces, picked, onPick, onChange }: {
           </div>
           {p.kind === 'text' && (
             <input className="rounded-md px-2.5 py-1.5 text-sm" style={inputStyle} maxLength={160} aria-label="Words"
-              value={field ? field.value : ed.text ?? p.text}
-              onChange={e => onChange(field ? withGraphicText(g, field.path, e.target.value) : withPieceEdit(g, p.path, { text: e.target.value }))} />
+              value={ed.text ?? p.text}
+              onChange={e => onChange(withPieceText(g, { path: p.path, text: ed.text ?? p.text }, e.target.value))} />
           )}
           {p.kind === 'text' && (
             <div className="grid grid-cols-3 gap-2">
@@ -176,6 +191,7 @@ function PieceSettings({ g, fields, pieces, picked, onPick, onChange }: {
             <Num label="Move →" value={ed.dx} onChange={v => set({ dx: v })} />
             <Num label="Move ↓" value={ed.dy} onChange={v => set({ dy: v })} />
             <Num label="See-through" value={ed.alpha} step={0.05} min={0} max={1} onChange={v => set({ alpha: v })} />
+            <Num label="Turn °" value={ed.rotate} step={1} min={-180} max={180} onChange={v => set({ rotate: v })} />
           </div>
           <div className="flex flex-wrap gap-3">
             {p.kind === 'text' && <Colour label="Colour" value={ed.color ?? hexOf(p.color)} onChange={v => set({ color: v })} />}
@@ -185,7 +201,7 @@ function PieceSettings({ g, fields, pieces, picked, onPick, onChange }: {
               <input type="checkbox" checked={!!ed.hidden} onChange={e => set({ hidden: e.target.checked || undefined })} /> Hide
             </label>
           </div>
-          <p className="text-[11px]" style={{ color: 'rgb(var(--ed-fg) / 0.45)' }}>On the preview: drag it to move, its edges and corner to resize.</p>
+          <p className="text-[11px]" style={{ color: 'rgb(var(--ed-fg) / 0.45)' }}>On the preview: drag it to move, its handles to resize{p.kind === 'text' ? ' (the corner: bigger words), double-click to type' : ''}. Delete hides it, Esc lets it go.</p>
         </div>
       )}
     </div>

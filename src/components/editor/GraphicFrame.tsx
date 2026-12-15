@@ -9,13 +9,29 @@
  * laid in as markup — nothing in it can reach the editor, the account or its cookies.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { Overlay } from '@chai-cut/shared'
+import type { GraphicLayer, Overlay } from '@chai-cut/shared'
 import { liveTime, usePlayerStore } from '@/modules/player/store'
 import { personMask } from '@/modules/captions/personMask'
-import { sceneForPreview, pieceEdits, type PieceEdit } from '@/lib/shared/graphics'
+import { sceneForPreview, pieceEdits, withPieceEdit, withPieceText, type PieceEdit } from '@/lib/shared/graphics'
 import { graphicNeedMs, timedGraphic } from '@/lib/shared/graphicLibrary'
 import { boxKey, placedOf, useGraphicBoxes, useGraphicPieces, NO_PIECES, type Placed } from '@/modules/editor/graphicBoxes'
 import type { GraphicPiece } from '@/lib/shared/graphics'
+
+/**
+ * Each graphic drawn live, by its owner (an overlay's id, or "scene:<video>"): how the piece layer talks to its renderer —
+ * a piece put where the pointer is at once (scene:place, no rebuild), typing in place (scene:type). The answers come
+ * back through the frame's own listener to the handlers set here.
+ */
+interface LiveGraphic {
+  post: (m: Record<string, unknown>) => void
+  /** The frame takes the keyboard (typing in place) */
+  focus: () => void
+  /** Built again as it is saved (a change given up: typing cancelled) */
+  rebuild: () => void
+  placed?: (seq: number, edit: PieceEdit | null) => void
+  typed?: (path: string, text: string, done: boolean, cancel: boolean, was: string) => void
+}
+const LIVE = new Map<string, LiveGraphic>()
 
 let rendererVersion: Promise<string | null> | null = null
 /** The renderer this website has (public/scenes/version.json): a graphic drawn with another may look a little different */
@@ -43,7 +59,10 @@ export function GraphicFrame({ overlay, onBox, onError, onReady, timed = true, p
   const frame = useRef<HTMLIFrameElement>(null)
   const [scale, setScale] = useState(0)
   const [loaded, setLoaded] = useState(false)
+  const [rebuilt, setRebuilt] = useState(0)
   const ready = useRef<string | null>(null)
+  // (typing in one of its pieces: the frame takes the pointer and the keys)
+  const typing = useGraphicPieces(s => (s.owner === overlay.id ? s.typing : null))
   // (as long as its bar on the timeline: dragged longer, its scene runs longer — as the export will draw it)
   const spec = useMemo(() => (overlay.graphic ? (timed ? timedGraphic(overlay.graphic, graphicNeedMs(overlay)).spec : overlay.graphic.spec) : undefined),
     [overlay.graphic, overlay.start_ms, overlay.end_ms, overlay.source_offset_ms, timed])
@@ -77,6 +96,18 @@ export function GraphicFrame({ overlay, onBox, onError, onReady, timed = true, p
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pieces, overlay.id, overlay.start_ms])
 
+  // the piece layer's line to this renderer
+  useEffect(() => {
+    const entry: LiveGraphic = {
+      post: m => { if (ready.current) frame.current?.contentWindow?.postMessage({ ...m, id: ready.current, t: sceneT() }, '*') },
+      focus: () => { frame.current?.focus(); frame.current?.contentWindow?.focus() },
+      rebuild: () => setRebuilt(n => n + 1),
+    }
+    LIVE.set(overlay.id, entry)
+    return () => { if (LIVE.get(overlay.id) === entry) LIVE.delete(overlay.id) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [overlay.id])
+
   // the renderer's answers
   useEffect(() => {
     const on = (e: MessageEvent) => {
@@ -85,6 +116,15 @@ export function GraphicFrame({ overlay, onBox, onError, onReady, timed = true, p
       if (m?.type === 'scene:loaded') setLoaded(true)
       else if (m?.type === 'scene:ready') { ready.current = m.id ?? null; cb.current.onBox?.(placedOf(m.box, m.timeline)); cb.current.onReady?.(); if (piecesRef.current) askMap() }
       else if (m?.type === 'scene:map' && piecesRef.current) useGraphicPieces.getState().setPieces(overlay.id, (m as unknown as { pieces?: GraphicPiece[] }).pieces ?? [])
+      else if (m?.type === 'scene:placed') {
+        const r = m as unknown as { seq: number; edit: PieceEdit | null; pieces?: GraphicPiece[] }
+        if (r.pieces) useGraphicPieces.getState().setPieces(overlay.id, r.pieces)
+        LIVE.get(overlay.id)?.placed?.(r.seq, r.edit)
+      } else if (m?.type === 'scene:typed') {
+        const r = m as unknown as { path: string; text: string; was?: string; done: boolean; cancel: boolean; pieces?: GraphicPiece[] }
+        if (r.pieces) useGraphicPieces.getState().setPieces(overlay.id, r.pieces)
+        LIVE.get(overlay.id)?.typed?.(r.path, r.text, r.done, r.cancel, r.was ?? '')
+      }
       else if (m?.type === 'scene:error') cb.current.onError?.(m.message ?? 'the graphic could not be drawn')
     }
     window.addEventListener('message', on)
@@ -103,7 +143,7 @@ export function GraphicFrame({ overlay, onBox, onError, onReady, timed = true, p
     }, 120)
     return () => clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loaded, spec, W, H, overlay.id])
+  }, [loaded, spec, W, H, overlay.id, rebuilt])
 
   // drawn at the playhead's moment as it moves
   useEffect(() => {
@@ -118,7 +158,7 @@ export function GraphicFrame({ overlay, onBox, onError, onReady, timed = true, p
   }, [overlay.start_ms, overlay.source_offset_ms])
 
   return (
-    <div ref={wrap} style={{ position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: 'none' }}>
+    <div ref={wrap} style={{ position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: typing ? 'auto' : 'none' }}>
       <iframe
         ref={frame}
         src="/scenes/scenes.html"
@@ -129,7 +169,7 @@ export function GraphicFrame({ overlay, onBox, onError, onReady, timed = true, p
         tabIndex={-1}
         style={{
           position: 'absolute', left: 0, top: 0, width: W, height: H, border: 0, background: 'transparent',
-          transform: `scale(${scale})`, transformOrigin: '0 0', pointerEvents: 'none', colorScheme: 'normal',
+          transform: `scale(${scale})`, transformOrigin: '0 0', pointerEvents: typing ? 'auto' : 'none', colorScheme: 'normal',
           visibility: scale ? 'visible' : 'hidden',
         }}
       />
@@ -226,56 +266,263 @@ export function PersonOver({ source, z = 21 }: { source: React.RefObject<HTMLCan
 }
 
 /**
- * The picked graphic's pieces over the preview: a click picks one (outlined), dragged it moves, its edges and corner
- * resize it — each change is a piece edit (withPieceEdit), drawn live and by the export the same way.
+ * The picked graphic's pieces over the preview, handled as the editor's own text and photos are: a press on a piece
+ * picks it and drags it at once (its middle snaps to the frame's), its handles resize it — a word's side handles its
+ * width, its corner its size; a card's eight handles its box — the round one turns it, ✕ hides it, a double-click on
+ * words types in them right there (in their own font). While dragged, the renderer puts the piece where the pointer
+ * wants it at once (scene:place: measured in its real layout, nothing rebuilt); let go, the change is kept
+ * (withPieceEdit) and drawn the same way by the export.
  */
-export function PieceLayer({ overlay, onEdit }: { overlay: Overlay; onEdit: (path: string, patch: PieceEdit) => void }) {
+type Dir = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
+type Mode = 'move' | 'size' | 'scale' | Dir
+const SNAP = 0.012
+const PIECE_HANDLES: Array<{ dir: Dir; style: React.CSSProperties; cursor: string }> = [
+  { dir: 'nw', style: { top: -5, left: -5 }, cursor: 'nwse-resize' },
+  { dir: 'n', style: { top: -5, left: '50%', marginLeft: -5 }, cursor: 'ns-resize' },
+  { dir: 'ne', style: { top: -5, right: -5 }, cursor: 'nesw-resize' },
+  { dir: 'e', style: { top: '50%', right: -5, marginTop: -5 }, cursor: 'ew-resize' },
+  { dir: 'se', style: { bottom: -5, right: -5 }, cursor: 'nwse-resize' },
+  { dir: 's', style: { bottom: -5, left: '50%', marginLeft: -5 }, cursor: 'ns-resize' },
+  { dir: 'sw', style: { bottom: -5, left: -5 }, cursor: 'nesw-resize' },
+  { dir: 'w', style: { top: '50%', left: -5, marginTop: -5 }, cursor: 'ew-resize' },
+]
+const normDeg = (d: number) => ((((d + 180) % 360) + 360) % 360) - 180
+/** The click a drag ends with (fired on whatever is under both ends — the preview, which lets go of what is picked) swallowed */
+function swallowClick() {
+  const stop = (ev: MouseEvent) => { ev.stopPropagation(); ev.preventDefault() }
+  window.addEventListener('click', stop, { capture: true, once: true })
+  setTimeout(() => window.removeEventListener('click', stop, true), 0)
+}
+/** The keys back to the editor (after typing in a graphic its frame kept them: Delete, Space went nowhere) */
+function keysBack() {
+  const a = document.activeElement as HTMLElement | null
+  if (a?.tagName === 'IFRAME') a.blur()
+}
+
+export function PieceLayer({ owner, graphic, onChange, frame = [0, 0, 1, 1], onGuides }: {
+  /** The graphic's owner (the overlay's id, or "scene:<video>") — as its GraphicFrame has it */
+  owner: string
+  graphic: GraphicLayer
+  onChange: (g: GraphicLayer) => void
+  /** Where this layer sits in the preview (0–1: x, y, w, h) — to snap a piece's middle onto the frame's */
+  frame?: [number, number, number, number]
+  /** The preview's centre guides, shown while snapped */
+  onGuides?: (g: { v?: number; h?: number } | null) => void
+}) {
   const wrap = useRef<HTMLDivElement>(null)
-  const pieces = useGraphicPieces(s => (s.owner === overlay.id ? s.pieces : NO_PIECES))
-  const picked = useGraphicPieces(s => (s.owner === overlay.id ? s.picked : null))
+  const pieces = useGraphicPieces(s => (s.owner === owner ? s.pieces : NO_PIECES))
+  const picked = useGraphicPieces(s => (s.owner === owner ? s.picked : null))
+  const typing = useGraphicPieces(s => (s.owner === owner ? s.typing : null))
   const pick = useGraphicPieces(s => s.pick)
-  const edits = pieceEdits(overlay.graphic)
-  const W = Number(overlay.graphic?.spec?.width) || 1080
-  /** Pointer moves → frame px (the preview is the frame shrunk) */
-  function drag(e: React.MouseEvent, path: string, mode: 'move' | 'w' | 'h' | 'wh') {
-    e.stopPropagation(); e.preventDefault()
-    const px = (wrap.current?.clientWidth ?? 1) / W
-    const sx = e.clientX, sy = e.clientY
-    const was = edits[path] ?? {}, piece = pieces.find(p => p.path === path)
-    const baseW = was.w ?? piece?.w ?? 0, baseH = was.h ?? piece?.h ?? 0
-    let last = 0
-    const move = (ev: MouseEvent) => {
-      const dx = (ev.clientX - sx) / px, dy = (ev.clientY - sy) / px
-      if (Math.abs(dx) + Math.abs(dy) < 2 || performance.now() - last < 60) return
-      last = performance.now()
-      if (mode === 'move') onEdit(path, { dx: Math.round((was.dx ?? 0) + dx), dy: Math.round((was.dy ?? 0) + dy) })
-      else onEdit(path, { ...(mode !== 'h' ? { w: Math.max(8, Math.round(baseW + dx)) } : {}), ...(mode !== 'w' ? { h: Math.max(8, Math.round(baseH + dy)) } : {}) })
+  const [busy, setBusy] = useState<Mode | 'turn' | null>(null)
+  const [turnShown, setTurnShown] = useState<number | null>(null)
+  const g = useRef(graphic); g.current = graphic
+  const change = useRef(onChange); change.current = onChange
+
+  // the keys, while a piece is picked: Delete hides it, Esc lets it go (not the whole graphic)
+  useEffect(() => {
+    if (!picked || typing) return
+    const on = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null
+      if (t?.closest('input, textarea, select, [contenteditable="true"], [contenteditable="plaintext-only"]') || e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault(); e.stopImmediatePropagation()
+        change.current(withPieceEdit(g.current, picked, { hidden: true })); pick(owner, null)
+      } else if (e.key === 'Escape') {
+        e.preventDefault(); e.stopImmediatePropagation(); pick(owner, null)
+      } else if (e.key === 'Enter') {
+        const piece = useGraphicPieces.getState().pieces.find(x => x.path === picked)
+        if (piece?.kind === 'text') { e.preventDefault(); e.stopImmediatePropagation(); startTyping(piece.path) }
+      }
     }
-    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up) }
+    window.addEventListener('keydown', on, true)
+    return () => window.removeEventListener('keydown', on, true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [picked, typing, owner])
+
+  // typing in place: the words kept when done (Enter, a click away), the piece as it was when given up (Esc)
+  useEffect(() => {
+    const live = LIVE.get(owner)
+    if (!live) return
+    live.typed = (path, text, done, cancel, was) => {
+      if (!done) return
+      useGraphicPieces.getState().setTyping(owner, null)
+      keysBack()
+      if (cancel) { live.rebuild(); return }
+      // (the words before typing, as the renderer had them: the piece map already shows the new ones)
+      const before = (was || pieceEdits(g.current)[path]?.text || '').replace(/\s+/g, ' ').trim()
+      if (!text.trim()) { live.rebuild(); return }   // (emptied: no words is not a change — it goes back)
+      if (text.trim() !== before) change.current(withPieceText(g.current, { path, text: before }, text.trim()))
+    }
+    return () => { if (live.typed) live.typed = undefined }
+  })
+
+  function startTyping(path: string) {
+    const live = LIVE.get(owner)
+    if (!live) return
+    useGraphicPieces.getState().setTyping(owner, path)
+    live.focus()
+    live.post({ type: 'scene:type', path })
+  }
+
+  /** A drag: the piece put where the pointer wants it, live (one ask per frame), kept when let go */
+  function begin(e: React.MouseEvent, piece: GraphicPiece, mode: Mode) {
+    if (e.button !== 0) return
+    e.stopPropagation(); e.preventDefault()
+    keysBack()
+    if (picked !== piece.path) pick(owner, piece.path)
+    const live = LIVE.get(owner), box = wrap.current
+    if (!live || !box) return
+    const bw = box.clientWidth || 1, bh = box.clientHeight || 1
+    const sx = e.clientX, sy = e.clientY
+    const [x0, y0, w0, h0] = piece.rect
+    const base: PieceEdit = { ...(pieceEdits(g.current)[piece.path] ?? {}) }
+    const f0 = base.font_size ?? piece.font_size, s0 = base.scale ?? 1
+    let moved = false, seq = 0, sent = 0, raf = 0, ending = false, latest: PieceEdit | null = null
+    let next: { edit: PieceEdit; want: Record<string, number> | null } | null = null
+    const flush = () => { raf = 0; if (next) { sent = ++seq; live.post({ type: 'scene:place', path: piece.path, edit: next.edit, want: next.want, seq }); next = null } }
+    const send = (edit: PieceEdit, want: Record<string, number> | null) => { next = { edit, want }; if (!raf) raf = requestAnimationFrame(flush) }
+    const finish = () => {
+      live.placed = undefined
+      setBusy(null)
+      if (latest) change.current(withPieceEdit(g.current, piece.path, latest))
+    }
+    live.placed = (n, edit) => { if (edit) latest = edit; if (ending && n === sent) finish() }
+    const move = (ev: MouseEvent) => {
+      const dx = (ev.clientX - sx) / bw, dy = (ev.clientY - sy) / bh
+      if (!moved && Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) < 3) return
+      if (!moved) { moved = true; setBusy(mode) }
+      if (mode === 'move') {
+        let x = x0 + dx, y = y0 + dy
+        // its middle onto the frame's (the frame's middle, in this layer's own share)
+        const mx = (0.5 - frame[0]) / frame[2], my = (0.5 - frame[1]) / frame[3]
+        const onV = Math.abs(x + w0 / 2 - mx) < SNAP / frame[2], onH = Math.abs(y + h0 / 2 - my) < SNAP / frame[3]
+        if (onV && !ev.altKey) x = mx - w0 / 2
+        if (onH && !ev.altKey) y = my - h0 / 2
+        onGuides?.(onV || onH ? { ...(onV ? { v: 0.5 } : {}), ...(onH ? { h: 0.5 } : {}) } : null)
+        send(base, { x, y })
+      } else if (mode === 'size' || mode === 'scale') {
+        // (a word's corner: its size; an icon's: its scale — from the top-left corner, as the editor's text grows)
+        const k = Math.max(0.15, Math.max((w0 + dx) / w0, (h0 + dy) / h0))
+        const edit = mode === 'size' ? { ...base, font_size: Math.max(6, Math.min(700, Math.round(f0 * k))) } : { ...base, scale: Math.max(0.2, Math.min(5, Math.round(s0 * k * 100) / 100)) }
+        send(edit, { x: x0, y: y0 })
+      } else {
+        let x = x0, y = y0, w = w0, h = h0
+        const min = 0.01
+        if (mode.includes('e')) w = Math.max(min, w0 + dx)
+        if (mode.includes('s')) h = Math.max(min, h0 + dy)
+        if (mode.includes('w')) { w = Math.max(min, w0 - dx); x = x0 + w0 - w }
+        if (mode.includes('n')) { h = Math.max(min, h0 - dy); y = y0 + h0 - h }
+        const want: Record<string, number> = { x, y }
+        if (mode.includes('e') || mode.includes('w')) want.w = w
+        if (mode.includes('n') || mode.includes('s')) want.h = h
+        send(base, want)
+      }
+    }
+    const up = () => {
+      window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up)
+      onGuides?.(null)
+      if (!moved) { live.placed = undefined; return }
+      swallowClick()
+      ending = true
+      if (raf) { cancelAnimationFrame(raf); flush() }
+      if (sent === 0) { live.placed = undefined; setBusy(null); return }
+      // (the last answer keeps it; a renderer that never answers doesn't hold the change for ever)
+      setTimeout(() => { if (live.placed) finish() }, 700)
+    }
     window.addEventListener('mousemove', move); window.addEventListener('mouseup', up)
   }
+
+  /** The round handle: turned round its middle (snaps square near 0/90°, Shift: 15° steps) */
+  function turn(e: React.MouseEvent, piece: GraphicPiece) {
+    e.stopPropagation(); e.preventDefault()
+    keysBack()
+    const live = LIVE.get(owner), box = wrap.current
+    if (!live || !box) return
+    const r = box.getBoundingClientRect()
+    const cx = r.left + (piece.rect[0] + piece.rect[2] / 2) * r.width, cy = r.top + (piece.rect[1] + piece.rect[3] / 2) * r.height
+    const a0 = Math.atan2(e.clientY - cy, e.clientX - cx)
+    const base: PieceEdit = { ...(pieceEdits(g.current)[piece.path] ?? {}) }
+    const r0 = base.rotate ?? 0
+    let last: number | null = null, raf = 0
+    setBusy('turn')
+    const move = (ev: MouseEvent) => {
+      let deg = normDeg(r0 + ((Math.atan2(ev.clientY - cy, ev.clientX - cx) - a0) * 180) / Math.PI)
+      if (ev.shiftKey) deg = normDeg(Math.round(deg / 15) * 15)
+      else { const sq = Math.round(deg / 90) * 90; if (Math.abs(deg - sq) < 4) deg = normDeg(sq) }
+      last = Math.round(deg * 10) / 10
+      setTurnShown(last)
+      if (!raf) raf = requestAnimationFrame(() => { raf = 0; live.post({ type: 'scene:place', path: piece.path, edit: { ...base, rotate: last ?? 0 }, want: null, seq: 0 }) })
+    }
+    const up = () => {
+      window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up)
+      swallowClick()
+      setBusy(null); setTurnShown(null)
+      if (last !== null) change.current(withPieceEdit(g.current, piece.path, { rotate: last || undefined }))
+    }
+    window.addEventListener('mousemove', move); window.addEventListener('mouseup', up)
+  }
+
+  if (typing) return null   // (the frame takes the pointer: a click in the words puts the cursor there)
   // (smallest on top: a word inside a card is picked before the card)
   const order = [...pieces].sort((a, b) => b.rect[2] * b.rect[3] - a.rect[2] * a.rect[3])
+  const handle = (extra: React.CSSProperties): React.CSSProperties => ({
+    position: 'absolute', width: 10, height: 10, background: '#ffffff', border: '2px solid #111', borderRadius: 3, boxSizing: 'border-box', pointerEvents: 'auto', zIndex: 2, ...extra,
+  })
   return (
     <div ref={wrap} data-piece-layer style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 5 }}>
-      {order.map(p => {
-        const on = p.path === picked
-        const [x, y, w, h] = p.rect
+      {order.map(x => {
+        const on = x.path === picked
+        const [l, t, w, h] = x.rect
+        const isText = x.kind === 'text'
         return (
-          <div key={p.path} title={p.text || p.kind}
-            onMouseDown={e => { if (on) drag(e, p.path, 'move'); else { e.stopPropagation(); pick(overlay.id, p.path) } }}
-            style={{ position: 'absolute', left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%`, pointerEvents: 'auto',
-              cursor: on ? 'move' : 'pointer', outline: on ? '2px solid #C8FF00' : '1px dashed rgba(200,255,0,0.0)', outlineOffset: 1 }}
-            onMouseEnter={e => { if (!on) (e.currentTarget.style.outline = '1px dashed rgba(200,255,0,0.7)') }}
-            onMouseLeave={e => { if (!on) (e.currentTarget.style.outline = '1px dashed rgba(200,255,0,0)') }}>
-            {on && ([['w', { right: -5, top: '50%', marginTop: -5, cursor: 'ew-resize' }], ['h', { bottom: -5, left: '50%', marginLeft: -5, cursor: 'ns-resize' }],
-              ['wh', { right: -5, bottom: -5, cursor: 'nwse-resize' }]] as const).map(([m, st]) => (
-              <span key={m} onMouseDown={e => drag(e, p.path, m)}
-                style={{ position: 'absolute', width: 10, height: 10, background: '#C8FF00', border: '1px solid #0B0B0E', borderRadius: 2, ...st }} />
-            ))}
+          <div key={x.path} data-piece={x.path} title={on ? (isText ? 'Drag to move · double-click to type' : 'Drag to move') : (x.text || KIND_LABEL[x.kind])}
+            onMouseDown={e => begin(e, x, 'move')}
+            onClick={e => e.stopPropagation()}
+            onDoubleClick={e => { e.stopPropagation(); if (isText) startTyping(x.path) }}
+            style={{ position: 'absolute', left: `${l * 100}%`, top: `${t * 100}%`, width: `${w * 100}%`, height: `${h * 100}%`, pointerEvents: 'auto',
+              cursor: 'move', boxSizing: 'border-box', userSelect: 'none',
+              transform: x.rotate ? `rotate(${x.rotate}deg)` : undefined,
+              border: `1.5px solid ${on ? '#ffffff' : 'transparent'}`, borderRadius: 3,
+              boxShadow: on ? '0 0 0 1px rgba(0,0,0,0.35), 0 0 0 3px rgba(255,255,255,0.12)' : undefined,
+              background: on && !busy ? 'rgba(255,255,255,0.06)' : 'transparent', zIndex: on ? 3 : undefined }}
+            onMouseEnter={e => { if (!on) e.currentTarget.style.border = '1.5px dashed rgba(255,255,255,0.75)' }}
+            onMouseLeave={e => { if (!on) e.currentTarget.style.border = '1.5px solid transparent' }}>
+            {on && busy !== 'move' && <>
+              {isText && (['w', 'e'] as const).map(d => (
+                <span key={d} data-handle="1" aria-label={`Width (${d === 'w' ? 'left' : 'right'} side)`} title="Drag to make the words' box wider or narrower"
+                  onMouseDown={e => begin(e, x, d)} style={handle({ top: '50%', [d === 'w' ? 'left' : 'right']: -5, marginTop: -11, width: 8, height: 22, cursor: 'ew-resize' })} />
+              ))}
+              {isText && <span data-handle="1" aria-label="Text size" title="Drag to make the words bigger or smaller"
+                onMouseDown={e => begin(e, x, 'size')} style={handle({ bottom: -6, right: -6, width: 14, height: 14, cursor: 'nwse-resize' })} />}
+              {x.kind === 'icon' && <span data-handle="1" aria-label="Size" title="Drag to make it bigger or smaller"
+                onMouseDown={e => begin(e, x, 'scale')} style={handle({ bottom: -6, right: -6, width: 14, height: 14, cursor: 'nwse-resize' })} />}
+              {(x.kind === 'box' || x.kind === 'shape') && PIECE_HANDLES.map(hd => (
+                <span key={hd.dir} data-handle="1" aria-label={`Resize ${hd.dir}`} onMouseDown={e => begin(e, x, hd.dir)} style={handle({ ...hd.style, cursor: hd.cursor })} />
+              ))}
+              <span data-handle="1" aria-label="Rotate" title="Drag to turn it (Shift: 15° steps) · double-click to straighten"
+                onMouseDown={e => turn(e, x)}
+                onDoubleClick={e => { e.stopPropagation(); change.current(withPieceEdit(g.current, x.path, { rotate: undefined })) }}
+                style={handle({ top: -24, left: '50%', marginLeft: -9, width: 18, height: 18, borderRadius: '50%', cursor: 'grab', display: 'flex', alignItems: 'center', justifyContent: 'center' })}>
+                <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="#111" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M20 11a8 8 0 10-2.3 5.7" /><path d="M20 4v7h-7" />
+                </svg>
+              </span>
+              <button type="button" data-handle="1" aria-label="Hide this piece" title="Hide this piece (Delete) — show it again from the Graphic panel"
+                onMouseDown={e => { e.stopPropagation(); e.preventDefault(); change.current(withPieceEdit(g.current, x.path, { hidden: true })); pick(owner, null) }}
+                style={{ position: 'absolute', top: -10, right: -10, width: 18, height: 18, borderRadius: '50%', background: '#ef4444', border: '2px solid #111',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', pointerEvents: 'auto', padding: 0, zIndex: 2 }}>
+                <svg width="7" height="7" viewBox="0 0 8 8" fill="none"><path d="M1 1l6 6M7 1L1 7" stroke="white" strokeWidth="1.4" strokeLinecap="round" /></svg>
+              </button>
+            </>}
+            {on && turnShown !== null && (
+              <span style={{ position: 'absolute', top: -46, left: '50%', transform: `translateX(-50%) rotate(${-(x.rotate ?? 0)}deg)`, whiteSpace: 'nowrap',
+                background: '#111', color: '#fff', fontSize: 10, fontWeight: 700, padding: '1px 5px', borderRadius: 4, pointerEvents: 'none' }}>{Math.round(turnShown)}°</span>
+            )}
           </div>
         )
       })}
     </div>
   )
 }
+const KIND_LABEL: Record<GraphicPiece['kind'], string> = { box: 'Box', text: 'Words', icon: 'Icon', shape: 'Shape' }

@@ -154,12 +154,16 @@ export function sceneGraphicsOf(segments: { id: string; start_ms: number; end_ms
 export interface GraphicPiece {
   path: string; kind: 'box' | 'text' | 'icon' | 'shape'; text: string; cls: string
   rect: [number, number, number, number]; font_size: number; weight: number; color: string; bg: string; radius: number; w: number; h: number
+  /** Its own turn in degrees (edits' rotate); `rect` is where it is unturned */
+  rotate?: number
 }
 /** A change to one piece (scene.data._edits[path]): sizes and moves in px of the 1080-wide frame */
 export interface PieceEdit {
   w?: number; h?: number; dx?: number; dy?: number; font_size?: number; weight?: number; letter_spacing?: number; radius?: number
   scale?: number; pad?: number; alpha?: number; color?: string; bg?: string; border?: string; family?: 'head' | 'body' | 'mono'
   italic?: boolean; upper?: boolean; align?: 'left' | 'center' | 'right'; hidden?: boolean; text?: string
+  /** Turned round its middle, degrees */
+  rotate?: number
 }
 
 export const pieceEdits = (g: GraphicLayer | null | undefined): Record<string, PieceEdit> =>
@@ -187,3 +191,18 @@ export function hexOf(css: string): string {
   const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(css || '')
   return m ? '#' + [m[1], m[2], m[3]].map(n => Number(n).toString(16).padStart(2, '0')).join('').toUpperCase() : (/^#[0-9a-f]{6}$/i.test(css) ? css.toUpperCase() : '#FFFFFF')
 }
+
+/**
+ * A text piece's words changed: the graphic's own field when the words are one (kept in its data, so the template lays
+ * them out as before — a card's value, a title), else set on the piece itself.
+ */
+export function withPieceText(g: GraphicLayer, piece: Pick<GraphicPiece, 'path' | 'text'>, text: string): GraphicLayer {
+  const ed = pieceEdits(g)[piece.path]
+  const now = (ed?.text ?? piece.text).trim()
+  const field = graphicFields(g.spec).find(f => f.value.trim() === now) ?? null
+  return field ? withGraphicText(g, field.path, text) : withPieceEdit(g, piece.path, { text })
+}
+
+/** The pieces hidden by hand (shown again from the Graphic panel: hidden ones can't be clicked on the preview) */
+export const hiddenPieces = (g: GraphicLayer | null | undefined): string[] =>
+  Object.entries(pieceEdits(g)).filter(([, e]) => e?.hidden).map(([p]) => p)

@@ -119,3 +119,28 @@ test('a piece changed on its own: merged into its edits, cleared back to the des
   assert.equal(hexOf('rgb(255, 51, 85)'), '#FF3355')
   assert.equal(hexOf('rgba(0, 0, 0, 0)'), '#000000')
 })
+
+test('words typed on the preview: into the graphic\'s own field when they are one, else onto the piece; hidden pieces listed', async () => {
+  const { withPieceText, withPieceEdit, pieceEdits, hiddenPieces, graphicFields } = await import('./graphics')
+  const g = card()
+  // "UNSTOPPABLE" is a card's value: the field changes (the template lays it out again), no piece edit
+  const a = withPieceText(g, { path: '0.1.1', text: 'UNSTOPPABLE' }, 'LIMITLESS')
+  assert.ok(graphicFields(a.spec).some(f => f.value === 'LIMITLESS'))
+  assert.deepEqual(pieceEdits(a), {})
+  // a word that is no field (drawn by the template itself): set on the piece
+  const b = withPieceText(g, { path: '0.0.3', text: 'Step 1' }, 'Step one')
+  assert.deepEqual(pieceEdits(b)['0.0.3'], { text: 'Step one' })
+  assert.equal(b.edited, true)
+  const c = withPieceEdit(withPieceEdit(b, '0.1', { hidden: true }), '0.0', { w: 300 })
+  assert.deepEqual(hiddenPieces(c), ['0.1'])
+})
+
+test('a click on a graphic picks the smallest piece under it (a word before the card round it)', async () => {
+  const { pieceUnder } = await import('../../modules/editor/graphicBoxes')
+  const piece = (path: string, rect: [number, number, number, number]) => ({ path, kind: 'box' as const, text: '', cls: '', rect, font_size: 0, weight: 400, color: '', bg: '', radius: 0, w: 0, h: 0 })
+  const ps = [piece('0', [0.1, 0.5, 0.8, 0.3]), piece('0.1', [0.2, 0.55, 0.3, 0.2]), piece('0.1.1', [0.25, 0.6, 0.2, 0.05])]
+  assert.equal(pieceUnder(ps, 0.3, 0.62)?.path, '0.1.1')
+  assert.equal(pieceUnder(ps, 0.3, 0.7)?.path, '0.1')
+  assert.equal(pieceUnder(ps, 0.8, 0.75)?.path, '0')
+  assert.equal(pieceUnder(ps, 0.5, 0.1), null)
+})

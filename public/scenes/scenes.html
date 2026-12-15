@@ -1996,13 +1996,17 @@ function applyEdits(edits) {
     const dx = capped(e.dx, -3000, 3000), dy = capped(e.dy, -4000, 4000)
     if (dx !== null || dy !== null) s.translate = `${(dx || 0) * U}px ${(dy || 0) * U}px`
     const w = capped(e.w, 4, 3000), h = capped(e.h, 4, 4000)
-    if (w !== null) Object.assign(s, { width: `${w * U}px`, minWidth: `${w * U}px`, maxWidth: 'none', flex: 'none', boxSizing: 'border-box' })
+    if (w !== null) {
+      Object.assign(s, { width: `${w * U}px`, minWidth: `${w * U}px`, maxWidth: 'none', flex: 'none', boxSizing: 'border-box' })
+      if (getComputedStyle(n).display === 'inline') s.display = 'inline-block'   // (a word's own width only holds on a block)
+    }
     if (h !== null) Object.assign(s, { height: `${h * U}px`, minHeight: `${h * U}px`, boxSizing: 'border-box' })
     const fs = capped(e.font_size, 6, 700); if (fs !== null) s.fontSize = `${fs * U}px`
     const ls = capped(e.letter_spacing, -20, 80); if (ls !== null) s.letterSpacing = `${ls * U}px`
     const fw = capped(e.weight, 100, 900); if (fw !== null) s.fontWeight = String(Math.round(fw / 100) * 100)
     const rd = capped(e.radius, 0, 600); if (rd !== null) s.borderRadius = `${rd * U}px`
     const sc = capped(e.scale, 0.2, 5); if (sc !== null) s.scale = String(sc)
+    const rt = capped(e.rotate, -360, 360); if (rt !== null) s.rotate = `${rt}deg`
     const pd = capped(e.pad, 0, 300); if (pd !== null) s.padding = `${pd * U}px`
     const op = capped(e.alpha, 0, 1); if (op !== null) s.filter = `opacity(${op})`
     if (typeof e.color === 'string' && SAFE_COLOR.test(e.color)) s.color = e.color
@@ -2029,7 +2033,7 @@ function pieceMap() {
   }
   for (const e of root().querySelectorAll('*')) {
     if (e.closest('svg') && e.tagName.toLowerCase() !== 'svg') continue
-    const b = e.getBoundingClientRect()
+    const b = unturnedRect(e)
     if (b.width < 3 || b.height < 3 || shown(e) < 0.06) continue
     const cs = getComputedStyle(e)
     const text = e.children.length === 0 ? (e.textContent || '').trim() : ''
@@ -2039,9 +2043,103 @@ function pieceMap() {
     out.push({ path: pieceOf(e), kind, text: text.slice(0, 60), cls: typeof e.className === 'string' ? e.className : '',
       rect: [b.left / W, b.top / H, b.width / W, b.height / H].map(n => Math.round(n * 1e4) / 1e4),
       font_size: Math.round(parseFloat(cs.fontSize) / U), weight: parseInt(cs.fontWeight) || 400, color: cs.color, bg: cs.backgroundColor,
-      radius: Math.round(parseFloat(cs.borderTopLeftRadius) / U) || 0, w: Math.round(b.width / U), h: Math.round(b.height / U) })
+      radius: Math.round(parseFloat(cs.borderTopLeftRadius) / U) || 0, w: Math.round(b.width / U), h: Math.round(b.height / U),
+      rotate: parseFloat(e.style.rotate) || 0 })
   }
   return out.slice(0, 300)
+}
+// where a piece is with its own turn (edits' `rotate`) left out: the editor draws its frame turned round the middle
+function unturnedRect(e) {
+  const r = e.style && e.style.rotate
+  if (!r) return e.getBoundingClientRect()
+  e.style.rotate = ''
+  const b = e.getBoundingClientRect()
+  e.style.rotate = r
+  return b
+}
+// A piece put where the editor's pointer wants it (dragged on the preview), worked out here where its real layout is:
+// `edit` is the piece's change so far, `want` the place and size it should take (0–1 of the frame: x, y, w, h — any of
+// them). Sizes first (CSS px grow it by the frame's zoom, measured), then the move (translate, also measured), so the
+// side not dragged stays exactly where it was whatever the layout around it does. Returns the piece's change.
+// (what a change can touch on a piece: put back as built before each step of a drag — the last step's change still on
+// it was measured as where it started, and the corrections piled up: a drag sideways went nowhere, QA 15 Dec 2026)
+const EDIT_PROPS = ['translate', 'width', 'minWidth', 'maxWidth', 'flex', 'boxSizing', 'height', 'minHeight', 'display', 'fontSize', 'letterSpacing',
+  'fontWeight', 'borderRadius', 'scale', 'rotate', 'padding', 'filter', 'color', 'background', 'backdropFilter', 'borderColor', 'fontFamily',
+  'fontStyle', 'textTransform', 'textAlign', 'visibility']
+function asBuilt(n) {
+  if (!n.__built) { n.__built = {}; for (const k of EDIT_PROPS) n.__built[k] = n.style[k]; return }
+  for (const k of EDIT_PROPS) n.style[k] = n.__built[k]
+}
+function placePiece(path, edit, want) {
+  const n = pieceAt(path)
+  if (!n) return null
+  asBuilt(n)
+  const e = Object.assign({}, edit)
+  const put = () => applyEdits({ [path]: e })
+  const at = () => unturnedRect(n)
+  put()
+  for (const [k, side] of [['w', 'width'], ['h', 'height']]) {
+    const v = want && want[k]
+    if (typeof v !== 'number' || !(v > 0)) continue
+    const target = v * (k === 'w' ? W : H) / U
+    const cur = typeof e[k] === 'number' ? e[k] : at()[side] / U
+    e[k] = cur
+    put()
+    const got = at()[side] / U
+    // (rendered size per CSS size: the template's own zoom on a row, a scale)
+    const ratio = got > 0 && cur > 0 ? got / cur : 1
+    e[k] = Math.max(4, Math.round(target / ratio))
+    put()
+  }
+  for (const [k, side, full] of [['dx', 'left', 'w'], ['dy', 'top', 'h']]) {
+    const v = want && want[k === 'dx' ? 'x' : 'y']
+    if (typeof v !== 'number') continue
+    const target = v * (k === 'dx' ? W : H)
+    const b0 = at()[side]
+    if (Math.abs(target - b0) < 0.3) continue
+    const d0 = typeof e[k] === 'number' ? e[k] : 0
+    e[k] = d0 + 40; put()
+    const step = (at()[side] - b0) / 40   // (frame px per px moved: 1, unless zoomed)
+    e[k] = Math.round((d0 + (target - b0) / (Math.abs(step) > 0.05 ? step : U)) * 10) / 10
+    put()
+  }
+  return e
+}
+// Typing on the preview: the piece's own words made editable where they are (in its real font and place); every key
+// told to the editor, and when done (Enter, a click away) or given up (Esc)
+let typing = null
+function startTyping(path, id) {
+  stopTyping(true)
+  const n = pieceAt(path)
+  if (!n || n.children.length) return false
+  const was = n.textContent
+  try { n.contentEditable = 'plaintext-only' } catch (err) { n.contentEditable = 'true' }
+  if (n.contentEditable !== 'plaintext-only') n.contentEditable = 'true'
+  n.style.outline = 'none'; n.style.caretColor = '#C8FF00'; n.style.cursor = 'text'; n.style.userSelect = 'text'; n.style.webkitUserSelect = 'text'
+  // (`was`: the words before typing — the piece map already has the new ones, so the editor can't tell them apart from it)
+  const tell = done => parent.postMessage({ type: 'scene:typed', id, path, was, text: (n.textContent || '').replace(/\s+/g, ' ').trim(), done, cancel: false, pieces: pieceMap() }, '*')
+  const onInput = () => tell(false)
+  const onKey = ev => {
+    if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); stopTyping(false) }
+    else if (ev.key === 'Escape') { ev.preventDefault(); stopTyping(true) }
+  }
+  const onBlur = () => stopTyping(false)
+  n.addEventListener('input', onInput); n.addEventListener('keydown', onKey); n.addEventListener('blur', onBlur); window.addEventListener('blur', onBlur)
+  typing = { n, was, id, path, done: cancel => {
+    n.removeEventListener('input', onInput); n.removeEventListener('keydown', onKey); n.removeEventListener('blur', onBlur); window.removeEventListener('blur', onBlur)
+    n.contentEditable = 'false'; n.removeAttribute('contenteditable'); n.style.cursor = ''; n.style.userSelect = ''; n.style.webkitUserSelect = ''
+    if (cancel) n.textContent = was
+    parent.postMessage({ type: 'scene:typed', id, path, was, text: (n.textContent || '').replace(/\s+/g, ' ').trim(), done: true, cancel, pieces: pieceMap() }, '*')
+  } }
+  n.focus()
+  const range = document.createRange(); range.selectNodeContents(n)
+  const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range)
+  return document.activeElement === n
+}
+function stopTyping(cancel) {
+  const t = typing
+  typing = null
+  if (t) t.done(cancel)
 }
 window.frame = t => {
   ground(t)
@@ -2102,6 +2200,7 @@ if (window.parent !== window) {
     const m = e.data || {}
     if (m.type === 'scene:setup') {
       ready = null
+      typing = null
       try {
         await window.setup(m.scene, m.width, m.height, m.fontDir)
         ready = m.id
@@ -2114,6 +2213,16 @@ if (window.parent !== window) {
     } else if (m.type === 'scene:map' && ready) {
       // the pieces showing at t, for the editor to pick and change one by one
       try { window.frame(Math.max(0, Math.min(m.t || 0, scene.duration_ms))); parent.postMessage({ type: 'scene:map', id: m.id, t: m.t, pieces: pieceMap() }, '*') } catch (err) { /* never breaks the editor */ }
+    } else if (m.type === 'scene:place' && ready) {
+      // a piece dragged on the preview: put where the pointer wants it, at once (no rebuild), and where it all is now
+      try {
+        if (typeof m.t === 'number') window.frame(Math.max(0, Math.min(m.t, scene.duration_ms)))
+        const edit = placePiece(m.path, m.edit || {}, m.want || null)
+        parent.postMessage({ type: 'scene:placed', id: m.id, seq: m.seq, path: m.path, edit, pieces: pieceMap() }, '*')
+      } catch (err) { /* never breaks the editor */ }
+    } else if (m.type === 'scene:type' && ready) {
+      const ok = startTyping(m.path, m.id)
+      parent.postMessage({ type: 'scene:typing', id: m.id, path: m.path, focused: ok }, '*')
     } else if (m.type === 'scene:frame' && ready) {
       const a = performance.now()
       try { window.frame(Math.max(0, Math.min(m.t, scene.duration_ms))) } catch (err) { /* a frame never breaks the editor */ }
