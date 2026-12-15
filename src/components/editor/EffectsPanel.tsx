@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { GRAPHIC_STYLES, newGraphic, type GraphicLook, type GraphicStyle } from '@/lib/shared/graphicLibrary'
 import { sceneForPreview } from '@/lib/shared/graphics'
 import type { GraphicScene } from '@chai-cut/shared'
+import { RENDERER_PAGE } from './GraphicFrame'
 
 let looksMemo: Promise<Record<string, GraphicLook>> | null = null
 export function graphicLooks(): Promise<Record<string, GraphicLook>> {
@@ -51,7 +52,7 @@ export function LoopPreview({ scene, width = 180 }: { scene: GraphicScene; width
   return (
     <div style={{ position: 'relative', width, height: H * scale, overflow: 'hidden', borderRadius: 10,
       background: 'linear-gradient(160deg, #3a4350, #1c2026)' }}>
-      <iframe ref={frame} src="/scenes/scenes.html" title="style preview" sandbox="allow-scripts" aria-hidden="true" tabIndex={-1}
+      <iframe ref={frame} src={RENDERER_PAGE} title="style preview" sandbox="allow-scripts" aria-hidden="true" tabIndex={-1}
         onLoad={() => setLoaded(true)}
         style={{ position: 'absolute', left: 0, top: 0, width: W, height: H, border: 0, transform: `scale(${scale})`, transformOrigin: '0 0', pointerEvents: 'none' }} />
     </div>

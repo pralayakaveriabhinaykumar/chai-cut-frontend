@@ -10,6 +10,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { GraphicLayer, Overlay } from '@chai-cut/shared'
+import scenesVersion from '../../../public/scenes/version.json'
 import { liveTime, usePlayerStore } from '@/modules/player/store'
 import { personMask } from '@/modules/captions/personMask'
 import { sceneForPreview, pieceEdits, withPieceEdit, withPieceText, type PieceEdit } from '@/lib/shared/graphics'
@@ -32,6 +33,13 @@ interface LiveGraphic {
   typed?: (path: string, text: string, done: boolean, cancel: boolean, was: string) => void
 }
 const LIVE = new Map<string, LiveGraphic>()
+
+/**
+ * The renderer page, named by its version: it is cached a day (and used stale for a week while refreshed), and a reload
+ * does not refresh a frame — a browser kept the page from before live editing, and A−/A+ and every drag did nothing
+ * (user, 15 Dec 2026). A new version is a new address, fetched fresh.
+ */
+export const RENDERER_PAGE = `/scenes/scenes.html?v=${scenesVersion.renderer}`
 
 let rendererVersion: Promise<string | null> | null = null
 /** The renderer this website has (public/scenes/version.json): a graphic drawn with another may look a little different */
@@ -161,7 +169,7 @@ export function GraphicFrame({ overlay, onBox, onError, onReady, timed = true, p
     <div ref={wrap} style={{ position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: typing ? 'auto' : 'none' }}>
       <iframe
         ref={frame}
-        src="/scenes/scenes.html"
+        src={RENDERER_PAGE}
         title="graphic"
         onLoad={() => setLoaded(true)}
         sandbox="allow-scripts"
@@ -221,7 +229,7 @@ export function GraphicMeasurer({ overlays }: { overlays: Overlay[] }) {
 
   if (!overlays.some(o => o.graphic?.spec)) return null
   return (
-    <iframe ref={frame} src="/scenes/scenes.html" title="graphic measure" sandbox="allow-scripts" aria-hidden="true" tabIndex={-1}
+    <iframe ref={frame} src={RENDERER_PAGE} title="graphic measure" sandbox="allow-scripts" aria-hidden="true" tabIndex={-1}
       onLoad={() => setLoaded(true)}
       style={{ position: 'fixed', left: -12000, top: 0, width: 1080, height: 1920, border: 0, visibility: 'hidden', pointerEvents: 'none' }} />
   )
