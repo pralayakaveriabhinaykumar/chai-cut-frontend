@@ -330,6 +330,9 @@ export function PieceLayer({ owner, graphic, onChange, frame = [0, 0, 1, 1], onG
         change.current(withPieceEdit(g.current, picked, { hidden: true })); pick(owner, null)
       } else if (e.key === 'Escape') {
         e.preventDefault(); e.stopImmediatePropagation(); pick(owner, null)
+      } else if (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '_') {
+        const piece = useGraphicPieces.getState().pieces.find(x => x.path === picked)
+        if (piece) { e.preventDefault(); e.stopImmediatePropagation(); stepRef.current(piece, e.key === '-' || e.key === '_' ? 1 / 1.1 : 1.1) }
       } else if (e.key === 'Enter') {
         const piece = useGraphicPieces.getState().pieces.find(x => x.path === picked)
         if (piece?.kind === 'text') { e.preventDefault(); e.stopImmediatePropagation(); startTyping(piece.path) }
@@ -433,6 +436,27 @@ export function PieceLayer({ owner, graphic, onChange, frame = [0, 0, 1, 1], onG
     window.addEventListener('mousemove', move); window.addEventListener('mouseup', up)
   }
 
+  /** Bigger or smaller in one press (A+ / A−, or the + and − keys): a word's size, an icon's scale, a box's width and
+   *  height — its top-left corner staying where it is; put live by the renderer, then kept */
+  function step(piece: GraphicPiece, k: number) {
+    const live = LIVE.get(owner)
+    if (!live) return
+    keysBack()
+    const base: PieceEdit = { ...(pieceEdits(g.current)[piece.path] ?? {}) }
+    const [x0, y0, w0, h0] = piece.rect
+    let edit: PieceEdit = base, want: Record<string, number> = { x: x0, y: y0 }
+    if (piece.kind === 'text') edit = { ...base, font_size: Math.max(6, Math.min(700, Math.round((base.font_size ?? piece.font_size) * k))) }
+    else if (piece.kind === 'icon') edit = { ...base, scale: Math.max(0.2, Math.min(5, Math.round((base.scale ?? 1) * k * 100) / 100)) }
+    else want = { x: x0, y: y0, w: w0 * k, h: h0 * k }
+    const seq = Date.now()
+    let kept = false
+    const keep = (e: PieceEdit | null) => { if (kept) return; kept = true; live.placed = undefined; if (e) change.current(withPieceEdit(g.current, piece.path, e)) }
+    live.placed = (n, e) => { if (n === seq) keep(e) }
+    live.post({ type: 'scene:place', path: piece.path, edit, want, seq })
+    setTimeout(() => keep(piece.kind === 'text' || piece.kind === 'icon' ? edit : null), 700)
+  }
+  const stepRef = useRef(step); stepRef.current = step
+
   /** The round handle: turned round its middle (snaps square near 0/90°, Shift: 15° steps) */
   function turn(e: React.MouseEvent, piece: GraphicPiece) {
     e.stopPropagation(); e.preventDefault()
@@ -500,23 +524,33 @@ export function PieceLayer({ owner, graphic, onChange, frame = [0, 0, 1, 1], onG
               {(x.kind === 'box' || x.kind === 'shape') && PIECE_HANDLES.map(hd => (
                 <span key={hd.dir} data-handle="1" aria-label={`Resize ${hd.dir}`} onMouseDown={e => begin(e, x, hd.dir)} style={handle({ ...hd.style, cursor: hd.cursor })} />
               ))}
+              {/* (the round handle under the piece, the bar of buttons over it: on a thin line of words they sat on the
+                  corner handle and on the words above — the corner could not be grabbed, user 15 Dec 2026) */}
               <span data-handle="1" aria-label="Rotate" title="Drag to turn it (Shift: 15° steps) · double-click to straighten"
                 onMouseDown={e => turn(e, x)}
                 onDoubleClick={e => { e.stopPropagation(); change.current(withPieceEdit(g.current, x.path, { rotate: undefined })) }}
-                style={handle({ top: -24, left: '50%', marginLeft: -9, width: 18, height: 18, borderRadius: '50%', cursor: 'grab', display: 'flex', alignItems: 'center', justifyContent: 'center' })}>
+                style={handle({ ...(t < 0.08 ? { bottom: 'calc(100% + 36px)' } : { top: 'calc(100% + 10px)' }), left: '50%', marginLeft: -9, width: 18, height: 18, borderRadius: '50%', cursor: 'grab', display: 'flex', alignItems: 'center', justifyContent: 'center' })}>
                 <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="#111" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M20 11a8 8 0 10-2.3 5.7" /><path d="M20 4v7h-7" />
                 </svg>
               </span>
-              <button type="button" data-handle="1" aria-label="Hide this piece" title="Hide this piece (Delete) — show it again from the Graphic panel"
-                onMouseDown={e => { e.stopPropagation(); e.preventDefault(); change.current(withPieceEdit(g.current, x.path, { hidden: true })); pick(owner, null) }}
-                style={{ position: 'absolute', top: -10, right: -10, width: 18, height: 18, borderRadius: '50%', background: '#ef4444', border: '2px solid #111',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', pointerEvents: 'auto', padding: 0, zIndex: 2 }}>
-                <svg width="7" height="7" viewBox="0 0 8 8" fill="none"><path d="M1 1l6 6M7 1L1 7" stroke="white" strokeWidth="1.4" strokeLinecap="round" /></svg>
-              </button>
+              <div data-piece-tools data-handle="1" onMouseDown={e => { e.stopPropagation(); e.preventDefault() }} onClick={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}
+                style={{ position: 'absolute', left: '50%', ...(t < 0.08 ? { top: 'calc(100% + 8px)' } : { bottom: 'calc(100% + 8px)' }),
+                  transform: `translateX(-50%)${x.rotate ? ` rotate(${-x.rotate}deg)` : ''}`, display: 'flex', alignItems: 'center', gap: 2, padding: 3,
+                  background: '#111', border: '1px solid rgba(255,255,255,0.25)', borderRadius: 8, boxShadow: '0 4px 14px rgba(0,0,0,0.45)', pointerEvents: 'auto', zIndex: 4, whiteSpace: 'nowrap' }}>
+                {([[1 / 1.1, isText ? 'A−' : '−', isText ? 'Smaller words (−)' : 'Smaller (−)'], [1.1, isText ? 'A+' : '+', isText ? 'Bigger words (+)' : 'Bigger (+)']] as const).map(([k, label, tip]) => (
+                  <button key={label} type="button" aria-label={tip} title={tip} onClick={e => { e.stopPropagation(); step(x, k) }}
+                    style={{ minWidth: 30, height: 24, padding: '0 6px', borderRadius: 5, border: 0, background: 'rgba(255,255,255,0.1)', color: '#fff', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>{label}</button>
+                ))}
+                <button type="button" aria-label="Hide this piece" title="Hide this piece (Delete) — show it again from the Graphic panel"
+                  onClick={e => { e.stopPropagation(); change.current(withPieceEdit(g.current, x.path, { hidden: true })); pick(owner, null) }}
+                  style={{ width: 24, height: 24, borderRadius: 5, border: 0, background: '#ef4444', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0, marginLeft: 2 }}>
+                  <svg width="8" height="8" viewBox="0 0 8 8" fill="none"><path d="M1 1l6 6M7 1L1 7" stroke="white" strokeWidth="1.4" strokeLinecap="round" /></svg>
+                </button>
+              </div>
             </>}
             {on && turnShown !== null && (
-              <span style={{ position: 'absolute', top: -46, left: '50%', transform: `translateX(-50%) rotate(${-(x.rotate ?? 0)}deg)`, whiteSpace: 'nowrap',
+              <span style={{ position: 'absolute', top: 'calc(100% + 32px)', left: '50%', transform: `translateX(-50%) rotate(${-(x.rotate ?? 0)}deg)`, whiteSpace: 'nowrap',
                 background: '#111', color: '#fff', fontSize: 10, fontWeight: 700, padding: '1px 5px', borderRadius: 4, pointerEvents: 'none' }}>{Math.round(turnShown)}°</span>
             )}
           </div>
