@@ -17,10 +17,15 @@
  *      — or none.
  *
  * Stock: Pixabay with PIXABAY_API_KEY (users are shown the videos are from Pixabay; searches cached
- * 24 h as its API terms ask), Pexels too when PEXELS_API_KEY is set. Both free for commercial use.
+ * 24 h as its API terms ask), Pexels too when PEXELS_API_KEY is set, and Coverr with COVERR_API_KEY
+ * (2026-12-15, user: "whichever free api is there use them") — for each moment's first search only, as
+ * its key allows ~50 searches an hour shared with the editor's stock panel. All free for commercial use.
  * Wikimedia Commons needs no key (a User-Agent; it often answers "too busy": tried again, then skipped).
  * Photos: every free licence (public domain, CC0, CC BY, CC BY-SA — user 2026-12-14), each with its credit.
- * Env: BROLL_PHOTOS=off leaves Commons out. PEXELS_API_URL / PIXABAY_API_URL / COMMONS_API_URL only for testing.
+ * Photos for talk about India: Unsplash with UNSPLASH_ACCESS_KEY (2026-12-15), free ones only, cut to the
+ * reel by Unsplash, credited "Name · Unsplash" in the post caption.
+ * Env: BROLL_PHOTOS=off leaves Commons and Unsplash out. PEXELS_API_URL / PIXABAY_API_URL / COVERR_API_URL /
+ * COMMONS_API_URL / UNSPLASH_API_URL only for testing.
  */
 import { buildLines, type FinderWord } from './clipFinder'
 import { askGemini, type GeminiPart } from '@/lib/gemini'
@@ -70,9 +75,9 @@ export interface BrollMoment {
 /** A stock video, as the editor's stock search lists it (server/services/stock.ts StockItem) — or a
  *  Wikimedia Commons photo, as its photo search lists it (StockPhoto) */
 export interface StockCandidate {
-  /** "pixabay:<id>" / "pexels:<id>" / "wikimedia:<page id>" — the same one is saved once per user */
+  /** "pixabay:<id>" / "pexels:<id>" / "coverr:<id>" / "wikimedia:<page id>" / "unsplash:<id>" — the same one is saved once per user */
   ref: string
-  provider: 'pixabay' | 'pexels' | 'wikimedia'
+  provider: 'pixabay' | 'pexels' | 'coverr' | 'wikimedia' | 'unsplash'
   /** Absent: a video */
   kind?: 'video' | 'photo'
   title: string
@@ -81,9 +86,11 @@ export interface StockCandidate {
   /** The file used (a video: 720p or more; a photo: about 1280 px on its long side) */
   url: string
   width: number; height: number; duration: number
-  /** A Commons photo: "Author · CC BY-SA 4.0 · Wikimedia Commons", and its file page */
+  /** A photo's credit — Commons: "Author · CC BY-SA 4.0 · Wikimedia Commons"; Unsplash: "Name · Unsplash" — and its page */
   credit?: string
   page?: string
+  /** An Unsplash photo: the link that tells Unsplash it was used (their API terms: called when it is placed) */
+  track?: string
   /** A Commons photo: its original file (when not too big), for a sharp full-screen crop */
   full?: string
 }
@@ -117,7 +124,7 @@ export async function pickBrollMoments(words: FinderWord[], clipStart: number, c
 Clip lines (L<number> [seconds from clip start] text):
 ${text}
 
-${PICK_HOW[level]} Skip moments where the speaker's own face or reaction matters (a joke's punchline, strong emotion, a direct address to the viewer), anything about specific real people or brands, and moments about people's feelings, relationships or the speaker's own life (a mother and son, friendship, love, a struggle): footage of strangers looks random there.
+${PICK_HOW[level]} Skip moments where the speaker's own face or reaction matters (a joke's punchline, strong emotion, a direct address to the viewer), anything about specific real people or brands, talk about a film, show or story — its characters, scenes, actors or how someone acted (stock footage cannot show that film) — and moments about people's feelings, relationships or the speaker's own life (a mother and son, friendship, love, a struggle): footage of strangers looks random there.
 For each, write 2 or 3 short English stock-footage searches (2-4 words each), the most exact first, then a broader one. When the talk is about India or an Indian place, food, festival or custom, say so in the search (e.g. "Hyderabad street traffic", "Indian wedding dance").
 "indian": true when what would be shown is Indian (Indian people, an Indian place, food, festival or custom), else false.
 "photo": only when the line names or clearly describes ONE specific Indian place, landmark, temple, festival, dish, dance or craft: the title of its English Wikipedia article, spelled the way Wikipedia spells it (e.g. "Charminar", "Venkateswara Temple, Tirumala", "Makar Sankranti", "Hyderabadi biryani", "Kuchipudi", "Rangoli" for muggulu/kolam, "Bathukamma"). Leave it out otherwise, and never a person's name.
@@ -156,31 +163,45 @@ Return ONLY JSON: [{"start_line": n, "end_line": n, "queries": ["...", "..."], "
 const ANIMALS = /\b(animals?|monkeys?|macaques?|primates?|apes?|baboons?|gelada|gorillas?|chimpanzees?|kangaroos?|joey|marsupials?|mammals?|wildlife|birds?|chicks?|ducks?|ducklings?|geese|goose|swans?|parrots?|pigeons?|dogs?|puppy|puppies|cats?|kittens?|pets?|sheep|lambs?|goats?|cows?|calf|cattle|buffalo|horses?|donkeys?|camels?|elephants?|lions?|tigers?|bears?|deer|fox|wolves|wolf|rabbits?|squirrels?|fish|insects?|butterfly|butterflies|bees?|spiders?|snakes?)\b/i
 const INDIA = /\b(india|indian|hindu|hindi|telugu|tamil|kannada|malayalam|bengali|punjabi|marathi|gujarati|desi|south asian|sari|saree|lehenga|kurta|sherwani|dhoti|bindi|mehndi|rangoli|diwali|holi|sankranti|pongal|onam|ganesh|tiranga|rupees?|hyderabad|telangana|andhra|chennai|mumbai|delhi|bangalore|bengaluru|kolkata|kerala|goa|varanasi|rajasthan|jaipur|agra|taj mahal|charminar|tirupati|tirumala|kochi|pune|rickshaw|auto-rickshaw|chai|biryani|masala|dosa|idli|bollywood|tollywood)\b/i
 
+// Words that say nothing about what a shot shows ("Indian movie villain" found "India, Varanasi, festival")
+const NOT_A_SUBJECT = new Set('a an the of in on at to for from with and or by is are his her their its man men woman women people person persons guy guys girl girls boy boys young old video videos footage clip shot stock background close closeup view slow motion india indian desi south asian asia'.split(' '))
+/** The words of a search or a video's tags, roughly singular (shops → shop, playing → play) */
+function subjectWords(text: string): string[] {
+  return text.toLowerCase().split(/[^a-z]+/).filter(w => w.length >= 3 && !NOT_A_SUBJECT.has(w))
+    .map(w => (w.length > 5 && w.endsWith('ing') ? w.slice(0, -3) : w.length > 4 && w.endsWith('es') && !w.endsWith('ses') ? w.slice(0, -2) : w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w))
+}
+
 /**
- * Whether a stock video may be shown for a moment: no animal unless the talk is about one (never animals
- * standing in for people); when the talk is about India, only a video whose tags say it is Indian. A
- * Commons photo was searched for by the thing's own name: it passes (Gemini still looks at it).
+ * Whether a stock video may be shown for a moment: its tags share a real word with the searches (not just
+ * "India" or "man"); no animal unless the talk is about one (never animals standing in for people); when
+ * the talk is about India, only a video whose tags say it is Indian. A Commons photo was searched for by
+ * the thing's own name: it passes (Gemini still looks at it).
  */
 export function fitsMoment(c: StockCandidate, m: { queries: string[]; indian?: boolean }): boolean {
   if (c.kind === 'photo') return true
   if (ANIMALS.test(c.title) && !ANIMALS.test(m.queries.join(' '))) return false
   if (m.indian && !INDIA.test(c.title)) return false
-  return true
+  const wanted = new Set(subjectWords(m.queries.join(' ')))
+  return subjectWords(c.title).some(w => wanted.has(w))
 }
 
 /**
  * Candidates for a moment: up to CANDIDATES stock videos — the searches' results taken in turn (the
- * first search's best, the second's best, …), each video once, Pixabay first, then Pexels when it is set
- * up, only those that fit the moment (fitsMoment) — then, when the moment names one Indian place,
- * festival, dish or dance, up to PHOTO_CANDIDATES Wikimedia Commons photos of it.
+ * first search's best, the second's best, …), each video once, Pixabay first, then Pexels and Coverr
+ * (the first search only) when they are set up, only those that fit the moment (fitsMoment) — then, when
+ * the moment names one Indian place, festival, dish or dance, up to PHOTO_CANDIDATES Wikimedia Commons
+ * photos of it, and, when the talk is about India (where stock videos rarely look Indian), up to
+ * PHOTO_CANDIDATES Unsplash photos for its first search (UNSPLASH_ACCESS_KEY; 2026-12-15).
  */
 export async function searchCandidates(queries: string[], m: { indian?: boolean; photo?: string } = {}): Promise<StockCandidate[]> {
-  const [lists, photos] = await Promise.all([
-    Promise.all(queries.flatMap(q => [
+  const [lists, photos, unsplash] = await Promise.all([
+    Promise.all(queries.flatMap((q, qi) => [
       ...(process.env.PIXABAY_API_KEY ? [searchPixabay(q).catch(() => [])] : []),
       ...(process.env.PEXELS_API_KEY ? [searchPexels(q).catch(() => [])] : []),
+      ...(process.env.COVERR_API_KEY && qi === 0 ? [searchCoverr(q).catch(() => [])] : []),
     ])),
     m.photo && brollPhotosOn() ? searchCommonsPhotos(m.photo).catch(() => []) : Promise.resolve([]),
+    m.indian && queries[0] && brollPhotosOn() && process.env.UNSPLASH_ACCESS_KEY ? searchUnsplashPhotos(queries[0]).catch(() => []) : Promise.resolve([]),
   ])
   const out: StockCandidate[] = []
   for (let k = 0; out.length < CANDIDATES && lists.some(l => l.length > k); k++) {
@@ -189,7 +210,7 @@ export async function searchCandidates(queries: string[], m: { indian?: boolean;
       if (c && !out.some(o => o.ref === c.ref) && out.length < CANDIDATES && fitsMoment(c, { queries, indian: m.indian })) out.push(c)
     }
   }
-  return [...out, ...photos.slice(0, PHOTO_CANDIDATES)]
+  return [...out, ...photos.slice(0, PHOTO_CANDIDATES), ...unsplash.slice(0, PHOTO_CANDIDATES)]
 }
 
 /**
@@ -205,6 +226,10 @@ const CHOOSE_HOW: Record<BrollLevel, string> = {
   5: 'For each moment, pick the ONE candidate that best relates to what the speaker is talking about, its general idea, setting or mood included. Answer null only when no candidate relates to it at all.',
 }
 
+/** The grades Gemini gives a pick that each level takes (2026-12-14: grading, not just an index) */
+type Match = 'exact' | 'clear' | 'loose' | 'none'
+const TAKES: Record<BrollLevel, Match[]> = { 1: ['exact'], 2: ['exact', 'clear'], 3: ['exact', 'clear'], 4: ['exact', 'clear', 'loose'], 5: ['exact', 'clear', 'loose'] }
+
 export async function chooseBroll(moments: Array<{ said: string; queries: string[]; indian?: boolean; photo?: string; candidates: StockCandidate[] }>, ask: BrollAsk = askGemini, level: BrollLevel = BROLL_LEVEL_DEFAULT): Promise<Array<number | null>> {
   const parts: GeminiPart[] = []
   const shown: number[][] = []
@@ -214,9 +239,11 @@ export async function chooseBroll(moments: Array<{ said: string; queries: string
     for (const [ci, c] of m.candidates.entries()) {
       const img = await thumbnail(c.thumb)
       if (!img) continue
-      parts.push({ text: c.kind === 'photo'
-        ? `M${mi + 1} candidate C${ci + 1} (a real PHOTO from Wikimedia Commons, file "${c.title}")`
-        : `M${mi + 1} candidate C${ci + 1} (a stock VIDEO, tagged: ${c.title})` })
+      parts.push({ text: c.kind !== 'photo'
+        ? `M${mi + 1} candidate C${ci + 1} (a stock VIDEO, tagged: ${c.title})`
+        : c.provider === 'unsplash'
+          ? `M${mi + 1} candidate C${ci + 1} (a stock PHOTO, described: ${c.title})`
+          : `M${mi + 1} candidate C${ci + 1} (a real PHOTO from Wikimedia Commons, file "${c.title}")` })
       parts.push({ inlineData: { mimeType: 'image/jpeg', data: img } })
       ok.push(ci)
     }
@@ -231,14 +258,22 @@ Never pick:
 - when the moment is about India: anything that does not clearly look Indian (Western people, families, offices, homes or streets are wrong)
 - anything unsafe for work.
 When a PHOTO shows the exact place, landmark, festival, dish or dance the speaker names, prefer it to a generic video.
-Return ONLY JSON: [{"moment": "M1", "pick": "C2"}, {"moment": "M2", "pick": null}, ...], one entry per moment.` })
+For each moment, in this order:
+- "needs": what a viewer should see while hearing these words (a few words)
+- "sees": what the picture you would pick really shows — from the picture itself, not its tags (a few words)
+- "match": "exact" (the very thing said), "clear" (clearly the point of what is said), "loose" (only its general idea, setting or mood) or "none" (nothing relates, or it shows something else)
+- "pick": that candidate, or null
+Be honest in "match": a festival crowd is not a film villain, a busy street is not an empty shop.
+Return ONLY JSON: [{"moment": "M1", "needs": "...", "sees": "...", "match": "clear", "pick": "C2"}, {"moment": "M2", "needs": "...", "sees": "...", "match": "none", "pick": null}, ...], one entry per moment.` })
   const out = await ask(parts, { json: true, temperature: 0 })
   const match = out.match(/\[[\s\S]*\]/)
-  const raw = match ? (JSON.parse(match[0]) as Array<{ moment?: unknown; pick?: unknown }>) : []
+  const raw = match ? (JSON.parse(match[0]) as Array<{ moment?: unknown; pick?: unknown; match?: unknown }>) : []
   return moments.map((_, mi) => {
     const r = raw.find(x => String(x.moment ?? '').replace(/\D/g, '') === String(mi + 1))
     const ci = typeof r?.pick === 'string' ? Number(r.pick.replace(/\D/g, '')) - 1 : NaN
-    return Number.isInteger(ci) && shown[mi].includes(ci) ? ci : null
+    // a pick with no grade, or one this level does not take, is left out
+    const graded = typeof r?.match === 'string' && TAKES[level].includes(r.match.trim().toLowerCase() as Match)
+    return graded && Number.isInteger(ci) && shown[mi].includes(ci) ? ci : null
   })
 }
 
@@ -310,6 +345,57 @@ async function searchPixabay(query: string): Promise<StockCandidate[]> {
     return [{
       ref: `pixabay:${h.id}`, provider: 'pixabay' as const, title: (h.tags ?? query).split(',').slice(0, 3).map(t => t.trim()).join(', '),
       thumb: small.thumbnail ?? big.thumbnail ?? '', preview: small.url, url: big.url, width: big.width, height: big.height, duration: h.duration ?? 0,
+    }]
+  })
+  return [...found.filter(c => c.height > c.width), ...found.filter(c => c.height <= c.width)]
+}
+
+type CoverrHit = {
+  id: string; title?: string; tags?: string[]; thumbnail?: string; poster?: string; duration?: number | string
+  max_width?: number; max_height?: number; is_vertical?: boolean; is_premium?: boolean; is_ai_generated?: boolean
+  urls?: { mp4?: string; mp4_preview?: string; mp4_download?: string }
+}
+const coverrCache = new Map<string, { at: number; hits: CoverrHit[] }>()
+/** Until when Coverr is left alone after a "too many searches" answer */
+let coverrRestUntil = 0
+
+/**
+ * Coverr results (COVERR_API_KEY as a Bearer token; its file links are signed for it), AI-made and
+ * premium ones left out, vertical first. Its file is 1080p (max_width / max_height give the original's
+ * shape). Its title and tags are the video's words (fitsMoment reads them). The key allows ~50 searches
+ * an hour for everyone, the editor's stock panel included: searches are kept 24 h, and after a "too
+ * many" answer Coverr is left out for an hour. Every file used is reported to Coverr (their API terms:
+ * lib/broll.ts downloadStock in the worker, server/services/stock.ts importStock on the website).
+ */
+async function searchCoverr(query: string): Promise<StockCandidate[]> {
+  const key = query.toLowerCase()
+  let hits = coverrCache.get(key)
+  if (!hits || Date.now() - hits.at > 24 * 3600_000) {
+    if (Date.now() < coverrRestUntil) return []
+    const base = process.env.COVERR_API_URL ?? 'https://api.coverr.co'
+    const params = new URLSearchParams({ query: query.slice(0, 100), page: '0', page_size: '12', urls: 'true' })
+    const res = await fetch(`${base}/videos?${params}`, { headers: { Authorization: `Bearer ${process.env.COVERR_API_KEY}` }, signal: AbortSignal.timeout(15_000) })
+    if (res.status === 429) {
+      coverrRestUntil = Date.now() + 3600_000
+      console.log('[broll] Coverr: its hourly search limit is used up; left out for an hour')
+      return []
+    }
+    if (!res.ok) throw new Error(`Coverr ${res.status}`)
+    hits = { at: Date.now(), hits: ((await res.json()) as { hits?: CoverrHit[] }).hits ?? [] }
+    coverrCache.set(key, hits)
+  }
+  const found = hits.hits.flatMap(v => {
+    const url = v.urls?.mp4_download ?? v.urls?.mp4
+    if (!v.id || !url || v.is_ai_generated || v.is_premium) return []
+    const w = v.max_width ?? (v.is_vertical ? 1080 : 1920), h = v.max_height ?? (v.is_vertical ? 1920 : 1080)
+    const k = Math.min(1, 1920 / Math.max(w, h))
+    const width = Math.round(w * k), height = Math.round(h * k)
+    if (Math.min(width, height) < 720) return []
+    return [{
+      ref: `coverr:${v.id}`, provider: 'coverr' as const,
+      title: [v.title?.trim(), ...(v.tags ?? [])].filter(Boolean).join(', ').slice(0, 120) || query,
+      thumb: v.thumbnail ?? v.poster ?? '', preview: v.urls?.mp4_preview ?? v.urls?.mp4 ?? url, url,
+      width, height, duration: Math.round(Number(v.duration) || 0),
     }]
   })
   return [...found.filter(c => c.height > c.width), ...found.filter(c => c.height <= c.width)]
@@ -445,13 +531,108 @@ export async function commonsPhotoById(pageid: string): Promise<StockCandidate |
   return page ? commonsPhoto(page) : null
 }
 
+// ── Unsplash photos (talk about India; 2026-12-15) ─────────────────────────────
+// UNSPLASH_ACCESS_KEY ("Client-ID"). Free photos only (Unsplash+ ones need a subscription), big enough.
+// Pictures come from images.unsplash.com, which crops them on its side: the file used is the photo cut to
+// the reel (1080 × 1920, its most detailed part — "entropy"), and the picture Gemini looks at is the same
+// cut, small. Their API terms: the credit "Name · Unsplash" (post caption, as Commons'), the photo's own
+// URLs used, and its download link called when a photo is used (reportPhotoUse). A new key allows 50
+// searches an hour ("demo"; 5,000 once Unsplash approves it): kept 24 h, and after a refusal for the
+// limit Unsplash is left out for an hour. UNSPLASH_API_URL only for testing.
+
+type UnsplashPhoto = {
+  id: string; width: number; height: number; description?: string | null; alt_description?: string | null
+  premium?: boolean; plus?: boolean; sponsorship?: unknown; tags?: Array<{ title?: string }>
+  urls?: { raw?: string }; links?: { html?: string; download_location?: string }; user?: { name?: string }
+}
+const unsplashApi = () => process.env.UNSPLASH_API_URL ?? 'https://api.unsplash.com'
+const unsplashAuth = () => ({ Authorization: `Client-ID ${process.env.UNSPLASH_ACCESS_KEY}`, 'Accept-Version': 'v1' })
+const unsplashCache = new Map<string, { at: number; items: StockCandidate[] }>()
+let unsplashRestUntil = 0
+/** The reel's size: what an Unsplash photo is cut to */
+const REEL_W_PX = 1080, REEL_H_PX = 1920
+
+/** The cut of an Unsplash picture: its raw URL with the size asked of images.unsplash.com */
+function unsplashCut(raw: string, w: number, h: number): string {
+  const u = new URL(raw)
+  for (const [k, v] of Object.entries({ w: String(w), h: String(h), fit: 'crop', crop: 'entropy', fm: 'jpg', q: '85' })) u.searchParams.set(k, v)
+  return u.toString()
+}
+
+/** An Unsplash result as a candidate, or null when it can't be used (paid or sponsored, too small, a panorama, not their picture host) */
+export function unsplashPhoto(p: UnsplashPhoto): StockCandidate | null {
+  if (!p?.id || !/^[A-Za-z0-9_-]{1,32}$/.test(p.id) || p.premium || p.plus || p.sponsorship || !p.urls?.raw) return null
+  try { if (new URL(p.urls.raw).hostname !== 'images.unsplash.com') return null } catch { return null }
+  // filled into the reel with at most 1.5× enlarging, and not a panorama
+  if (!p.width || !p.height || Math.max(REEL_W_PX / p.width, REEL_H_PX / p.height) > 1.5) return null
+  if (Math.max(p.width / p.height, p.height / p.width) > 2.2) return null
+  const words = [p.alt_description, p.description, ...(p.tags ?? []).map(t => t.title)].filter(Boolean) as string[]
+  const name = (p.user?.name ?? '').trim().slice(0, 80)
+  return {
+    ref: `unsplash:${p.id}`, provider: 'unsplash', kind: 'photo',
+    title: [...new Set(words.map(w => w.trim()))].join(', ').slice(0, 120) || 'Photo',
+    thumb: unsplashCut(p.urls.raw, 360, 640), preview: '', url: unsplashCut(p.urls.raw, REEL_W_PX, REEL_H_PX),
+    width: REEL_W_PX, height: REEL_H_PX, duration: 0,
+    credit: [name, 'Unsplash'].filter(Boolean).join(' · '),
+    ...(p.links?.html ? { page: `${p.links.html}?utm_source=shortcut&utm_medium=referral` } : {}),
+    ...(p.links?.download_location ? { track: p.links.download_location } : {}),
+  }
+}
+
+/** An Unsplash request; null when it was refused for the hourly limit (then Unsplash rests an hour) */
+async function unsplashGet<T>(path: string): Promise<T | null> {
+  if (Date.now() < unsplashRestUntil) return null
+  const res = await fetch(`${unsplashApi()}${path}`, { headers: unsplashAuth(), signal: AbortSignal.timeout(15_000) })
+  if (res.status === 429 || (res.status === 403 && /rate limit/i.test(await res.clone().text().catch(() => '')))) {
+    unsplashRestUntil = Date.now() + 3600_000
+    console.log('[broll] Unsplash: its hourly limit is used up; left out for an hour')
+    return null
+  }
+  if (!res.ok) throw new Error(`Unsplash ${res.status}`)
+  if (res.headers.get('x-ratelimit-remaining') === '0') unsplashRestUntil = Date.now() + 3600_000
+  return await res.json() as T
+}
+
+/** Free Unsplash photos for a search, portrait ones first (kept 24 h) */
+export async function searchUnsplashPhotos(query: string): Promise<StockCandidate[]> {
+  const key = query.toLowerCase()
+  const hit = unsplashCache.get(key)
+  if (hit && Date.now() - hit.at < 24 * 3600_000) return hit.items
+  const params = new URLSearchParams({ query: query.slice(0, 100), per_page: '15', content_filter: 'high' })
+  const d = await unsplashGet<{ results?: UnsplashPhoto[] }>(`/search/photos?${params}`)
+  if (!d) return []
+  const found = (d.results ?? []).flatMap(p => unsplashPhoto(p) ?? [])
+  // (the cut is always 9:16; the original's shape decides the order)
+  const tall = (d.results ?? []).filter(p => p.height > p.width).map(p => `unsplash:${p.id}`)
+  const items = [...found.filter(c => tall.includes(c.ref)), ...found.filter(c => !tall.includes(c.ref))]
+  unsplashCache.set(key, { at: Date.now(), items })
+  return items
+}
+
+/** One Unsplash photo by its id ("unsplash:<id>" without the prefix): re-read from Unsplash, never from what a browser sent */
+export async function unsplashPhotoById(id: string): Promise<StockCandidate | null> {
+  if (!/^[A-Za-z0-9_-]{1,32}$/.test(id) || !process.env.UNSPLASH_ACCESS_KEY) return null
+  const p = await unsplashGet<UnsplashPhoto>(`/photos/${encodeURIComponent(id)}`)
+  return p ? unsplashPhoto(p) : null
+}
+
+/** Tell the library a photo was used, where its terms ask for it (Unsplash: its download link); never fails */
+export async function reportPhotoUse(c: Pick<StockCandidate, 'ref' | 'track'>): Promise<void> {
+  if (!c.ref.startsWith('unsplash:') || !process.env.UNSPLASH_ACCESS_KEY) return
+  const id = c.ref.slice('unsplash:'.length)
+  let url = `${unsplashApi()}/photos/${encodeURIComponent(id)}/download`
+  try { if (c.track && new URL(c.track).origin === new URL(unsplashApi()).origin) url = c.track } catch { /* the plain one */ }
+  await fetch(url, { headers: unsplashAuth(), signal: AbortSignal.timeout(10_000) }).catch(() => {})
+}
+
 /**
- * Where a full-screen Commons photo is kept: the user's photos (overlays/<user>/, so Media ▸ Import
+ * Where a full-screen photo B-roll is kept: the user's photos (overlays/<user>/, so Media ▸ Import
  * shows it), "<ref>--<safe name>-reel.jpg" — the same name from the worker and the website, so one copy
  * serves Make my clips and the editor
  */
 export function photoKey(userId: string, c: Pick<StockCandidate, 'ref' | 'title'>): string {
   const safe = (t: string) => t.normalize('NFKD').replace(/[^\w.\- ]+/g, '').trim().replace(/\s+/g, '-').slice(0, 80)
-  const name = safe(`Wikimedia ${(c.title || 'photo').split(',').slice(0, 3).join(' ')}`).slice(0, 60) || 'Wikimedia'
+  const library = c.ref.startsWith('unsplash:') ? 'Unsplash' : 'Wikimedia'
+  const name = safe(`${library} ${(c.title || 'photo').split(',').slice(0, 3).join(' ')}`).slice(0, 60) || library
   return `overlays/${userId}/${c.ref.replace(/:/g, '-')}--${name}-reel.jpg`
 }

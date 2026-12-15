@@ -11,7 +11,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import sql from '@/lib/db'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import { aiProvider, withGeminiUsage } from '@/lib/gemini'
-import { pickBrollMoments, searchCandidates, chooseBroll, commonsPhotoById, photoKey, COMMONS_HEADERS, type StockCandidate, type BrollLevel } from './brollPick'
+import { pickBrollMoments, searchCandidates, chooseBroll, commonsPhotoById, unsplashPhotoById, reportPhotoUse, photoKey, COMMONS_HEADERS, type StockCandidate, type BrollLevel } from './brollPick'
 import type { FinderWord } from './clipFinder'
 
 /** One suggestion: where (timeline ms), what is said there, what was searched, every candidate, and the AI's pick (null: none fits) */
@@ -72,15 +72,17 @@ export async function suggestBrolls(userId: string, clipId: string, words: Finde
 const PHOTO_MAX_BYTES = 25 * 1024 * 1024
 
 /**
- * A Commons photo saved to the user's photos cropped to fill the reel (1080 × 1920, its middle), once
- * per photo, under the name the worker gives it (brollPick.ts photoKey: one copy for both). The picture
- * and its credit are read from Commons by its id — never from what the browser sent.
+ * A Commons or Unsplash photo saved to the user's photos cropped to fill the reel (1080 × 1920, its
+ * middle; Unsplash's comes already cut to it), once per photo, under the name the worker gives it
+ * (brollPick.ts photoKey: one copy for both). The picture and its credit are read from Commons or
+ * Unsplash by its id — never from what the browser sent. A new Unsplash copy is reported to Unsplash.
  */
 export async function importReelPhoto(userId: string, ref: string): Promise<{ storage_path: string; preview_url: string; credit?: string }> {
-  const m = /^wikimedia:(\d{1,12})$/.exec(ref)
-  if (!m) throw fail('Unknown photo', 400)
-  const c = await commonsPhotoById(m[1])
-  if (!c) throw fail('That photo can’t be found on Wikimedia Commons any more', 404)
+  const wiki = /^wikimedia:(\d{1,12})$/.exec(ref)
+  const unsplash = /^unsplash:([A-Za-z0-9_-]{1,32})$/.exec(ref)
+  if (!wiki && !unsplash) throw fail('Unknown photo', 400)
+  const c = wiki ? await commonsPhotoById(wiki[1]) : await unsplashPhotoById(unsplash![1])
+  if (!c) throw fail(wiki ? 'That photo can’t be found on Wikimedia Commons any more' : 'That photo can’t be found on Unsplash any more', 404)
   const key = photoKey(userId, c)
   const sign = () => getSignedUrl(r2, new GetObjectCommand({ Bucket: R2_BUCKET, Key: key }), { expiresIn: 60 * 60 })
   const saved = await r2.send(new HeadObjectCommand({ Bucket: R2_BUCKET, Key: key })).then(() => true, () => false)
@@ -88,7 +90,8 @@ export async function importReelPhoto(userId: string, ref: string): Promise<{ st
 
   // The original file when it isn't too big (sharper once cropped), else the 1280 px copy
   const read = async (url: string) => {
-    if (!/^(upload|thumb)\.wikimedia\.org$/.test(new URL(url).hostname)) throw fail('Not a Wikimedia Commons picture', 400)
+    const host = new URL(url).hostname
+    if (unsplash ? host !== 'images.unsplash.com' : !/^(upload|thumb)\.wikimedia\.org$/.test(host)) throw fail(unsplash ? 'Not an Unsplash picture' : 'Not a Wikimedia Commons picture', 400)
     const res = await fetch(url, { headers: COMMONS_HEADERS, signal: AbortSignal.timeout(60_000) })
     if (!res.ok || !(res.headers.get('content-type') ?? '').startsWith('image/')) throw fail('Could not download that photo', 502)
     const body = Buffer.from(await res.arrayBuffer())
@@ -101,7 +104,8 @@ export async function importReelPhoto(userId: string, ref: string): Promise<{ st
   await r2.send(new PutObjectCommand({
     Bucket: R2_BUCKET, Key: key, Body: reel, ContentType: 'image/jpeg',
     // The credit stays with the saved file (plain letters only in a file's notes, so it is encoded)
-    Metadata: { source: 'wikimedia-commons', page: encodeURI(c.page ?? '').slice(0, 500), credit: encodeURIComponent(c.credit ?? '').slice(0, 900) },
+    Metadata: { source: unsplash ? 'unsplash' : 'wikimedia-commons', page: encodeURI(c.page ?? '').slice(0, 500), credit: encodeURIComponent(c.credit ?? '').slice(0, 900) },
   }))
+  await reportPhotoUse(c)
   return { storage_path: key, preview_url: await sign(), ...(c.credit ? { credit: c.credit } : {}) }
 }

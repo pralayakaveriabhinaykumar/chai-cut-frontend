@@ -25,7 +25,7 @@ export interface AiBrollInfo {
 const STR = (x: unknown, n: number) => (typeof x === 'string' ? x.slice(0, n) : '')
 const NUM = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : null)
 /** Pictures and files only from the libraries B-roll uses */
-const HOST = /(^|\.)(pixabay\.com|pexels\.com|coverr\.co|wikimedia\.org)$/
+const HOST = /(^|\.)(pixabay\.com|pexels\.com|coverr\.co|wikimedia\.org)$|^images\.unsplash\.com$/
 const okUrl = (x: unknown) => { try { return typeof x === 'string' && new URL(x).protocol === 'https:' && HOST.test(new URL(x).hostname) } catch { return false } }
 
 /** One candidate made safe, or null */
@@ -33,8 +33,8 @@ export function cleanAlt(x: unknown): BrollAlt | null {
   const a = x as Record<string, unknown> | null
   if (!a || typeof a !== 'object') return null
   const ref = STR(a.ref, 80)
-  if (!/^((pixabay|pexels):\d+|coverr:[A-Za-z0-9_-]{1,64}|wikimedia:\d{1,12})$/.test(ref) || !okUrl(a.url) || !okUrl(a.thumb)) return null
-  const photo = a.kind === 'photo' || ref.startsWith('wikimedia:')
+  if (!/^((pixabay|pexels):\d+|coverr:[A-Za-z0-9_-]{1,64}|wikimedia:\d{1,12}|unsplash:[A-Za-z0-9_-]{1,32})$/.test(ref) || !okUrl(a.url) || !okUrl(a.thumb)) return null
+  const photo = a.kind === 'photo' || ref.startsWith('wikimedia:') || ref.startsWith('unsplash:')
   return {
     ref, provider: STR(a.provider, 20), title: STR(a.title, 160), ...(photo ? { kind: 'photo' as const } : {}),
     thumb: a.thumb as string, preview: okUrl(a.preview) ? a.preview as string : '', url: a.url as string,

@@ -57,3 +57,23 @@ test('credits: the photos shown, each once, in time order — not videos, not ph
   })
   assert.deepEqual(aiBrollCredits(all, id => id !== 'gone'), [`Photo: ${sita}`, `Photo: ${ravi}`])
 })
+
+test('Unsplash photos and Coverr videos are kept (2026-12-15); look-alikes from other hosts are not', () => {
+  const unsplash = {
+    ref: 'unsplash:abc123', provider: 'unsplash', kind: 'photo', title: 'busy market, india', preview: '',
+    thumb: 'https://images.unsplash.com/photo-1?w=360&h=640&fit=crop', url: 'https://images.unsplash.com/photo-1?w=1080&h=1920&fit=crop',
+    width: 1080, height: 1920, duration: 0, credit: 'Ravi Kumar · Unsplash',
+  }
+  const coverr = {
+    ref: 'coverr:BVPUk4kX6w', provider: 'coverr', title: 'Indian pedestrians, indian, street', thumb: 'https://cdn.coverr.co/v/t.jpg',
+    preview: 'https://cdn.coverr.co/v/p.mp4', url: 'https://cdn.coverr.co/v/d.mp4', width: 1920, height: 1080, duration: 16,
+  }
+  const b = (alts: unknown[]) => ({ start_ms: 3000, end_ms: 5000, said: 'x', queries: ['indian market'], alts, at: 0 })
+  const kept = cleanAiBrolls({ s1: b([unsplash, coverr]) }).s1
+  assert.deepEqual(kept.alts.map(a => a.ref), ['unsplash:abc123', 'coverr:BVPUk4kX6w'])
+  assert.equal(kept.alts[0].kind, 'photo')
+  assert.equal(kept.alts[0].credit, 'Ravi Kumar · Unsplash')
+  // an "Unsplash" photo served from somewhere else, or with a strange id, is left out
+  const bad = cleanAiBrolls({ s1: b([{ ...unsplash, url: 'https://evil.example/x.jpg' }, { ...unsplash, ref: 'unsplash:../x' }]) })
+  assert.deepEqual(bad, {})
+})
