@@ -276,16 +276,29 @@ export function PersonOver({ source, z = 21 }: { source: React.RefObject<HTMLCan
 type Dir = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
 type Mode = 'move' | 'size' | 'scale' | Dir
 const SNAP = 0.012
-const PIECE_HANDLES: Array<{ dir: Dir; style: React.CSSProperties; cursor: string }> = [
-  { dir: 'nw', style: { top: -5, left: -5 }, cursor: 'nwse-resize' },
-  { dir: 'n', style: { top: -5, left: '50%', marginLeft: -5 }, cursor: 'ns-resize' },
-  { dir: 'ne', style: { top: -5, right: -5 }, cursor: 'nesw-resize' },
-  { dir: 'e', style: { top: '50%', right: -5, marginTop: -5 }, cursor: 'ew-resize' },
-  { dir: 'se', style: { bottom: -5, right: -5 }, cursor: 'nwse-resize' },
-  { dir: 's', style: { bottom: -5, left: '50%', marginLeft: -5 }, cursor: 'ns-resize' },
-  { dir: 'sw', style: { bottom: -5, left: -5 }, cursor: 'nesw-resize' },
-  { dir: 'w', style: { top: '50%', left: -5, marginTop: -5 }, cursor: 'ew-resize' },
+// (where each grip takes the pointer: corners a 22 px square round the corner, sides the whole edge 12 px thick — the
+// visible marks were 10 px on a piece ~20 px tall on the preview, and a near miss moved or turned the piece instead)
+const PIECE_HANDLES: Array<{ dir: Dir; hit: React.CSSProperties; cursor: string; bar?: 'h' | 'v' }> = [
+  { dir: 'nw', hit: { top: -11, left: -11, width: 22, height: 22 }, cursor: 'nwse-resize' },
+  { dir: 'n', hit: { top: -6, left: 11, right: 11, height: 12 }, cursor: 'ns-resize', bar: 'h' },
+  { dir: 'ne', hit: { top: -11, right: -11, width: 22, height: 22 }, cursor: 'nesw-resize' },
+  { dir: 'e', hit: { right: -6, top: 11, bottom: 11, width: 12 }, cursor: 'ew-resize', bar: 'v' },
+  { dir: 'se', hit: { bottom: -11, right: -11, width: 22, height: 22 }, cursor: 'nwse-resize' },
+  { dir: 's', hit: { bottom: -6, left: 11, right: 11, height: 12 }, cursor: 'ns-resize', bar: 'h' },
+  { dir: 'sw', hit: { bottom: -11, left: -11, width: 22, height: 22 }, cursor: 'nesw-resize' },
+  { dir: 'w', hit: { left: -6, top: 11, bottom: 11, width: 12 }, cursor: 'ew-resize', bar: 'v' },
 ]
+/** A handle: a bigger see-through area that takes the pointer, the white mark in its middle */
+function Grip({ hit, cursor, label, title, onDown, mark }: {
+  hit: React.CSSProperties; cursor: string; label: string; title?: string; onDown: (e: React.MouseEvent) => void; mark: React.CSSProperties
+}) {
+  return (
+    <span data-handle="1" aria-label={label} title={title} onMouseDown={onDown}
+      style={{ position: 'absolute', ...hit, cursor, pointerEvents: 'auto', zIndex: 2, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <span style={{ background: '#ffffff', border: '2px solid #111', borderRadius: 3, boxSizing: 'border-box', pointerEvents: 'none', flex: 'none', ...mark }} />
+    </span>
+  )
+}
 const normDeg = (d: number) => ((((d + 180) % 360) + 360) % 360) - 180
 /** The click a drag ends with (fired on whatever is under both ends — the preview, which lets go of what is picked) swallowed */
 function swallowClick() {
@@ -514,15 +527,14 @@ export function PieceLayer({ owner, graphic, onChange, frame = [0, 0, 1, 1], onG
             onMouseLeave={e => { if (!on) e.currentTarget.style.border = '1.5px solid transparent' }}>
             {on && busy !== 'move' && <>
               {isText && (['w', 'e'] as const).map(d => (
-                <span key={d} data-handle="1" aria-label={`Width (${d === 'w' ? 'left' : 'right'} side)`} title="Drag to make the words' box wider or narrower"
-                  onMouseDown={e => begin(e, x, d)} style={handle({ top: '50%', [d === 'w' ? 'left' : 'right']: -5, marginTop: -11, width: 8, height: 22, cursor: 'ew-resize' })} />
+                <Grip key={d} label={`Width (${d === 'w' ? 'left' : 'right'} side)`} title="Drag to make the words' box wider or narrower"
+                  onDown={e => begin(e, x, d)} cursor="ew-resize" hit={{ top: 0, bottom: 0, [d === 'w' ? 'left' : 'right']: -7, width: 14 }} mark={{ width: 7, height: 20 }} />
               ))}
-              {isText && <span data-handle="1" aria-label="Text size" title="Drag to make the words bigger or smaller"
-                onMouseDown={e => begin(e, x, 'size')} style={handle({ bottom: -6, right: -6, width: 14, height: 14, cursor: 'nwse-resize' })} />}
-              {x.kind === 'icon' && <span data-handle="1" aria-label="Size" title="Drag to make it bigger or smaller"
-                onMouseDown={e => begin(e, x, 'scale')} style={handle({ bottom: -6, right: -6, width: 14, height: 14, cursor: 'nwse-resize' })} />}
+              {(isText || x.kind === 'icon') && <Grip label={isText ? 'Text size' : 'Size'} title={isText ? 'Drag to make the words bigger or smaller' : 'Drag to make it bigger or smaller'}
+                onDown={e => begin(e, x, isText ? 'size' : 'scale')} cursor="nwse-resize" hit={{ bottom: -14, right: -14, width: 28, height: 28 }} mark={{ width: 14, height: 14 }} />}
               {(x.kind === 'box' || x.kind === 'shape') && PIECE_HANDLES.map(hd => (
-                <span key={hd.dir} data-handle="1" aria-label={`Resize ${hd.dir}`} onMouseDown={e => begin(e, x, hd.dir)} style={handle({ ...hd.style, cursor: hd.cursor })} />
+                <Grip key={hd.dir} label={`Resize ${hd.dir}`} onDown={e => begin(e, x, hd.dir)} cursor={hd.cursor} hit={hd.hit}
+                  mark={hd.bar === 'h' ? { width: 20, height: 7 } : hd.bar === 'v' ? { width: 7, height: 20 } : { width: 11, height: 11 }} />
               ))}
               {/* (the round handle under the piece, the bar of buttons over it: on a thin line of words they sat on the
                   corner handle and on the words above — the corner could not be grabbed, user 15 Dec 2026) */}
