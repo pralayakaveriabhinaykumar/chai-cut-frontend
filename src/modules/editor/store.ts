@@ -112,7 +112,8 @@ interface EditorActions {
   updateBoxSource: (segId: string, boxId: string, source_video_id: string | null, source_offset_ms: number) => void
   /** A muted video on top (B-roll) over [startMs, endMs): a layer of its own. The sections under it are not touched. */
   /** `offsetMs`: where in the video it starts (a part of it picked) */
-  placeBroll: (videoId: string, startMs: number, endMs: number, lane?: 'broll', track?: number, offsetMs?: number) => string
+  /** (`view`: the part of the video shown, 0-1 — the slice on its subject; default all of it) */
+  placeBroll: (videoId: string, startMs: number, endMs: number, lane?: 'broll', track?: number, offsetMs?: number, view?: { x: number; y: number; w: number; h: number }) => string
   /**
    * A video on top at a new time. `moved`: dragged as a whole (it shows the same pictures, its
    * views move with it); otherwise an end was trimmed (trimmed at its start, it carries on from
@@ -615,12 +616,12 @@ export const useEditorStore = create<EditorState & EditorActions>()((set, get) =
     }),
   })),
 
-  placeBroll: (videoId, startMs, endMs, lane, track, offsetMs = 0) => {
+  placeBroll: (videoId, startMs, endMs, lane, track, offsetMs = 0, view) => {
     const id = crypto.randomUUID()
     const box = {
       id: crypto.randomUUID(), slot_index: 0, source_video_id: videoId, source_offset_ms: offsetMs,
       image_path: null, image_motion: null, volume: 1, muted: true,
-      keyframes: [{ t_ms: startMs, x: 0, y: 0, w: 1, h: 1 }],
+      keyframes: [{ t_ms: startMs, ...(view ?? { x: 0, y: 0, w: 1, h: 1 }) }],
     } as CropBoxLocal
     set(s => ({
       segments: [...s.segments, { id, start_ms: startMs, end_ms: endMs, layout: 'vertical' as LayoutType, sort_order: 0, crop_boxes: [box], ...(lane ? { lane } : {}), ...(track ? { track } : {}) }]

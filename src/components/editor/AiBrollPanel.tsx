@@ -15,6 +15,8 @@ import type { AiBrollInfo } from '@/lib/aiBrolls'
  */
 
 export interface AiBrollSuggestion {
+  /** Where the pick's subject is (0 left … 1 right): its vertical slice goes there */
+  focus_x?: number | null
   start_ms: number; end_ms: number
   said: string
   queries: string[]

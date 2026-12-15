@@ -88,3 +88,16 @@ export function aiBrollCredits(aiBrolls: Record<string, AiBrollInfo>, shown: (id
   }
   return out
 }
+
+/**
+ * The part of a wide video the vertical reel shows (0-1): a full-height 9:16 slice centred on `focusX`
+ * (its subject, 0 left … 1 right), kept inside the picture; a picture as narrow as the reel, all of it.
+ * The same as server/services/brollPick.ts verticalView (the worker's Make my clips), for the editor.
+ */
+export function brollView(width: number, height: number, focusX: number | null | undefined = 0.5): { x: number; y: number; w: number; h: number } {
+  if (!(width > 0 && height > 0) || width / height <= 9 / 16 + 0.001) return { x: 0, y: 0, w: 1, h: 1 }
+  const w = (height * 9 / 16) / width
+  const fx = Number.isFinite(focusX) ? Math.max(0, Math.min(1, focusX as number)) : 0.5
+  const x = Math.max(0, Math.min(1 - w, fx - w / 2))
+  return { x: Math.round(x * 10000) / 10000, y: 0, w: Math.round(w * 10000) / 10000, h: 1 }
+}

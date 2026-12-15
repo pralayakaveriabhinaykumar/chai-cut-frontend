@@ -22,6 +22,8 @@ export interface AiBrollSuggestion {
   photo?: string
   alts: StockCandidate[]
   at: number | null
+  /** Where the pick's subject is (0 left … 1 right): its vertical slice goes there (2026-12-15) */
+  focus_x?: number | null
 }
 
 /** One Get B-rolls per user this often (it's free; each ask is two Gemini calls) */
@@ -65,10 +67,24 @@ export async function suggestBrolls(userId: string, clipId: string, words: Finde
       const placed = o && o.pick !== null ? o : null
       return {
         start_ms: placed?.start_ms ?? m.start_ms, end_ms: placed?.end_ms ?? m.end_ms, said: m.said, queries: m.queries, ...(m.photo ? { photo: m.photo } : {}),
-        alts: m.candidates, at: placed ? placed.pick : null,
+        alts: m.candidates, at: placed ? placed.pick : null, ...(placed ? { focus_x: placed.focus_x } : {}),
       }
     })
   })
+}
+
+/**
+ * A photo cut to fill the reel (1080 × 1920): on its subject when `focusX` says where it is (0 left … 1
+ * right, Gemini's — 2026-12-15, as the worker's reelPhoto), else its middle
+ */
+export async function reelCut(body: Buffer, focusX: number | null = null): Promise<Buffer> {
+  if (focusX == null || !Number.isFinite(focusX)) return sharp(body).rotate().resize(1080, 1920, { fit: 'cover', position: 'centre' }).jpeg({ quality: 86 }).toBuffer()
+  const { data, info } = await sharp(body).rotate().toBuffer({ resolveWithObject: true })
+  const k = Math.max(1080 / info.width, 1920 / info.height)
+  const w = Math.max(1080, Math.ceil(info.width * k)), h = Math.max(1920, Math.ceil(info.height * k))
+  const fx = Math.max(0, Math.min(1, focusX))
+  const left = Math.max(0, Math.min(w - 1080, Math.round(w * fx - 540))), top = Math.round((h - 1920) / 2)
+  return sharp(data).resize(w, h).extract({ left, top, width: 1080, height: 1920 }).jpeg({ quality: 86 }).toBuffer()
 }
 
 /** Biggest photo file read for the crop */
@@ -80,7 +96,7 @@ const PHOTO_MAX_BYTES = 25 * 1024 * 1024
  * (brollPick.ts photoKey: one copy for both). The picture and its credit are read from Commons or
  * Unsplash by its id — never from what the browser sent. A new Unsplash copy is reported to Unsplash.
  */
-export async function importReelPhoto(userId: string, ref: string): Promise<{ storage_path: string; preview_url: string; credit?: string }> {
+export async function importReelPhoto(userId: string, ref: string, focusX: number | null = null): Promise<{ storage_path: string; preview_url: string; credit?: string }> {
   const wiki = /^wikimedia:(\d{1,12})$/.exec(ref)
   const unsplash = /^unsplash:([A-Za-z0-9_-]{1,32})$/.exec(ref)
   if (!wiki && !unsplash) throw fail('Unknown photo', 400)
@@ -103,7 +119,7 @@ export async function importReelPhoto(userId: string, ref: string): Promise<{ st
   }
   const original = c.full ? await read(c.full).catch(() => null) : null
   const body = original ?? await read(c.url)
-  const reel = await sharp(body).rotate().resize(1080, 1920, { fit: 'cover', position: 'centre' }).jpeg({ quality: 86 }).toBuffer()
+  const reel = await reelCut(body, focusX)
   await r2.send(new PutObjectCommand({
     Bucket: R2_BUCKET, Key: key, Body: reel, ContentType: 'image/jpeg',
     // The credit stays with the saved file (plain letters only in a file's notes, so it is encoded)

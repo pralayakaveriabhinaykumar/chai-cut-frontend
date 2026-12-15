@@ -77,3 +77,12 @@ test('Unsplash photos and Coverr videos are kept (2026-12-15); look-alikes from 
   const bad = cleanAiBrolls({ s1: b([{ ...unsplash, url: 'https://evil.example/x.jpg' }, { ...unsplash, ref: 'unsplash:../x' }]) })
   assert.deepEqual(bad, {})
 })
+
+test('the editor puts an AI B-roll on the same slice as Make my clips (brollPick verticalView)', async () => {
+  const { brollView } = await import('./aiBrolls')
+  const { verticalView } = await import('@/server/services/brollPick')
+  for (const [w, h, fx] of [[1920, 1080, 0.5], [1920, 1080, 0.1], [1920, 1080, 0.93], [1280, 720, 0.3], [1080, 1920, 0.2], [3840, 2160, null], [0, 0, 0.5]] as const) {
+    assert.deepEqual(brollView(w, h, fx), verticalView(w, h, fx), `${w}x${h} at ${fx}`)
+  }
+  assert.deepEqual(brollView(1920, 1080, 0.1), { x: 0, y: 0, w: 0.3164, h: 1 })
+})

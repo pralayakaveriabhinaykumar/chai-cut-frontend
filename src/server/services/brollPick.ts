@@ -283,7 +283,7 @@ type ChooseMoment = { said: string; queries: string[]; indian?: boolean; photo?:
  * candidate that also fits and looks different (used when the pick fails its check or looks like a shot
  * already placed in the clip — 2026-12-15, user: three robot faces in one clip)
  */
-export interface GradedPick { pick: number | null; match: Match | null; needs: string; backup?: number | null; backupMatch?: Match | null }
+export interface GradedPick { pick: number | null; match: Match | null; needs: string; backup?: number | null; backupMatch?: Match | null; pickX?: number | null; backupX?: number | null }
 
 export async function chooseBroll(moments: ChooseMoment[], ask: BrollAsk = askGemini, level: BrollLevel = BROLL_LEVEL_DEFAULT): Promise<Array<number | null>> {
   return (await gradeBroll(moments, ask, level)).map(g => g.pick)
@@ -326,11 +326,13 @@ For each moment, in this order:
 - "match": "exact" (the very thing said), "clear" (clearly the point of what is said), "loose" (only its general idea, setting or mood) or "none" (nothing relates, or it shows something else)
 - "pick": that candidate, or null
 - "backup": another candidate that also fits and LOOKS DIFFERENT from the pick (a different subject or setting, not the same kind of picture again), or null; "backup_match": its grade, as "match"
+- "pick_x" / "backup_x": where the main subject of that picture is, from 0 (left edge) to 1 (right edge) — only a vertical slice of a wide picture is shown, and it goes there
 Be honest in "match": a festival crowd is not a film villain, a busy street is not an empty shop.
-Return ONLY JSON: [{"moment": "M1", "needs": "...", "sees": "...", "match": "clear", "pick": "C2", "backup": "C4", "backup_match": "clear"}, {"moment": "M2", "needs": "...", "sees": "...", "match": "none", "pick": null, "backup": null}, ...], one entry per moment.` })
+Return ONLY JSON: [{"moment": "M1", "needs": "...", "sees": "...", "match": "clear", "pick": "C2", "pick_x": 0.4, "backup": "C4", "backup_match": "clear", "backup_x": 0.6}, {"moment": "M2", "needs": "...", "sees": "...", "match": "none", "pick": null, "backup": null}, ...], one entry per moment.` })
   const out = await ask(parts, { json: true, temperature: 0 })
   const match = out.match(/\[[\s\S]*\]/)
-  const raw = match ? (JSON.parse(match[0]) as Array<{ moment?: unknown; pick?: unknown; match?: unknown; needs?: unknown; backup?: unknown; backup_match?: unknown }>) : []
+  const raw = match ? (JSON.parse(match[0]) as Array<{ moment?: unknown; pick?: unknown; match?: unknown; needs?: unknown; backup?: unknown; backup_match?: unknown; pick_x?: unknown; backup_x?: unknown }>) : []
+  const at01 = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : null)
   return moments.map((_, mi) => {
     const r = raw.find(x => String(x.moment ?? '').replace(/\D/g, '') === String(mi + 1))
     // a pick with no grade, or one this level does not take, is left out
@@ -344,6 +346,7 @@ Return ONLY JSON: [{"moment": "M1", "needs": "...", "sees": "...", "match": "cle
     return {
       pick: pick?.ci ?? null, match: pick?.grade ?? null, needs: typeof r?.needs === 'string' ? r.needs.slice(0, 120) : '',
       backup: backup && backup.ci !== pick!.ci ? backup.ci : null, backupMatch: backup && backup.ci !== pick!.ci ? backup.grade : null,
+      pickX: pick ? at01(r?.pick_x) : null, backupX: backup ? at01(r?.backup_x) : null,
     }
   })
 }
@@ -359,32 +362,55 @@ const WATCH_MAX_BYTES = 12 * 1024 * 1024
 /** Gemini, watching a video (AI Edit's other AI can't): the asker, for tests */
 export type BrollWatch = (input: GeminiPart[], opts: { json: true; temperature: number }) => Promise<string>
 
-/** Whether a chosen stock video, watched, really shows what the moment needs (false when it can't be checked) */
-export async function verifyVideo(m: { said: string; indian?: boolean }, c: StockCandidate, needs: string, watch: BrollWatch = askGemini): Promise<boolean> {
+/**
+ * Whether a chosen stock video, watched, really shows what the moment needs — in the vertical slice a
+ * viewer sees of a wide video (2026-12-15) — and where to put that slice (`focusX`: its subject, 0 left …
+ * 1 right). Not ok when it can't be checked.
+ */
+export async function verifyVideo(m: { said: string; indian?: boolean }, c: StockCandidate, needs: string, watch: BrollWatch = askGemini): Promise<{ ok: boolean; focusX: number | null }> {
   try {
     const res = await fetch(c.preview || c.url, { signal: AbortSignal.timeout(30_000) })
     if (!res.ok) throw new Error(`preview ${res.status}`)
     const body = Buffer.from(await res.arrayBuffer())
     if (!body.length || body.length > WATCH_MAX_BYTES) throw new Error(`preview of ${body.length} bytes`)
+    const wide = c.width > 0 && c.height > 0 && c.width / c.height > 9 / 16 + 0.001
+    const slice = wide ? Math.round(verticalView(c.width, c.height).w * 100) : 100
     const out = await watch([
       { text: `A vertical clip shows this stock video full screen for 2-3 seconds (its first 3 seconds) while the speaker, unseen, says (may be Telugu/Hindi/Tamil mixed with English): "${m.said}"
-A viewer should see: ${needs || 'what the speaker is talking about'}.${m.indian ? '\nThe talk is about India: what is shown must clearly look Indian.' : ''}
-Watch the video. Does its first 3 seconds clearly show that, all the way through — not something else, not a cut to another scene, no animal standing in for people, no person's face as the main subject, no text or logos as the main subject, not a cartoon, flat drawing, clip-art or flat animated illustration (real footage or a realistic 3D render is fine), nothing unsafe?
-Return ONLY JSON: {"shows": "what the video really shows (a few words)", "fits": true}` },
+A viewer should see: ${needs || 'what the speaker is talking about'}.${m.indian ? '\nThe talk is about India: what is shown must clearly look Indian.' : ''}${wide ? `
+The clip is vertical and this video is wide: only a full-height slice ${slice}% of its width is shown, placed where you say the main subject is.` : ''}
+Watch the video. Does its first 3 seconds clearly show that${wide ? ', in that slice' : ''}, all the way through — not something else, not a cut to another scene, no animal standing in for people, no person's face as the main subject, no text or logos as the main subject, not a cartoon, flat drawing, clip-art or flat animated illustration (real footage or a realistic 3D render is fine), nothing unsafe?${wide ? ' When the thing to show is spread across the frame (two heads far apart, a wide scene) so no such slice shows it, it does not fit.' : ''}
+Return ONLY JSON: {"shows": "what the video really shows (a few words)", "subject_x": 0.5, "fits": true} — "subject_x": where the main subject is in its first 3 seconds, from 0 (left edge) to 1 (right edge).` },
       { inlineData: { mimeType: 'video/mp4', data: body.toString('base64') } },
     ], { json: true, temperature: 0 })
     const j = out.match(/\{[\s\S]*\}/)
-    return j ? (JSON.parse(j[0]) as { fits?: unknown }).fits === true : false
+    const r = j ? JSON.parse(j[0]) as { fits?: unknown; subject_x?: unknown } : {}
+    const fx = typeof r.subject_x === 'number' && Number.isFinite(r.subject_x) ? Math.max(0, Math.min(1, r.subject_x)) : null
+    return { ok: r.fits === true, focusX: fx }
   } catch (e) {
     console.warn(`[broll] ${c.ref} could not be checked, not placed:`, e instanceof Error ? e.message : e)
-    return false
+    return { ok: false, focusX: null }
   }
+}
+
+/**
+ * The part of a picture the vertical reel shows (0-1 of its width and height): all of a picture as narrow
+ * as the reel or narrower, else a full-height 9:16 slice centred on `focusX` (where its subject is, 0 left
+ * … 1 right; 2026-12-15, user: "the frame is not adjusted" — the middle slice of two robot heads facing
+ * each other is the empty gap between them). The editor's preview and the export both crop to it.
+ */
+export function verticalView(width: number, height: number, focusX: number | null | undefined = 0.5): { x: number; y: number; w: number; h: number } {
+  if (!(width > 0 && height > 0) || width / height <= 9 / 16 + 0.001) return { x: 0, y: 0, w: 1, h: 1 }
+  const w = (height * 9 / 16) / width
+  const fx = Number.isFinite(focusX) ? Math.max(0, Math.min(1, focusX as number)) : 0.5
+  const x = Math.max(0, Math.min(1 - w, fx - w / 2))
+  return { x: Math.round(x * 10000) / 10000, y: 0, w: Math.round(w * 10000) / 10000, h: 1 }
 }
 
 /** Why a moment got no shot: nothing fit clearly / what fit failed its check / no room left / it looked like a shot already placed */
 export type BrollSkip = 'no-match' | 'failed-check' | 'no-room' | 'look-alike'
 /** A moment's outcome: the candidate placed and its window (it may have moved later within its words), or why not */
-export type BrollOutcome = { pick: number; start_ms: number; end_ms: number } | { pick: null; why: BrollSkip }
+export type BrollOutcome = { pick: number; start_ms: number; end_ms: number; focus_x: number | null } | { pick: null; why: BrollSkip }
 type Window = { start_ms: number; end_ms: number }
 type SelectItem = { start_ms: number; end_ms: number; match: Match | null; priority?: number; room_end_ms?: number; look?: string }
 
@@ -463,9 +489,11 @@ export async function chooseAndVerify(moments: Array<ChooseMoment & { start_ms: 
   }))
   // each moment's options: its pick, then its backup
   const opts = graded.map(g => [
-    ...(g.pick !== null && g.match ? [{ ci: g.pick, match: g.match }] : []),
-    ...(g.backup != null && g.backupMatch ? [{ ci: g.backup, match: g.backupMatch }] : []),
+    ...(g.pick !== null && g.match ? [{ ci: g.pick, match: g.match, x: g.pickX ?? null }] : []),
+    ...(g.backup != null && g.backupMatch ? [{ ci: g.backup, match: g.backupMatch, x: g.backupX ?? null }] : []),
   ])
+  // where each checked option's subject is (a watched video: what the watch said; a photo: the grading's)
+  const focus = new Map<string, number | null>()
   const at = moments.map(() => 0)
   const failed = moments.map(() => false)
   const passed = new Map<string, boolean>()
@@ -482,7 +510,9 @@ export async function chooseAndVerify(moments: Array<ChooseMoment & { start_ms: 
     const todo = res.flatMap((r, i) => (typeof r === 'object' && !passed.has(`${i}:${at[i]}`) ? [i] : []))
     await Promise.all(todo.map(async i => {
       const c = moments[i].candidates[opts[i][at[i]].ci]
-      const ok = c.kind === 'photo' || await verifyVideo(moments[i], c, graded[i].needs, watch)
+      const v = c.kind === 'photo' ? { ok: true, focusX: opts[i][at[i]].x } : await verifyVideo(moments[i], c, graded[i].needs, watch)
+      const ok = v.ok
+      focus.set(`${i}:${at[i]}`, v.focusX ?? opts[i][at[i]].x)
       passed.set(`${i}:${at[i]}`, ok)
       if (!ok) {
         console.log(`[broll] "${moments[i].queries[0]}": ${c.ref} did not pass its check${at[i] + 1 < opts[i].length ? ', trying its backup' : ''}`)
@@ -494,7 +524,7 @@ export async function chooseAndVerify(moments: Array<ChooseMoment & { start_ms: 
     if (!changed) break
   }
   return res.map((r, i): BrollOutcome => {
-    if (typeof r === 'object' && passed.get(`${i}:${at[i]}`)) return { pick: opts[i][at[i]].ci, start_ms: r.start_ms, end_ms: r.end_ms }
+    if (typeof r === 'object' && passed.get(`${i}:${at[i]}`)) return { pick: opts[i][at[i]].ci, start_ms: r.start_ms, end_ms: r.end_ms, focus_x: focus.get(`${i}:${at[i]}`) ?? null }
     if (!opts[i].length) return { pick: null, why: 'no-match' }
     if (failed[i] && (at[i] >= opts[i].length || typeof r === 'object')) return { pick: null, why: 'failed-check' }
     return { pick: null, why: r === 'look-alike' ? 'look-alike' : r === 'no-room' ? 'no-room' : 'failed-check' }
@@ -515,6 +545,15 @@ async function thumbnail(url: string): Promise<string | null> {
   }
 }
 
+/**
+ * The file used for a stock video: the smallest of 1080p or more, else the smallest of 720p or more
+ * (2026-12-15: a wide 1280x720 file cut to the vertical reel is a 405x720 slice enlarged 2.7x; at 1080p 1.8x)
+ */
+function sharpest<F extends { width: number; height: number }>(files: F[]): F | undefined {
+  const by = (min: number) => files.filter(f => Math.min(f.width, f.height) >= min).sort((a, b) => a.width * a.height - b.width * b.height)[0]
+  return by(1080) ?? by(720)
+}
+
 type PexelsFile = { link: string; width: number; height: number; file_type?: string }
 type PexelsVideo = { id: number; url: string; image: string; duration: number; video_files: PexelsFile[] }
 
@@ -531,7 +570,7 @@ async function searchPexels(query: string): Promise<StockCandidate[]> {
     for (const v of data.videos ?? []) {
       // The smallest mp4 that is still 720p or more; the smallest of all to preview
       const files = (v.video_files ?? []).filter(f => (f.file_type ?? 'video/mp4') === 'video/mp4')
-      const big = files.filter(f => Math.min(f.width, f.height) >= 720).sort((a, b) => a.width * a.height - b.width * b.height)[0]
+      const big = sharpest(files)
       const small = [...files].sort((a, b) => a.width * a.height - b.width * b.height)[0]
       if (!big || !small) continue
       const title = v.url?.split('/').filter(Boolean).pop()?.replace(/-\d+$/, '').replace(/-/g, ' ') || query
@@ -583,7 +622,7 @@ async function searchPixabay(query: string): Promise<StockCandidate[]> {
   const found = hits.hits.flatMap(h => {
     if (h.isAiGenerated || h.isLowQuality) return []
     const files = Object.values(h.videos ?? {}).filter(f => f?.url)
-    const big = files.filter(f => Math.min(f.width, f.height) >= 720).sort((a, b) => a.width * a.height - b.width * b.height)[0]
+    const big = sharpest(files)
     const small = [...files].sort((a, b) => a.width * a.height - b.width * b.height)[0]
     if (!big || !small) return []
     return [{

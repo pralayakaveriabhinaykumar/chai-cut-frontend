@@ -13,7 +13,9 @@ export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null)
   if (typeof body?.ref !== 'string') return NextResponse.json({ error: 'ref required' }, { status: 400 })
   try {
-    return NextResponse.json(await importReelPhoto(user.id, body.ref))
+    // (`focus_x`: where its subject is, 0-1 — the suggestion's; the cut goes there)
+    const fx = typeof body.focus_x === 'number' && Number.isFinite(body.focus_x) ? Math.max(0, Math.min(1, body.focus_x)) : null
+    return NextResponse.json(await importReelPhoto(user.id, body.ref, fx))
   } catch (err) {
     return apiError(err)
   }
