@@ -5,16 +5,18 @@
  * Keep them in step.
  *
  * Picking (a wrong shot is worse than none):
- *   1. Gemini reads the clip's lines and picks up to 3 moments, each with 2–3 English searches, whether
- *      the talk there is about India, and — when it names one Indian place, festival, dish or dance — the
- *      English Wikipedia article for it ("Charminar", "Rangoli"), for a real photo.
+ *   1. Gemini reads the clip's lines and marks every moment a picture could show (no fixed number since
+ *      2026-12-15; levels 1–2 keep 1 and 2), each with 2–3 English searches, a priority, whether the talk
+ *      there is about India, and — when it names one Indian place, festival, dish or dance — the English
+ *      Wikipedia article for it ("Charminar", "Rangoli"), for a real photo.
  *   2. Each moment gets up to CANDIDATES stock videos from those searches (2026-12-14, stricter: no
  *      animals unless the talk is about them; for Indian talk only videos tagged as Indian) and, for a
  *      named Indian thing, up to PHOTO_CANDIDATES real photos of it from Wikimedia Commons (Pixabay has
  *      almost none of Hyderabad, Tirupati, Sankranti…; user 2026-12-14: "add commons photos for regional
  *      moments").
- *   3. One Gemini call looks at every candidate's picture and picks the one that shows what is said
- *      — or none.
+ *   3. Gemini looks at every candidate's picture (4 moments a call) and picks the one that shows what is
+ *      said — or none — grading it; the best picks are checked (a video watched) and placed with the
+ *      speaker on screen for most of the clip and room between shots (chooseAndVerify).
  *
  * Stock: Pixabay with PIXABAY_API_KEY (users are shown the videos are from Pixabay; searches cached
  * 24 h as its API terms ask), Pexels too when PEXELS_API_KEY is set, and Coverr with COVERR_API_KEY
@@ -30,26 +32,31 @@
 import { buildLines, type FinderWord } from './clipFinder'
 import { askGemini, type GeminiPart } from '@/lib/gemini'
 
-export const MAX_BROLL = 3
 const MIN_MS = 1500, MAX_MS = 3000
 const HOOK_MS = 3000       // never over the hook at the start…
 const TAIL_MS = 2000       // …or the last 2 s
 
 /**
  * How much B-roll (the editor's AI B-rolls slider, user 2026-12-14: "the higher the bar the higher the
- * usage … 5 levels"): 1 Minimal … 5 Max. 3 is Make my clips' own (up to 3, 5 s apart, strict). Higher
- * levels take more moments, closer together, and looser ones (a picture of the general idea is fine);
- * lower ones only the clearest. The rules on what is never shown hold at every level.
+ * usage … 5 levels"): 1 Minimal … 5 Max. 3 is Make my clips' own. Higher levels take more moments,
+ * closer together, and looser ones (a picture of the general idea is fine); lower ones only the clearest.
+ * The rules on what is never shown hold at every level.
+ * 2026-12-15 (user: "why is gemini limited to 3 brolls … look for the best possible places"): from level 3
+ * up there is no fixed number. Gemini marks every line a picture could show; every pick is checked (the
+ * video itself watched, chooseAndVerify); then the best are placed while the speaker stays on screen for
+ * at least (1 − share) of the clip, with apartMs between shots. Levels 1–2 keep their 1 and 2.
  */
 export type BrollLevel = 1 | 2 | 3 | 4 | 5
 export const BROLL_LEVEL_DEFAULT: BrollLevel = 3
-const LEVELS: Record<BrollLevel, { max: number; apartMs: number }> = {
-  1: { max: 1, apartMs: 10000 },
-  2: { max: 2, apartMs: 7000 },
-  3: { max: MAX_BROLL, apartMs: 5000 },
-  4: { max: 5, apartMs: 3500 },
-  5: { max: 8, apartMs: 2000 },
+const LEVELS: Record<BrollLevel, { max: number; apartMs: number; share: number }> = {
+  1: { max: 1, apartMs: 10000, share: 0.15 },
+  2: { max: 2, apartMs: 7000, share: 0.25 },
+  3: { max: Infinity, apartMs: 3000, share: 0.4 },
+  4: { max: Infinity, apartMs: 2500, share: 0.5 },
+  5: { max: Infinity, apartMs: 2000, share: 0.6 },
 }
+/** Moments looked into for a clip with no fixed number: one per 5 s of clip, at most this many */
+const MOMENTS_MAX = 12
 /** A level from anything (a request's number): 1–5, else the default */
 export function brollLevel(x: unknown): BrollLevel {
   const n = Math.round(Number(x))
@@ -71,6 +78,8 @@ export interface BrollMoment {
   indian?: boolean
   /** One Indian place, festival, dish or dance named there, as a Wikimedia Commons search ("Charminar") */
   photo?: string
+  /** How much a picture helps there, Gemini's word: 3 a lot (a clear scene), 2 it helps, 1 a little */
+  priority?: number
 }
 /** A stock video, as the editor's stock search lists it (server/services/stock.ts StockItem) — or a
  *  Wikimedia Commons photo, as its photo search lists it (StockPhoto) */
@@ -98,9 +107,12 @@ export interface StockCandidate {
 export const brollPhotosOn = () => process.env.BROLL_PHOTOS !== 'off'
 
 /**
- * Up to 3 moments in the clip (clip-relative ms) where a stock shot of what is being described
- * would help, each with English searches. Gemini reads the clip's lines once; moments are then held
- * to 1.5–3 s, kept out of the first 3 s and last 2 s, and at least 5 s apart.
+ * The moments in the clip (clip-relative ms) where a stock shot of what is being described would help,
+ * each with English searches and a priority — candidates: chooseAndVerify decides which get a shot.
+ * Gemini reads the clip's lines once; moments are held to 1.5–3 s, kept out of the first 3 s and last
+ * 2 s, never overlapping (apartMs apart where the line leaves room). Levels 1–2: up to 3× their number
+ * (so a pick that fails its check can be replaced); higher: one per 5 s of clip, at most MOMENTS_MAX,
+ * the highest priority kept.
  */
 /** Another AI for the B-roll asks (AI Edit sends them to Claude); missing = Gemini */
 export type BrollAsk = (input: string | GeminiPart[], opts: { json: true; temperature: number }) => Promise<string>
@@ -109,9 +121,9 @@ export type BrollAsk = (input: string | GeminiPart[], opts: { json: true; temper
 const PICK_HOW: Record<BrollLevel, string> = {
   1: 'Pick at most 1 line: only the single moment where the speaker describes a concrete thing, place or action that a stock video would show best. Picking nothing is better than a weak pick.',
   2: 'Pick up to 2 lines where the speaker describes a concrete thing, place or action that a stock video could show (e.g. "a crowded cinema hall", "rain on a city street", "cooking biryani"), only the clearest. Picking nothing is better than a weak pick.',
-  3: `Pick up to ${MAX_BROLL} lines where the speaker describes a concrete thing, place or action that a stock video could show (e.g. "a crowded cinema hall", "rain on a city street", "cooking biryani"). Picking nothing is better than a weak pick.`,
-  4: 'Pick up to 5 lines where the speaker describes a thing, place, action or situation that a stock video could show (e.g. "a crowded cinema hall", "cooking biryani", "working late at a desk", "a busy street", "counting money"). A line that is only loosely visual is fine when a picture of its general idea would still fit.',
-  5: 'Pick up to 8 lines: as many moments as a stock video could show — every thing, place, action or situation described, including general ones (e.g. "working late at a desk", "a busy street", "counting money", "travelling", "a film set"). Use every line that has something a picture can show.',
+  3: 'Find EVERY line where the speaker describes a concrete thing, place, action or situation that a stock video or photo could clearly show (e.g. "a crowded cinema hall", "rain on a city street", "cooking biryani", "an empty shop", "a vegetable market"). There is no fixed number: a clip full of things you can picture gets many, a clip of opinions gets few or none. Picking nothing is better than a weak pick.',
+  4: 'Find every line where the speaker describes a thing, place, action or situation that a stock video could show (e.g. "a crowded cinema hall", "cooking biryani", "working late at a desk", "a busy street", "counting money"). There is no fixed number. A line that is only loosely visual is fine when a picture of its general idea would still fit.',
+  5: 'Find as many moments as a stock video could show — every thing, place, action or situation described, including general ones (e.g. "working late at a desk", "a busy street", "counting money", "travelling", "a film set"). There is no fixed number: use every line that has something a picture can show.',
 }
 
 export async function pickBrollMoments(words: FinderWord[], clipStart: number, clipEnd: number, ask: BrollAsk = askGemini, level: BrollLevel = BROLL_LEVEL_DEFAULT): Promise<BrollMoment[]> {
@@ -124,19 +136,26 @@ export async function pickBrollMoments(words: FinderWord[], clipStart: number, c
 Clip lines (L<number> [seconds from clip start] text):
 ${text}
 
-${PICK_HOW[level]} Skip moments where the speaker's own face or reaction matters (a joke's punchline, strong emotion, a direct address to the viewer), anything about specific real people or brands, talk about a film, show or story — its characters, scenes, actors or how someone acted (stock footage cannot show that film) — and moments about people's feelings, relationships or the speaker's own life (a mother and son, friendship, love, a struggle): footage of strangers looks random there.
-For each, write 2 or 3 short English stock-footage searches (2-4 words each), the most exact first, then a broader one. When the talk is about India or an Indian place, food, festival or custom, say so in the search (e.g. "Hyderabad street traffic", "Indian wedding dance").
+${PICK_HOW[level]}${level >= 3 ? ' Go through every line: most talk has something a picture can show every 8-15 seconds — a product, a place, an object, an activity, a crowd, a screen, a machine.' : ''} Skip moments where the speaker's own face or reaction matters (a joke's punchline, strong emotion, a direct address to the viewer), anything about a specific real person, talk about a film, show or story — its characters, scenes, actors or how someone acted (stock footage cannot show that film) — and moments about people's feelings, relationships or the speaker's own life (a mother and son, friendship, love, a struggle): footage of strangers looks random there.
+For each, write 2 or 3 short English stock-footage searches (2-4 words each), the most exact first, then a broader one. Talk about a brand's product (an iPhone, a Galaxy phone, a MacBook, a Tesla) is fine, but search for the plain thing, never the brand: "smartphone in hand", "phone camera close up", "computer chip", "laptop on desk", "electric car". When the talk is about India or an Indian place, food, festival or custom, say so in the search (e.g. "Hyderabad street traffic", "Indian wedding dance").
 "indian": true when what would be shown is Indian (Indian people, an Indian place, food, festival or custom), else false.
 "photo": only when the line names or clearly describes ONE specific Indian place, landmark, temple, festival, dish, dance or craft: the title of its English Wikipedia article, spelled the way Wikipedia spells it (e.g. "Charminar", "Venkateswara Temple, Tirumala", "Makar Sankranti", "Hyderabadi biryani", "Kuchipudi", "Rangoli" for muggulu/kolam, "Bathukamma"). Leave it out otherwise, and never a person's name.
-Return ONLY JSON: [{"start_line": n, "end_line": n, "queries": ["...", "..."], "indian": false}]. [] is fine.`
+"priority": 3 when a picture would help a lot there (the line paints a clear scene), 2 when it would help, 1 when only a little.
+Return ONLY JSON: [{"start_line": n, "end_line": n, "queries": ["...", "..."], "indian": false, "priority": 2}]. [] is fine.`
 
   const out = await ask(prompt, { json: true, temperature: 0 })
   const match = out.match(/\[[\s\S]*\]/)
   if (!match) return []
-  const raw = JSON.parse(match[0]) as Array<{ start_line?: number; end_line?: number; queries?: unknown; query?: unknown; indian?: unknown; photo?: unknown }>
+  const raw = JSON.parse(match[0]) as Array<{ start_line?: number; end_line?: number; queries?: unknown; query?: unknown; indian?: unknown; photo?: unknown; priority?: unknown }>
   const dur = clipEnd - clipStart
   const moments: BrollMoment[] = []
-  // in the order they are said; a shot too close to the one before starts later within its own line (2026-12-14)
+  // over its own words for at least 1.5 s (a line said in the hook is not shown over the next one's words)
+  const fits = (start: number, saidEnd: number) => {
+    const end = Math.min(start + MAX_MS, Math.max(start + MIN_MS, saidEnd), dur - TAIL_MS)
+    return end - start >= MIN_MS && Math.min(end, saidEnd) - start >= MIN_MS ? end : null
+  }
+  // in the order they are said; a shot too close to the one before starts later within its own line
+  // (2026-12-14) — or, when its line leaves no room for that, right after it (the final choice keeps one)
   raw.sort((x, y) => Number(x.start_line) - Number(y.start_line))
   for (const r of raw) {
     const a = lines[Number(r.start_line)], b = lines[Number(r.end_line ?? r.start_line)]
@@ -144,17 +163,22 @@ Return ONLY JSON: [{"start_line": n, "end_line": n, "queries": ["...", "..."], "
     const queries = [...new Set(list.filter((q): q is string => typeof q === 'string').map(q => q.trim().slice(0, 60)).filter(Boolean))].slice(0, 3)
     if (!a || !b || !queries.length) continue
     const saidEnd = b.end_ms - clipStart
-    const start = Math.max(HOOK_MS, a.start_ms - clipStart, ...moments.map(m => m.end_ms + apartMs))
-    const end = Math.min(start + MAX_MS, Math.max(start + MIN_MS, saidEnd), dur - TAIL_MS)
-    if (end - start < MIN_MS) continue
-    // over its own words for at least 1.5 s (a line said in the hook is not shown over the next one's words)
-    if (Math.min(end, saidEnd) - start < MIN_MS) continue
+    const from = Math.max(HOOK_MS, a.start_ms - clipStart)
+    const spaced = Math.max(from, ...moments.map(m => m.end_ms + apartMs))
+    const after = Math.max(from, ...moments.map(m => m.end_ms))
+    const start = fits(spaced, saidEnd) !== null ? spaced : after
+    const end = fits(start, saidEnd)
+    if (end === null) continue
     const said = lines.slice(a.index, b.index + 1).map(l => l.text).join(' ').slice(0, 300)
     const photo = typeof r.photo === 'string' ? r.photo.trim().slice(0, 40) : ''
-    moments.push({ start_ms: Math.round(start), end_ms: Math.round(end), queries, said, indian: r.indian === true, ...(photo ? { photo } : {}) })
-    if (moments.length >= max) break
+    const p = Math.round(Number(r.priority))
+    moments.push({ start_ms: Math.round(start), end_ms: Math.round(end), queries, said, indian: r.indian === true, ...(photo ? { photo } : {}), priority: p >= 1 && p <= 3 ? p : 2 })
   }
-  return moments.sort((x, y) => x.start_ms - y.start_ms)
+  const cap = Number.isFinite(max) ? max * 3 : Math.min(MOMENTS_MAX, Math.max(2, Math.ceil(dur / 5000)))
+  // too many: the highest priority, then the earliest
+  const kept = moments.length <= cap ? moments
+    : [...moments].sort((x, y) => (y.priority ?? 2) - (x.priority ?? 2) || x.start_ms - y.start_ms).slice(0, cap)
+  return kept.sort((x, y) => x.start_ms - y.start_ms)
 }
 
 // ── Stricter picking (user, 2026-12-14: "Indian mother son bonding" got a monkey with its babies) ──
@@ -230,7 +254,16 @@ const CHOOSE_HOW: Record<BrollLevel, string> = {
 type Match = 'exact' | 'clear' | 'loose' | 'none'
 const TAKES: Record<BrollLevel, Match[]> = { 1: ['exact'], 2: ['exact', 'clear'], 3: ['exact', 'clear'], 4: ['exact', 'clear', 'loose'], 5: ['exact', 'clear', 'loose'] }
 
-export async function chooseBroll(moments: Array<{ said: string; queries: string[]; indian?: boolean; photo?: string; candidates: StockCandidate[] }>, ask: BrollAsk = askGemini, level: BrollLevel = BROLL_LEVEL_DEFAULT): Promise<Array<number | null>> {
+type ChooseMoment = { said: string; queries: string[]; indian?: boolean; photo?: string; candidates: StockCandidate[] }
+/** One moment's pick with its grade, and what a viewer should see there (Gemini's "needs") */
+export interface GradedPick { pick: number | null; match: Match | null; needs: string }
+
+export async function chooseBroll(moments: ChooseMoment[], ask: BrollAsk = askGemini, level: BrollLevel = BROLL_LEVEL_DEFAULT): Promise<Array<number | null>> {
+  return (await gradeBroll(moments, ask, level)).map(g => g.pick)
+}
+
+/** chooseBroll's answer with the grade and "needs" of each pick (one Gemini call) */
+export async function gradeBroll(moments: ChooseMoment[], ask: BrollAsk = askGemini, level: BrollLevel = BROLL_LEVEL_DEFAULT): Promise<GradedPick[]> {
   const parts: GeminiPart[] = []
   const shown: number[][] = []
   for (const [mi, m] of moments.entries()) {
@@ -249,12 +282,13 @@ export async function chooseBroll(moments: Array<{ said: string; queries: string
     }
     shown.push(ok)
   }
-  if (!shown.some(s => s.length)) return moments.map(() => null)
+  if (!shown.some(s => s.length)) return moments.map(() => ({ pick: null, match: null, needs: '' }))
   parts.push({ text: `Each candidate picture is the first frame of a stock VIDEO, or a real PHOTO. It would fill the whole vertical video (cropped to its middle) for 2-3 seconds while the speaker, unseen, says the words of its moment.
 ${CHOOSE_HOW[level]}
 Never pick:
 - an animal, unless the speaker is talking about that animal (animals or objects never stand in for people: a monkey with its baby is not "a mother and son")
 - a picture whose main subject is a person's face (it would look like someone in the video), text or logos as the main subject, a map, a diagram or a drawing
+- a product with another brand's logo or name clearly visible (a generic phone, laptop or car is fine)
 - when the moment is about India: anything that does not clearly look Indian (Western people, families, offices, homes or streets are wrong)
 - anything unsafe for work.
 When a PHOTO shows the exact place, landmark, festival, dish or dance the speaker names, prefer it to a generic video.
@@ -267,14 +301,109 @@ Be honest in "match": a festival crowd is not a film villain, a busy street is n
 Return ONLY JSON: [{"moment": "M1", "needs": "...", "sees": "...", "match": "clear", "pick": "C2"}, {"moment": "M2", "needs": "...", "sees": "...", "match": "none", "pick": null}, ...], one entry per moment.` })
   const out = await ask(parts, { json: true, temperature: 0 })
   const match = out.match(/\[[\s\S]*\]/)
-  const raw = match ? (JSON.parse(match[0]) as Array<{ moment?: unknown; pick?: unknown; match?: unknown }>) : []
+  const raw = match ? (JSON.parse(match[0]) as Array<{ moment?: unknown; pick?: unknown; match?: unknown; needs?: unknown }>) : []
   return moments.map((_, mi) => {
     const r = raw.find(x => String(x.moment ?? '').replace(/\D/g, '') === String(mi + 1))
     const ci = typeof r?.pick === 'string' ? Number(r.pick.replace(/\D/g, '')) - 1 : NaN
     // a pick with no grade, or one this level does not take, is left out
-    const graded = typeof r?.match === 'string' && TAKES[level].includes(r.match.trim().toLowerCase() as Match)
-    return graded && Number.isInteger(ci) && shown[mi].includes(ci) ? ci : null
+    const grade = typeof r?.match === 'string' ? r.match.trim().toLowerCase() as Match : null
+    const ok = !!grade && TAKES[level].includes(grade) && Number.isInteger(ci) && shown[mi].includes(ci)
+    return { pick: ok ? ci : null, match: ok ? grade : null, needs: typeof r?.needs === 'string' ? r.needs.slice(0, 120) : '' }
   })
+}
+
+// ── Checked before it is placed (user, 2026-12-15: "look into the broll and then after verification only
+// place the broll") ────────────────────────────────────────────────────────────────────────────────────
+// The chooser sees a stock video's first frame only, and a video can turn into something else after it:
+// a chosen video is watched (its small preview file, to Gemini) before it is placed. A photo was already
+// judged from the picture that is shown. Anything that can't be checked is not placed.
+
+/** Biggest preview file sent to be watched */
+const WATCH_MAX_BYTES = 12 * 1024 * 1024
+/** Gemini, watching a video (AI Edit's other AI can't): the asker, for tests */
+export type BrollWatch = (input: GeminiPart[], opts: { json: true; temperature: number }) => Promise<string>
+
+/** Whether a chosen stock video, watched, really shows what the moment needs (false when it can't be checked) */
+export async function verifyVideo(m: { said: string; indian?: boolean }, c: StockCandidate, needs: string, watch: BrollWatch = askGemini): Promise<boolean> {
+  try {
+    const res = await fetch(c.preview || c.url, { signal: AbortSignal.timeout(30_000) })
+    if (!res.ok) throw new Error(`preview ${res.status}`)
+    const body = Buffer.from(await res.arrayBuffer())
+    if (!body.length || body.length > WATCH_MAX_BYTES) throw new Error(`preview of ${body.length} bytes`)
+    const out = await watch([
+      { text: `A vertical clip shows this stock video full screen for 2-3 seconds (its first 3 seconds) while the speaker, unseen, says (may be Telugu/Hindi/Tamil mixed with English): "${m.said}"
+A viewer should see: ${needs || 'what the speaker is talking about'}.${m.indian ? '\nThe talk is about India: what is shown must clearly look Indian.' : ''}
+Watch the video. Does its first 3 seconds clearly show that, all the way through — not something else, not a cut to another scene, no animal standing in for people, no person's face as the main subject, no text or logos as the main subject, nothing unsafe?
+Return ONLY JSON: {"shows": "what the video really shows (a few words)", "fits": true}` },
+      { inlineData: { mimeType: 'video/mp4', data: body.toString('base64') } },
+    ], { json: true, temperature: 0 })
+    const j = out.match(/\{[\s\S]*\}/)
+    return j ? (JSON.parse(j[0]) as { fits?: unknown }).fits === true : false
+  } catch (e) {
+    console.warn(`[broll] ${c.ref} could not be checked, not placed:`, e instanceof Error ? e.message : e)
+    return false
+  }
+}
+
+/**
+ * Which picks are placed: the best first — exact before clear before loose, then the higher priority,
+ * then the earlier — each only if it stays apartMs from every one placed, the B-roll stays within the
+ * level's share of the clip (the speaker on screen for the rest) and the level's number is not passed.
+ */
+export function selectBroll(items: Array<{ start_ms: number; end_ms: number; match: Match | null; priority?: number }>, clipMs: number, level: BrollLevel = BROLL_LEVEL_DEFAULT): boolean[] {
+  const { max, apartMs, share } = LEVELS[level]
+  const rank = (m: Match | null) => (m === 'exact' ? 0 : m === 'clear' ? 1 : m === 'loose' ? 2 : 9)
+  const order = items.map((_, i) => i).filter(i => !!items[i].match && TAKES[level].includes(items[i].match!))
+    .sort((a, b) => rank(items[a].match) - rank(items[b].match) || (items[b].priority ?? 2) - (items[a].priority ?? 2) || items[a].start_ms - items[b].start_ms)
+  const placed: number[] = []
+  let used = 0
+  for (const i of order) {
+    const x = items[i], len = x.end_ms - x.start_ms
+    if (placed.length >= max || used + len > share * clipMs) continue
+    if (placed.some(j => x.start_ms < items[j].end_ms + apartMs && items[j].start_ms < x.end_ms + apartMs)) continue
+    placed.push(i)
+    used += len
+  }
+  return items.map((_, i) => placed.includes(i))
+}
+
+/** Moments graded per call (each with up to a dozen pictures) */
+const GRADE_BATCH = 4
+
+/**
+ * The picks that get placed, per moment (null: none). Each moment's candidates are graded (Gemini looks
+ * at their pictures, 4 moments a call); the best that would be placed (selectBroll) are checked — a video
+ * is watched (verifyVideo) — and one that fails is dropped and the next best looked at, until what would
+ * be placed has all passed. `clipMs`: the clip's length (the moments' times are clip-relative).
+ */
+export async function chooseAndVerify(moments: Array<ChooseMoment & { start_ms: number; end_ms: number; priority?: number }>, clipMs: number,
+  ask: BrollAsk = askGemini, level: BrollLevel = BROLL_LEVEL_DEFAULT, watch: BrollWatch = askGemini): Promise<Array<number | null>> {
+  const batches: number[][] = []
+  for (let i = 0; i < moments.length; i += GRADE_BATCH) batches.push(moments.slice(i, i + GRADE_BATCH).map((_, k) => i + k))
+  const graded: GradedPick[] = new Array(moments.length)
+  await Promise.all(batches.map(async b => {
+    const got = await gradeBroll(b.map(i => moments[i]), ask, level).catch(e => {
+      console.warn('[broll] grading failed for', b.length, 'moments:', e instanceof Error ? e.message : e)
+      return b.map(() => ({ pick: null, match: null, needs: '' }))
+    })
+    b.forEach((i, k) => { graded[i] = got[k] })
+  }))
+  const checked = new Map<number, boolean>()
+  for (let round = 0; round < 4; round++) {
+    const items = moments.map((m, i) => ({ start_ms: m.start_ms, end_ms: m.end_ms, priority: m.priority, match: checked.get(i) === false ? null : graded[i].match }))
+    const chosen = selectBroll(items, clipMs, level)
+    const todo = chosen.flatMap((on, i) => (on && !checked.has(i) ? [i] : []))
+    if (!todo.length) return chosen.map((on, i) => (on ? graded[i].pick : null))
+    await Promise.all(todo.map(async i => {
+      const c = moments[i].candidates[graded[i].pick!]
+      const ok = c.kind === 'photo' || await verifyVideo(moments[i], c, graded[i].needs, watch)
+      if (!ok) console.log(`[broll] "${moments[i].queries[0]}": ${c.ref} did not pass its check, not placed`)
+      checked.set(i, ok)
+    }))
+  }
+  // (rounds used up: only what has passed)
+  const items = moments.map((m, i) => ({ start_ms: m.start_ms, end_ms: m.end_ms, priority: m.priority, match: checked.get(i) === true ? graded[i].match : null }))
+  return selectBroll(items, clipMs, level).map((on, i) => (on ? graded[i].pick : null))
 }
 
 /** A candidate's picture as base64 JPEG (null when it can't be fetched) */
@@ -320,6 +449,20 @@ async function searchPexels(query: string): Promise<StockCandidate[]> {
 type PixabayFile = { url: string; width: number; height: number; thumbnail?: string }
 type PixabayHit = { id: number; tags?: string; duration?: number; isAiGenerated?: boolean; isLowQuality?: boolean; videos: Record<string, PixabayFile> }
 const pixabayCache = new Map<string, { at: number; hits: PixabayHit[] }>()
+/**
+ * Pixabay allows ~100 searches a minute for its key (2026-12-15: with no fixed number of moments a
+ * Make my clips run can ask far more): at most PIXABAY_PER_MIN start in any minute here, the rest wait
+ */
+const PIXABAY_PER_MIN = 80, PIXABAY_RETRY_MS = 20_000
+const pixabayStarts: number[] = []
+async function pixabayTurn(): Promise<void> {
+  for (;;) {
+    const now = Date.now()
+    while (pixabayStarts.length && now - pixabayStarts[0] >= 60_000) pixabayStarts.shift()
+    if (pixabayStarts.length < PIXABAY_PER_MIN) { pixabayStarts.push(now); return }
+    await new Promise(r => setTimeout(r, pixabayStarts[0] + 60_000 - now + 50))
+  }
+}
 
 /**
  * Pixabay results with a file of at least 720p, vertical videos first (the API has no orientation
@@ -331,7 +474,13 @@ async function searchPixabay(query: string): Promise<StockCandidate[]> {
   if (!hits || Date.now() - hits.at > 24 * 3600_000) {
     const base = process.env.PIXABAY_API_URL ?? 'https://pixabay.com'
     const params = new URLSearchParams({ key: process.env.PIXABAY_API_KEY!, q: query.slice(0, 100), safesearch: 'true', per_page: '20' })
-    const res = await fetch(`${base}/api/videos/?${params}`)
+    await pixabayTurn()
+    let res = await fetch(`${base}/api/videos/?${params}`)
+    // refused for its per-minute limit: once more, a little later
+    if (res.status === 429) {
+      await new Promise(r => setTimeout(r, PIXABAY_RETRY_MS))
+      res = await fetch(`${base}/api/videos/?${params}`)
+    }
     if (!res.ok) throw new Error(`Pixabay ${res.status}`)
     hits = { at: Date.now(), hits: ((await res.json()) as { hits?: PixabayHit[] }).hits ?? [] }
     pixabayCache.set(key, hits)
