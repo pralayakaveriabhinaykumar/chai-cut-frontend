@@ -15,6 +15,8 @@ import type { AiBrollInfo } from '@/lib/aiBrolls'
  */
 
 export interface AiBrollSuggestion {
+  /** Where the pick's subject is (0 left … 1 right): its vertical slice goes there */
+  focus_x?: number | null
   start_ms: number; end_ms: number
   said: string
   queries: string[]
@@ -98,9 +100,9 @@ export const BROLL_LEVEL_NAMES = ['Minimal', 'Light', 'Balanced', 'Rich', 'Max']
 const LEVEL_NOTES = [
   'At most 1 B-roll: only the clearest moment, and only a near-perfect match',
   'Up to 2 B-rolls, clear matches only',
-  'Up to 3 B-rolls, clear matches only — as Make my clips',
-  'Up to 5 B-rolls, closer together: a picture of the general idea is fine',
-  'Up to 8 B-rolls: every moment a picture can show',
+  'Every clear moment, each checked before it goes in; you stay on screen at least 60% — as Make my clips',
+  'More moments, closer together: a picture of the general idea is fine; you stay on screen at least half',
+  'Every moment a picture can show; you stay on screen at least 40%',
 ]
 
 /** The 5-step slider: blue up to the knob, a dot at each step (drag, click a step, or the arrow keys) */

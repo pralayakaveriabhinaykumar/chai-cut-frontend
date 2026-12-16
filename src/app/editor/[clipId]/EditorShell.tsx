@@ -127,7 +127,7 @@ import { toast, dismissToast, showOnScreen, watchActivity } from '@/components/n
 import { TransitionsPanel, TRANSITION_DEFAULT_MS, TRANSITION_KINDS, playedTransitionMs, type TransitionJoin } from '@/components/editor/TransitionsPanel'
 import { transcriptWindowQuery } from '@/modules/editor/transcriptWindow'
 import { AiBrollPanel, type AiBrollSuggestion, type AiBrollInClip } from '@/components/editor/AiBrollPanel'
-import { cleanAiBrolls, withAiBrolls, aiBrollCredits, type AiBrollInfo } from '@/lib/aiBrolls'
+import { cleanAiBrolls, withAiBrolls, aiBrollCredits, brollView, type AiBrollInfo } from '@/lib/aiBrolls'
 
 type Tool = 'format' | 'subjects' | 'hook' | 'frames' | 'captions' | 'transitions' | 'text' | 'templates' | 'media' | 'brolls' | 'music' | 'cleanup' | 'post' | 'thumbnail' | 'brand' | 'graphic' | 'effects'
 /** Media: the user's imported media, or Library (stock footage) */
@@ -6597,9 +6597,10 @@ export function EditorShell({
   }
 
   /** One stock video or Commons photo put in full screen over [start, end]: its id (the B-roll part or the photo) */
-  async function putAiBroll(c: AiBrollInfo['alts'][number], start: number, end: number): Promise<string> {
+  /** (`focusX`: where the pick's subject is — its slice goes there; unknown: the middle) */
+  async function putAiBroll(c: AiBrollInfo['alts'][number], start: number, end: number, focusX: number | null = null): Promise<string> {
     if (c.kind === 'photo') {
-      const res = await fetch('/api/stock/photos/reel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ref: c.ref }) })
+      const res = await fetch('/api/stock/photos/reel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ref: c.ref, ...(focusX != null ? { focus_x: focusX } : {}) }) })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error ?? 'Could not add that photo')
       const id = crypto.randomUUID()
@@ -6612,7 +6613,7 @@ export function EditorShell({
       return id
     }
     const videoId = await importStock(c)
-    return placeBroll(videoId, start, end, 'broll', freeTrack(start, end))
+    return placeBroll(videoId, start, end, 'broll', freeTrack(start, end), 0, brollView(c.width, c.height, focusX))
   }
 
   async function addAiBroll(index: number, alt: number) {
@@ -6623,7 +6624,8 @@ export function EditorShell({
     if (end - start < 500 || rangeBlocked(start, end)) return
     setAiBusy(`s${index}`)
     try {
-      const id = await putAiBroll(c, start, end)
+      // (the AI's own pick: its slice on the subject it was checked for)
+      const id = await putAiBroll(c, start, end, alt === s.at ? s.focus_x ?? null : null)
       setAiBrolls({ ...aiBrollsRef.current, [id]: {
         kind: c.kind === 'photo' ? 'photo' : 'video', start_ms: start, end_ms: end, said: s.said, queries: s.queries,
         ...(s.photo ? { photo: s.photo } : {}), alts: s.alts, at: alt,

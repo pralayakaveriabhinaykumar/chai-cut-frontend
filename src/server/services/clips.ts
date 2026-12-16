@@ -668,8 +668,9 @@ const num = (v: unknown, lo: number, hi: number) => typeof v === 'number' && isF
 // photo (the ones importPhoto accepts; 2026-12-14), and which one it shows
 const STOCK_REF = /^((pixabay|pexels):\d+|coverr:[A-Za-z0-9_-]{1,64})$/
 const STOCK_HOST = /(^|\.)(pixabay\.com|pexels\.com|coverr\.co)$/
-const PHOTO_REF = /^wikimedia:\d+$/
-const PHOTO_HOST = /^(upload|thumb)\.wikimedia\.org$/
+// (an Unsplash photo too, 2026-12-15: its own picture host)
+const PHOTO_REF = /^(wikimedia:\d+|unsplash:[A-Za-z0-9_-]{1,32})$/
+const PHOTO_HOST = /^((upload|thumb)\.wikimedia\.org|images\.unsplash\.com)$/
 export function cleanBroll(b: unknown): BrollPick | null {
   const x = b as Partial<BrollPick> | null | undefined
   if (!x || !Array.isArray(x.alts)) return null
