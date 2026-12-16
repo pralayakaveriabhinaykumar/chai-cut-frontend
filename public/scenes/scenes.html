@@ -615,18 +615,31 @@ T.big_word = (d, dur) => {
 
 T.sticker = (d, dur) => {
   const r = band({ position: d.position || 'top', place: d.place }); if (!d.place) r.style.alignItems = d.side === 'left' ? 'flex-start' : d.side === 'center' ? 'center' : 'flex-end'
-  const s = el('div', 'head', d.text || ''); Object.assign(s.style, { fontSize: px(80), background: 'var(--accent)', color: 'var(--onAccent)', padding: `${px(18)} ${px(36)}`,
-    borderRadius: `calc(var(--radius) * 0.4)`, border: `${px(5)} solid var(--bg)`, boxShadow: `${px(10)} ${px(10)} 0 var(--bg)` })
+  // (user, 16 Dec 2026: "those stickers need to be more good" — bigger, a chunky 3D edge in the accent's own dark, a soft
+  // drop shadow and one shine sweeping across; an optional small kicker line above the words)
+  const s = el('div', 'head', d.text || ''); Object.assign(s.style, { fontSize: px(108), lineHeight: '1.0', background: 'var(--accent)', color: 'var(--onAccent)',
+    padding: `${px(24)} ${px(46)} ${px(28)}`, borderRadius: `calc(var(--radius) * 0.5)`, border: 'none', position: 'relative', overflow: 'hidden',
+    boxShadow: `0 ${px(14)} 0 color-mix(in srgb, var(--accent) 55%, #000), 0 ${px(30)} ${px(60)} rgba(0,0,0,0.5)` })
+  const shine = el('div'); Object.assign(shine.style, { position: 'absolute', inset: '0', pointerEvents: 'none',
+    background: 'linear-gradient(105deg, transparent 35%, rgba(255,255,255,0.55) 50%, transparent 65%)', transform: 'translateX(-120%)' })
+  if (d.kind !== 'tag') s.append(shine)
+  let kick = null
+  if (d.kicker && d.kind !== 'tag') {
+    kick = el('div', 'body', d.kicker); Object.assign(kick.style, { fontSize: px(40), color: 'var(--text)', textShadow: `0 ${px(3)} ${px(12)} rgba(0,0,0,0.7)`,
+      marginBottom: px(14), letterSpacing: '0.04em', textTransform: 'uppercase' })
+  }
   // (kind "tag": a small flat label — the reference reels' "prompt 01" sticky note: the bright accent, dark small type in
   // the look's small font, no tilt, no border)
-  if (d.kind === 'tag') Object.assign(s.style, { fontSize: px(40), padding: `${px(8)} ${px(18)}`, borderRadius: px(4), border: 'none', boxShadow: 'none',
+  if (d.kind === 'tag') Object.assign(s.style, { fontSize: px(50), padding: `${px(10)} ${px(22)}`, borderRadius: px(4), border: 'none', boxShadow: 'none',
     background: (look.palette && look.palette.accent_on_video) || 'var(--accent)', color: '#111114', fontFamily: "'TyS', 'Body', sans-serif", textTransform: 'none', letterSpacing: '0.02em' })
-  fit(s, 900)
-  r.append(s)
-  const tilt = d.kind === 'tag' ? 0 : d.side === 'left' ? -6 : 6
+  fit(s, 940)
+  if (kick) { const w = el('div'); Object.assign(w.style, { display: 'flex', flexDirection: 'column', alignItems: 'inherit' }); w.append(kick, s); r.append(w) } else r.append(s)
+  const tilt = d.kind === 'tag' ? 0 : d.side === 'left' ? -5 : d.side === 'center' ? -3 : 5
   return t => {
     const p = prog(t, 0, 480 * F.dur), v = back(p)
-    s.style.opacity = clamp(p * 3); s.style.transform = d.kind === 'tag' ? `translateY(${px((1 - v) * 14)})` : `rotate(${tilt + Math.sin(t / 500) * 1.5}deg) scale(${0.3 + 0.7 * v})`
+    s.style.opacity = clamp(p * 3); s.style.transform = d.kind === 'tag' ? `translateY(${px((1 - v) * 14)})` : `rotate(${tilt + Math.sin(t / 500) * 1.2}deg) scale(${0.3 + 0.7 * v})`
+    if (kick) { const q = prog(t, 220, 360 * F.dur); kick.style.opacity = clamp(q * 2); kick.style.transform = `translateY(${px((1 - F.ease(q)) * 20)})` }
+    shine.style.transform = `translateX(${-120 + 240 * F.ease(prog(t, 420, 700 * F.dur))}%)`
   }
 }
 
