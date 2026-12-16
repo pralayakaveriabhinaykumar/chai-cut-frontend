@@ -9,7 +9,8 @@ import type { FrameSettings } from '@chai-cut/shared'
  */
 
 /** A credit line this feature writes (only these are ever taken out again) */
-const CREDIT_LINE = /^Photo: .+ · Wikimedia Commons$/
+// (Unsplash's too, 2026-12-16: "Photo: Name · Unsplash")
+const CREDIT_LINE = /^Photo: .+ · (Wikimedia Commons|Unsplash)$/
 
 /** The credit lines of the Commons photos the clip's B-roll shows, each once, in time order */
 export function brollPhotoCredits(segments: Array<{ start_ms?: number; frame?: FrameSettings | null }>): string[] {

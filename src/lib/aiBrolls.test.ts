@@ -86,3 +86,17 @@ test('the editor puts an AI B-roll on the same slice as Make my clips (brollPick
   }
   assert.deepEqual(brollView(1920, 1080, 0.1), { x: 0, y: 0, w: 0.3164, h: 1 })
 })
+
+test('AI-enhanced B-roll (2026-12-16): a library photo shown as a zooming shot is credited, Unsplash too; an AI picture has no credit', () => {
+  const unsplash = {
+    ref: 'unsplash:abc123', provider: 'unsplash', kind: 'photo', title: 'rupee notes', preview: '',
+    thumb: 'https://images.unsplash.com/photo-1?w=360&h=640&fit=crop', url: 'https://images.unsplash.com/photo-1?w=1080&h=1920&fit=crop',
+    width: 1080, height: 1920, duration: 0, credit: 'Ravi Kumar · Unsplash',
+  }
+  const all = cleanAiBrolls({
+    zoom: { kind: 'video', start_ms: 3000, end_ms: 5500, said: 's', queries: ['rupee notes'], alts: [unsplash], at: 0 },
+    ai: { kind: 'video', start_ms: 8000, end_ms: 10500, said: 's', queries: ['a worried man at home'], alts: [], at: 0 },
+    hiddenZoom: { kind: 'video', start_ms: 12000, end_ms: 14000, said: 's', queries: ['q'], alts: [photo(4, 'Y · CC0 · Wikimedia Commons')], at: 0 },
+  })
+  assert.deepEqual(aiBrollCredits(all, id => id !== 'hiddenZoom'), ['Photo: Ravi Kumar · Unsplash'])
+})

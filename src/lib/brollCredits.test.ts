@@ -38,3 +38,13 @@ test('the post caption keeps exactly the credits shown: a swapped-away photo\'s 
   // the user's own "Photo:" line (not ours) is never taken out
   assert.equal(syncPhotoCredits('Photo: me at Charminar', []), 'Photo: me at Charminar')
 })
+
+test('Unsplash credit lines are written and taken out like Commons ones (2026-12-16)', () => {
+  const uns = 'Photo: Ravi Kumar · Unsplash'
+  const made = `Money talk #telugu\n\n${uns}`
+  assert.equal(syncPhotoCredits(made, [uns]), made)
+  assert.equal(syncPhotoCredits(made, []).trim(), 'Money talk #telugu')
+  assert.equal(syncPhotoCredits(made, [sita]), `Money talk #telugu\n\n${sita}`)
+  // a line the user wrote is never taken out
+  assert.ok(syncPhotoCredits('Shot on Unsplash', []).includes('Shot on Unsplash'))
+})

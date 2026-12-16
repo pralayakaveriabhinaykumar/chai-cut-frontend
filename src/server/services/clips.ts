@@ -417,7 +417,11 @@ export async function saveClip(userId: string, clipId: string, input: SaveClipIn
     // The credits of the B-roll's Commons photos in the post caption, as the clip now shows them (a Swap
     // to or from a photo changes them); a clip that never had any is left alone. Old B-roll: frame photos;
     // full-screen AI B-roll (2026-12-14): its photos still in the clip and shown (lib/aiBrolls.ts)
-    const shownPhotos = new Set(overlays.filter(o => !o.hidden).map(o => o.id))
+    // (shown: a photo layer, or a part — an AI-enhanced B-roll shot, 2026-12-16, is a part of its own)
+    const shownPhotos = new Set([
+      ...overlays.filter(o => !o.hidden).map(o => o.id),
+      ...segRows.filter((_, i) => !sortedSegments[i].hidden).map(r => r.id),
+    ])
     const credits = [...new Set([
       ...brollPhotoCredits(segRows.map((r, i) => ({ start_ms: r.start_ms, frame: sortedSegments[i].frame ? cleanFrame(sortedSegments[i].frame!) : null }))),
       ...aiBrollCredits(cleanAiBrolls((body.layers as { aiBrolls?: unknown } | null | undefined)?.aiBrolls), id => shownPhotos.has(id)),
@@ -877,7 +881,8 @@ export async function regenerateClipText(userId: string, clipId: string) {
   const [frames, [note], photos] = await Promise.all([
     sql<{ start_ms: number; frame: FrameSettings | null }[]>`SELECT start_ms, frame FROM segments WHERE clip_id = ${clipId} AND frame IS NOT NULL`,
     sql<{ layers: { aiBrolls?: unknown } | null }[]>`SELECT to_jsonb(c)->'layers' AS layers FROM clips c WHERE c.id = ${clipId}`,
-    sql<{ id: string }[]>`SELECT id FROM overlays o WHERE o.clip_id = ${clipId} AND COALESCE((to_jsonb(o)->>'hidden')::boolean, false) = false`,
+    sql<{ id: string }[]>`SELECT id FROM overlays o WHERE o.clip_id = ${clipId} AND COALESCE((to_jsonb(o)->>'hidden')::boolean, false) = false
+      UNION ALL SELECT id FROM segments s WHERE s.clip_id = ${clipId} AND COALESCE((to_jsonb(s)->>'hidden')::boolean, false) = false`,
   ])
   const shown = new Set(photos.map(p => p.id))
   const credits = [...new Set([...brollPhotoCredits(frames), ...aiBrollCredits(cleanAiBrolls(note?.layers?.aiBrolls), id => shown.has(id))])]

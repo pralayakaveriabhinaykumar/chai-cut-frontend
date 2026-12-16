@@ -221,6 +221,10 @@ const AUTO_OPTIONS_KEY = 'clipboard.makeOptions'
 // B-rolls (back on the card, user 2026-11-24; parked 2026-10-29): free stock footage on top while the speaker
 // talks below, only where it fits what is said (the worker: lib/broll.ts). Off by default; remembered per browser
 const AUTO_BROLL_KEY = 'clipboard.makeBroll'
+// AI-enhanced B-roll (2026-12-16): pictures made for the clip (people, situations) + real photos for named things,
+// with zoom. Shown only where the website has NEXT_PUBLIC_AI_BROLL=on (the worker also needs AI_BROLL=on).
+const AI_BROLL_SHOWN = process.env.NEXT_PUBLIC_AI_BROLL === 'on'
+const AUTO_BROLL_AI_KEY = 'clipboard.makeBrollAi'
 // true: Make my clips' B-rolls show "Coming soon" with no switch, and are never asked for (user, 2026-11-29).
 // false = the switch is back as before (the remembered choice too) — switched on again 2026-12-14 (user: test on QA)
 const BROLL_SOON = false
@@ -498,6 +502,14 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
   }
   const [autoBroll, setAutoBroll] = useState(false)
   useEffect(() => { try { setAutoBroll(localStorage.getItem(AUTO_BROLL_KEY) === 'on') } catch { /* storage blocked */ } }, [])
+  const [brollAi, setBrollAi] = useState(false)
+  useEffect(() => { try { setBrollAi(localStorage.getItem(AUTO_BROLL_AI_KEY) === 'on') } catch { /* storage blocked */ } }, [])
+  function flipBrollAi() {
+    setBrollAi(on => {
+      try { localStorage.setItem(AUTO_BROLL_AI_KEY, on ? 'off' : 'on') } catch { /* storage blocked */ }
+      return !on
+    })
+  }
   function toggleBroll() {
     setAutoBroll(on => {
       try { localStorage.setItem(AUTO_BROLL_KEY, on ? 'off' : 'on') } catch { /* storage blocked */ }
@@ -1221,7 +1233,7 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          clip_count: count, add_broll: autoBroll && !BROLL_SOON, ...autoOpts, motion: true,
+          clip_count: count, add_broll: autoBroll && !BROLL_SOON, broll_ai: autoBroll && !BROLL_SOON && AI_BROLL_SHOWN && brollAi, ...autoOpts, motion: true,
           // (a kit bringing its captions / title: they're on, in its look — the own picks aren't sent)
           ...(capFromKit ? { captions: true } : {}), ...(titleFromKit ? { title: true } : {}),
           // (today's worker reads layouts as Split screen on / off: on when Split or Three may be used)
@@ -2138,7 +2150,16 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
                       <span className="mmc-li-name">B-rolls</span>
                       {BROLL_SOON
                         ? <span className="mmc-li-value"><span className="mmc-soon">Coming soon</span></span>
-                        : <span className="mmc-li-value">{autoBroll ? 'Stock footage on top' : 'Off'}</span>}
+                        : !autoBroll ? <span className="mmc-li-value">Off</span>
+                        : AI_BROLL_SHOWN
+                          // (one tap swaps the kind: stock footage only, or AI-enhanced)
+                          ? <button type="button" className="mmc-li-value" onClick={flipBrollAi}
+                              title={brollAi ? 'Pictures made for each moment + real photos, with zoom. Tap for stock footage only'
+                                : 'Stock videos and photos. Tap for AI-enhanced'}
+                              style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', color: 'inherit', font: 'inherit' }}>
+                              {brollAi ? 'AI-enhanced ⇄' : 'Stock footage ⇄'}
+                            </button>
+                          : <span className="mmc-li-value">Stock footage</span>}
                     </span>
                     {!BROLL_SOON && sw(autoBroll, 'B-rolls on the clips', toggleBroll)}
                   </div>

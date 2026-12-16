@@ -644,6 +644,8 @@ export interface MakeClipsOptions extends AutoClipOptions {
   search?: 'more' | 'new'
   /** The user agreed to pay for a search past the included ones */
   pay?: boolean
+  /** AI-enhanced B-roll (pictures made per moment + real photos); only counts with add_broll */
+  brollAi?: boolean
 }
 
 /**
@@ -724,6 +726,7 @@ export async function createAutoClips(userId: string, videoId: string, clipCount
     if (clipHold) await sql`UPDATE ai_edit_jobs SET export_included = true WHERE id = ${aiJob.id}`
     const payload = {
       ai_edit_job_id: aiJob.id, video_id: videoId, clip_count: count, add_broll: addBroll,
+      broll_ai: addBroll && options.brollAi === true,
       captions: options.captions !== false, title: options.title !== false,
       motion: options.motion !== false, layouts: options.layouts !== false,
       caption_language: options.captionLanguage === 'roman' ? 'roman' : 'native',

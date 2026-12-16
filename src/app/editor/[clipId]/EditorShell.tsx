@@ -6533,7 +6533,11 @@ export function EditorShell({
 
   /** The post caption keeps the shown Commons photos' credits — frame photos and full-screen AI ones (the save writes the same: services/clips.ts) */
   function syncCredits() {
-    const shown = new Set(useMediaStore.getState().overlays.filter(o => !o.hidden).map(o => o.id))
+    // (shown: a photo layer, or a part — an AI-enhanced B-roll shot is a part of its own)
+    const shown = new Set([
+      ...useMediaStore.getState().overlays.filter(o => !o.hidden).map(o => o.id),
+      ...useEditorStore.getState().segments.filter(s => !(s as { hidden?: boolean }).hidden).map(s => s.id),
+    ])
     const credits = [...new Set([...brollPhotoCredits(useEditorStore.getState().segments), ...aiBrollCredits(aiBrollsRef.current, id => shown.has(id))])]
     setPostText(p => {
       const next = syncPhotoCredits(p.post_caption, credits)

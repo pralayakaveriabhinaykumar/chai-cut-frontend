@@ -81,10 +81,11 @@ export function withAiBrolls<L extends object>(layers: L | null, aiBrolls: Recor
 export function aiBrollCredits(aiBrolls: Record<string, AiBrollInfo>, shown: (id: string) => boolean): string[] {
   const out: string[] = []
   for (const [id, b] of Object.entries(aiBrolls).sort((x, y) => x[1].start_ms - y[1].start_ms)) {
-    if (b.kind !== 'photo' || !shown(id)) continue
+    // (a photo — also one an AI-enhanced B-roll shows as a zooming shot: its candidate is a photo)
+    if ((b.kind !== 'photo' && b.alts[b.at]?.kind !== 'photo') || !shown(id)) continue
     const credit = b.alts[b.at]?.credit
     const line = credit ? `Photo: ${credit}` : ''
-    if (line && / · Wikimedia Commons$/.test(line) && !out.includes(line)) out.push(line)
+    if (line && / · (Wikimedia Commons|Unsplash)$/.test(line) && !out.includes(line)) out.push(line)
   }
   return out
 }

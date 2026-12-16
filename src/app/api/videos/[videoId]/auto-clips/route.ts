@@ -28,6 +28,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ vid
       titleStyle: body?.title_style, titleFont: body?.title_font,
       // 'new': look for new moments instead of making more from the saved ones; pay: agreed to its credits
       search: body?.search === 'new' ? 'new' : 'more', pay: body?.pay === true,
+      // AI-enhanced B-roll (only with add_broll; the worker also checks its own AI_BROLL switch)
+      brollAi: body?.broll_ai === true,
     }))
   } catch (err: unknown) {
     // (apiError keeps the 402 "this search costs N credits" details the page asks with)
