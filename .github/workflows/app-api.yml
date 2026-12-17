@@ -1,0 +1,21 @@
+# The phone app's API contract (src/app/api/app/v1, src/modules/appApi). Fails when a website change would break the
+# Shortcut app. No database or secrets needed.
+name: App API contract
+on:
+  push:
+    branches: [QA, main, 'feature/**']
+  pull_request:
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: npx tsc --noEmit
+      - name: App API contract tests
+        run: npx tsx --test src/modules/appApi/*.test.ts
