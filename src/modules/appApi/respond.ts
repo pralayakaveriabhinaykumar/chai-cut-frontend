@@ -2,8 +2,8 @@ import { NextResponse } from 'next/server'
 import type { z } from 'zod'
 
 /**
- * The app API's answers. A route answers through ok(), which checks the answer against its contract schema while
- * tests run (so a route can't drift from the contract), and error() for failures, always { error, code }.
+ * The app API's answers. A route answers through ok(), which checks the answer against its contract schema outside
+ * production (so a route can't drift from the contract), and fail() / error() for failures, always { error, code }.
  */
 export function ok<S extends z.ZodType>(schema: S, body: z.infer<S>, init?: ResponseInit) {
   if (process.env.NODE_ENV !== 'production') schema.parse(body)
@@ -12,4 +12,29 @@ export function ok<S extends z.ZodType>(schema: S, body: z.infer<S>, init?: Resp
 
 export function error(status: number, message: string, code?: string) {
   return NextResponse.json({ error: message, ...(code ? { code } : {}) }, { status })
+}
+
+/**
+ * Any thrown error as an app answer. Errors made to be read (a status below 500, or expose) keep their message and
+ * code; anything else is a plain "Something went wrong" (database details never reach the app) and is logged.
+ */
+export function fail(err: unknown) {
+  const e = err as { message?: string; status?: number; code?: string; expose?: boolean }
+  const status = typeof e?.status === 'number' ? e.status : 500
+  if (status >= 500 && !e.expose) {
+    console.error('[app-api]', err)
+    return error(status, 'Something went wrong. Please try again.', 'server_error')
+  }
+  return error(status, e.message ?? 'Something went wrong', typeof e.code === 'string' ? e.code : undefined)
+}
+
+/** The request's JSON body, checked against its schema: a 400 with the first problem when it doesn't fit */
+export async function body<S extends z.ZodType>(req: Request, schema: S): Promise<z.infer<S>> {
+  const raw = await req.json().catch(() => undefined)
+  const parsed = schema.safeParse(raw)
+  if (!parsed.success) {
+    const first = parsed.error.issues[0]
+    throw Object.assign(new Error(first ? `${first.path.join('.') || 'body'}: ${first.message}` : 'Invalid request'), { status: 400, code: 'bad_request' })
+  }
+  return parsed.data
 }

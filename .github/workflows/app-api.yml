@@ -17,5 +17,5 @@ jobs:
       - run: npm ci
       - name: Typecheck
         run: npx tsc --noEmit
-      - name: App API contract tests
-        run: npx tsx --test src/modules/appApi/*.test.ts
+      - name: App API contract, token and sign-in tests (the database ones skip here; run them against QA)
+        run: npx tsx --test src/modules/appApi/*.test.ts src/modules/auth/apple.test.ts src/modules/auth/google.test.ts
