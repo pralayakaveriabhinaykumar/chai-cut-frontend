@@ -166,8 +166,11 @@ interface Props {
   initialCredits?: CreditsInfo | null
   initialBrandKits?: BrandKitsLoad
   /** The timeline tools show their little loop on hover (true until the account's first finished export, or as
-   *  the Guide page's switch says); false: just their name and shortcut (server/services/toolGuides.ts) */
-  toolGuideLoops?: boolean
+   *  the Guide page's switch says); false: nothing on hover (server/services/toolGuides.ts).
+   *  true: each tool's popup only its first 2 hovers, then nothing (ToolHints); 'always': the Guide's switch is on, every time */
+  toolGuideLoops?: boolean | 'always'
+  /** The account, so each tool's "loop shown" count is the account's own (ToolHints, this browser) */
+  toolGuideWho?: string
   /** A Make my clips clip never exported: its export is in its price (user, 2026-11-21), so no credits shown or charged */
   exportIncluded?: boolean
   /** Hooks are switched on (HOOKS=on, told by the page): the Hook tool shows at once, not after its first load */
@@ -299,8 +302,8 @@ const TOOLS: { id: Tool; label: string; title: string; hint: React.ReactNode; ic
     icon: <><rect x="2.5" y="5" width="15" height="14" rx="2.5" stroke="currentColor" strokeWidth="1.8" fill="none" /><path d="M8 9.5v5l4-2.5z" fill="currentColor" /><path d="M19.5 2.5l.7 1.6 1.6.7-1.6.7-.7 1.6-.7-1.6-1.6-.7 1.6-.7z" fill="currentColor" /></>,
   },
   {
-    id: 'music', label: 'Music', title: 'Music',
-    hint: 'Add background music under your clip and set how loud it is. It gets quieter by itself while someone is talking.',
+    id: 'music', label: 'Music', title: 'Music & sounds',
+    hint: 'Pick music and sound effects from the library, or add your own. Music gets quieter by itself while someone is talking.',
     icon: <><path d="M9 18V5l12-2v13" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" fill="none" /><circle cx="6" cy="18" r="3" stroke="currentColor" strokeWidth="1.8" fill="none" /><circle cx="18" cy="16" r="3" stroke="currentColor" strokeWidth="1.8" fill="none" /></>,
   },
   {
@@ -348,7 +351,7 @@ type AutoRecord = { mode: AutoMode; places: Array<[number, number, string]>; gro
 export function EditorShell({
   clip: savedClip, aiMade = null, videoUrl, words: initialWords, initialSegments,
   initialCaptionStyles, initialTextOverlays, initialAudioTracks, initialTransitions, initialOverlays,
-  initialMusicUrls, initialOriginalSound, initialBrand, initialCredits, initialBrandKits, backStart, toolGuideLoops = true, exportIncluded = false, openTool, hooksEnabled = false, initialHooks,
+  initialMusicUrls, initialOriginalSound, initialBrand, initialCredits, initialBrandKits, backStart, toolGuideLoops = true, toolGuideWho, exportIncluded = false, openTool, hooksEnabled = false, initialHooks,
 }: Props) {
   // The picture inside the video's black bars (none: the whole frame): the views the editor makes keep inside it
   setFramePicture(pictureOrWhole((savedClip as { picture_box?: Parameters<typeof pictureOrWhole>[0] }).picture_box))
@@ -2400,7 +2403,8 @@ export function EditorShell({
     // Stored as "<id>--<the file's name>": just the name (older files have only the id)
     const file = (t.storage_path.split('/').pop() ?? '').replace(/\.[a-z0-9]+$/i, '')
     const name = file.replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(--)?/i, '')
-    return name || 'Music'
+    // (the spaces of a name are stored as dashes; CC-BY marks an old sound that needs a credit)
+    return name.replace(/-(?!BY$)/g, ' ') || 'Music'
   }
   /** Where a music track stops on the clip's timeline */
   const musicEnd = (t: AudioTrack) => t.end_ms
@@ -8824,7 +8828,7 @@ export function EditorShell({
                 onCreditsChanged={refreshCredits}
                 onReady={hooksReady} onUse={putHookFirst} onRemove={removeHook} beforeMake={saveBeforeHook}
                 titleScript={hookTitleScript} onTitleScript={changeHookTitleScript}
-                captionsBusy={transcribing || retranscribing} />
+                captionsBusy={transcribing || retranscribing} noCaptions={words.length === 0} />
             )}
 
             {tool === 'subjects' && (
@@ -9129,7 +9133,7 @@ export function EditorShell({
               <AudioMixerPanel tracks={audioTracks} nameOf={musicName}
                 selectedId={pickedMusicId} onSelect={pickMusic}
                 currentTimeMs={currentTimeMs} clipLengthMs={clipLengthMs} durations={musicDurations}
-                onAddTrack={addMusicTrack} onAddSound={addLibrarySound}
+                onAddTrack={addMusicTrack} onAddSound={addLibrarySound} onListen={pause}
                 onRecord={() => setVoiceRecOpen(true)}
                 uploads={musicUploads}
                 missing={t => !isMainAudio(t) && !t.storage_path.startsWith('audio/') && !musicEls.current.has(t.id)}
@@ -9642,7 +9646,7 @@ export function EditorShell({
       <div ref={transportRef} className="ed-transport shrink-0 flex items-center gap-2 px-3"
         style={{ height: 46, background: 'var(--ed-panel)', borderRadius: timelineHidden ? 11 : '11px 11px 0 0' }}>
         {/* Hover a tool: a small loop of what it does, its name and shortcut (user, 2026-11-19) */}
-        <ToolHints barRef={transportRef} loops={toolGuideLoops} />
+        <ToolHints barRef={transportRef} loops={toolGuideLoops} who={toolGuideWho} />
         {/* Left: timeline tools */}
         <div className="ed-transport-tools justify-self-start min-w-0 flex items-center gap-1">
           {/* Show / hide the timeline. The icon is the editor with its bottom panel (the timeline)

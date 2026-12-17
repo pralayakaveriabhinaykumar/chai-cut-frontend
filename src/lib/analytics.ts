@@ -161,7 +161,6 @@ export const API_EVENTS: ApiEvent[] = [
   { method: 'GET', path: at('memes/imgflip'), event: 'media_search', params: () => ({ kind: 'meme' }) },
   { method: 'POST', path: at('overlays/upload'), event: 'media_add', params: () => ({ source: 'upload' }) },
   { method: 'DELETE', path: at('media'), event: 'media_delete' },
-  { method: 'GET', path: at('audio/library/search'), event: 'media_search', params: () => ({ kind: 'music' }) },
   { method: 'POST', path: at('audio/library/import'), event: 'music_add', params: () => ({ source: 'library' }) },
   { method: 'POST', path: at('audio/upload'), event: 'music_add', params: () => ({ source: 'upload' }) },
   // Brand kits

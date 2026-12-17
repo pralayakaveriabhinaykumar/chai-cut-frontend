@@ -4,13 +4,17 @@ import { useEffect, useRef, useState } from 'react'
 import type { AudioTrack } from '@chai-cut/shared'
 import { EmptyState } from './EditorTour'
 import { TimeRange } from './ItemTimeRange'
+import { SoundLibrary } from './SoundLibrary'
 import { CC_BY_SUFFIX, type SoundItem, type SoundKind } from '@/modules/editor/soundCatalog'
 
 interface Props {
   tracks: AudioTrack[]
   onAddTrack: (file: File) => void
-  /** A sound picked in the sound library (stored, then put on the clip at the playhead) */
+  /** A sound picked in the sound library (stored, then put on the clip at the playhead). Without it
+      (the phone editor) there is no library: just the tracks */
   onAddSound?: (item: SoundItem, kind: SoundKind) => Promise<void>
+  /** A library sound starts playing: the editor's own playback stops */
+  onListen?: () => void
   onUpdateTrack: (id: string, updates: Partial<AudioTrack>) => void
   onRemoveTrack: (id: string) => void
   /** The track picked on the timeline (or here): highlighted, with its timing */
@@ -36,7 +40,7 @@ interface Props {
 /** Any audio file, or a video (its sound is used) */
 const MUSIC_ACCEPT = 'audio/*,video/*'
 
-export function AudioMixerPanel({ tracks, onAddTrack, onUpdateTrack, onRemoveTrack, selectedId = null, onSelect, currentTimeMs = 0, clipLengthMs, durations = {}, nameOf, uploads = {}, missing, onReadd, notice, onRecord }: Props) {
+export function AudioMixerPanel({ tracks, onAddTrack, onAddSound, onListen, onUpdateTrack, onRemoveTrack, selectedId = null, onSelect, currentTimeMs = 0, clipLengthMs, durations = {}, nameOf, uploads = {}, missing, onReadd, notice, onRecord }: Props) {
   const fileInputRef = useRef<HTMLInputElement>(null)
   // "Re-add this song": which track the picked file is for
   const readdRef = useRef<HTMLInputElement>(null)
@@ -45,6 +49,19 @@ export function AudioMixerPanel({ tracks, onAddTrack, onUpdateTrack, onRemoveTra
   useEffect(() => {
     if (selectedId) listRef.current?.querySelector(`[data-track-id="${selectedId}"]`)?.scrollIntoView({ block: 'nearest' })
   }, [selectedId])
+
+  // Two sides when there is a library: the sounds to add, and what is in this clip. A track picked on the
+  // timeline opens its side; one just added from the library doesn't (the next sound is often picked too)
+  const [side, setSide] = useState<'library' | 'clip'>(selectedId ? 'clip' : 'library')
+  const keepSideRef = useRef(false)
+  useEffect(() => {
+    if (selectedId && !keepSideRef.current) setSide('clip')
+    if (selectedId) keepSideRef.current = false
+  }, [selectedId])
+  async function addSound(item: SoundItem, kind: SoundKind) {
+    keepSideRef.current = true
+    try { await onAddSound!(item, kind) } catch (e) { keepSideRef.current = false; throw e }
+  }
 
   // CC BY sounds in the clip: the lines to credit when it is published ("Name by Author (CC BY, Freesound)")
   const [copied, setCopied] = useState(false)
@@ -60,12 +77,8 @@ export function AudioMixerPanel({ tracks, onAddTrack, onUpdateTrack, onRemoveTra
     e.target.value = ''
   }
 
-  return (
-    <div className="flex flex-col gap-4 p-4">
-      <p className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-        Audio Mixer
-      </p>
-
+  const inputs = (
+    <>
       <input
         ref={fileInputRef}
         type="file"
@@ -75,38 +88,18 @@ export function AudioMixerPanel({ tracks, onAddTrack, onUpdateTrack, onRemoveTra
       />
       <input ref={readdRef} type="file" accept={MUSIC_ACCEPT} className="hidden"
         onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f && readdIdRef.current) onReadd?.(readdIdRef.current, f) }} />
-
-      <button
-        onClick={() => fileInputRef.current?.click()}
-        className="py-2 rounded-lg text-sm font-medium text-white"
-        style={{ background: 'var(--surface-2)', border: '1px dashed var(--border)' }}
-      >
-        + Add background music
-      </button>
-      <p className="-mt-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>Any audio file, or a video for its sound · up to 20 MB</p>
-      {onRecord && (
-        <button type="button" onClick={onRecord}
-          className="-mt-1 py-2 rounded-lg text-sm font-medium text-white flex items-center justify-center gap-2"
-          style={{ background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.45)' }}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <rect x="9" y="2.5" width="6" height="12" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3.5" />
-          </svg>
-          Record voice
-        </button>
-      )}
-      {notice && <p role="alert" className="-mt-1 text-xs" style={{ color: '#f87171' }}>{notice}</p>}
-
-      {creditText && (
+    </>
+  )
+  const credit = creditText && (
         <button type="button" onClick={() => { navigator.clipboard?.writeText(creditText).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000) }).catch(() => {}) }}
           className="py-2 rounded-lg text-xs font-medium text-white" style={{ background: 'var(--surface-2)' }}
           title="Sounds that need their author named when you publish">
           {copied ? 'Copied ✓' : `Copy credits (${new Set(credits).size})`}
         </button>
-      )}
-
-      {tracks.length === 0 ? (
+      )
+  const list = tracks.length === 0 ? (
         <EmptyState icon={<><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></>}
-          title="No music yet" tip="Add a background track or record your voice above, then set its volume so your voice stays clear." />
+          title={onAddSound ? 'No sounds yet' : 'No music yet'} tip={onAddSound ? 'Pick a sound in the Sound library, or upload your own. Its volume and timing show here.' : 'Add a background track or record your voice above, then set its volume so your voice stays clear.'} />
       ) : (
         <div ref={listRef} className="flex flex-col gap-3">
           {tracks.map(track => {
@@ -211,7 +204,73 @@ export function AudioMixerPanel({ tracks, onAddTrack, onUpdateTrack, onRemoveTra
             )
           })}
         </div>
+      )
+
+  if (onAddSound) {
+    const small = 'h-9 flex items-center justify-center gap-1.5 rounded-lg text-[12.5px] font-semibold transition-colors hover:bg-[rgb(var(--ed-fg)/0.12)]'
+    const smallStyle = { background: 'rgb(var(--ed-fg) / 0.07)', color: 'var(--ed-text)' }
+    const icon = { width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true } as const
+    return (
+      <div className="flex flex-col">
+        {inputs}
+        <div className="flex flex-col gap-2.5 px-4 pt-3">
+          <div className={`grid gap-2 ${onRecord ? 'grid-cols-2' : ''}`}>
+            <button type="button" onClick={() => fileInputRef.current?.click()} title="Any audio file, or a video for its sound (up to 20 MB)" className={small} style={smallStyle}>
+              <svg {...icon}><path d="M12 16V4M7 9l5-5 5 5M4 20h16" /></svg>
+              Upload your own
+            </button>
+            {onRecord && (
+              <button type="button" onClick={onRecord} className={small} style={smallStyle}>
+                <svg {...icon}><rect x="9" y="2.5" width="6" height="12" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3.5" /></svg>
+                Record voice
+              </button>
+            )}
+          </div>
+          {notice && <p role="alert" className="text-xs" style={{ color: '#f87171' }}>{notice}</p>}
+          <div role="tablist" aria-label="Sounds" className="flex gap-4" style={{ borderBottom: '1px solid rgb(var(--ed-fg) / 0.1)' }}>
+            {([['library', 'Sound library'], ['clip', tracks.length ? `In this clip ${tracks.length}` : 'In this clip']] as const).map(([id, label]) => (
+              <button key={id} type="button" role="tab" aria-selected={side === id} onClick={() => setSide(id)}
+                className="h-9 -mb-px text-[13px] font-semibold transition-colors"
+                style={side === id ? { color: 'var(--ed-text)', boxShadow: 'inset 0 -2px 0 var(--ed-text)' } : { color: 'rgb(var(--ed-fg) / 0.55)' }}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {side === 'library' ? <SoundLibrary onAdd={addSound} onListen={onListen} /> : <div className="flex flex-col gap-4 p-4">{credit}{list}</div>}
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex flex-col gap-4 p-4">
+      <p className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+        Audio Mixer
+      </p>
+      {inputs}
+
+      <button
+        onClick={() => fileInputRef.current?.click()}
+        className="py-2 rounded-lg text-sm font-medium text-white"
+        style={{ background: 'var(--surface-2)', border: '1px dashed var(--border)' }}
+      >
+        + Add background music
+      </button>
+      <p className="-mt-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>Any audio file, or a video for its sound · up to 20 MB</p>
+      {onRecord && (
+        <button type="button" onClick={onRecord}
+          className="-mt-1 py-2 rounded-lg text-sm font-medium text-white flex items-center justify-center gap-2"
+          style={{ background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.45)' }}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="9" y="2.5" width="6" height="12" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3.5" />
+          </svg>
+          Record voice
+        </button>
       )}
+      {notice && <p role="alert" className="-mt-1 text-xs" style={{ color: '#f87171' }}>{notice}</p>}
+
+      {credit}
+      {list}
     </div>
   )
 }

@@ -10,6 +10,9 @@
  *   data-hint-why   why it's off right now (shown under the name)
  *   data-hint-note  a quiet extra line (e.g. "On now — click to flip it back")
  *
+ * Each tool's popup shows only its first 2 hovers (LOOP_TIMES, user 2026-12-12); after that, and on every tool once
+ * the account has a finished export, nothing shows. The Guide page's switch on keeps the popups every time.
+ *
  * Behaviour: shows after a short wait (0.4 s); once one is open, the next tool's shows at once. Hides on
  * click, drag, any key, scroll, or leaving the bar; never over a tool whose own box is open
  * (a dialog or menu inside the bar). Keyboard focus (Tab) shows it too. Disabled tools still get it: they let the pointer
@@ -54,9 +57,22 @@ const HINTS: Record<HintId, Hint> = {
   zoomin:    { name: 'Zoom in', note: ZOOM_NOTE },
 }
 
+/**
+ * Each tool's popup shows only its first LOOP_TIMES hovers (user, 2026-12-12: "every time it appears it feels odd"),
+ * then nothing: no popup and no plain name label (the user, same day). Every time the popup appears counts.
+ * Counted per tool, per account, in this browser (localStorage). The Guide page's switch on ('always') still shows
+ * the popups every time.
+ */
+const LOOP_TIMES = 2
+const seenKey = (who?: string) => `ed-tool-hints-seen:${who ?? 'anyone'}`
+function readSeen(who?: string): Partial<Record<HintId, number>> {
+  try { const v = JSON.parse(localStorage.getItem(seenKey(who)) ?? '{}'); return v && typeof v === 'object' ? v : {} } catch { return {} }
+}
+function saveSeen(who: string | undefined, seen: Partial<Record<HintId, number>>) {
+  try { localStorage.setItem(seenKey(who), JSON.stringify(seen)) } catch { /* private mode / full: the loops just show again */ }
+}
+
 const SHOW_AFTER_MS = 400
-/** The plain label (after the first export) is quicker: it's only a name */
-const SHOW_PLAIN_AFTER_MS = 250
 /** After a popup closes, the next tool's opens at once for this long (moving along the bar) */
 const WARM_MS = 500
 const POP_W = 232
@@ -65,10 +81,11 @@ const GAP = 10
 type Shown = { id: HintId; name: string; why?: string; note?: string; x: number; top: number; above: boolean; ax: number }
 
 /**
- * loops: the little loop of what each tool does (until the account's first finished export, or as the Guide
- * page's switch says: server/services/toolGuides.ts); false: a plain label, the name and shortcut only
+ * loops: the little loop of what each tool does (until the account's first finished export: server/services/
+ * toolGuides.ts), each tool's only its first LOOP_TIMES hovers; 'always': every time (the Guide page's switch on);
+ * false: no popups at all (user, 2026-12-12: the plain name label is gone too). who: the account (the count is its own).
  */
-export function ToolHints({ barRef, loops = true }: { barRef: React.RefObject<HTMLElement | null>; loops?: boolean }) {
+export function ToolHints({ barRef, loops = true, who }: { barRef: React.RefObject<HTMLElement | null>; loops?: boolean | 'always'; who?: string }) {
   const [shown, setShown] = useState<Shown | null>(null)
   const [host, setHost] = useState<HTMLElement | null>(null)
   const mod = useRef('Ctrl')
@@ -85,6 +102,12 @@ export function ToolHints({ barRef, loops = true }: { barRef: React.RefObject<HT
     let open: HTMLElement | null = null     // the tool whose popup is up
     let blocked: HTMLElement | null = null  // clicked: no popup on it until the pointer leaves it
     let warmUntil = 0
+    const seen = readSeen(who)
+    /** This tool still gets its popup (a turn left, or the Guide's switch on) */
+    const hasTurn = (el: HTMLElement) => {
+      const id = el.dataset.hint as HintId
+      return loops === 'always' || (!!loops && (seen[id] ?? 0) < LOOP_TIMES)
+    }
 
     const at = (x: number, y: number, target: EventTarget | null) => {
       const direct = (target as HTMLElement | null)?.closest?.('[data-hint]') as HTMLElement | null
@@ -97,15 +120,16 @@ export function ToolHints({ barRef, loops = true }: { barRef: React.RefObject<HT
     }
     const show = (el: HTMLElement) => {
       clearTimeout(timer)
+      if (open === el) return     // already up (e.g. focus after hover): not counted twice
       const id = el.dataset.hint as HintId
       const h = HINTS[id]
       if (!h || !el.isConnected) return
+      if (!hasTurn(el)) { hide(false); return }   // its 2 turns are used: nothing on it
+      if (loops !== 'always') { seen[id] = (seen[id] ?? 0) + 1; saveSeen(who, seen) }
       const r = el.getBoundingClientRect()
       const cx = r.left + r.width / 2
-      // the loop card is POP_W wide; the plain label is centred on the tool (CSS: translate -50%)
-      const x = loops ? Math.min(Math.max(cx - POP_W / 2, 8), window.innerWidth - POP_W - 8)
-        : Math.min(Math.max(cx, 120), window.innerWidth - 120)
-      const above = r.top > (loops ? 200 : 80)
+      const x = Math.min(Math.max(cx - POP_W / 2, 8), window.innerWidth - POP_W - 8)
+      const above = r.top > 200
       if (open && open !== el) open.removeAttribute('aria-describedby')
       open = el
       el.setAttribute('aria-describedby', 'ed-tool-hint')
@@ -113,7 +137,7 @@ export function ToolHints({ barRef, loops = true }: { barRef: React.RefObject<HT
         id, name: el.dataset.hintName || h.name, why: el.dataset.hintWhy || undefined,
         note: el.dataset.hintNote || h.note, x, above,
         top: above ? window.innerHeight - r.top + GAP : r.bottom + GAP,
-        ax: loops ? Math.min(Math.max(cx - x, 14), POP_W - 14) : cx - x,
+        ax: Math.min(Math.max(cx - x, 14), POP_W - 14),
       })
     }
     const hide = (warm: boolean) => {
@@ -130,8 +154,9 @@ export function ToolHints({ barRef, loops = true }: { barRef: React.RefObject<HT
       cur = el
       clearTimeout(timer)
       if (!el) { hide(true); return }
+      if (!hasTurn(el)) { hide(true); return }   // no popup on this tool any more
       if (open || performance.now() < warmUntil) show(el)
-      else timer = window.setTimeout(() => { if (cur === el) show(el) }, loops ? SHOW_AFTER_MS : SHOW_PLAIN_AFTER_MS)
+      else timer = window.setTimeout(() => { if (cur === el) show(el) }, SHOW_AFTER_MS)
     }
 
     const onMove = (e: PointerEvent) => {
@@ -175,14 +200,14 @@ export function ToolHints({ barRef, loops = true }: { barRef: React.RefObject<HT
       window.removeEventListener('scroll', onAway, true)
       window.removeEventListener('blur', onAway)
     }
-  }, [barRef, loops])
+  }, [barRef, loops, who])
 
   if (!shown || !host) return null
   const keys = HINTS[shown.id].keys?.(mod.current)
   return createPortal(
-    <div id="ed-tool-hint" role="tooltip" className="th-pop" data-below={!shown.above || undefined} data-plain={!loops || undefined}
-      style={{ left: shown.x, ...(shown.above ? { bottom: shown.top } : { top: shown.top }), ['--ax' as string]: loops ? `${shown.ax}px` : `calc(50% + ${shown.ax}px)` }}>
-      {loops && <HintStage key={shown.id} id={shown.id} />}
+    <div id="ed-tool-hint" role="tooltip" className="th-pop" data-below={!shown.above || undefined}
+      style={{ left: shown.x, ...(shown.above ? { bottom: shown.top } : { top: shown.top }), ['--ax' as string]: `${shown.ax}px` }}>
+      <HintStage key={shown.id} id={shown.id} />
       <div className="th-foot">
         <span className="th-name">{shown.name}</span>
         {keys && <span className="th-keys">{keys.map(k => <kbd key={k}>{k}</kbd>)}</span>}

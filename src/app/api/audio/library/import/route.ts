@@ -11,7 +11,7 @@ export async function POST(req: NextRequest) {
   const user = await requireUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const body = await req.json().catch(() => null)
-  if (!Number.isInteger(body?.id)) return NextResponse.json({ error: 'id required' }, { status: 400 })
+  if (typeof body?.id !== 'string' || !body.id) return NextResponse.json({ error: 'id required' }, { status: 400 })
   try {
     return NextResponse.json(await importSound(user.id, body.id))
   } catch (err) {

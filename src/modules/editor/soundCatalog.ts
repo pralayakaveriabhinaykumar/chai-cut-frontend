@@ -1,70 +1,74 @@
+import list from './soundLibrary.json'
+
 /**
- * The sound library in the Music tool (SoundLibrary.tsx): what it offers and the shape of a result.
- * The sounds come from Freesound (server/services/soundLibrary.ts), live; the chips below are
- * ready-made searches, so the first screen of each tab already shows something useful.
+ * The sound library in the Music tool (SoundLibrary.tsx): our own checked sounds, every one CC0 (free for
+ * business use, no credit needed). The files are public/sounds/<id>.mp3; soundLibrary.json (the list) and
+ * soundLibrary.licences.csv (where each one is from) are written by sound-library/_tools/build_library.py.
  */
 
-export type SoundKind = 'music' | 'sfx' | 'meme'
+export type SoundKind = 'music' | 'sfx'
 
-/** One result of a search */
 export interface SoundItem {
-  /** Freesound's number for the sound */
-  id: number
+  /** Made from where the sound is from (fs- Freesound, kn- Kenney, hk- the hook kit): never changes */
+  id: string
   name: string
-  author: string
-  /** CC0: free to use as is. CC BY: free to use with the author named (it is in the track's name) */
-  license: 'cc0' | 'by'
-  /** Seconds */
-  duration: number
-  /** A small mp3 to listen to before adding it */
-  preview: string
+  kind: SoundKind
+  group: string
+  seconds: number
+  /** Extra words the search finds it by */
+  words: string
+  /** Its shape: 36 heights, 4–99 */
+  wave: number[]
 }
 
-export const SOUND_TABS: { kind: SoundKind; label: string; hint: string }[] = [
-  { kind: 'music', label: 'Music', hint: 'Background music and beats' },
-  { kind: 'sfx', label: 'Effects', hint: 'Whooshes, pops, hits: short sounds for cuts and moments' },
-  { kind: 'meme', label: 'Memes', hint: 'Reaction sounds used in memes and reels' },
+export const SOUNDS = list as SoundItem[]
+
+export const SOUND_TABS: { kind: SoundKind; label: string }[] = [
+  { kind: 'music', label: 'Music' },
+  { kind: 'sfx', label: 'Effects' },
 ]
 
-/** Ready-made searches per tab (the first one shows when the tab opens) */
-export const SOUND_CHIPS: Record<SoundKind, { label: string; q: string }[]> = {
+/** The groups of each tab, in the order they show (music: by mood) */
+export const SOUND_GROUPS: Record<SoundKind, { id: string; label: string }[]> = {
   music: [
-    { label: 'Trending', q: 'upbeat energetic loop' },
-    { label: 'Lo-fi', q: 'lofi chill beat' },
-    { label: 'Phonk', q: 'phonk drift bass' },
-    { label: 'Desi beats', q: 'indian dhol beat' },
-    { label: 'Bollywood', q: 'bollywood instrumental' },
-    { label: 'Devotional', q: 'indian flute bhajan' },
-    { label: 'Emotional', q: 'emotional piano' },
-    { label: 'Cinematic', q: 'cinematic epic' },
+    { id: 'upbeat', label: 'Upbeat' },
+    { id: 'hype', label: 'Hype' },
+    { id: 'lofi', label: 'Lo-fi' },
+    { id: 'funny', label: 'Funny' },
+    { id: 'emotional', label: 'Emotional' },
+    { id: 'inspiring', label: 'Inspiring' },
+    { id: 'cinematic', label: 'Cinematic' },
+    { id: 'suspense', label: 'Suspense' },
   ],
   sfx: [
-    { label: 'Whoosh', q: 'whoosh' },
-    { label: 'Pop', q: 'pop click' },
-    { label: 'Boom', q: 'boom impact' },
-    { label: 'Riser', q: 'riser' },
-    { label: 'Glitch', q: 'glitch' },
-    { label: 'Camera', q: 'camera shutter' },
-    { label: 'Ding', q: 'ding notification' },
-    { label: 'Clap', q: 'clap applause' },
-  ],
-  meme: [
-    { label: 'Vine boom', q: 'vine boom' },
-    { label: 'Bruh', q: 'bruh' },
-    { label: 'Airhorn', q: 'airhorn' },
-    { label: 'Sad violin', q: 'sad violin' },
-    { label: 'Dramatic', q: 'dramatic sting' },
-    { label: 'Record scratch', q: 'record scratch' },
-    { label: 'Dhol hit', q: 'dhol hit' },
-    { label: 'Laugh', q: 'laugh track' },
+    { id: 'funny', label: 'Funny' },
+    { id: 'reactions', label: 'Reactions' },
+    { id: 'transitions', label: 'Transitions' },
+    { id: 'pops', label: 'Pops & dings' },
+    { id: 'impact', label: 'Impact' },
+    { id: 'glitch', label: 'Glitch & game' },
+    { id: 'suspense', label: 'Suspense' },
+    { id: 'camera', label: 'Camera & typing' },
+    { id: 'money', label: 'Money' },
+    { id: 'nature', label: 'Nature & more' },
   ],
 }
 
-/** How long a sound of each kind can be (seconds): effects and meme sounds are short */
-export const SOUND_LENGTH: Record<SoundKind, [number, number]> = {
-  music: [20, 240],
-  sfx: [0.3, 8],
-  meme: [0.3, 10],
+export const soundUrl = (id: string) => `/sounds/${id}.mp3`
+
+const plain = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+const haystack = new Map(SOUNDS.map(s => {
+  const group = SOUND_GROUPS[s.kind].find(g => g.id === s.group)?.label ?? ''
+  return [s.id, ` ${plain(`${s.name} ${s.words} ${group}`)} `] as const
+}))
+
+/** The sounds with every typed word at the start of one of theirs; a match in the name comes first */
+export function findSounds(sounds: SoundItem[], typed: string): SoundItem[] {
+  const words = plain(typed).split(' ').filter(Boolean)
+  if (!words.length) return sounds
+  const inName = (s: SoundItem) => words.every(w => ` ${plain(s.name)}`.includes(` ${w}`))
+  const hits = sounds.filter(s => words.every(w => haystack.get(s.id)!.includes(` ${w}`)))
+  return [...hits.filter(inName), ...hits.filter(s => !inName(s))]
 }
 
 /**
@@ -75,8 +79,7 @@ export const SOUND_LENGTH: Record<SoundKind, [number, number]> = {
 export const SOUND_DEFAULTS: Record<SoundKind, { volume: number; duck_under_speech: boolean; fade_in: boolean; fade_out: boolean }> = {
   music: { volume: 0.5, duck_under_speech: true, fade_in: true, fade_out: true },
   sfx: { volume: 0.9, duck_under_speech: false, fade_in: false, fade_out: false },
-  meme: { volume: 0.9, duck_under_speech: false, fade_in: false, fade_out: false },
 }
 
-/** A track added from a CC BY sound has this at the end of its name (the author is in front of it) */
+/** Clips made in 2026 with the old Freesound search: a CC BY sound has this at the end of its name (the author is in front of it) */
 export const CC_BY_SUFFIX = 'CC-BY'

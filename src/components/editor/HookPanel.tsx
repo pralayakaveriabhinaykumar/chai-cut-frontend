@@ -71,7 +71,7 @@ const lastState = new Map<string, HooksState>()
 const waitingFor = new Set<string>()
 const making = (h: HookItem | undefined) => !!h && (h.status === 'queued' || h.status === 'running')
 
-export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onReady, onUse, onRemove, beforeMake, titleScript = 'native', onTitleScript, captionsBusy = false }: {
+export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onReady, onUse, onRemove, beforeMake, titleScript = 'native', onTitleScript, captionsBusy = false, noCaptions = false }: {
   clipId: string
   /** The clip's own length (the engine needs 15 s) */
   clipMs: number
@@ -92,6 +92,8 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
    *  no words and said "no speech"). With no captions at all the worker fills the words from the video's reference
    *  transcript (jobs/make_hook.ts, lib/hookWords.ts), so a clip without captions may still make a hook. */
   captionsBusy?: boolean
+  /** (17 Dec, user) the clip has no captions: a line says they help; Make hook still works */
+  noCaptions?: boolean
 }) {
   const [state, setState] = useState<HooksState | null>(() => lastState.get(clipId) ?? null)
   const [error, setError] = useState<string | null>(null)
@@ -324,6 +326,11 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
       {!shown && !isMaking && !tooShort && captionsBusy && (
         <p className="text-[11px] leading-snug" style={{ color: fg(0.55) }}>
           Captions are being made. You can make the hook as soon as they&apos;re ready.
+        </p>
+      )}
+      {!shown && !isMaking && !tooShort && !captionsBusy && noCaptions && (
+        <p className="text-[11px] leading-snug" style={{ color: fg(0.55) }}>
+          Hooks work best with captions. Get captions first, then make your hook.
         </p>
       )}
       {tooShort && !shown && <p className="text-[11px]" style={{ color: fg(0.5) }}>The clip needs to be at least 15 seconds long for a hook.</p>}

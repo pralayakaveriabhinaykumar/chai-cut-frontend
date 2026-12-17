@@ -25,10 +25,10 @@ export function ToolGuidesSwitch({ initial }: { initial: ToolGuides }) {
   }
 
   const why = error ?? (state.chosen
-    ? (state.on ? 'On: every tool shows its little video when you point at it.' : 'Off: tools show just their name and shortcut.')
+    ? (state.on ? 'On: every tool shows its little video each time you point at it.' : 'Off: no pop-ups on the tools.')
     : (state.exported
-      ? 'Off since your first export: tools show just their name and shortcut. Switch on to see the videos again.'
-      : 'On until your first export. After that, tools show just their name and shortcut.'))
+      ? 'Off since your first export: no pop-ups on the tools. Switch on to see the videos again.'
+      : 'On until your first export: each tool shows its little video the first 2 times you point at it.'))
 
   return (
     <div className="gd-switch">
