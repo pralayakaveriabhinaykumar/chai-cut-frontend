@@ -1,11 +1,14 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { SOUNDS, SOUND_GROUPS, SOUND_TABS, findSounds, soundUrl, type SoundItem, type SoundKind } from '@/modules/editor/soundCatalog'
+import { SOUND_GROUPS, SOUND_TABS, findSounds, soundUrl, type SoundItem, type SoundKind } from '@/modules/editor/soundCatalog'
 
 const muted = (a: number) => `rgb(var(--ed-fg) / ${a})`
 const FAVS_KEY = 'editor.savedSounds'
 type Tab = SoundKind | 'saved'
+/** The list, once read: the panel opened again shows it at once */
+let listed: SoundItem[] | null = null
+const NONE: SoundItem[] = []
 
 const length = (s: number) => (s < 1 ? `${s.toFixed(1)}s` : `${Math.floor(Math.round(s) / 60)}:${String(Math.round(s) % 60).padStart(2, '0')}`)
 
@@ -30,12 +33,30 @@ export function SoundLibrary({ onAdd, onListen }: {
   const [problem, setProblem] = useState<string | null>(null)
   const [saved, setSaved] = useState<string[]>([])
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  const [loaded, setLoaded] = useState<SoundItem[] | null>(listed)
+  const [failed, setFailed] = useState(false)  // the list could not be read
+  const [tries, setTries] = useState(0)
+  const sounds = loaded ?? NONE
+
+  useEffect(() => {
+    if (listed) return
+    const stopped = new AbortController()
+    fetch('/api/audio/library', { signal: stopped.signal })
+      .then(async res => {
+        const data = res.ok ? await res.json() : null
+        if (!Array.isArray(data?.sounds)) throw new Error('no list')
+        listed = data.sounds as SoundItem[]
+        setLoaded(listed)
+      })
+      .catch(() => { if (!stopped.signal.aborted) setFailed(true) })
+    return () => stopped.abort()
+  }, [tries])
   const rootRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     try {
       const v: unknown = JSON.parse(localStorage.getItem(FAVS_KEY) ?? '[]')
-      if (Array.isArray(v)) setSaved(v.filter(id => SOUNDS.some(s => s.id === id)))
+      if (Array.isArray(v)) setSaved(v.filter((id): id is string => typeof id === 'string'))
     } catch { /* storage blocked */ }
   }, [])
 
@@ -91,17 +112,19 @@ export function SoundLibrary({ onAdd, onListen }: {
   function open(t: Tab) { stop(); setTab(t); setGroup(null); setProblem(null) }
 
   const searching = !!typed.trim()
+  // (a saved sound no longer in the library isn't shown or counted)
+  const savedHere = useMemo(() => saved.flatMap(id => sounds.filter(s => s.id === id)), [saved, sounds])
   const groups = tab === 'saved' ? [] : SOUND_GROUPS[tab]
   /** What is listed, in titled parts: by group when all are shown, else one part without a title */
   const parts = useMemo(() => {
-    const all = tab === 'saved' ? saved.flatMap(id => SOUNDS.filter(s => s.id === id)) : SOUNDS.filter(s => s.kind === tab && (!group || s.group === group))
+    const all = tab === 'saved' ? savedHere : sounds.filter(s => s.kind === tab && (!group || s.group === group))
     if (searching || group || tab === 'saved') return [{ title: '', items: findSounds(all, typed) }]
     return SOUND_GROUPS[tab].map(g => ({ title: g.label, items: all.filter(s => s.group === g.id) }))
-  }, [tab, group, typed, searching, saved])
-  const none = parts.every(p => !p.items.length)
+  }, [tab, group, typed, searching, savedHere, sounds])
+  const none = !!loaded && parts.every(p => !p.items.length)
   // Nothing under this tab for what was typed: say so when the other tab has it
   const other: SoundKind | null = searching && none && tab !== 'saved' ? (tab === 'music' ? 'sfx' : 'music') : null
-  const inOther = other ? findSounds(SOUNDS.filter(s => s.kind === other), typed).length : 0
+  const inOther = other ? findSounds(sounds.filter(s => s.kind === other), typed).length : 0
 
   return (
     <div ref={rootRef} className="flex flex-col" data-testid="sound-library">
@@ -117,7 +140,7 @@ export function SoundLibrary({ onAdd, onListen }: {
         </div>
 
         <div role="tablist" aria-label="Sound type" className="grid grid-cols-3 gap-0.5 p-0.5 rounded-lg" style={{ background: muted(0.05) }}>
-          {[...SOUND_TABS.map(t => ({ id: t.kind as Tab, label: t.label })), { id: 'saved' as Tab, label: saved.length ? `Saved ${saved.length}` : 'Saved' }].map(t => (
+          {[...SOUND_TABS.map(t => ({ id: t.kind as Tab, label: t.label })), { id: 'saved' as Tab, label: savedHere.length ? `Saved ${savedHere.length}` : 'Saved' }].map(t => (
             <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => open(t.id)}
               className="h-7 rounded-md text-[12px] font-semibold transition-colors"
               style={tab === t.id ? { background: muted(0.13), color: 'var(--ed-text)' } : { color: muted(0.55) }}>
@@ -155,6 +178,18 @@ export function SoundLibrary({ onAdd, onListen }: {
             </ul>
           </section>
         ))}
+        {!loaded && (
+          <div className="px-4 py-10 text-center text-[12.5px]" style={{ color: muted(0.55) }} role="status">
+            {failed ? (
+              <>
+                The sounds could not be loaded.
+                <button type="button" onClick={() => { setFailed(false); setTries(n => n + 1) }} className="block mx-auto mt-2 font-semibold underline underline-offset-2" style={{ color: 'var(--ed-text)' }}>
+                  Try again
+                </button>
+              </>
+            ) : 'Loading sounds…'}
+          </div>
+        )}
         {none && (
           <div className="px-4 py-10 text-center text-[12.5px]" style={{ color: muted(0.55) }}>
             {tab === 'saved' && !searching ? 'Press the star on a sound to keep it here.' : (
@@ -169,7 +204,7 @@ export function SoundLibrary({ onAdd, onListen }: {
             )}
           </div>
         )}
-        {!none && <p className="px-2 pt-3 text-[11px]" style={{ color: muted(0.45) }}>All sounds are free to use in your videos. No credit needed.</p>}
+        {loaded && !none && <p className="px-2 pt-3 text-[11px]" style={{ color: muted(0.45) }}>All sounds are free to use in your videos. No credit needed.</p>}
       </div>
     </div>
   )

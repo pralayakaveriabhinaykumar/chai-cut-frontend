@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { SOUNDS, SOUND_GROUPS, findSounds } from './soundCatalog'
+import { SOUND_GROUPS, findSounds } from './soundCatalog'
+import { CODE_SOUNDS as SOUNDS } from './soundList'
 
 test('every sound has its file, a known group, a licence row and its own id', () => {
   const licences = new Map(readFileSync('src/modules/editor/soundLibrary.licences.csv', 'utf8').trim().split('\n').slice(1).map(l => [l.split(',')[0], l]))

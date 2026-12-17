@@ -1,8 +1,7 @@
-import list from './soundLibrary.json'
-
 /**
  * The sound library in the Music tool (SoundLibrary.tsx): our own checked sounds, every one CC0 (free for
- * business use, no credit needed). The files are public/sounds/<id>.mp3; soundLibrary.json (the list) and
+ * business use, no credit needed). The list and the files come from the server (server/services/soundLibrary.ts):
+ * the database and storage, or else the code's own (soundList.ts). soundLibrary.json and
  * soundLibrary.licences.csv (where each one is from) are written by sound-library/_tools/build_library.py.
  */
 
@@ -20,8 +19,6 @@ export interface SoundItem {
   /** Its shape: 36 heights, 4–99 */
   wave: number[]
 }
-
-export const SOUNDS = list as SoundItem[]
 
 export const SOUND_TABS: { kind: SoundKind; label: string }[] = [
   { kind: 'music', label: 'Music' },
@@ -54,20 +51,27 @@ export const SOUND_GROUPS: Record<SoundKind, { id: string; label: string }[]> = 
   ],
 }
 
-export const soundUrl = (id: string) => `/sounds/${id}.mp3`
+/** Plays a sound: the server sends the browser on to its file */
+export const soundUrl = (id: string) => `/api/audio/library/play?id=${encodeURIComponent(id)}`
 
 const plain = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
-const haystack = new Map(SOUNDS.map(s => {
-  const group = SOUND_GROUPS[s.kind].find(g => g.id === s.group)?.label ?? ''
-  return [s.id, ` ${plain(`${s.name} ${s.words} ${group}`)} `] as const
-}))
+/** What a sound is found by: its name, its extra words and its group (made once per sound) */
+const haystacks = new WeakMap<SoundItem, string>()
+function haystack(s: SoundItem): string {
+  let h = haystacks.get(s)
+  if (h === undefined) {
+    const group = SOUND_GROUPS[s.kind].find(g => g.id === s.group)?.label ?? ''
+    haystacks.set(s, h = ` ${plain(`${s.name} ${s.words} ${group}`)} `)
+  }
+  return h
+}
 
 /** The sounds with every typed word at the start of one of theirs; a match in the name comes first */
 export function findSounds(sounds: SoundItem[], typed: string): SoundItem[] {
   const words = plain(typed).split(' ').filter(Boolean)
   if (!words.length) return sounds
   const inName = (s: SoundItem) => words.every(w => ` ${plain(s.name)}`.includes(` ${w}`))
-  const hits = sounds.filter(s => words.every(w => haystack.get(s.id)!.includes(` ${w}`)))
+  const hits = sounds.filter(s => words.every(w => haystack(s).includes(` ${w}`)))
   return [...hits.filter(inName), ...hits.filter(s => !inName(s))]
 }
 
