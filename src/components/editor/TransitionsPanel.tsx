@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import type { Transition, TransitionType } from '@chai-cut/shared'
+import { drawDrawnTransition, isDrawn, type DrawnKind } from './drawnTransitions'
 
 /** A place where one section of the main strip ends and the next begins (timeline ms) */
 export interface TransitionJoin {
@@ -23,7 +24,7 @@ export interface TransitionJoin {
  * The kinds of transition, most used in short-form editing first. Each tile plays a little loop
  * of what it does: one plain black frame gives way to another (drawn in CSS, no photos).
  * Styles: .tr-* in globals.css. The export draws them with ffmpeg's xfade (render.py); the preview
- * the same way (VideoPreview drawTransition).
+ * the same way (VideoPreview drawTransition). The drawn kinds' tiles play the real drawing (DrawnDemo).
  *
  * `hidden`: no longer offered (rare in short video, or doubling another one: the four slides are
  * one "Slide"). A clip that already has one keeps it: it still plays and exports, and its tile shows
@@ -47,6 +48,18 @@ export const TRANSITION_KINDS: { type: TransitionType; name: string; hidden?: bo
   { type: 'flare', name: 'Light leak', fresh: true },
   { type: 'spin', name: 'Spin', fresh: true },
   { type: 'warp', name: 'Warp', fresh: true },
+  // Light, film and rings (user, 2026-12-17, picked from our own samples): drawn frame by frame (drawnTransitions.ts)
+  { type: 'filmburn', name: 'Film burn' },
+  { type: 'softburn', name: 'Soft burn' },
+  { type: 'redleak', name: 'Red light leak' },
+  { type: 'sparks', name: 'Sparks' },
+  { type: 'oldfilm', name: 'Old film' },
+  { type: 'filmroll', name: 'Film roll' },
+  { type: 'speedlines', name: 'Speed lines' },
+  { type: 'digital', name: 'Digital break' },
+  { type: 'spinframe', name: 'Spinning frame' },
+  { type: 'pixelring', name: 'Pixel ring' },
+  { type: 'dotring', name: 'Dot ring' },
   { type: 'slideright', name: 'Slide right', hidden: true },
   { type: 'slideup', name: 'Slide up', hidden: true },
   { type: 'slidedown', name: 'Slide down', hidden: true },
@@ -410,6 +423,66 @@ function UnseenPopup({ showKey, text, onZoom, onWhip }: { showKey: string; text:
   )
 }
 
+/** The two shots the drawn kinds' pictures play between: the clip's own, or two plain greys until they are in */
+type Shots = { a: CanvasImageSource; b: CanvasImageSource; w: number; h: number } | null
+function useShots(frames?: { a: string; b: string } | null): Shots {
+  const [shots, setShots] = useState<Shots>(null)
+  const a = frames?.a, b = frames?.b
+  useEffect(() => {
+    if (!a || !b) { setShots(null); return }
+    let on = true
+    const load = (src: string) => new Promise<HTMLImageElement>((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src })
+    Promise.all([load(a), load(b)]).then(([x, y]) => { if (on) setShots({ a: x, b: y, w: x.naturalWidth, h: x.naturalHeight }) }).catch(() => { if (on) setShots(null) })
+    return () => { on = false }
+  }, [a, b])
+  return shots
+}
+
+/** A drawn kind's picture: the preview's own drawing, small (between plain greys in the tiles, as the other kinds').
+ *  It plays in a loop, or rests half way through */
+function DrawnDemo({ kind, shots, play }: { kind: DrawnKind; shots: Shots; play: boolean }) {
+  const ref = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    const el = ref.current
+    const ctx = el?.getContext('2d')
+    if (!el || !ctx) return
+    const dpr = Math.min(2, window.devicePixelRatio || 1)
+    const sides = [document.createElement('canvas'), document.createElement('canvas')]
+    const size = () => {
+      const w = Math.max(2, Math.round(el.clientWidth * dpr)), h = Math.max(2, Math.round(el.clientHeight * dpr))
+      if (el.width === w && el.height === h && sides[0].width === w && sides[0].height === h) return
+      el.width = w; el.height = h
+      sides.forEach((c, i) => {
+        c.width = w; c.height = h
+        const x = c.getContext('2d')!
+        if (shots) {
+          const k = Math.max(w / shots.w, h / shots.h)
+          x.drawImage(i ? shots.b : shots.a, (w - shots.w * k) / 2, (h - shots.h * k) / 2, shots.w * k, shots.h * k)
+        } else {
+          const g = x.createLinearGradient(0, 0, w, h)
+          g.addColorStop(0, i ? '#f4f4f5' : '#4a4a52'); g.addColorStop(1, i ? '#b8b8c0' : '#26262b')
+          x.fillStyle = g; x.fillRect(0, 0, w, h)
+        }
+      })
+    }
+    // (a loop: 0.6 s of one shot, the transition in 1.2 s, 0.6 s of the other)
+    const LOOP = 2400, HOLD = 600, MS = 1200
+    const draw = (t: number) => { size(); drawDrawnTransition(ctx, sides[0], sides[1], (t - HOLD) / MS, MS, kind) }
+    const rest = HOLD + MS * (kind === 'pixelring' || kind === 'dotring' ? 0.26 : 0.46)   // (the rings half open)
+    if (!play || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      draw(rest)
+      const ro = new ResizeObserver(() => draw(rest))
+      ro.observe(el)
+      return () => ro.disconnect()
+    }
+    let raf = 0, from = 0
+    const tick = (now: number) => { from ||= now; draw((now - from) % LOOP); raf = requestAnimationFrame(tick) }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [kind, shots, play])
+  return <canvas ref={ref} className="tr-drawn" />
+}
+
 /** The tiles of every kind; `picked` is lit */
 function KindTiles({ picked, label, disabled, weak, onPick, frames, note, belowStage }: {
   /** Two pictures of the clip: shot A and shot B in every tile */
@@ -430,6 +503,7 @@ function KindTiles({ picked, label, disabled, weak, onPick, frames, note, belowS
   // clip's own two shots, the same loop the tiles play, only bigger
   const [hovered, setHovered] = useState<TransitionType | null>(null)
   const shownKind: TransitionType = hovered ?? picked ?? 'fade'
+  const shots = useShots(frames)
   // (not the disabled attribute: a disabled button gets no pointer events, and pointing at a tile
   // must still preview it before the playhead is on a cut)
   const tile = (k: (typeof TRANSITION_KINDS)[number]) => (
@@ -443,7 +517,7 @@ function KindTiles({ picked, label, disabled, weak, onPick, frames, note, belowS
       onClick={() => { if (!disabled) onPick(k.type) }}>
       {/* the picture plays the transition; nothing laid over it */}
       <span className="tr-demo" data-kind={k.type} aria-hidden="true">
-        <i className="tr-a" /><i className="tr-b" /><i className="tr-fx" />
+        {isDrawn(k.type) ? <DrawnDemo kind={k.type} shots={null} play={hovered === k.type || picked === k.type} /> : <><i className="tr-a" /><i className="tr-b" /><i className="tr-fx" /></>}
       </span>
       {/* its name — trending ones with a small flame (the new ones are under their own heading) */}
       <span className="tr-name">{k.trending && !k.fresh && <Flame />}{k.name}</span>
@@ -457,16 +531,18 @@ function KindTiles({ picked, label, disabled, weak, onPick, frames, note, belowS
       {/* the preview screen: the same loop as the tiles (its .tr-tile[data-on] plays it), bigger */}
       <div className="tr-tile tr-stage" data-on="" aria-live="polite">
         <span key={shownKind} className="tr-demo" data-kind={shownKind} aria-hidden="true">
-          <i className="tr-a" /><i className="tr-b" /><i className="tr-fx" />
+          {isDrawn(shownKind) ? <DrawnDemo kind={shownKind} shots={shots} play /> : <><i className="tr-a" /><i className="tr-b" /><i className="tr-fx" /></>}
         </span>
         <span className="tr-stage-name">{nameOf(shownKind)}</span>
       </div>
       {note && <p className="tr-stage-note">{note}</p>}
       {belowStage}
       <span className="tr-label">Basic</span>
-      <div className="tr-grid">{shown.filter(k => !k.fresh).map(tile)}</div>
+      <div className="tr-grid">{shown.filter(k => !k.fresh && !isDrawn(k.type)).map(tile)}</div>
       <span className="tr-label tr-label-hot"><Flame />Trending on Reels and Shorts</span>
       <div className="tr-grid">{shown.filter(k => k.fresh).map(tile)}</div>
+      <span className="tr-label">Light, film and rings</span>
+      <div className="tr-grid">{shown.filter(k => isDrawn(k.type)).map(tile)}</div>
     </div>
   )
 }
