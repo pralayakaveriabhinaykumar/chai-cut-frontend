@@ -154,6 +154,26 @@ export const CreditRow = z.object({
   createdAt: iso,
 })
 
+// ── Uploads ──────────────────────────────────────────────────────────────────
+
+/** Whether a video can be uploaded and what reading it costs (asked before the upload starts) */
+export const ReadingPrice = z.object({
+  /** false: credits are off on this backend (nothing to show) */
+  on: z.boolean(),
+  credits: z.number().nullable(),
+  balance: z.number().nullable(),
+  uploadsLeft: z.number().nullable(),
+  msLeft: z.number().nullable(),
+  overMs: z.number().nullable(),
+  limitedBy: z.enum(['plan', 'day']).nullable(),
+  durationMs: z.number().nullable(),
+  canUpload: z.boolean(),
+  /** Why not, in plain words */
+  reason: z.string().nullable(),
+})
+
+export const UploadStarted = z.object({ key: z.string(), uploadId: z.string(), partSize: z.number(), partCount: z.number() })
+
 // ── Notices ──────────────────────────────────────────────────────────────────
 
 export const Notices = z.object({
@@ -183,10 +203,20 @@ export const CONTRACT = {
   'me/delete': { POST: Ok },
   'credits/history': { GET: z.object({ rows: z.array(CreditRow) }) },
   'videos': { GET: z.object({ videos: z.array(Video) }) },
-  'videos/[videoId]': { GET: z.object({ video: Video }) },
+  'videos/[videoId]': { GET: z.object({ video: Video }), DELETE: Ok },
   'videos/[videoId]/clips': { GET: z.object({ clips: z.array(ClipSummary) }) },
   'clips/[clipId]': { GET: z.object({ clip: ClipSummary }) },
   'notices': { GET: Notices },
+  'uploads/price': { POST: ReadingPrice },
+  'uploads/start': { POST: UploadStarted },
+  'uploads/parts': { POST: z.object({ urls: z.record(z.string(), z.string()) }) },
+  'uploads/finish': { POST: z.object({ video: Video }) },
+  'uploads/abort': { POST: Ok },
+  'videos/link': { POST: z.object({ video: Video }) },
+  'videos/[videoId]/retry': { POST: Ok },
+  'videos/[videoId]/continue': { POST: Ok },
+  'push/register': { POST: Ok },
+  'push/unregister': { POST: Ok },
 } as const satisfies Record<string, Record<string, z.ZodType>>
 
 export type AppRoute = keyof typeof CONTRACT
@@ -220,3 +250,16 @@ export const NameBody = z.object({ name: z.string().max(80) })
 export const PasswordChangeBody = z.object({ current: z.string().min(1).max(200), next: z.string().min(1).max(200) })
 /** Deleting needs the password when the account has one, and always the typed word DELETE */
 export const DeleteBody = z.object({ password: z.string().max(200).optional(), confirm: z.literal('DELETE') })
+export const PriceBody = z.object({ size: z.number().positive(), durationMs: z.number().nonnegative().nullish() })
+export const StartBody = z.object({
+  name: z.string().min(1).max(300), size: z.number().positive(), type: z.string().max(100).optional(), durationMs: z.number().nonnegative().nullish(),
+})
+export const PartsBody = z.object({ key: z.string().min(1).max(300), uploadId: z.string().min(1).max(1000), partNumbers: z.array(z.number().int()).min(1).max(100) })
+export const FinishBody = z.object({
+  key: z.string().min(1).max(300), uploadId: z.string().min(1).max(1000),
+  parts: z.array(z.object({ partNumber: z.number().int().min(1), etag: z.string().min(1).max(200) })).min(1).max(10_000),
+  title: z.string().max(200).nullish(), durationMs: z.number().nonnegative().nullish(),
+})
+export const AbortBody = z.object({ key: z.string().min(1).max(300), uploadId: z.string().min(1).max(1000) })
+export const LinkBody = z.object({ url: z.string().min(8).max(2000) })
+export const PushBody = z.object({ token: z.string().min(10).max(300), platform: z.enum(['ios', 'android']).optional() })

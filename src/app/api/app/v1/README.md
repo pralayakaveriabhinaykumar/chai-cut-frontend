@@ -42,3 +42,22 @@ and browsers together (`modules/auth/devices.ts`).
 
 **Setup for Google:** `AUTH_GOOGLE_APP_CLIENT_IDS` = the iOS and Android OAuth client ids (comma-separated,
 Google Cloud project of `AUTH_GOOGLE_ID`). Apple: `APPLE_BUNDLE_IDS` (default `app.shortcut.mobile`).
+
+## Routes (stage 3)
+
+| Route | What |
+|---|---|
+| `POST uploads/price` | Before uploading: `canUpload`, `reason` (plain words), credits it needs and has |
+| `POST uploads/start` → `POST uploads/parts` → (PUT each part to its URL, keep the `ETag`) → `POST uploads/finish` | Upload in parts straight to storage; finish makes the video (the website's completeUpload) |
+| `POST uploads/abort` | Cancel an upload |
+| `POST videos/link` | Import from Google Drive / Dropbox |
+| `POST videos/:id/continue` | A link import waiting for its OK (`status: awaiting_ok`) |
+| `POST videos/:id/retry`, `DELETE videos/:id` | Retry a failed video; delete a video |
+| `POST push/register`, `POST push/unregister` | The phone's Expo push token (per sign-in; signing out removes it) |
+
+**Nothing is sold in the app** (until stage 8): every error message passes through `noSell` (respond.ts), so a
+shared website service's "…or upgrade" / "Trial pack" sentence never reaches the phone.
+
+**Notifications:** `startPushSweep` (instrumentation.ts, every 30 s; `PUSH_SWEEP=off` stops it) sends finished
+readings, Make my clips runs and exports to phones still signed in, once per job (push_sent), with the website's
+own wording (lib/notices.ts finishedNote). Delivery needs the app's push credentials in Expo (APNs key, FCM).

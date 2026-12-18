@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import type { z } from 'zod'
+import { noSell } from './noSell'
 
 /**
  * The app API's answers. A route answers through ok(), which checks the answer against its contract schema outside
@@ -11,7 +12,8 @@ export function ok<S extends z.ZodType>(schema: S, body: z.infer<S>, init?: Resp
 }
 
 export function error(status: number, message: string, code?: string) {
-  return NextResponse.json({ error: message, ...(code ? { code } : {}) }, { status })
+  // (nothing is sold in the app: a message from a shared website service loses its selling sentence)
+  return NextResponse.json({ error: noSell(message), ...(code ? { code } : {}) }, { status })
 }
 
 /**

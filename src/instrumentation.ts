@@ -35,4 +35,11 @@ export async function register() {
   } catch (e) {
     console.warn('[account] deleted-accounts sweep not set up:', e instanceof Error ? e.message : e)
   }
+  try {
+    // The phone app's notifications: finished readings, Make my clips and exports (modules/appApi/push.ts)
+    const { startPushSweep } = await import('@/modules/appApi/push')
+    startPushSweep()
+  } catch (e) {
+    console.warn('[push] sweep not set up:', e instanceof Error ? e.message : e)
+  }
 }
