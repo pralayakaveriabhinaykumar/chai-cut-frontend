@@ -220,6 +220,8 @@ export type TransitionType = 'cut' | 'fade' | 'wipe' | 'fadeblack' | 'fadewhite'
   | 'velocity' | 'zoomout' | 'swipeup' | 'shake' | 'glitch' | 'flare' | 'spin' | 'warp'
   // The hook handovers (the hook engine's picks, 2026-12-10; not offered in the Transitions panel)
   | 'zoomblur' | 'blink' | 'punchin' | 'jcut' | 'impact'
+  // Drawn frame by frame: light, sparks, rings, film (render.py drawn_transitions, drawnTransitions.ts)
+  | 'redleak' | 'filmburn' | 'softburn' | 'spinframe' | 'speedlines' | 'sparks' | 'filmroll' | 'oldfilm' | 'digital' | 'pixelring' | 'dotring'
 
 export interface Video {
   id: string

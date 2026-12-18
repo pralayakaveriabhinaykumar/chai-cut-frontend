@@ -35,6 +35,7 @@ import type { GraphicLayer } from '@chai-cut/shared'
 import { boxAt, boxKey, pieceUnder, useGraphicBoxes, useGraphicPieces, usableBox } from '@/modules/editor/graphicBoxes'
 import type { PartMove } from '@/lib/shared/templates'
 import { CaptionScan } from './CaptionScan'
+import { drawDrawnTransition, isDrawn } from './drawnTransitions'
 import { gradientOf, gradientContext, emptyBox, type TextBox } from '@/modules/captions/gradient'
 
 const BOX_COLORS = ['#22c55e', '#3b82f6', '#f59e0b']
@@ -971,7 +972,8 @@ export function dipWeights(p: number): [number, number] {
   return [P * smooth(0.8, 1, P), (1 - P) * (1 - smooth(0.2, 1, P))]
 }
 
-function drawTransition(ctx: CanvasRenderingContext2D, a: HTMLCanvasElement, b: HTMLCanvasElement, p: number, type: string) {
+function drawTransition(ctx: CanvasRenderingContext2D, a: HTMLCanvasElement, b: HTMLCanvasElement, p: number, type: string, ms: number) {
+  if (isDrawn(type)) { drawDrawnTransition(ctx, a, b, p, ms, type); return }
   const W = ctx.canvas.width, H = ctx.canvas.height
   // (the dissolves and dips run straight through, as ffmpeg's xfade does; the moves are eased below)
   const lin = Math.max(0, Math.min(1, p))
@@ -2864,7 +2866,7 @@ export function OutputCanvas({
             }
             const heldSide = moving ?? (before ? (st.bOk ? st.b : null) : (st.aOk ? st.a : null))
             // A held frame not ready yet: a plain cut for now, never a picture blended with itself
-            if (heldSide) drawTransition(ctx, before ? ca : heldSide, before ? heldSide : cb, (clipMsNow - (tc.at - tc.ms / 2)) / tc.ms, tc.type)
+            if (heldSide) drawTransition(ctx, before ? ca : heldSide, before ? heldSide : cb, (clipMsNow - (tc.at - tc.ms / 2)) / tc.ms, tc.type, tc.ms)
             else ctx.drawImage(live, 0, 0)
           } else if (seg?.hidden) {
             // The main video hidden here (shownSegment): black, as in the export; captions and text still go on top
