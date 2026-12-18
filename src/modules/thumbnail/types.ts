@@ -73,7 +73,12 @@ export interface ThumbPhoto {
   bust?: boolean
 }
 /** Someone found in the clip, to put on the cover (People tab) */
-export interface ThumbPerson { id: string; face: string; auto: boolean; /** How much of the clip they are in, 0–1 (null: covers made before 2026-12-09) */ share: number | null; /** Their frames as the tools saw them can be shown (FRAME_STRIP) */ frames?: boolean }
+export interface ThumbPerson { id: string; face: string; auto: boolean; /** How much of the clip they are in, 0–1 (null: covers made before 2026-12-09) */ share: number | null; /** Their frames as the tools saw them can be shown (FRAME_STRIP) */ frames?: boolean
+  /** Not cut out cleanly (user 2026-12-18: everyone listed, said so): 'rough' the least bad cut-out is used; 'none' no
+   *  cut-out of them at all, they can't be picked. None: a clean cut-out */
+  cut?: 'rough' | 'none' }
+/** Whether someone can be put on a cover (everyone but those with no cut-out at all) */
+export const canPick = (p: ThumbPerson) => p.cut !== 'none'
 /**
  * A person's faces through the clip as the tools saw them (People tab, for testing on QA; user 2026-12-18): one picture of
  * the faces, `cols` across, each `tile` big; per face [1/100 s from the clip's start or -1, score 0–100, marks (FRAME_MARK),
@@ -128,7 +133,7 @@ export type ThumbState =
   | { clip_id: string; status: 'none' | 'queued' | 'running' | 'failed' | 'unavailable'; more?: undefined; lang?: LangInfo }
   /** No captions. credits: what making them costs (0: nothing); captions: being made now, or made and nobody spoke */
   | { clip_id: string; status: 'no_words'; more?: undefined; credits: number; captions: 'making' | 'silent' | 'failed' | null; lang?: LangInfo }
-  | { clip_id: string; status: 'done'; more: boolean; plan: ThumbPlan; photos: ThumbPhoto[]; choice: ThumbChoice | null; brand: ThumbBrand | null; changed: boolean; /** Links to the photos the user added, by key */ uploads: Record<string, string>; /** Everyone found who cut out cleanly, their face from their best cut-out (none: covers from before 2026-12-09) */ people: ThumbPerson[]; /** Others still being cut out: more of them may come */ finding: boolean; picks: Record<string, ThumbPick>; lang?: LangInfo }
+  | { clip_id: string; status: 'done'; more: boolean; plan: ThumbPlan; photos: ThumbPhoto[]; choice: ThumbChoice | null; brand: ThumbBrand | null; changed: boolean; /** Links to the photos the user added, by key */ uploads: Record<string, string>; /** Everyone found (rough or no cut-out said so: cut), their face from their best cut-out (none: covers from before 2026-12-09) */ people: ThumbPerson[]; /** Others still being cut out: more of them may come */ finding: boolean; picks: Record<string, ThumbPick>; lang?: LangInfo }
 export type ThumbReady = Extract<ThumbState, { status: 'done' }>
 
 export const STICKERS = ['pill', 'bone', 'syringe', 'stethoscope', 'blood', 'heart', 'brain', 'tooth', 'lungs', 'money-bag', 'cash', 'coin', 'chart-up', 'chart-down',
@@ -262,7 +267,8 @@ export function readyWhos(t: ThumbReady): Array<string | null> {
  *  then the groups (everyone's single cut-out is ready now, 2026-12-10: not all of them in turn) */
 export function mixedWhos(t: ThumbReady): Array<string | null> {
   const whos = readyWhos(t)
-  const singles = t.people.filter(p => !p.auto && whos.includes(p.id)).map(p => p.id).slice(0, 2)
+  // (a rough cut-out only when the user picks them: never on the first covers by itself)
+  const singles = t.people.filter(p => !p.auto && !p.cut && whos.includes(p.id)).map(p => p.id).slice(0, 2)
   return [null, ...singles, ...whos.filter(k => k?.includes('+'))]
 }
 

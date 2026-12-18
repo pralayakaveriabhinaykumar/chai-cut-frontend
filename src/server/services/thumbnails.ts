@@ -51,7 +51,7 @@ async function brandsOf(userId: string, kits: Array<string | null>): Promise<Map
 }
 
 type Stored = Omit<ThumbPhoto, 'url' | 'bg'> & { key: string; bg_key: string }
-interface Row { clip_id: string; status: 'queued' | 'running' | 'done' | 'failed'; more: boolean; plan: ThumbPlan | null; photos: Stored[] | null; people?: Array<{ id: string; face_key: string; auto: boolean; share?: number | null; /** 'ok': their best cut-out is in; 'none': left out; null: being tried; none at all: before 2026-12-10 */ cut?: 'ok' | 'none' | null; strip?: { key: string; tile: number; cols: number; items: number[][] } }> | null; picks?: Record<string, { status: 'making' | 'done' | 'failed'; photos?: Stored[]; at?: string }> | null; choice: ThumbChoice | null; clip_start_ms: number | null; clip_end_ms: number | null; stopped: boolean; /** The clip's latest thumbnail job */ job_status: string | null; job: { titles?: unknown; lang?: unknown } | null }
+interface Row { clip_id: string; status: 'queued' | 'running' | 'done' | 'failed'; more: boolean; plan: ThumbPlan | null; photos: Stored[] | null; people?: Array<{ id: string; face_key: string; auto: boolean; share?: number | null; /** 'ok': their best cut-out is in; 'rough': none came out clean, the least bad is in; 'none': no cut-out at all; null: being tried; none at all: before 2026-12-10 */ cut?: 'ok' | 'rough' | 'none' | null; strip?: { key: string; tile: number; cols: number; items: number[][] } }> | null; picks?: Record<string, { status: 'making' | 'done' | 'failed'; photos?: Stored[]; at?: string }> | null; choice: ThumbChoice | null; clip_start_ms: number | null; clip_end_ms: number | null; stopped: boolean; /** The clip's latest thumbnail job */ job_status: string | null; job: { titles?: unknown; lang?: unknown } | null }
 
 const INDIC = /[ऀ-ൿ]/
 const langOf = (v: unknown) => (LANGS.includes(v as ThumbLang) ? v as ThumbLang : null)
@@ -85,8 +85,11 @@ const signedPlan = async (p: ThumbPlan): Promise<ThumbPlan> => (!p.designs?.leng
 })
 const signed = (ps: Stored[]) => Promise.all(ps.map(async ({ key, bg_key, ...p }) => ({ ...p, url: await sign(key), bg: await sign(bg_key) })))
 
-/** The people offered on a cover: their best cut-out made, and the one talking (always: the covers are theirs) */
-const offered = (people: Row['people']) => (people ?? []).filter(p => p.auto || p.cut === undefined || p.cut === 'ok')
+/** The people listed on a cover: everyone once tried (user 2026-12-18: a rough cut-out or none said so, not left out),
+ *  and the one talking (always: the covers are theirs) */
+const offered = (people: Row['people']) => (people ?? []).filter(p => p.auto || p.cut !== null)
+/** …and those of them who can be put on it: all but those with no cut-out at all */
+const pickable = (people: Row['people']) => offered(people).filter(p => p.auto || p.cut !== 'none')
 
 async function statesOf(userId: string, clips: Clip[]): Promise<ThumbState[]> {
   const ids = clips.map(c => c.id)
@@ -117,8 +120,9 @@ async function statesOf(userId: string, clips: Clip[]): Promise<ThumbState[]> {
     return {
       clip_id: c.id, status: 'done', more: r.more && !r.stopped, plan: await signedPlan(r.plan!), choice: r.choice, brand: brands.get(c.kit) ?? null, lang,
       photos: await signed(r.photos!),
-      // (only those who cut out cleanly, and the one talking; more may come while the others are tried)
-      people: await Promise.all(offered(r.people).map(async p => ({ id: p.id, face: await sign(p.face_key), auto: p.auto, share: typeof p.share === 'number' ? p.share : null, ...(FRAME_STRIP && p.strip ? { frames: true } : {}) }))),
+      // (everyone once tried, and the one talking; more may come while the others are tried)
+      people: await Promise.all(offered(r.people).map(async p => ({ id: p.id, face: await sign(p.face_key), auto: p.auto, share: typeof p.share === 'number' ? p.share : null,
+        ...(!p.auto && (p.cut === 'rough' || p.cut === 'none') ? { cut: p.cut } : {}), ...(FRAME_STRIP && p.strip ? { frames: true } : {}) }))),
       finding: r.more && !r.stopped && (r.people ?? []).some(p => !p.auto && p.cut === null),
       picks: Object.fromEntries(await Promise.all(Object.entries(r.picks ?? {}).map(async ([k, p]) => [k, {
         // (a cut not heard from in a few minutes stopped: it can be asked for again)
@@ -223,7 +227,7 @@ export async function pickPeople(userId: string, clipId: string, raw: unknown): 
   const [clip] = await ownClips(userId, clipIdsOf([clipId]))
   const ids = (Array.isArray(raw) ? raw : []).filter((x): x is string => typeof x === 'string' && /^p\d$/.test(x))
   const [row] = await sql<Row[]>`SELECT * FROM clip_thumbnails WHERE clip_id = ${clipId}`
-  const known = new Set(offered(row?.people).map(p => p.id))
+  const known = new Set(pickable(row?.people).map(p => p.id))
   if (!row || row.status !== 'done' || !ids.length || !ids.every(id => known.has(id))) throw err('Pick people from this clip’s cover.', 400)
   const who = [...new Set(ids)].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1))).join('+')
   if (!WHO.test(who)) throw err('Pick up to 8 people.', 400)
