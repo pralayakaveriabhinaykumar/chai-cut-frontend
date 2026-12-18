@@ -164,6 +164,15 @@ export async function clipsOf(userId: string, videoId: string): Promise<z.infer<
   return Promise.all(rows.map(clipOut))
 }
 
+/** Every clip of the account, newest first (the app's Clips tab) */
+export async function allClips(userId: string, limit = 100): Promise<z.infer<typeof ClipSummary>[]> {
+  const rows = await sql`
+    SELECT ${CLIP_COLUMNS} FROM clips c JOIN videos v ON v.id = c.video_id
+    WHERE v.user_id = ${userId} AND v.role IS DISTINCT FROM 'asset'
+    ORDER BY c.created_at DESC LIMIT ${limit}`
+  return Promise.all(rows.map(clipOut))
+}
+
 export async function clip(userId: string, clipId: string): Promise<z.infer<typeof ClipSummary>> {
   const [row] = await sql`
     SELECT ${CLIP_COLUMNS} FROM clips c JOIN videos v ON v.id = c.video_id

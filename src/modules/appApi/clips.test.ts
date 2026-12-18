@@ -122,6 +122,12 @@ test('download: refused before an export, a 5-minute named link after', live, as
   assert.match(ok.url, /X-Amz-Expires=300/)
   assert.match(decodeURIComponent(ok.url), /attachment; filename="New name.mp4"/)
   await answer(await dl(req('GET', `clips/${clip}/download`, tB), params({ clipId: clip })), AppError, 404)
+  // (the Clips tab: every clip of the account, never another's)
+  const all = (await import('@/app/api/app/v1/clips/route')).GET
+  const mineAll = await answer(await all(req('GET', 'clips', tA)), CONTRACT.clips.GET)
+  assert.ok(mineAll.clips.some((c: { id: string }) => c.id === clip))
+  const bobs = await answer(await all(req('GET', 'clips', tB)), CONTRACT.clips.GET)
+  assert.equal(bobs.clips.length, 0)
   // (exported: the board and the page play the file itself)
   const list = await (await import('@/app/api/app/v1/videos/[videoId]/clips/route')).GET(req('GET', `videos/${video}/clips`, tA), params({ videoId: video }))
   const { clips } = await answer(list, CONTRACT['videos/[videoId]/clips'].GET)

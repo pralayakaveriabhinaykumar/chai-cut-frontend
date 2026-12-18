@@ -296,6 +296,7 @@ export const CONTRACT = {
   'videos': { GET: z.object({ videos: z.array(Video) }) },
   'videos/[videoId]': { GET: z.object({ video: Video }), DELETE: Ok },
   'videos/[videoId]/clips': { GET: z.object({ clips: z.array(ClipSummary) }) },
+  'clips': { GET: z.object({ clips: z.array(ClipSummary) }) },
   'clips/[clipId]': { GET: z.object({ clip: ClipDetail }), PATCH: z.object({ clip: ClipDetail }) },
   'clips/[clipId]/export': { POST: z.object({ clip: ClipDetail }) },
   'clips/[clipId]/export/cancel': { POST: z.object({ clip: ClipDetail }) },
