@@ -9,4 +9,5 @@ export const TRANSITION_KINDS = [
   'slideright', 'slidedown', 'smoothleft', 'hblur', 'radial', 'pixelize',
   'swipeup', 'velocity', 'zoomout', 'shake', 'glitch', 'flare', 'spin', 'warp',
   'zoomblur', 'blink', 'punchin', 'jcut', 'impact',
+  'redleak', 'filmburn', 'softburn', 'spinframe', 'speedlines', 'sparks', 'filmroll', 'oldfilm', 'digital', 'pixelring', 'dotring',
 ] as const
