@@ -4,7 +4,7 @@ import sql from '@/lib/db'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import { brandPalette, showHandle, type BrandKitData } from '@/lib/shared/brandKit'
 import { captionCredits, creditsMode } from '@/lib/credits'
-import { cleanChoice, designsDue, LANGS, PREBUILT, uploadPrefix, WHO, type LangInfo, type ThumbBrand, type ThumbLang, type ThumbChoice, type ThumbPhoto, type ThumbPlan, type ThumbState } from '@/modules/thumbnail/types'
+import { cleanChoice, designsDue, FRAME_STRIP, LANGS, PREBUILT, uploadPrefix, WHO, type LangInfo, type PersonFrames, type ThumbBrand, type ThumbLang, type ThumbChoice, type ThumbPhoto, type ThumbPlan, type ThumbState } from '@/modules/thumbnail/types'
 
 // ── Thumbnails of clips (clip board, editor Post tool) ────────────────────────
 // The worker writes the words and cuts out the photos (shortcut-b jobs/thumbnail.ts → clip_thumbnails); the
@@ -51,7 +51,7 @@ async function brandsOf(userId: string, kits: Array<string | null>): Promise<Map
 }
 
 type Stored = Omit<ThumbPhoto, 'url' | 'bg'> & { key: string; bg_key: string }
-interface Row { clip_id: string; status: 'queued' | 'running' | 'done' | 'failed'; more: boolean; plan: ThumbPlan | null; photos: Stored[] | null; people?: Array<{ id: string; face_key: string; auto: boolean; share?: number | null; /** 'ok': their best cut-out is in; 'none': left out; null: being tried; none at all: before 2026-12-10 */ cut?: 'ok' | 'none' | null }> | null; picks?: Record<string, { status: 'making' | 'done' | 'failed'; photos?: Stored[]; at?: string }> | null; choice: ThumbChoice | null; clip_start_ms: number | null; clip_end_ms: number | null; stopped: boolean; /** The clip's latest thumbnail job */ job_status: string | null; job: { titles?: unknown; lang?: unknown } | null }
+interface Row { clip_id: string; status: 'queued' | 'running' | 'done' | 'failed'; more: boolean; plan: ThumbPlan | null; photos: Stored[] | null; people?: Array<{ id: string; face_key: string; auto: boolean; share?: number | null; /** 'ok': their best cut-out is in; 'none': left out; null: being tried; none at all: before 2026-12-10 */ cut?: 'ok' | 'none' | null; strip?: { key: string; tile: number; cols: number; items: number[][] } }> | null; picks?: Record<string, { status: 'making' | 'done' | 'failed'; photos?: Stored[]; at?: string }> | null; choice: ThumbChoice | null; clip_start_ms: number | null; clip_end_ms: number | null; stopped: boolean; /** The clip's latest thumbnail job */ job_status: string | null; job: { titles?: unknown; lang?: unknown } | null }
 
 const INDIC = /[ऀ-ൿ]/
 const langOf = (v: unknown) => (LANGS.includes(v as ThumbLang) ? v as ThumbLang : null)
@@ -118,7 +118,7 @@ async function statesOf(userId: string, clips: Clip[]): Promise<ThumbState[]> {
       clip_id: c.id, status: 'done', more: r.more && !r.stopped, plan: await signedPlan(r.plan!), choice: r.choice, brand: brands.get(c.kit) ?? null, lang,
       photos: await signed(r.photos!),
       // (only those who cut out cleanly, and the one talking; more may come while the others are tried)
-      people: await Promise.all(offered(r.people).map(async p => ({ id: p.id, face: await sign(p.face_key), auto: p.auto, share: typeof p.share === 'number' ? p.share : null }))),
+      people: await Promise.all(offered(r.people).map(async p => ({ id: p.id, face: await sign(p.face_key), auto: p.auto, share: typeof p.share === 'number' ? p.share : null, ...(FRAME_STRIP && p.strip ? { frames: true } : {}) }))),
       finding: r.more && !r.stopped && (r.people ?? []).some(p => !p.auto && p.cut === null),
       picks: Object.fromEntries(await Promise.all(Object.entries(r.picks ?? {}).map(async ([k, p]) => [k, {
         // (a cut not heard from in a few minutes stopped: it can be asked for again)
@@ -239,6 +239,16 @@ export async function pickPeople(userId: string, clipId: string, raw: unknown): 
     })
   }
   return (await statesOf(userId, [clip]))[0]
+}
+
+/** A person's frames as the tools saw them (People tab, for testing; FRAME_STRIP): asked for one person at a time, not
+ *  with every cover (a few hundred faces each) */
+export async function personFrames(userId: string, clipId: string, who: unknown): Promise<PersonFrames> {
+  await ownClips(userId, clipIdsOf([clipId]))
+  const [row] = await sql<Pick<Row, 'people'>[]>`SELECT people FROM clip_thumbnails WHERE clip_id = ${clipId}`
+  const strip = FRAME_STRIP && typeof who === 'string' ? offered(row?.people).find(p => p.id === who)?.strip : undefined
+  if (!strip) throw err('No frames for this person. Press Make again to see them.', 404)
+  return { sheet: await sign(strip.key), tile: strip.tile, cols: strip.cols, items: strip.items }
 }
 
 /** Keeps what was chosen and typed for a clip's cover */

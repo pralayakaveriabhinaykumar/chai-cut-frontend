@@ -7,7 +7,7 @@ import { coverFile, drawCover, freeLayers, loadCover, stickerUrl } from '@/modul
 import { FONT_LIST, type FontKind } from '@/modules/thumbnail/fontList'
 import { listFont, loadFamilies, previewFonts, scriptOf } from '@/modules/thumbnail/fonts'
 import { H, W, type Cover, type El } from '@/modules/thumbnail/pen'
-import { fieldsOf, firstOf, isDesign, LANGS, MAX_ITEMS, MAX_TEXT, mixedWhos, photosOf, readyWhos, STICKERS, styleName, styleOrder, TEXT_FIELDS, textsOf, whoKey, type Change, type CoverItem, type Custom, type Rows, type TextField, type ThumbChoice, type ThumbLang, type ThumbReady, type ThumbState } from '@/modules/thumbnail/types'
+import { fieldsOf, firstOf, FRAME_MARK, FRAME_STRIP, FRAME_WHY, isDesign, LANGS, MAX_ITEMS, MAX_TEXT, mixedWhos, photosOf, readyWhos, STICKERS, styleName, styleOrder, TEXT_FIELDS, textsOf, whoKey, type Change, type CoverItem, type Custom, type Rows, type PersonFrames, type TextField, type ThumbChoice, type ThumbLang, type ThumbPerson, type ThumbReady, type ThumbState } from '@/modules/thumbnail/types'
 import { HowItWorks } from './HowItWorks'
 import { api, BTN, Card, drawnFrom, EMPTY, fg, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, ThumbnailIcon, why, type ThumbClip } from './shared'
 
@@ -1049,6 +1049,8 @@ function People({ s, onChosen }: { s: CoverStudio; onChosen: () => void }) {
   const ready = s.ready!
   const now = s.choice.who ? s.choice.who.split('+') : ready.people.filter(p => p.auto).map(p => p.id)
   const [picked, setPicked] = useState<string[]>(now)
+  // (whose frames show under the people: the last one tapped)
+  const [focus, setFocus] = useState<string | null>(null)
   const nowKey = now.join('+')
   useEffect(() => { setPicked(nowKey.split('+').filter(Boolean)) }, [nowKey])
   if (!ready.people.length) return <p className="text-[12px] leading-relaxed" style={{ color: fg(0.6) }}>These covers were made before people could be picked. Press Make again on the Styles tab to choose who is on the cover.</p>
@@ -1068,7 +1070,7 @@ function People({ s, onChosen }: { s: CoverStudio; onChosen: () => void }) {
         {ready.people.map(p => {
           const on = picked.includes(p.id)
           return (
-            <button key={p.id} type="button" aria-pressed={on} onClick={() => setPicked(x => (on ? x.filter(y => y !== p.id) : [...x, p.id]))} className="flex flex-col gap-1 text-left">
+            <button key={p.id} type="button" aria-pressed={on} onClick={() => { setPicked(x => (on ? x.filter(y => y !== p.id) : [...x, p.id])); setFocus(p.id) }} className="flex flex-col gap-1 text-left">
               <span className="relative block w-full aspect-square rounded-xl overflow-hidden" style={{ boxShadow: on ? '0 0 0 3px #c8ff00' : `0 0 0 1px ${fg(0.14)}` }}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={p.face} alt={p.auto ? 'The person speaking' : 'A person in the clip'} className="w-full h-full object-cover" />
@@ -1107,6 +1109,71 @@ function People({ s, onChosen }: { s: CoverStudio; onChosen: () => void }) {
           </div>
         </div>
       )}
+      {FRAME_STRIP && (() => {
+        const one = ready.people.find(p => p.id === focus) ?? ready.people.find(p => p.id === picked[picked.length - 1]) ?? ready.people.find(p => p.auto)
+        return one ? <FramesOf key={one.id} clipId={ready.clip_id} person={one} /> : null
+      })()}
+    </div>
+  )
+}
+
+const clock = (cs: number) => (cs < 0 ? '?' : `${Math.floor(cs / 6000)}:${((cs % 6000) / 100).toFixed(2).padStart(5, '0')}`)
+const TILE = 58
+
+/** A person's faces through the whole clip as the tools saw them (testing on QA, FRAME_STRIP; user 2026-12-18): which
+ *  frames were tried, cut out and kept for the covers, which were moved to the exact best frame, and why others are weak */
+function FramesOf({ clipId, person }: { clipId: string; person: ThumbPerson }) {
+  const [got, setGot] = useState<PersonFrames | null>(null)
+  const [error, setError] = useState('')
+  const [only, setOnly] = useState(false)
+  useEffect(() => {
+    if (!person.frames) return
+    let live = true
+    api<PersonFrames>(`/api/clips/${clipId}/thumbnail/people?who=${person.id}`).then(d => { if (live) setGot(d) }).catch(e => { if (live) setError(why(e)) })
+    return () => { live = false }
+  }, [clipId, person.id, person.frames])
+  const head = <p className="text-[12.5px] font-bold">{person.auto ? 'The speaker' : 'This person'} through the whole clip</p>
+  if (!person.frames) return <div className="flex flex-col gap-1">{head}<p className="text-[11.5px]" style={{ color: fg(0.6) }}>Press Make again to see every frame the tools looked at for them.</p></div>
+  if (error) return <div className="flex flex-col gap-1">{head}<p className="text-[11.5px]" style={{ color: '#ff7a6b' }}>{error}</p></div>
+  if (!got) return <div className="flex items-center gap-2 text-[11.5px]" style={{ color: fg(0.6) }}><Spinner />Loading their frames…</div>
+  const used = got.items.filter(i => i[2]).length
+  const shown = got.items.map((it, k) => [it, k] as const).filter(([it]) => !only || it[2])
+  const ring = (m: number) => (m & FRAME_MARK.kept ? '#c8ff00' : m & FRAME_MARK.cut ? '#ffffff' : m & FRAME_MARK.tried ? '#4da3ff' : 'transparent')
+  const dot = (c: string) => <span className="inline-block w-2.5 h-2.5 rounded-sm" style={{ boxShadow: `inset 0 0 0 2px ${c}` }} />
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-baseline gap-2">
+        {head}
+        <span className="text-[11px]" style={{ color: fg(0.55) }}>{got.items.length} frames</span>
+      </div>
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[10.5px]" style={{ color: fg(0.7) }}>
+        <span className="inline-flex items-center gap-1">{dot('#c8ff00')}On the cover</span>
+        <span className="inline-flex items-center gap-1">{dot('#ffffff')}Cut out</span>
+        <span className="inline-flex items-center gap-1">{dot('#4da3ff')}Best moment, tried</span>
+        <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full" style={{ background: '#c8ff00' }} />Exact best frame</span>
+        <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: fg(0.25) }} />Faded: weak (hover for why)</span>
+      </div>
+      <div className="flex gap-1.5">
+        {([[false, `All ${got.items.length}`], [true, `Used ${used}`]] as const).map(([v, name]) => (
+          <button key={String(v)} type="button" onClick={() => setOnly(v)} className={`${BTN} h-7 px-2.5 text-[11px]`}
+            style={{ border: `1px solid ${fg(0.14)}`, boxShadow: only === v ? 'inset 0 0 0 1.5px #c8ff00' : undefined }}>{name}</button>
+        ))}
+      </div>
+      <div className="grid gap-1 max-h-[420px] overflow-y-auto pr-1" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${TILE}px, 1fr))` }}>
+        {shown.map(([[t, score, mark, weak], k]) => {
+          const reasons = FRAME_WHY.filter(([b]) => weak & b).map(([, w]) => w)
+          const marks = [mark & FRAME_MARK.kept && 'on the cover', mark & FRAME_MARK.cut && 'cut out', mark & FRAME_MARK.tried && 'tried', mark & FRAME_MARK.exact && 'exact best frame'].filter(Boolean)
+          const r = Math.floor(k / got.cols), c = k % got.cols
+          return (
+            <div key={k} title={`${clock(t)} · score ${score}${marks.length ? ` · ${marks.join(', ')}` : ''}${reasons.length ? ` · ${reasons.join(', ')}` : ''}`}
+              className="relative rounded-md overflow-hidden" style={{ width: TILE, height: TILE, boxShadow: `inset 0 0 0 2px ${ring(mark)}`, opacity: weak && !mark ? 0.4 : 1 }}>
+              <span className="absolute inset-[2px] rounded-[4px]" style={{ backgroundImage: `url(${got.sheet})`, backgroundSize: `${got.cols * (TILE - 4)}px auto`, backgroundPosition: `-${c * (TILE - 4)}px -${r * (TILE - 4)}px` }} />
+              {mark & FRAME_MARK.exact ? <span className="absolute left-1 top-1 w-2 h-2 rounded-full" style={{ background: '#c8ff00' }} /> : null}
+              <span className="absolute left-0 right-0 bottom-0 text-center text-[9px] font-semibold leading-[13px]" style={{ background: 'rgba(0,0,0,0.6)', color: '#fff' }}>{clock(t)}</span>
+            </div>
+          )
+        })}
+      </div>
     </div>
   )
 }
