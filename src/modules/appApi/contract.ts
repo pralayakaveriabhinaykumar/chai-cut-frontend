@@ -70,6 +70,12 @@ export const SignupStarted = z.object({
 
 export const Me = z.object({
   user: User,
+  /** How the account signs in: the app shows Change password only with a password, and asks for it to delete */
+  account: z.object({
+    hasPassword: z.boolean(),
+    google: z.boolean(),
+    apple: z.boolean(),
+  }),
   plan: z.object({
     /** plans.ts key ('free' = no plan) */
     key: z.string(),
@@ -133,6 +139,21 @@ export const ClipSummary = z.object({
   createdAt: iso,
 })
 
+// ── Credits ──────────────────────────────────────────────────────────────────
+
+export const CreditRow = z.object({
+  id,
+  /** + added, − used */
+  delta: z.number(),
+  /** What it was for (plan, topup, render, reading …) */
+  reason: z.string(),
+  /** In words: "Exported “The best bit”" */
+  note: z.string().nullable(),
+  /** The video or clip it was for */
+  refName: z.string().nullable(),
+  createdAt: iso,
+})
+
 // ── Notices ──────────────────────────────────────────────────────────────────
 
 export const Notices = z.object({
@@ -157,7 +178,10 @@ export const CONTRACT = {
   'auth/google': { POST: Session },
   'auth/refresh': { POST: Refreshed },
   'auth/signout': { POST: Ok },
-  'me': { GET: Me },
+  'me': { GET: Me, PATCH: z.object({ user: User }) },
+  'me/password': { POST: Ok },
+  'me/delete': { POST: Ok },
+  'credits/history': { GET: z.object({ rows: z.array(CreditRow) }) },
   'videos': { GET: z.object({ videos: z.array(Video) }) },
   'videos/[videoId]': { GET: z.object({ video: Video }) },
   'videos/[videoId]/clips': { GET: z.object({ clips: z.array(ClipSummary) }) },
@@ -192,3 +216,7 @@ export const AppleBody = DeviceInfo.extend({
 })
 export const GoogleBody = DeviceInfo.extend({ idToken: z.string().min(20) })
 export const RefreshBody = z.object({ refreshToken: z.string().min(20) })
+export const NameBody = z.object({ name: z.string().max(80) })
+export const PasswordChangeBody = z.object({ current: z.string().min(1).max(200), next: z.string().min(1).max(200) })
+/** Deleting needs the password when the account has one, and always the typed word DELETE */
+export const DeleteBody = z.object({ password: z.string().max(200).optional(), confirm: z.literal('DELETE') })

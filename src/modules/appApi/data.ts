@@ -7,10 +7,10 @@ import { creditsMode } from '@/lib/credits'
 import { getUserPlan, getUserPlanConfig } from '@/server/services/quota'
 import { storageUsed } from '@/server/services/storage'
 import { trialSummary } from '@/server/services/billing'
-import { balance, ensureFreeGrant, sweep } from '@/server/services/credits'
+import { balance, ensureFreeGrant, recentLedger, sweep } from '@/server/services/credits'
 import { accountFacts } from '@/server/services/notices'
 import { refreshExpiry } from '@/server/services/expiry'
-import type { ClipSummary, Me, Notices, User, Video } from './contract'
+import type { ClipSummary, CreditRow, Me, Notices, User, Video } from './contract'
 
 /**
  * What the app's read routes answer (plan stage 1), from the same tables and services as the website. Every query is
@@ -56,8 +56,13 @@ export async function me(userId: string): Promise<z.infer<typeof Me>> {
     const b = await balance(userId)
     credits = { balance: b.balance, held: b.held, nextExpiry: b.nextExpiry ? { amount: b.nextExpiry.amount, at: iso(b.nextExpiry.at) } : null }
   }
+  const [acct] = await sql<{ has_password: boolean; google: boolean | null; apple: boolean | null }[]>`
+    SELECT u.password_hash IS NOT NULL AS has_password,
+      bool_or(a.provider = 'google') AS google, bool_or(a.provider = 'apple') AS apple
+    FROM users u LEFT JOIN accounts a ON a."userId" = u.id WHERE u.id = ${userId} GROUP BY u.id`
   return {
     user,
+    account: { hasPassword: !!acct?.has_password, google: !!acct?.google, apple: !!acct?.apple },
     plan: {
       key: planKey, name: plan.name, storageBytes: plan.storageBytes, maxFileSizeBytes: plan.maxFileSizeBytes,
       maxClips: plan.maxClips ?? null, uploadsLimit: plan.uploadsLimit ?? null,
@@ -164,4 +169,13 @@ export async function notices(userId: string): Promise<z.infer<typeof Notices>> 
     renewalFailed: f.renewalFailed ? { planName: f.renewalFailed.planName, at: iso(f.renewalFailed.at) } : null,
     storage: f.storage,
   }
+}
+
+export async function creditHistory(userId: string, limit = 50): Promise<z.infer<typeof CreditRow>[]> {
+  if (creditsMode() === 'off') return []
+  const rows = await recentLedger(userId, limit)
+  // (shadow rows: what a job would have cost while credits were only being measured, never charged)
+  return rows.filter(r => !r.shadow).map(r => ({
+    id: String(r.id), delta: Number(r.delta), reason: r.reason, note: r.note ?? null, refName: r.refName ?? null, createdAt: iso(r.createdAt),
+  }))
 }
