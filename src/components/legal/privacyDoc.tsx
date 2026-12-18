@@ -1,12 +1,12 @@
 import Link from 'next/link'
-import { Clock, Cookie, Database, Lock, Mail, RefreshCw, Share2, ShieldCheck, Sparkles, UserCheck } from 'lucide-react'
+import { Clock, Cookie, Database, Link2, Lock, Mail, RefreshCw, Share2, ShieldCheck, Sparkles, UserCheck } from 'lucide-react'
 import { type LegalCard } from '@/components/legal/LegalCardPage'
 import { COMPANY } from '@/lib/company'
 import { EmailLink } from '@/components/ui/email-link'
 
 // Privacy Policy: its words, shared by its page (app/privacy) and the popup in the profile menu
 // (components/ui/account-menu.tsx) — one place to change them.
-const UPDATED = 'November 17, 2026'
+const UPDATED = 'December 18, 2026'
 const mail = <EmailLink />
 
 // The services named in "Sharing of Information" must stay in step with the code (src/lib, src/server/services).
@@ -14,7 +14,7 @@ export const privacyCards: LegalCard[] = [
   {
     icon: Database,
     title: 'Information We Collect',
-    body: <>We collect information you provide directly to us when you create an account, upload or import videos, edit clips, choose a plan, or request support. This includes your name, email address, password (stored only in hashed form), the videos and audio you upload, any images or logos you add, your edits, and your plan and usage details. When we process your videos we also create transcripts and AI results such as clip moments, hooks, titles, captions and hashtags, and our servers receive basic technical data such as your IP address and device and browser type. In our mobile apps, we ask for access to your photos, videos and files only so you can pick a video to upload and save finished clips. We do not collect your contacts, precise location, or social media account data. Shortcut is meant for people aged 18 and over, and we do not knowingly collect data from children.</>,
+    body: <>We collect information you provide directly to us when you create an account, upload or import videos, edit clips, choose a plan, or request support. This includes your name, email address, password (stored only in hashed form), the videos and audio you upload, any images or logos you add, your edits, and your plan and usage details. When we process your videos we also create transcripts and AI results such as clip moments, hooks, titles, captions and hashtags, and our servers receive basic technical data such as your IP address and device and browser type. In our mobile apps, we ask for access to your photos, videos and files only so you can pick a video to upload and save finished clips. We do not collect your contacts or precise location. If you choose to connect a YouTube or Instagram account, we receive the account data described under Connected YouTube and Instagram Accounts, and only that. Shortcut is meant for people aged 18 and over, and we do not knowingly collect data from children.</>,
   },
   {
     icon: Sparkles,
@@ -24,7 +24,26 @@ export const privacyCards: LegalCard[] = [
   {
     icon: Share2,
     title: 'Sharing of Information',
-    body: <>Your videos and clips are private to your account and are only published if you download and post them yourself. We never sell your personal data to third parties. Information is only shared with trusted service providers who process it on our behalf to run Shortcut: Cloudflare (storing your videos and clips), our database host (account and project data), Sarvam AI (turning the speech in your videos into text), Google Gemini and Anthropic Claude (AI that reads your transcripts to pick moments and write captions), Resend (sending email codes), Pexels and Pixabay (the stock video search words you type), and Google Analytics (how the website is used, as described under Cookies &amp; Tracking). We may also share information when the law requires it or to protect the rights and safety of our users.</>,
+    body: <>Your videos and clips are private to your account and are only published if you download and post them yourself, or if you post them to a YouTube or Instagram account you have connected. We never sell your personal data to third parties. Information is only shared with trusted service providers who process it on our behalf to run Shortcut: Cloudflare (storing your videos and clips), our database host (account and project data), Sarvam AI (turning the speech in your videos into text), Google Gemini and Anthropic Claude (AI that reads your transcripts to pick moments and write captions), Resend (sending email codes), Pexels and Pixabay (the stock video search words you type), and Google Analytics (how the website is used, as described under Cookies &amp; Tracking). We may also share information when the law requires it or to protect the rights and safety of our users.</>,
+  },
+  {
+    icon: Link2,
+    title: 'Connected YouTube and Instagram Accounts',
+    body: <>
+      You can choose to connect your YouTube channel or your Instagram professional account to Shortcut (at <a href="https://integrations.shortcutapp.in" target="_blank" rel="noopener noreferrer">integrations.shortcutapp.in</a>) to see how your videos perform and to post the videos you choose. Connecting is optional, and you can disconnect at any time.
+      <br /><br />
+      <strong>YouTube.</strong> Shortcut uses YouTube API Services. With your permission it reads your channel’s name, handle, ID, profile picture, subscriber, view and video counts, your recent videos’ titles, thumbnails, dates, views, likes and comments (youtube.readonly); your channel’s analytics for the last 28 days such as views, watch time, average view duration, subscribers gained and lost, traffic sources and per-video analytics (yt-analytics.readonly); and it uploads a video to your channel, with its title, description, audience setting, visibility and optional thumbnail, only when you press Submit (youtube.upload). Shortcut never edits or deletes your existing YouTube videos. By connecting YouTube you also agree to the <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">YouTube Terms of Service</a>, and Google’s handling of your data is described in the <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Google Privacy Policy</a>.
+      <br /><br />
+      <strong>Instagram.</strong> With your permission (instagram_basic, instagram_manage_insights, instagram_content_publish) Shortcut reads your Instagram professional account’s username, name, profile picture, biography, website, follower, following and post counts, your account insights for the last 30 days, and your Reels’ and posts’ metrics such as views, reach, likes, comments, saves, shares and watch time; and it publishes a Reel to your account only when you press Post. The Reel file you post is stored privately for up to 24 hours so Instagram can fetch it, then deleted.
+      <br /><br />
+      <strong>How we use and protect it.</strong> This data is used only to show your own channel and account information and performance to you, and to post the videos you ask us to post. It is not used for advertising, not sold, not used to train AI models, and not shared with anyone except Google and Meta themselves when you post or refresh your data. Access tokens are stored encrypted, and only you can see your connected data.
+      <br /><br />
+      <strong>How long we keep it.</strong> Stored YouTube statistics are deleted after 30 days at most; unfinished upload details after 24 hours; your upload and posting history until you disconnect. We check each connection daily, and if you have removed Shortcut’s access we delete the data stored for it.
+      <br /><br />
+      <strong>Disconnecting and deleting.</strong> Disconnect in Shortcut deletes the stored connection, its tokens and all data stored for it; for YouTube we also revoke Shortcut’s access with Google. You can also remove access yourself at any time in your <a href="https://myaccount.google.com/connections" target="_blank" rel="noopener noreferrer">Google Account’s third-party connections</a> (or <a href="https://security.google.com/settings/security/permissions" target="_blank" rel="noopener noreferrer">security settings</a>), or for Instagram in your Meta business settings under Integrations → Connected apps; Meta then tells us to delete your data, and we do. Deleting your data in Shortcut does not delete anything on YouTube or Instagram itself. To ask us to delete it, write to {mail}.
+      <br /><br />
+      Shortcut’s use and transfer of information received from Google APIs to any other app will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer">Google API Services User Data Policy</a>, including the Limited Use requirements.
+    </>,
   },
   {
     icon: Lock,
