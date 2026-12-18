@@ -17,6 +17,8 @@ import { z } from 'zod'
 export const AppError = z.object({
   error: z.string(),
   code: z.string().optional(),
+  /** What a step costs, when the app must ask first (code search_costs) */
+  credits: z.number().optional(),
 })
 
 const iso = z.string()
@@ -142,6 +144,90 @@ export const ClipSummary = z.object({
   /** Why the AI picked it */
   reason: z.string().nullable(),
   createdAt: iso,
+  /** How long it plays (its stretch of the video) */
+  durationMs: z.number(),
+  /** Make my clips' score for it, 0–100 */
+  score: z.number().nullable(),
+  /** A caption and hashtags written for posting it */
+  postCaption: z.string().nullable(),
+  hashtags: z.array(z.string()).nullable(),
+  /** The exported file (short-lived link) to play on the board, once exported */
+  videoUrl: z.string().nullable(),
+})
+
+/** One clip with what its page needs */
+export const ClipDetail = ClipSummary.extend({
+  /**
+   * What to play: 'export' = the exported file, as it will be shared; 'source' = before any export, the moment in the
+   * video itself (fromMs–toMs of it, without captions or framing). null: nothing playable yet.
+   */
+  play: z.object({ kind: z.enum(['export', 'source']), url: z.string(), fromMs: z.number(), toMs: z.number().nullable() }).nullable(),
+  /** What exporting costs now (free: a Make my clips clip's first export is in its price); null: credits are off */
+  exportPrice: z.object({ credits: z.number(), free: z.boolean(), tooLong: z.boolean() }).nullable(),
+  /** While exporting: waiting for a free exporter, or being made */
+  exportJob: z.enum(['queued', 'processing']).nullable(),
+  /** The last export failed (credits came back), in words */
+  exportError: z.string().nullable(),
+})
+
+// ── Make my clips ────────────────────────────────────────────────────────────
+
+export const MakeJob = z.object({
+  id,
+  /** confirm: it found fewer good moments (foundCount) than asked (clipCount) and waits for a yes */
+  status: z.enum(['queued', 'running', 'done', 'failed', 'confirm']),
+  progress: z.number(),
+  /** What it is doing now, in words, and the progress it goes up to */
+  stage: z.object({ text: z.string(), to: z.number() }).nullable(),
+  error: z.string().nullable(),
+  /** Stopped by the person (failed with no fault) */
+  stopped: z.boolean(),
+  clipCount: z.number(),
+  foundCount: z.number(),
+})
+
+export const MakeClipsState = z.object({
+  job: MakeJob.nullable(),
+  /** The most clips one run can ask for */
+  maxClips: z.number(),
+  /** null: credits are off on this backend (nothing is charged) */
+  price: z.object({
+    clipCredits: z.number(),
+    perRun: z.number(),
+    dayLeft: z.number(),
+    videoLeft: z.number(),
+    savedLeft: z.number(),
+    /** 0: the next fresh search for moments is included */
+    nextSearchCredits: z.number(),
+    balance: z.number(),
+  }).nullable(),
+})
+
+export const MakeStarted = z.object({
+  jobId: id,
+  /** How many it makes (can be fewer than asked: limitedBy says why) */
+  clipCount: z.number(),
+  limitedBy: z.string().nullable(),
+  /** saved: from moments found before; new: a fresh search */
+  search: z.enum(['saved', 'new']),
+  /** Credits taken (given back for clips it doesn't make) */
+  credits: z.number(),
+})
+
+// ── Finished work ────────────────────────────────────────────────────────────
+
+export const ActivityItem = z.object({
+  id,
+  kind: z.enum(['reading', 'clips', 'export']),
+  ok: z.boolean(),
+  /** As the website's notices say it */
+  title: z.string(),
+  text: z.string(),
+  videoId: id,
+  clipId: z.string().nullable(),
+  made: z.number().nullable(),
+  refunded: z.number(),
+  at: iso,
 })
 
 // ── Credits ──────────────────────────────────────────────────────────────────
@@ -210,7 +296,13 @@ export const CONTRACT = {
   'videos': { GET: z.object({ videos: z.array(Video) }) },
   'videos/[videoId]': { GET: z.object({ video: Video }), DELETE: Ok },
   'videos/[videoId]/clips': { GET: z.object({ clips: z.array(ClipSummary) }) },
-  'clips/[clipId]': { GET: z.object({ clip: ClipSummary }) },
+  'clips/[clipId]': { GET: z.object({ clip: ClipDetail }), PATCH: z.object({ clip: ClipDetail }) },
+  'clips/[clipId]/export': { POST: z.object({ clip: ClipDetail }) },
+  'clips/[clipId]/export/cancel': { POST: z.object({ clip: ClipDetail }) },
+  'clips/[clipId]/download': { GET: z.object({ url: z.string(), fileName: z.string(), expiresAt: iso }) },
+  'videos/[videoId]/make-clips': { GET: MakeClipsState, POST: MakeStarted, DELETE: Ok },
+  'videos/[videoId]/make-clips/confirm': { POST: Ok },
+  'activity': { GET: z.object({ running: z.number(), items: z.array(ActivityItem) }) },
   'notices': { GET: Notices },
   'uploads/price': { POST: ReadingPrice },
   'uploads/start': { POST: UploadStarted },
@@ -267,4 +359,17 @@ export const FinishBody = z.object({
 })
 export const AbortBody = z.object({ key: z.string().min(1).max(300), uploadId: z.string().min(1).max(1000) })
 export const LinkBody = z.object({ url: z.string().min(8).max(2000) })
+export const MakeBody = z.object({
+  count: z.number().int().min(1).max(10),
+  captions: z.boolean().optional(),
+  title: z.boolean().optional(),
+  /** native: the speaker's own script; roman: English letters (Tenglish, Hinglish…) */
+  captionLanguage: z.enum(['native', 'roman']).optional(),
+  titleLanguage: z.enum(['roman', 'english', 'native']).optional(),
+  /** more (default): from moments found before while any are left; new: search again */
+  search: z.enum(['more', 'new']).optional(),
+  /** Agreed to a search's credits (asked with code search_costs) */
+  pay: z.boolean().optional(),
+})
+export const ClipPatchBody = z.object({ title: z.string().max(200).nullable().optional(), favorite: z.boolean().optional() })
 export const PushBody = z.object({ token: z.string().min(10).max(300), platform: z.enum(['ios', 'android']).optional() })

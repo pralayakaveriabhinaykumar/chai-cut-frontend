@@ -76,9 +76,10 @@ interface ActivityRow {
  * finishes from now on). `cursor` is the database's time, to send as the next `since`.
  * Stopped / cancelled ones are left out (their person knows), as is a reading waiting on its credits OK.
  */
-export async function activity(userId: string, since: Date | null): Promise<{ cursor: string; running: number; finished: FinishedJob[] }> {
+export async function activity(userId: string, since: Date | null, opts: { lookbackMs?: number } = {}): Promise<{ cursor: string; running: number; finished: FinishedJob[] }> {
   const [{ now }] = await sql<{ now: Date }[]>`SELECT now() AS now`
-  const from = since ? new Date(Math.max(since.getTime(), now.getTime() - MAX_LOOKBACK_MS)) : now
+  // (lookbackMs: the phone app's list of finished work looks back further than the website's watcher)
+  const from = since ? new Date(Math.max(since.getTime(), now.getTime() - (opts.lookbackMs ?? MAX_LOOKBACK_MS))) : now
   const rows = await sql<ActivityRow[]>`
     SELECT j.id, j.type, j.status, j.error,
       v.id AS video_id, v.title AS video_title, v.status AS video_status,

@@ -126,9 +126,14 @@ const CLIP_COLUMNS = sql`
   (to_jsonb(c)->>'ai_edit_job_id') IS NOT NULL AS auto,
   COALESCE((to_jsonb(c)->>'favorite')::boolean, false) AS favorite,
   to_jsonb(c)->>'ai_reason' AS reason,
-  COALESCE(to_jsonb(c)->'layers'->>'editedSinceExport' = 'true', false) AS changed`
+  COALESCE(to_jsonb(c)->'layers'->>'editedSinceExport' = 'true', false) AS changed,
+  (to_jsonb(c)->>'ai_score')::int AS score, to_jsonb(c)->>'post_caption' AS post_caption, to_jsonb(c)->'hashtags' AS hashtags`
 
-function clipOut(c: Record<string, unknown>): z.infer<typeof ClipSummary> {
+async function clipOut(c: Record<string, unknown>): Promise<z.infer<typeof ClipSummary>> {
+  const exported = c.status === 'done' && !!c.output_storage_path
+  const videoUrl = exported
+    ? await getSignedUrl(r2, new GetObjectCommand({ Bucket: R2_BUCKET, Key: c.output_storage_path as string }), { expiresIn: 43200 }).catch(() => null)
+    : null
   return {
     id: c.id as string,
     videoId: c.video_id as string,
@@ -136,12 +141,17 @@ function clipOut(c: Record<string, unknown>): z.infer<typeof ClipSummary> {
     startMs: Number(c.start_ms),
     endMs: Number(c.end_ms),
     status: (c.status as string | null) ?? 'draft',
-    exported: c.status === 'done' && !!c.output_storage_path,
+    exported,
     changedSinceExport: !!c.changed,
     auto: !!c.auto,
     favorite: !!c.favorite,
     reason: (c.reason as string | null) ?? null,
     createdAt: iso(c.created_at),
+    durationMs: Math.max(0, Number(c.end_ms) - Number(c.start_ms)),
+    score: c.score == null ? null : Number(c.score),
+    postCaption: (c.post_caption as string | null) ?? null,
+    hashtags: Array.isArray(c.hashtags) ? (c.hashtags as unknown[]).filter((h): h is string => typeof h === 'string') : null,
+    videoUrl,
   }
 }
 
@@ -151,7 +161,7 @@ export async function clipsOf(userId: string, videoId: string): Promise<z.infer<
     SELECT ${CLIP_COLUMNS} FROM clips c JOIN videos v ON v.id = c.video_id
     WHERE c.video_id = ${videoId} AND v.user_id = ${userId}
     ORDER BY c.start_ms, c.created_at`
-  return rows.map(clipOut)
+  return Promise.all(rows.map(clipOut))
 }
 
 export async function clip(userId: string, clipId: string): Promise<z.infer<typeof ClipSummary>> {
