@@ -1,10 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireUser } from '@/server/auth'
-import { pickPeople } from '@/server/services/thumbnails'
+import { personFrames, pickPeople } from '@/server/services/thumbnails'
 import { apiError } from '@/lib/api-error'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
+
+// A person's frames as the tools saw them, ?who=p0 (People tab, for testing on QA)
+export async function GET(req: NextRequest, { params }: { params: Promise<{ clipId: string }> }) {
+  const user = await requireUser()
+  const { clipId } = await params
+  try {
+    return NextResponse.json(await personFrames(user.id, clipId, req.nextUrl.searchParams.get('who')))
+  } catch (err) {
+    return apiError(err)
+  }
+}
 
 // The people to put on the cover, { people: ["p0", "p2"] }: one, or any of them combined (cut out by the worker).
 // Its own address, not the photo upload's: a pick taken for an upload answered "Add a JPG, PNG or WebP photo."

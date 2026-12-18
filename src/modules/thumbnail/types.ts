@@ -73,7 +73,15 @@ export interface ThumbPhoto {
   bust?: boolean
 }
 /** Someone found in the clip, to put on the cover (People tab) */
-export interface ThumbPerson { id: string; face: string; auto: boolean; /** How much of the clip they are in, 0–1 (null: covers made before 2026-12-09) */ share: number | null }
+export interface ThumbPerson { id: string; face: string; auto: boolean; /** How much of the clip they are in, 0–1 (null: covers made before 2026-12-09) */ share: number | null; /** Their frames as the tools saw them can be shown (FRAME_STRIP) */ frames?: boolean }
+/**
+ * A person's faces through the clip as the tools saw them (People tab, for testing on QA; user 2026-12-18): one picture of
+ * the faces, `cols` across, each `tile` big; per face [1/100 s from the clip's start or -1, score 0–100, marks (FRAME_MARK),
+ * why it is weak (FRAME_WHY)]
+ */
+export interface PersonFrames { sheet: string; tile: number; cols: number; items: number[][] }
+export const FRAME_MARK = { tried: 1, cut: 2, kept: 4, exact: 8 } as const
+export const FRAME_WHY: Array<[number, string]> = [[1, 'eyes shut'], [2, 'turned away'], [4, 'blurry'], [8, 'small'], [16, 'at the edge'], [32, 'someone close']]
 /** People cut out for the cover: by their ids joined, "p1" or "p0+p2" */
 export type ThumbPick = { status: 'making' | 'done' | 'failed'; photos?: ThumbPhoto[] }
 export interface ThumbBrand { logo: string | null; ratio: number | null; name: string; colors: string[] }
@@ -164,6 +172,8 @@ const FOR_TONE: Record<Tone, number[]> = {
  * (words the user typed, nobody in the clip, or the AI gave none) still gets them: else it would have none
  */
 export const PREBUILT = false
+/** Each person's frames under the People tab (user 2026-12-18: every account, for testing on QA). SET false BEFORE LIVE */
+export const FRAME_STRIP = true
 /** Designs are still to come for this cover: with PREBUILT off it shows as being made till then (services/thumbnails.ts) */
 export const designsDue = (plan: ThumbPlan, photo: { scene?: boolean } | undefined, more: boolean) => more && !plan.designs?.length && plan.from !== 'typed' && !!photo && !photo.scene
 /** The designs first (when there are some), then the 20 styles, those that suit this clip first (with PREBUILT off: only when there are no designs) */
