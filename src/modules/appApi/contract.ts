@@ -118,6 +118,11 @@ export const Video = z.object({
   /** When it is deleted (plan storage period), null: never */
   expiresAt: iso.nullable(),
   kept: z.boolean(),
+  /**
+   * The reading (transcript) of the whole video, a job of its own after the upload: queued / processing (still being
+   * read), done, failed; null: none yet. A video can be status 'ready' (its file is in) while it is still being read.
+   */
+  readingStatus: z.enum(['queued', 'processing', 'done', 'failed']).nullable(),
 })
 
 export const ClipSummary = z.object({

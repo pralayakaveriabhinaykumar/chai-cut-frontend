@@ -79,7 +79,9 @@ const VIDEO_COLUMNS = sql`
   id, title, status, duration_ms, created_at, to_jsonb(videos)->>'poster_path' AS poster_path,
   download_progress, to_jsonb(videos)->>'error' AS error,
   (SELECT COUNT(*)::int FROM clips c WHERE c.video_id = videos.id) AS clip_count,
-  to_jsonb(videos)->>'expires_at' AS expires_at, COALESCE((to_jsonb(videos)->>'kept')::boolean, false) AS kept`
+  to_jsonb(videos)->>'expires_at' AS expires_at, COALESCE((to_jsonb(videos)->>'kept')::boolean, false) AS kept,
+  (SELECT j.status FROM jobs j WHERE j.type = 'transcribe' AND j.payload->>'video_id' = videos.id::text
+     AND COALESCE(j.payload->>'clip_id', '') = '' ORDER BY j.created_at DESC LIMIT 1) AS reading_status`
 
 async function videoOut(v: Record<string, unknown>): Promise<z.infer<typeof Video>> {
   const poster = v.poster_path
@@ -97,6 +99,7 @@ async function videoOut(v: Record<string, unknown>): Promise<z.infer<typeof Vide
     error: (v.error as string | null) ?? null,
     expiresAt: isoOrNull(v.expires_at),
     kept: !!v.kept,
+    readingStatus: (['queued', 'processing', 'done', 'failed'] as const).find(x => x === v.reading_status) ?? null,
   }
 }
 
