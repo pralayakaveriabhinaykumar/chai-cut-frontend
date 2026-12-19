@@ -128,6 +128,8 @@ export async function getProEdit(userId: string, videoId: string): Promise<ProEd
 /** The worker's error, said for a person (the details stay in the logs) */
 function friendlyError(error: string | null): string {
   const e = String(error ?? '')
+  // (the worker's own words when they are meant for the person: a video with no one speaking — retrying cannot help)
+  if (/anyone speaking in it|no one speaking in it/i.test(e)) return e.replace(/^Error:\s*/, '')
   if (/No words in this video/i.test(e)) return "The video's words weren't ready. Start again once they are."
   if (/not set up/i.test(e)) return 'Pro edit is switched off on this server right now.'
   return 'The edit could not be finished. Try again; if it fails again, tell us.'

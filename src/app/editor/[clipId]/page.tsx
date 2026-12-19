@@ -65,7 +65,8 @@ export default async function EditorPage({
     })().catch(() => undefined),
     listBrandKits(user.id).catch(() => undefined),
     // The timeline tools' little loops: until the first finished export, or as the Guide page's switch says
-    toolGuides(user.id).then(g => g.on).catch(() => true),
+    // ('always': the Guide's switch is on, so the loops show every time, not only a tool's first 2: ToolHints)
+    toolGuides(user.id).then((g): boolean | 'always' => (g.chosen && g.on ? 'always' : g.on)).catch(() => true),
     // A Make my clips clip's first export is in its price (user, 2026-11-21): its Export shows no credits
     clip.ai_edit_job_id && !clip.output_storage_path
       ? freeExports([clipId]).then(f => f.has(clipId)).catch(() => false) : Promise.resolve(false),
@@ -286,5 +287,5 @@ export default async function EditorPage({
 
   const [initialCredits, initialBrandKits, toolGuideLoops, exportIncluded, initialHooks] = await headStart
   return isMobile ? <EditorShellMobile {...shellProps} />
-    : <EditorShell {...shellProps} backStart={backStart} aiMade={aiMade} initialCredits={initialCredits} initialBrandKits={initialBrandKits} toolGuideLoops={toolGuideLoops} exportIncluded={exportIncluded} openTool={tool === 'thumbnail' ? 'thumbnail' : undefined} hooksEnabled={hooksOn()} initialHooks={initialHooks} />
+    : <EditorShell {...shellProps} backStart={backStart} aiMade={aiMade} initialCredits={initialCredits} initialBrandKits={initialBrandKits} toolGuideLoops={toolGuideLoops} toolGuideWho={user.id} exportIncluded={exportIncluded} openTool={tool === 'thumbnail' ? 'thumbnail' : undefined} hooksEnabled={hooksOn()} initialHooks={initialHooks} />
 }

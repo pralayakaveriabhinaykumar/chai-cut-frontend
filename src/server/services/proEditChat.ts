@@ -363,6 +363,8 @@ export async function sendManual(userId: string, chatId: string, editId: string,
 /** The worker's error, said for a person (the details stay in the logs) */
 function friendly(error: string | null): string {
   const e = String(error ?? '')
+  // (the worker's own words when they are meant for the person: a video with no one speaking — retrying cannot help)
+  if (/anyone speaking in it|no one speaking in it/i.test(e)) return e.replace(/^Error:\s*/, '')
   if (/No words in/i.test(e)) return "The video's words couldn't be read. Try again in a minute."
   if (/not set up/i.test(e)) return 'Pro edit is switched off on this server right now.'
   if (/made before changes were possible|story was not saved/i.test(e)) return 'This edit was made before changes were possible: start a new chat with the same videos.'

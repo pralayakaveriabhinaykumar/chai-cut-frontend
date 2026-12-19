@@ -1,0 +1,376 @@
+import { z } from 'zod'
+
+/**
+ * The Shortcut phone app's API contract (plan: SHORTCUT_APP_PLAN.md, section 1: "a stable API for the app").
+ *
+ * The app (Simba47/shortcut-app) only calls routes under /api/app/v1. Each route's answer has a schema here, and
+ * contract.test.ts checks every route against it. The rules:
+ *   - a route may ADD fields to its answer
+ *   - a route may never REMOVE or RENAME a field, or change its type: that needs /api/app/v2
+ *   - every route under src/app/api/app/v1 must have its schema here (the test fails otherwise)
+ * So work on the website can't break the app by accident: it fails this repo's tests first.
+ *
+ * Times are ISO strings. Ids are UUIDs (as strings). Bytes and milliseconds are numbers.
+ */
+
+/** Every error the app API answers with. `code` says what the app should do (e.g. token_expired → refresh) */
+export const AppError = z.object({
+  error: z.string(),
+  code: z.string().optional(),
+  /** What a step costs, when the app must ask first (code search_costs) */
+  credits: z.number().optional(),
+})
+
+const iso = z.string()
+const id = z.string().min(1)
+
+// ── Health ───────────────────────────────────────────────────────────────────
+
+export const Health = z.object({
+  ok: z.literal(true),
+  api: z.literal('app-v1'),
+  /** Older app versions are asked to update (plan stage 10) */
+  minAppVersion: z.string(),
+  time: iso,
+})
+
+// ── Sign-in ──────────────────────────────────────────────────────────────────
+
+export const User = z.object({
+  id,
+  email: z.string(),
+  name: z.string().nullable(),
+  /** The profile photo's address on this site (a path), or null */
+  image: z.string().nullable(),
+})
+
+/** What every successful sign-in answers: the app keeps refreshToken in secure storage */
+export const Session = z.object({
+  accessToken: z.string(),
+  accessExpiresAt: iso,
+  refreshToken: z.string(),
+  user: User,
+  /** true when this sign-in made the account (Apple / Google first time) */
+  newAccount: z.boolean(),
+})
+
+export const Refreshed = z.object({
+  accessToken: z.string(),
+  accessExpiresAt: iso,
+  refreshToken: z.string(),
+})
+
+export const Ok = z.object({ ok: z.literal(true) })
+
+export const SignupStarted = z.object({
+  ok: z.literal(true),
+  /** The next screen: the email code */
+  next: z.literal('verify_code'),
+})
+
+// ── The account ──────────────────────────────────────────────────────────────
+
+export const Me = z.object({
+  user: User,
+  /** How the account signs in: the app shows Change password only with a password, and asks for it to delete */
+  account: z.object({
+    hasPassword: z.boolean(),
+    google: z.boolean(),
+    apple: z.boolean(),
+  }),
+  plan: z.object({
+    /** plans.ts key ('free' = no plan) */
+    key: z.string(),
+    name: z.string(),
+    storageBytes: z.number(),
+    maxFileSizeBytes: z.number(),
+    maxClips: z.number().nullable(),
+    /** null: no uploads limit (paid plans) */
+    uploadsLimit: z.number().nullable(),
+    retentionDays: z.number().nullable(),
+    devices: z.number(),
+  }),
+  usage: z.object({ storageBytes: z.number(), videos: z.number(), clips: z.number() }),
+  /** null: credits are off on this backend */
+  credits: z.object({
+    balance: z.number(),
+    held: z.number(),
+    nextExpiry: z.object({ amount: z.number(), at: iso }).nullable(),
+  }).nullable(),
+  trial: z.object({ used: z.boolean(), active: z.boolean(), endsAt: iso.nullable() }),
+})
+
+// ── Videos and clips ─────────────────────────────────────────────────────────
+
+export const VideoStatus = z.enum(['uploaded', 'transcribing', 'awaiting_ok', 'ready', 'failed'])
+
+export const Video = z.object({
+  id,
+  title: z.string().nullable(),
+  status: z.string(),
+  durationMs: z.number().nullable(),
+  createdAt: iso,
+  clipCount: z.number(),
+  /** A picture for the list (short-lived link), once the worker has made one */
+  posterUrl: z.string().nullable(),
+  /** A link import's progress, 0–100 */
+  downloadProgress: z.number().nullable(),
+  /** Why processing failed, when it did */
+  error: z.string().nullable(),
+  /** When it is deleted (plan storage period), null: never */
+  expiresAt: iso.nullable(),
+  kept: z.boolean(),
+  /**
+   * The reading (transcript) of the whole video, a job of its own after the upload: queued / processing (still being
+   * read), done, failed; null: none yet. A video can be status 'ready' (its file is in) while it is still being read.
+   */
+  readingStatus: z.enum(['queued', 'processing', 'done', 'failed']).nullable(),
+})
+
+export const ClipSummary = z.object({
+  id,
+  videoId: id,
+  title: z.string().nullable(),
+  startMs: z.number(),
+  endMs: z.number(),
+  /** draft · rendering · done · failed (done = an export exists) */
+  status: z.string(),
+  exported: z.boolean(),
+  /** Changed since its last export */
+  changedSinceExport: z.boolean(),
+  /** Made by Make my clips */
+  auto: z.boolean(),
+  favorite: z.boolean(),
+  /** Why the AI picked it */
+  reason: z.string().nullable(),
+  createdAt: iso,
+  /** How long it plays (its stretch of the video) */
+  durationMs: z.number(),
+  /** Make my clips' score for it, 0–100 */
+  score: z.number().nullable(),
+  /** A caption and hashtags written for posting it */
+  postCaption: z.string().nullable(),
+  hashtags: z.array(z.string()).nullable(),
+  /** The exported file (short-lived link) to play on the board, once exported */
+  videoUrl: z.string().nullable(),
+})
+
+/** One clip with what its page needs */
+export const ClipDetail = ClipSummary.extend({
+  /**
+   * What to play: 'export' = the exported file, as it will be shared; 'source' = before any export, the moment in the
+   * video itself (fromMs–toMs of it, without captions or framing). null: nothing playable yet.
+   */
+  play: z.object({ kind: z.enum(['export', 'source']), url: z.string(), fromMs: z.number(), toMs: z.number().nullable() }).nullable(),
+  /** What exporting costs now (free: a Make my clips clip's first export is in its price); null: credits are off */
+  exportPrice: z.object({ credits: z.number(), free: z.boolean(), tooLong: z.boolean() }).nullable(),
+  /** While exporting: waiting for a free exporter, or being made */
+  exportJob: z.enum(['queued', 'processing']).nullable(),
+  /** The last export failed (credits came back), in words */
+  exportError: z.string().nullable(),
+})
+
+// ── Make my clips ────────────────────────────────────────────────────────────
+
+export const MakeJob = z.object({
+  id,
+  /** confirm: it found fewer good moments (foundCount) than asked (clipCount) and waits for a yes */
+  status: z.enum(['queued', 'running', 'done', 'failed', 'confirm']),
+  progress: z.number(),
+  /** What it is doing now, in words, and the progress it goes up to */
+  stage: z.object({ text: z.string(), to: z.number() }).nullable(),
+  error: z.string().nullable(),
+  /** Stopped by the person (failed with no fault) */
+  stopped: z.boolean(),
+  clipCount: z.number(),
+  foundCount: z.number(),
+})
+
+export const MakeClipsState = z.object({
+  job: MakeJob.nullable(),
+  /** The most clips one run can ask for */
+  maxClips: z.number(),
+  /** null: credits are off on this backend (nothing is charged) */
+  price: z.object({
+    clipCredits: z.number(),
+    perRun: z.number(),
+    dayLeft: z.number(),
+    videoLeft: z.number(),
+    savedLeft: z.number(),
+    /** 0: the next fresh search for moments is included */
+    nextSearchCredits: z.number(),
+    balance: z.number(),
+  }).nullable(),
+})
+
+export const MakeStarted = z.object({
+  jobId: id,
+  /** How many it makes (can be fewer than asked: limitedBy says why) */
+  clipCount: z.number(),
+  limitedBy: z.string().nullable(),
+  /** saved: from moments found before; new: a fresh search */
+  search: z.enum(['saved', 'new']),
+  /** Credits taken (given back for clips it doesn't make) */
+  credits: z.number(),
+})
+
+// ── Finished work ────────────────────────────────────────────────────────────
+
+export const ActivityItem = z.object({
+  id,
+  kind: z.enum(['reading', 'clips', 'export']),
+  ok: z.boolean(),
+  /** As the website's notices say it */
+  title: z.string(),
+  text: z.string(),
+  videoId: id,
+  clipId: z.string().nullable(),
+  made: z.number().nullable(),
+  refunded: z.number(),
+  at: iso,
+})
+
+// ── Credits ──────────────────────────────────────────────────────────────────
+
+export const CreditRow = z.object({
+  id,
+  /** + added, − used */
+  delta: z.number(),
+  /** What it was for (plan, topup, render, reading …) */
+  reason: z.string(),
+  /** In words: "Exported “The best bit”" */
+  note: z.string().nullable(),
+  /** The video or clip it was for */
+  refName: z.string().nullable(),
+  createdAt: iso,
+})
+
+// ── Uploads ──────────────────────────────────────────────────────────────────
+
+/** Whether a video can be uploaded and what reading it costs (asked before the upload starts) */
+export const ReadingPrice = z.object({
+  /** false: credits are off on this backend (nothing to show) */
+  on: z.boolean(),
+  credits: z.number().nullable(),
+  balance: z.number().nullable(),
+  uploadsLeft: z.number().nullable(),
+  msLeft: z.number().nullable(),
+  overMs: z.number().nullable(),
+  limitedBy: z.enum(['plan', 'day']).nullable(),
+  durationMs: z.number().nullable(),
+  canUpload: z.boolean(),
+  /** Why not, in plain words */
+  reason: z.string().nullable(),
+})
+
+export const UploadStarted = z.object({ key: z.string(), uploadId: z.string(), partSize: z.number(), partCount: z.number() })
+
+// ── Notices ──────────────────────────────────────────────────────────────────
+
+export const Notices = z.object({
+  plan: z.string(),
+  topPlan: z.boolean(),
+  credits: z.object({ balance: z.number(), expiring: z.object({ amount: z.number(), at: iso }).nullable() }).nullable(),
+  trial: z.object({ active: z.boolean(), endsAt: iso.nullable() }),
+  renewalFailed: z.object({ planName: z.string(), at: iso }).nullable(),
+  storage: z.object({ usedBytes: z.number(), totalBytes: z.number() }).nullable(),
+})
+
+/** Route (as its folder under src/app/api/app/v1) → method → the answer's schema */
+export const CONTRACT = {
+  'health': { GET: Health },
+  'auth/password': { POST: Session },
+  'auth/signup': { POST: SignupStarted },
+  'auth/verify-otp': { POST: Session },
+  'auth/resend-code': { POST: Ok },
+  'auth/forgot-password': { POST: Ok },
+  'auth/reset-password': { POST: Ok },
+  'auth/apple': { POST: Session },
+  'auth/google': { POST: Session },
+  'auth/refresh': { POST: Refreshed },
+  'auth/signout': { POST: Ok },
+  'me': { GET: Me, PATCH: z.object({ user: User }) },
+  'me/password': { POST: Ok },
+  'me/delete': { POST: Ok },
+  'credits/history': { GET: z.object({ rows: z.array(CreditRow) }) },
+  'videos': { GET: z.object({ videos: z.array(Video) }) },
+  'videos/[videoId]': { GET: z.object({ video: Video }), DELETE: Ok },
+  'videos/[videoId]/clips': { GET: z.object({ clips: z.array(ClipSummary) }) },
+  'clips': { GET: z.object({ clips: z.array(ClipSummary) }) },
+  'clips/[clipId]': { GET: z.object({ clip: ClipDetail }), PATCH: z.object({ clip: ClipDetail }) },
+  'clips/[clipId]/export': { POST: z.object({ clip: ClipDetail }) },
+  'clips/[clipId]/export/cancel': { POST: z.object({ clip: ClipDetail }) },
+  'clips/[clipId]/download': { GET: z.object({ url: z.string(), fileName: z.string(), expiresAt: iso }) },
+  'videos/[videoId]/make-clips': { GET: MakeClipsState, POST: MakeStarted, DELETE: Ok },
+  'videos/[videoId]/make-clips/confirm': { POST: Ok },
+  'activity': { GET: z.object({ running: z.number(), items: z.array(ActivityItem) }) },
+  'notices': { GET: Notices },
+  'uploads/price': { POST: ReadingPrice },
+  'uploads/start': { POST: UploadStarted },
+  'uploads/parts': { POST: z.object({ urls: z.record(z.string(), z.string()) }) },
+  'uploads/finish': { POST: z.object({ video: Video }) },
+  'uploads/abort': { POST: Ok },
+  'videos/link': { POST: z.object({ video: Video }) },
+  'videos/[videoId]/retry': { POST: Ok },
+  'videos/[videoId]/continue': { POST: Ok },
+  'push/register': { POST: Ok },
+  'push/unregister': { POST: Ok },
+} as const satisfies Record<string, Record<string, z.ZodType>>
+
+export type AppRoute = keyof typeof CONTRACT
+
+// ── Request bodies (the app sends these; unknown fields are ignored) ─────────
+
+/** The phone, for the device list and support (all optional) */
+export const DeviceInfo = z.object({
+  platform: z.enum(['ios', 'android']).optional(),
+  deviceName: z.string().max(120).optional(),
+  appVersion: z.string().max(40).optional(),
+})
+
+const email = z.string().trim().min(3).max(254).email()
+
+export const PasswordSignIn = DeviceInfo.extend({ email, password: z.string().min(1).max(200) })
+export const SignupBody = z.object({ email, password: z.string().min(1).max(200) })
+export const VerifyOtpBody = DeviceInfo.extend({ email, code: z.string().trim().min(4).max(12) })
+export const ResendBody = z.object({ email, purpose: z.enum(['signup', 'password_reset']) })
+export const ForgotBody = z.object({ email })
+export const ResetBody = z.object({ email, code: z.string().trim().min(4).max(12), password: z.string().min(1).max(200) })
+export const AppleBody = DeviceInfo.extend({
+  identityToken: z.string().min(20),
+  nonce: z.string().min(8).max(200),
+  givenName: z.string().max(60).nullish(),
+  familyName: z.string().max(60).nullish(),
+})
+export const GoogleBody = DeviceInfo.extend({ idToken: z.string().min(20) })
+export const RefreshBody = z.object({ refreshToken: z.string().min(20) })
+export const NameBody = z.object({ name: z.string().max(80) })
+export const PasswordChangeBody = z.object({ current: z.string().min(1).max(200), next: z.string().min(1).max(200) })
+/** Deleting needs the password when the account has one, and always the typed word DELETE */
+export const DeleteBody = z.object({ password: z.string().max(200).optional(), confirm: z.literal('DELETE') })
+export const PriceBody = z.object({ size: z.number().positive(), durationMs: z.number().nonnegative().nullish() })
+export const StartBody = z.object({
+  name: z.string().min(1).max(300), size: z.number().positive(), type: z.string().max(100).optional(), durationMs: z.number().nonnegative().nullish(),
+})
+export const PartsBody = z.object({ key: z.string().min(1).max(300), uploadId: z.string().min(1).max(1000), partNumbers: z.array(z.number().int()).min(1).max(100) })
+export const FinishBody = z.object({
+  key: z.string().min(1).max(300), uploadId: z.string().min(1).max(1000),
+  parts: z.array(z.object({ partNumber: z.number().int().min(1), etag: z.string().min(1).max(200) })).min(1).max(10_000),
+  title: z.string().max(200).nullish(), durationMs: z.number().nonnegative().nullish(),
+})
+export const AbortBody = z.object({ key: z.string().min(1).max(300), uploadId: z.string().min(1).max(1000) })
+export const LinkBody = z.object({ url: z.string().min(8).max(2000) })
+export const MakeBody = z.object({
+  count: z.number().int().min(1).max(10),
+  captions: z.boolean().optional(),
+  title: z.boolean().optional(),
+  /** native: the speaker's own script; roman: English letters (Tenglish, Hinglish…) */
+  captionLanguage: z.enum(['native', 'roman']).optional(),
+  titleLanguage: z.enum(['roman', 'english', 'native']).optional(),
+  /** more (default): from moments found before while any are left; new: search again */
+  search: z.enum(['more', 'new']).optional(),
+  /** Agreed to a search's credits (asked with code search_costs) */
+  pay: z.boolean().optional(),
+})
+export const ClipPatchBody = z.object({ title: z.string().max(200).nullable().optional(), favorite: z.boolean().optional() })
+export const PushBody = z.object({ token: z.string().min(10).max(300), platform: z.enum(['ios', 'android']).optional() })
