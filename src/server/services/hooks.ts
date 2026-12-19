@@ -22,8 +22,9 @@ export const hooksOn = (env: Record<string, string | undefined> = process.env) =
 
 /** The looks a hook can be restyled to (the engine's moods: hook_judge.py MOODS) */
 // (savage + mass: hook plan phase 4, 13 Dec; the engine's hook_judge.py MOODS has them)
+// (prank, reaction, challenge, banter: 19 Dec, hook Track A4; rescue-only moods, their looks are hook_style.py's)
 export const HOOK_MOODS = ['heated', 'shocking', 'emotional', 'funny', 'advice', 'story', 'inspiring', 'suspense', 'hot_take',
-  'savage', 'mass'] as const
+  'savage', 'mass', 'prank', 'reaction', 'challenge', 'banter'] as const
 export type HookMood = typeof HOOK_MOODS[number]
 
 /** The engine refuses a clip shorter than this (hookJob.ts HOOK_MIN_CLIP_MS on the worker) */

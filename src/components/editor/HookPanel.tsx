@@ -46,7 +46,7 @@ const withLook = (h: HookItem, l: HookLook): HookItem => ({ ...h, hook_video_id:
 /** A look's name, in words (the engine's look names: hook_style.py LOOKS) */
 const LOOK_NAMES: Record<string, string> = { funny_freeze: 'Freeze', funny_laugh: 'Laugh' }
 const lookName = (look: string) => LOOK_NAMES[look]
-  ?? look.replace(/^(heated|shocking|emotional|funny|advice|story|inspiring|suspense|hot_take|savage|mass)_/, '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase())
+  ?? look.replace(/^(heated|shocking|emotional|funny|advice|story|inspiring|suspense|hot_take|savage|mass|prank|reaction|challenge|banter)_/, '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase())
 
 interface HooksState { enabled: boolean; hooks: HookItem[]; prices: { make: number; redo: number } }
 
@@ -58,6 +58,9 @@ const STYLES: Array<{ mood: string; name: string }> = [
   { mood: 'inspiring', name: 'Inspiring' }, { mood: 'suspense', name: 'Suspense' }, { mood: 'hot_take', name: 'Hot take' },
   // (13 Dec, hook plan phase 4: a line aimed at someone; a hero / big-entry moment)
   { mood: 'savage', name: 'Savage' }, { mood: 'mass', name: 'Mass' },
+  // (19 Dec, hook Track A4: someone tricked; a face reacting; a dare and its payoff; two voices teasing)
+  { mood: 'prank', name: 'Prank' }, { mood: 'reaction', name: 'Reaction' }, { mood: 'challenge', name: 'Challenge' },
+  { mood: 'banter', name: 'Banter' },
 ]
 const styleName = (mood: string | null) => STYLES.find(s => s.mood === mood)?.name ?? 'Hook'
 
