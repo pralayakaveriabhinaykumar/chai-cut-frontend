@@ -115,7 +115,7 @@ import { SubjectsPanel, type SubjectItem, type AnglesView } from '@/components/e
 import { HookPanel, type HookItem } from '@/components/editor/HookPanel'
 import { angleRows, angleAt, placePeople, type Angle, type AngleRow } from '@/modules/editor/angles'
 import { briefView, withWide, WIDEN_MIN_MS } from '@/modules/editor/briefWiden'
-import { decideFormat, decideVertical, AUTO_FORMAT, SOURCE_PX_H, WHOLE_PICTURE, keepsAll, viewsOverlap } from '@/modules/editor/autoFormat'
+import { decideFormat, decideVertical, AUTO_FORMAT, SOURCE_PX_H, WHOLE_PICTURE, keepsAll, viewsOverlap, zoomPxH } from '@/modules/editor/autoFormat'
 import { pictureOrWhole, toPicture, fromPicture, pictureAR } from '@/modules/editor/pictureBox'
 import { setFramePicture, framePicture, inFramePicture } from '@/modules/editor/framePicture'
 import type { SegmentLocal, CropBoxLocal, FrameHold, FrameLayout, FrameLane, FrameItem, TransitionType } from '@chai-cut/shared'
@@ -3371,9 +3371,13 @@ export function EditorShell({
         // Decided in the picture inside the video's black bars (its own shape and height, the faces moved
         // into it), the views moved back — as Make my clips does (worker clip_formats.ts)
         const pic = framePicture()
+        // (the video's own height when kept — a low-quality one gets no Split or Trio it can't show sharp, as in Make my
+        // clips, unless its owner chose them anyway: lib/clipQuality.ts — else the Rulebook's 1080p)
+        const kept = savedClip as { video_px_h?: number | null; video_splits_anyway?: boolean | null }
+        const sourcePxH = zoomPxH(kept.video_px_h && kept.video_px_h > 0 ? kept.video_px_h : SOURCE_PX_H, kept.video_splits_anyway === true)
         const inPic = faces.map(f => toPicture(f, pic))
         const picAR = pictureAR(ar ?? 16 / 9, pic)
-        const decided = mode === 'vertical' ? decideVertical(inPic, talk, picAR) : decideFormat(inPic, talk, picAR, SOURCE_PX_H * pic.h)
+        const decided = mode === 'vertical' ? decideVertical(inPic, talk, picAR) : decideFormat(inPic, talk, picAR, sourcePxH * pic.h)
         const plan = decided && { ...decided, framing: decided.layout === WHOLE_PICTURE ? [] : decided.framing.map(v => fromPicture(v, pic)) }
         return plan ? [{ row, shown: pl.shown, plan, faces }] : []
       })).sort((p, q) => p.shown[0] - q.shown[0])

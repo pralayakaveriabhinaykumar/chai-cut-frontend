@@ -20,6 +20,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ vid
     const on = (k: string) => body?.[k] !== false
     return NextResponse.json(await createAutoClips(user.id, videoId, clipCount, body?.add_broll === true, {
       captions: on('captions'), title: on('title'), motion: on('motion'), layouts: on('layouts'),
+      // A low-quality video: Split and Trio anyway, as the owner answered (lib/clipQuality.ts); its size as the browser read it
+      splitsAnyway: typeof body?.splits_anyway === 'boolean' ? body.splits_anyway : undefined,
+      sourceSize: body?.source_size && typeof body.source_size === 'object' ? { width: Number(body.source_size.width), height: Number(body.source_size.height) } : null,
       captionLanguage: body?.caption_language, titleLanguage: body?.title_language,
       // 'default' (the account's default kit), 'none', or a kit's id
       brandKit: typeof body?.brand_kit === 'string' ? body.brand_kit : undefined,

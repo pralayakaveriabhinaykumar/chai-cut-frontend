@@ -74,6 +74,29 @@ const VIEW_PX_H: Partial<Record<LayoutType, number>> = { vertical: 1920, split: 
  */
 export const SOURCE_PX_H = 1080
 
+/**
+ * A low-quality video (too few pixels for a Split or Trio within MAX_ZOOM: sharpFormats) whose owner chose
+ * "Use split layouts anyway" when making clips (the user, 2026-12-19: they decide how their clips are cut):
+ * its views may enlarge up to this much — softer, but the Splits and Trios are made
+ */
+export const SPLITS_ANYWAY_MAX_ZOOM = 6
+/** The source height the upscale limit reads: the picture's own pixels, or — splits anyway — as many more as the higher limit allows */
+export const zoomPxH = (pxH: number, splitsAnyway = false) => (splitsAnyway ? (pxH * SPLITS_ANYWAY_MAX_ZOOM) / AUTO_FORMAT.MAX_ZOOM : pxH)
+
+/**
+ * Which formats a picture of `w` × `h` pixels can show sharp (within MAX_ZOOM): a view is at least
+ * 1 / MAX_ZOOM of its output pixels — a Split's two views 480 px tall and 540 px across each (so a picture
+ * 1080 px wide), a Trio's three 320 px tall and 540 px across (1620 px wide). 480p and below: neither;
+ * 720p and 900p: no Trio. The site asks before Make my clips when one can't (lib/clipQuality.ts).
+ */
+export function sharpFormats(w: number, h: number): { split: boolean; trio: boolean } {
+  const fits = (layout: 'split' | 'trio', views: number) => {
+    const viewH = (VIEW_PX_H[layout] ?? 0) / AUTO_FORMAT.MAX_ZOOM
+    return h >= viewH - 0.5 && w >= views * viewH * (1080 / (VIEW_PX_H[layout] ?? 1)) - 0.5
+  }
+  return { split: fits('split', 2), trio: fits('trio', 3) }
+}
+
 type Face = { x: number; y: number; w: number; h: number }
 export interface AutoLayout {
   layout: LayoutType

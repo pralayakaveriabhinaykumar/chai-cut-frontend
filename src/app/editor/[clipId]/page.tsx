@@ -45,7 +45,9 @@ export default async function EditorPage({
     SELECT c.*, v.storage_path, v.status AS video_status, v.user_id, v.title AS video_title, v.duration_ms AS video_duration_ms,
       to_jsonb(v)->>'proxy_path' AS proxy_path,
       -- (the picture inside the video's black bars, once the worker has found it: jobs/picture.ts)
-      to_jsonb(v)->'picture_box' AS picture_box
+      to_jsonb(v)->'picture_box' AS picture_box,
+      -- (its height in pixels and the owner's low-quality answer, once kept: the Auto format's upscale limit — lib/clipQuality.ts)
+      (to_jsonb(v)->>'height')::int AS video_px_h, (to_jsonb(v)->>'splits_anyway')::boolean AS video_splits_anyway
     FROM clips c JOIN videos v ON v.id = c.video_id
     WHERE c.id = ${clipId}
   `

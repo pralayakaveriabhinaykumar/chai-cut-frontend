@@ -88,6 +88,32 @@ export async function renameVideo(userId: string, videoId: string, title: string
   return { video }
 }
 
+/**
+ * What the clip board keeps on a video for Make my clips (the user, 2026-12-19: on a low-quality video
+ * the owner decides whether Split and Trio are made anyway, lib/clipQuality.ts): `splitsAnyway` — their
+ * answer, kept per video; `size` — its pixels as the browser read them, kept only until the worker reads
+ * its own (lib/videoSize.ts in the backend). Each is skipped until the worker has added its column.
+ */
+export async function saveVideoClipChoice(userId: string, videoId: string, choice: { splitsAnyway?: boolean; size?: { width: number; height: number } | null }) {
+  const { hasColumn } = await import('./clips')
+  const [video] = await sql`SELECT id FROM videos WHERE id = ${videoId} AND user_id = ${userId}`
+  if (!video) throw Object.assign(new Error('Not found'), { status: 404 })
+  if (typeof choice.splitsAnyway === 'boolean' && await hasColumn('videos', 'splits_anyway')) {
+    await sql`UPDATE videos SET splits_anyway = ${choice.splitsAnyway} WHERE id = ${videoId}`
+  }
+  const s = choice.size
+  const px = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) && n >= 16 && n <= 16384 ? Math.round(n) : null)
+  if (s && px(s.width) && px(s.height) && await hasColumn('videos', 'width') && await hasColumn('videos', 'height')) {
+    await sql`UPDATE videos SET width = ${px(s.width)}, height = ${px(s.height)} WHERE id = ${videoId} AND width IS NULL`
+  }
+}
+
+/** The owner's kept answer for a low-quality video (saveVideoClipChoice; null: not asked) */
+async function splitsAnywayOf(videoId: string): Promise<boolean | null> {
+  const [row] = await sql`SELECT to_jsonb(videos)->'splits_anyway' AS v FROM videos WHERE id = ${videoId}`.catch(() => [])
+  return typeof row?.v === 'boolean' ? row.v : null
+}
+
 export async function getVideo(userId: string, videoId: string) {
   const [video] = await sql`
     SELECT id, user_id, status, download_progress, duration_ms
@@ -571,6 +597,10 @@ export interface AutoClipOptions {
   /** The brand kit put on the clips: 'default' (the account's default kit, if any), 'none', or a kit's id */
   brandKit?: string
   captions?: boolean; title?: boolean; motion?: boolean; layouts?: boolean
+  /** A low-quality video: the owner's answer to "Split and Trio anyway?" (lib/clipQuality.ts), kept on the video too */
+  splitsAnyway?: boolean
+  /** The video's pixels as the browser read them (a video from before the worker kept them) */
+  sourceSize?: { width: number; height: number } | null
   /** 'native' = the speaker's own script (Telugu, Hindi letters); 'roman' = English letters (Tenglish, Hinglish…) */
   captionLanguage?: 'native' | 'roman'
   /** 'roman' = English letters in the speaker's language; 'english'; 'native' = the speaker's own script */
@@ -667,6 +697,13 @@ export async function createAutoClips(userId: string, videoId: string, clipCount
   if (video.status !== 'ready' || !video.storage_path) {
     throw Object.assign(new Error('This video is still processing. Try again once it is ready.'), { status: 409 })
   }
+  // A low-quality video: the owner's answer (kept for the next run and the editor's Auto format) and its
+  // size as the browser read it; the run follows the answer sent, else the one kept
+  if (typeof options.splitsAnyway === 'boolean' || options.sourceSize) {
+    await saveVideoClipChoice(userId, videoId, { splitsAnyway: options.splitsAnyway, size: options.sourceSize })
+      .catch(e => console.warn('[make clips] choice not kept:', e instanceof Error ? e.message : e))
+  }
+  const splitsAnyway = typeof options.splitsAnyway === 'boolean' ? options.splitsAnyway : (await splitsAnywayOf(videoId)) === true
 
   const aiUsage = await import('./aiUsage')
   const allowance = await aiUsage.clipAllowance(userId, videoId)
@@ -729,6 +766,7 @@ export async function createAutoClips(userId: string, videoId: string, clipCount
       broll_ai: addBroll && options.brollAi === true,
       captions: options.captions !== false, title: options.title !== false,
       motion: options.motion !== false, layouts: options.layouts !== false,
+      ...(splitsAnyway ? { splits_anyway: true } : {}),
       caption_language: options.captionLanguage === 'roman' ? 'roman' : 'native',
       title_language: options.titleLanguage === 'english' || options.titleLanguage === 'native' ? options.titleLanguage : 'roman',
       brand_kit: await brandKitChoice(userId, options.brandKit),

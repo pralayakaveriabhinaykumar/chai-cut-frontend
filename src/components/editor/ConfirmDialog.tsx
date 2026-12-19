@@ -19,6 +19,8 @@ export interface ConfirmOptions {
   onExtra?: () => void
   /** A tick box above the buttons (e.g. "Don't ask again on this video"); its state goes to onConfirm */
   checkLabel?: string
+  /** After the dialog closes, however it closed (an answer, Esc, a click outside) — after the answer's own callback */
+  onDone?: () => void
 }
 
 type Pending = ConfirmOptions & { onConfirm: (checked: boolean) => void }
@@ -30,7 +32,7 @@ type Pending = ConfirmOptions & { onConfirm: (checked: boolean) => void }
 export function useConfirm(): { confirm: (options: ConfirmOptions, onConfirm: (checked: boolean) => void) => void; dialog: React.ReactNode } {
   const [pending, setPending] = useState<Pending | null>(null)
   const confirm = useCallback((options: ConfirmOptions, onConfirm: (checked: boolean) => void) => setPending({ ...options, onConfirm }), [])
-  const dialog = pending ? <ConfirmDialog {...pending} onClose={() => setPending(null)} /> : null
+  const dialog = pending ? <ConfirmDialog {...pending} onClose={() => { setPending(null); const done = pending.onDone; if (done) setTimeout(done, 0) }} /> : null
   return { confirm, dialog }
 }
 
@@ -92,7 +94,7 @@ export function ConfirmDialog({ title, body, confirmLabel = 'Delete', cancelLabe
         )}
         <div className="cfm-actions">
           <button onClick={() => { onClose(); onCancel?.() }} className="cfm-btn cfm-cancel">
-            {cancelLabel}<kbd className="cfm-kbd">Esc</kbd>
+            {cancelLabel}{!cancelIsAction && <kbd className="cfm-kbd">Esc</kbd>}
           </button>
           <button ref={confirmRef} onClick={() => { onClose(); onConfirm(checked) }} className="cfm-btn cfm-confirm">
             <span className="cfm-shine" aria-hidden="true" />

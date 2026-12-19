@@ -36,6 +36,8 @@ import type { SegmentLocal } from '@chai-cut/shared'
 import { preparingLabel } from '@chai-cut/shared'
 import { defaultCropForSlot, makeBox } from '@/modules/editor/utils'
 import { insidePicture, pictureOrWhole, type PictureBox } from '@/modules/editor/pictureBox'
+import { qualityChoiceWords } from '@/lib/clipQuality'
+import { useQualityChoice } from '@/components/clips/useQualityChoice'
 import { askConfirm, showOnScreen, watchActivity } from '@/components/notices/store'
 import { AlertCard } from '@/components/notices/Notices'
 import { AccountBanner } from '@/components/notices/AccountBanner'
@@ -44,6 +46,11 @@ interface VideoData {
   id: string
   /** The picture inside its black bars (the worker's jobs/picture.ts), once found */
   picture_box?: unknown
+  /** Its size in pixels, once the worker kept it (lib/clipQuality.ts: the low-quality question) */
+  width?: number | null
+  height?: number | null
+  /** The owner's answer on a low-quality video: Split and Trio anyway (null: not asked) */
+  splits_anyway?: boolean | null
   title?: string | null
   status: string
   download_progress: number
@@ -261,6 +268,8 @@ interface Props {
   videoKey?: string | null
   /** The video has no editing copy yet: ask the worker for one (page.tsx) */
   needsProxy?: boolean
+  /** Its size isn't kept yet: the original, signed, to read the size from (lib/clipQuality.ts readVideoSize) */
+  sizeUrl?: string | null
   /** Picked on the dashboard: AI edit or manual edit — that part of the clip board is pointed at on arrival */
   startWith?: 'ai' | 'manual'
   savedClips: SavedClip[]
@@ -337,7 +346,7 @@ const stageLabel = (pct: number) =>
 
 // ── main component ─────────────────────────────────────────────────────────────
 
-export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, videoKey, needsProxy, startWith, savedClips, proEdit }: Props) {
+export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, videoKey, needsProxy, sizeUrl = null, startWith, savedClips, proEdit }: Props) {
   // (the loader shown when a clip is opened has the mascot: its picture is fetched now)
   preloadMascot()
   // The whole video is downloaded once (modules/clips/localVideo.ts), then the player and the clip
@@ -1216,12 +1225,23 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
   useEffect(() => { if (video.status === 'ready') loadAutoClips().catch(() => {}) }, [video.id, video.status]) // eslint-disable-line react-hooks/exhaustive-deps
   usePolling(() => loadAutoClips().catch(() => {}), autoRunning || autoRendering)
 
+  // ── A low-quality video: its owner decides how its clips are cut (components/clips/useQualityChoice.ts; user, 2026-12-19) ──
+  const qualityChoice = useQualityChoice({
+    videoId: initialVideo.id, sizeUrl, confirm,
+    keptSize: initialVideo.width && initialVideo.height ? { width: initialVideo.width, height: initialVideo.height } : null,
+    picture: initialVideo.picture_box as Partial<PictureBox> | null,
+    kept: typeof initialVideo.splits_anyway === 'boolean' ? initialVideo.splits_anyway : null,
+  })
+  const { quality, splitsAnyway } = qualityChoice
+
   /**
    * search 'more' (default): make clips from the moments already found, while any are left;
    * 'new': look for new moments. A new search past the free one costs credits: the server answers 402 "search_costs" first,
    * and it goes ahead only after the user agrees (pay).
    */
   async function makeClips(search: 'more' | 'new' = 'more', pay = false) {
+    // A low-quality video: how its clips are cut, asked once (kept on the video); closing the question starts nothing
+    if (!(await qualityChoice.ready())) return
     // The number in the box, kept to 1–the plan's clips per run (it may not have settled yet if Enter wasn't pressed)
     const count = Math.min(allowance?.clips.perRun ?? AUTO_MAX, Math.max(1, Number(countText) || autoCount))
     setCount(count)
@@ -1242,6 +1262,8 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
           aspect: DEFAULT_MAKE_LOOK.aspect, layout_list: DEFAULT_MAKE_LOOK.layouts, caption_style: capFromKit ? null : look.captionStyle, frame: null,
           title_style: titleFromKit ? null : look.titleStyle, title_font: titleFromKit ? null : look.titleFont,
           caption_language: captionLang, title_language: titleLang, brand_kit: brandPick, search, pay,
+          // (a low-quality video: the owner's answer; a size read here, when the worker hasn't kept one yet)
+          ...qualityChoice.runFields(),
         }),
       })
       if (res.status === 402) {
@@ -2281,6 +2303,14 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
               </span>
             )} {autoRunning ? 'Making clips…' : `Make ${autoCount} clip${autoCount === 1 ? '' : 's'}${allowance ? ` · ${autoCount * allowance.clips.clipCredits} credits` : ''}`}
           </button>
+          {/* A low-quality video's kept answer (lib/clipQuality.ts): how its clips are cut, with Change */}
+          {quality && splitsAnyway !== null && (
+            <p className="mmc-quality flex items-center justify-center gap-1.5 text-[11px]" style={{ color: 'rgb(var(--cb-fg) / 0.55)' }}>
+              <span>{qualityChoiceWords(quality, splitsAnyway)}</span>
+              <button type="button" onClick={() => void qualityChoice.change()} disabled={autoStarting}
+                className="underline underline-offset-2 font-semibold disabled:opacity-40" style={{ color: 'rgb(var(--cb-fg) / 0.85)' }}>Change</button>
+            </p>
+          )}
           {/* What the next run uses (credits on): saved moments need no search; a new one is counted, then paid */}
           {allowance && (() => {
             const c = allowance.clips
