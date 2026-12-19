@@ -1,12 +1,12 @@
 import Link from 'next/link'
-import { Ban, Clapperboard, Copyright, CreditCard, FileCheck, FileText, Landmark, Mail, ShieldAlert, UserCog, UserX } from 'lucide-react'
+import { Ban, Clapperboard, Copyright, CreditCard, FileCheck, FileText, Landmark, Link2, Mail, ShieldAlert, UserCog, UserX } from 'lucide-react'
 import { type LegalCard } from '@/components/legal/LegalCardPage'
 import { COMPANY } from '@/lib/company'
 import { EmailLink } from '@/components/ui/email-link'
 
 // Terms and Conditions: its words, shared by its page (app/terms) and the popup in the profile menu
 // (components/ui/account-menu.tsx) — one place to change them.
-const UPDATED = 'December 4, 2026'
+const UPDATED = 'December 18, 2026'
 const mail = <EmailLink />
 
 /** `privacy`: the link to the Privacy Policy (a page link, or in the popup a switch to it) */
@@ -30,6 +30,11 @@ export const termsCards = (privacy: React.ReactNode): LegalCard[] => [
     icon: CreditCard,
     title: 'Plans and Payments',
     body: <>Shortcut offers a one-time Trial pack and paid plans. The price, limits and features of each are shown before you buy, and prices are in Indian Rupees (₹) in India, including GST, or in US Dollars ($) outside India. Once your account has made a payment, it keeps paying in that currency. Your bank or card issuer may charge its own fees for a payment in a foreign currency. The Trial pack is paid once, can be bought once per account, and its credits and limits last 7 days. Paid plans are subscriptions that renew automatically each month or year until you cancel, and you will be charged at the start of each new billing period. If you subscribe in our iOS or Android app, payment is charged to your Apple or Google account, and billing, renewals and refunds follow the App Store or Google Play terms; you can manage or cancel your subscription in your App Store or Google Play account settings at least 24 hours before it renews, and deleting the app does not cancel it. When you cancel, you keep paid features until the end of the period you have paid for. Refunds for payments made on our website follow our <Link href="/refunds">Refund and Cancellation Policy</Link>; apart from those and refunds required by law or by the store’s refund policy, payments are non-refundable. These terms are between you and us, not Apple or Google, who are not responsible for the service.</>,
+  },
+  {
+    icon: Link2,
+    title: 'Connected YouTube and Instagram Accounts',
+    body: <>You may connect a YouTube channel or an Instagram professional account to Shortcut to see your videos’ performance and to post videos you choose. Shortcut uses YouTube API Services: by connecting YouTube you agree to be bound by the <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">YouTube Terms of Service</a>, and your use of Instagram remains subject to Meta’s and Instagram’s terms. You are responsible for the videos you post and for having the rights to them. Shortcut posts only when you ask it to, never edits or deletes your existing YouTube videos, and you can disconnect at any time. How we handle the data of connected accounts is set out in our {privacy}.</>,
   },
   {
     icon: Copyright,

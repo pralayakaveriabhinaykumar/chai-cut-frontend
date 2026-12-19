@@ -7,10 +7,10 @@ import { creditsMode } from '@/lib/credits'
 import { getUserPlan, getUserPlanConfig } from '@/server/services/quota'
 import { storageUsed } from '@/server/services/storage'
 import { trialSummary } from '@/server/services/billing'
-import { balance, ensureFreeGrant, sweep } from '@/server/services/credits'
+import { balance, ensureFreeGrant, recentLedger, sweep } from '@/server/services/credits'
 import { accountFacts } from '@/server/services/notices'
 import { refreshExpiry } from '@/server/services/expiry'
-import type { ClipSummary, Me, Notices, User, Video } from './contract'
+import type { ClipSummary, CreditRow, Me, Notices, User, Video } from './contract'
 
 /**
  * What the app's read routes answer (plan stage 1), from the same tables and services as the website. Every query is
@@ -56,8 +56,13 @@ export async function me(userId: string): Promise<z.infer<typeof Me>> {
     const b = await balance(userId)
     credits = { balance: b.balance, held: b.held, nextExpiry: b.nextExpiry ? { amount: b.nextExpiry.amount, at: iso(b.nextExpiry.at) } : null }
   }
+  const [acct] = await sql<{ has_password: boolean; google: boolean | null; apple: boolean | null }[]>`
+    SELECT u.password_hash IS NOT NULL AS has_password,
+      bool_or(a.provider = 'google') AS google, bool_or(a.provider = 'apple') AS apple
+    FROM users u LEFT JOIN accounts a ON a."userId" = u.id WHERE u.id = ${userId} GROUP BY u.id`
   return {
     user,
+    account: { hasPassword: !!acct?.has_password, google: !!acct?.google, apple: !!acct?.apple },
     plan: {
       key: planKey, name: plan.name, storageBytes: plan.storageBytes, maxFileSizeBytes: plan.maxFileSizeBytes,
       maxClips: plan.maxClips ?? null, uploadsLimit: plan.uploadsLimit ?? null,
@@ -74,7 +79,9 @@ const VIDEO_COLUMNS = sql`
   id, title, status, duration_ms, created_at, to_jsonb(videos)->>'poster_path' AS poster_path,
   download_progress, to_jsonb(videos)->>'error' AS error,
   (SELECT COUNT(*)::int FROM clips c WHERE c.video_id = videos.id) AS clip_count,
-  to_jsonb(videos)->>'expires_at' AS expires_at, COALESCE((to_jsonb(videos)->>'kept')::boolean, false) AS kept`
+  to_jsonb(videos)->>'expires_at' AS expires_at, COALESCE((to_jsonb(videos)->>'kept')::boolean, false) AS kept,
+  (SELECT j.status FROM jobs j WHERE j.type = 'transcribe' AND j.payload->>'video_id' = videos.id::text
+     AND COALESCE(j.payload->>'clip_id', '') = '' ORDER BY j.created_at DESC LIMIT 1) AS reading_status`
 
 async function videoOut(v: Record<string, unknown>): Promise<z.infer<typeof Video>> {
   const poster = v.poster_path
@@ -92,6 +99,7 @@ async function videoOut(v: Record<string, unknown>): Promise<z.infer<typeof Vide
     error: (v.error as string | null) ?? null,
     expiresAt: isoOrNull(v.expires_at),
     kept: !!v.kept,
+    readingStatus: (['queued', 'processing', 'done', 'failed'] as const).find(x => x === v.reading_status) ?? null,
   }
 }
 
@@ -118,9 +126,14 @@ const CLIP_COLUMNS = sql`
   (to_jsonb(c)->>'ai_edit_job_id') IS NOT NULL AS auto,
   COALESCE((to_jsonb(c)->>'favorite')::boolean, false) AS favorite,
   to_jsonb(c)->>'ai_reason' AS reason,
-  COALESCE(to_jsonb(c)->'layers'->>'editedSinceExport' = 'true', false) AS changed`
+  COALESCE(to_jsonb(c)->'layers'->>'editedSinceExport' = 'true', false) AS changed,
+  (to_jsonb(c)->>'ai_score')::int AS score, to_jsonb(c)->>'post_caption' AS post_caption, to_jsonb(c)->'hashtags' AS hashtags`
 
-function clipOut(c: Record<string, unknown>): z.infer<typeof ClipSummary> {
+async function clipOut(c: Record<string, unknown>): Promise<z.infer<typeof ClipSummary>> {
+  const exported = c.status === 'done' && !!c.output_storage_path
+  const videoUrl = exported
+    ? await getSignedUrl(r2, new GetObjectCommand({ Bucket: R2_BUCKET, Key: c.output_storage_path as string }), { expiresIn: 43200 }).catch(() => null)
+    : null
   return {
     id: c.id as string,
     videoId: c.video_id as string,
@@ -128,12 +141,17 @@ function clipOut(c: Record<string, unknown>): z.infer<typeof ClipSummary> {
     startMs: Number(c.start_ms),
     endMs: Number(c.end_ms),
     status: (c.status as string | null) ?? 'draft',
-    exported: c.status === 'done' && !!c.output_storage_path,
+    exported,
     changedSinceExport: !!c.changed,
     auto: !!c.auto,
     favorite: !!c.favorite,
     reason: (c.reason as string | null) ?? null,
     createdAt: iso(c.created_at),
+    durationMs: Math.max(0, Number(c.end_ms) - Number(c.start_ms)),
+    score: c.score == null ? null : Number(c.score),
+    postCaption: (c.post_caption as string | null) ?? null,
+    hashtags: Array.isArray(c.hashtags) ? (c.hashtags as unknown[]).filter((h): h is string => typeof h === 'string') : null,
+    videoUrl,
   }
 }
 
@@ -143,7 +161,16 @@ export async function clipsOf(userId: string, videoId: string): Promise<z.infer<
     SELECT ${CLIP_COLUMNS} FROM clips c JOIN videos v ON v.id = c.video_id
     WHERE c.video_id = ${videoId} AND v.user_id = ${userId}
     ORDER BY c.start_ms, c.created_at`
-  return rows.map(clipOut)
+  return Promise.all(rows.map(clipOut))
+}
+
+/** Every clip of the account, newest first (the app's Clips tab) */
+export async function allClips(userId: string, limit = 100): Promise<z.infer<typeof ClipSummary>[]> {
+  const rows = await sql`
+    SELECT ${CLIP_COLUMNS} FROM clips c JOIN videos v ON v.id = c.video_id
+    WHERE v.user_id = ${userId} AND v.role IS DISTINCT FROM 'asset'
+    ORDER BY c.created_at DESC LIMIT ${limit}`
+  return Promise.all(rows.map(clipOut))
 }
 
 export async function clip(userId: string, clipId: string): Promise<z.infer<typeof ClipSummary>> {
@@ -164,4 +191,13 @@ export async function notices(userId: string): Promise<z.infer<typeof Notices>> 
     renewalFailed: f.renewalFailed ? { planName: f.renewalFailed.planName, at: iso(f.renewalFailed.at) } : null,
     storage: f.storage,
   }
+}
+
+export async function creditHistory(userId: string, limit = 50): Promise<z.infer<typeof CreditRow>[]> {
+  if (creditsMode() === 'off') return []
+  const rows = await recentLedger(userId, limit)
+  // (shadow rows: what a job would have cost while credits were only being measured, never charged)
+  return rows.filter(r => !r.shadow).map(r => ({
+    id: String(r.id), delta: Number(r.delta), reason: r.reason, note: r.note ?? null, refName: r.refName ?? null, createdAt: iso(r.createdAt),
+  }))
 }

@@ -2,7 +2,8 @@ import type { NextRequest } from 'next/server'
 import { CONTRACT } from '@/modules/appApi/contract'
 import { fail, ok } from '@/modules/appApi/respond'
 import { requireAppUser } from '@/modules/appApi/guard'
-import { video } from '@/modules/appApi/data'
+import { checkId, video } from '@/modules/appApi/data'
+import { deleteVideo } from '@/server/services/videos'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -13,5 +14,15 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ vide
     const user = await requireAppUser(req)
     const { videoId } = await params
     return ok(CONTRACT['videos/[videoId]'].GET, { video: await video(user.id, videoId) })
+  } catch (e) { return fail(e) }
+}
+
+/** Delete a video with its clips and files (as the website's delete) */
+export async function DELETE(req: NextRequest, { params }: { params: Promise<{ videoId: string }> }) {
+  try {
+    const user = await requireAppUser(req)
+    const { videoId } = await params
+    await deleteVideo(user.id, checkId(videoId))
+    return ok(CONTRACT['videos/[videoId]'].DELETE, { ok: true })
   } catch (e) { return fail(e) }
 }

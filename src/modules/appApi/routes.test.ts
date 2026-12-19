@@ -150,3 +150,43 @@ test('sign-up asks for the email code; forgot password answers the same whether 
   assert.equal((await answer(await verify(post('auth/verify-otp', { email: `nobody-${Date.now()}@example.com`, code: '123456' })), AppError, 400)).error.length > 0, true)
   void sql
 })
+
+test('rename, change password, credit history: in contract shape, with the website’s rules', db, async () => {
+  const { CONTRACT, AppError } = await import('./contract')
+  const meRoute = await import('@/app/api/app/v1/me/route')
+  const pw = (await import('@/app/api/app/v1/me/password/route')).POST
+  const hist = (await import('@/app/api/app/v1/credits/history/route')).GET
+  const { accessToken: t } = await signIn(alice.email)
+  const me = await answer(await meRoute.GET(get('me', t)), CONTRACT.me.GET)
+  assert.deepEqual(me.account, { hasPassword: true, google: false, apple: false })
+  const patch = new NextRequest(`${BASE}/me`, { method: 'PATCH', body: JSON.stringify({ name: '  Alice   Rao ' }), headers: { 'content-type': 'application/json', authorization: `Bearer ${t}` } })
+  assert.equal((await answer(await meRoute.PATCH(patch), CONTRACT.me.PATCH)).user.name, 'Alice Rao')
+  assert.ok((await answer(await pw(post('me/password', { current: 'not-it', next: 'Brand-new-pass-77!' }, t)), AppError, 400)).error)
+  await answer(await pw(post('me/password', { current: PASSWORD, next: 'Brand-new-pass-77!' }, t)), CONTRACT['me/password'].POST)
+  // (the old password no longer signs in; the new one does)
+  const signin = (await import('@/app/api/app/v1/auth/password/route')).POST
+  assert.equal((await answer(await signin(post('auth/password', { email: alice.email, password: PASSWORD })), AppError, 401)).code, 'wrong_credentials')
+  // (that sign-in takes the account's one device: no plan = 1 device, so the earlier phone is signed out)
+  const again = await answer(await signin(post('auth/password', { email: alice.email, password: 'Brand-new-pass-77!' })), CONTRACT['auth/password'].POST)
+  await answer(await pw(post('me/password', { current: 'Brand-new-pass-77!', next: PASSWORD }, again.accessToken)), CONTRACT['me/password'].POST)
+  await answer(await hist(get('credits/history', again.accessToken)), CONTRACT['credits/history'].GET)
+})
+
+test('delete my account: needs DELETE and the password; then everything is gone and the phone is signed out', db, async () => {
+  const sql = (await import('@/lib/db')).default
+  const { hashPassword } = await import('@/modules/auth/password')
+  const { CONTRACT, AppError } = await import('./contract')
+  const del = (await import('@/app/api/app/v1/me/delete/route')).POST
+  const meGet = (await import('@/app/api/app/v1/me/route')).GET
+  const email = `app-route-carol-${Date.now()}@example.com`
+  const [u] = await sql`INSERT INTO users (email, "emailVerified", password_hash) VALUES (${email}, now(), ${await hashPassword(PASSWORD)}) RETURNING id`
+  ids.push(u.id as string)
+  await sql`INSERT INTO videos (user_id, source_type, title, status) VALUES (${u.id as string}, 'upload', 'Carol’s video', 'ready')`
+  const { accessToken: t } = await signIn(email)
+  assert.equal((await answer(await del(post('me/delete', { password: PASSWORD }, t)), AppError, 400)).code, 'bad_request')
+  assert.ok((await answer(await del(post('me/delete', { password: 'wrong', confirm: 'DELETE' }, t)), AppError, 400)).error)
+  await answer(await del(post('me/delete', { password: PASSWORD, confirm: 'DELETE' }, t)), CONTRACT['me/delete'].POST)
+  const [left] = await sql`SELECT (SELECT COUNT(*)::int FROM users WHERE id = ${u.id as string}) AS users, (SELECT COUNT(*)::int FROM videos WHERE user_id = ${u.id as string}) AS videos`
+  assert.deepEqual({ users: left.users, videos: left.videos }, { users: 0, videos: 0 })
+  assert.equal((await answer(await meGet(get('me', t)), AppError, 401)).code, 'signed_out')
+})
