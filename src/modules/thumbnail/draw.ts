@@ -2,7 +2,7 @@ import { loadFamilies, loadFonts } from './fonts'
 import { drawDesign } from './design'
 import { H, Pen, W, type Cover, type DesignLook, type El } from './pen'
 import { COVERS } from './styles'
-import { DESIGN_BASE, MAX_DESIGNS, photosOf, textsOf, type Custom, type Design, type ThumbChoice, type ThumbReady } from './types'
+import { asDrawn, COVER_PICTURES, DESIGN_BASE, MAX_DESIGNS, photosOf, textsOf, type Custom, type Design, type ThumbChoice, type ThumbReady } from './types'
 
 export { freeLayers } from './pen'
 
@@ -33,7 +33,7 @@ const OWN = ['police', 'mic', 'question', 'pin', 'boom', 'point-right', 'point-d
  * else each design's own people, the one talking in the photo the user chose, if they chose one
  */
 async function designLooks(t: ThumbReady, choice: ThumbChoice | null, who: string | null | undefined): Promise<Map<number, DesignLook>> {
-  const looks = await Promise.all((t.plan.designs ?? []).slice(0, MAX_DESIGNS).map(async (d: Design, i): Promise<[number, DesignLook]> => {
+  const looks = await Promise.all((t.plan.designs ?? []).slice(0, MAX_DESIGNS).map(asDrawn).map(async (d: Design, i): Promise<[number, DesignLook]> => {
     const crew = who ? [{ ...(d.people[0] ?? { side: 'center' as const, size: 'big' as const }), who, photo: who === (choice?.who ?? null) ? choice?.photo ?? 0 : 0 }] : d.people
     const people = (await Promise.all(crew.map(async m => {
       // (a pick not cut out: left off, never the one talking twice)
@@ -56,10 +56,11 @@ export async function loadCover(t: ThumbReady, choice: ThumbChoice | null, who: 
   // (the people on it: `who` for a card of someone else, else the cover's own)
   const theirs = photosOf(t, who), photo = theirs[who === (choice?.who ?? null) ? Math.min(choice?.photo ?? 0, theirs.length - 1) : 0] ?? null
   const texts = textsOf(t.plan, choice, t.brand)
-  const sticker = choice?.sticker === 'none' ? null : choice?.sticker ?? t.plan.stickers[0] ?? null
+  // (pictures off: only a sticker the user picked, none put on by itself)
+  const sticker = choice?.sticker === 'none' ? null : choice?.sticker ?? (COVER_PICTURES ? t.plan.stickers[0] : null) ?? null
   const items = Object.values(choice?.custom ?? {}).flatMap(c => c.items)
   // (and the emojis the AI put on its designs)
-  const names = [...new Set([...OWN, ...(sticker ? [sticker] : []), ...items.flatMap(i => i.sticker ?? []), ...(t.plan.designs ?? []).flatMap(d => d.emojis ?? [])])]
+  const names = [...new Set([...OWN, ...(sticker ? [sticker] : []), ...items.flatMap(i => i.sticker ?? []), ...(t.plan.designs ?? []).flatMap(d => asDrawn(d).emojis ?? [])])]
   const keys = [...new Set(items.flatMap(i => i.key ?? []))]
   // (fonts of the list a line was set in)
   const families = Object.values(choice?.custom ?? {}).flatMap(c => Object.values(c.o).flatMap(v => v.font ?? []))
