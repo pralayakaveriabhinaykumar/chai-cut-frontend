@@ -6,7 +6,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { usePolling } from '@/lib/usePolling'
 import { coverFile, freeLayers, loadCover, stickerUrl } from '@/modules/thumbnail/draw'
 import type { Cover } from '@/modules/thumbnail/pen'
-import { fieldsOf, firstOf, MAX_TEXT, photosOf, STICKERS, styleName, styleOrder, TEXT_FIELDS, textsOf, type TextField, type ThumbChoice, type ThumbState } from '@/modules/thumbnail/types'
+import { COVER_PICTURES, fieldsOf, firstOf, MAX_TEXT, photosOf, STICKERS, styleName, styleOrder, TEXT_FIELDS, textsOf, type TextField, type ThumbChoice, type ThumbState } from '@/modules/thumbnail/types'
 import { api, Card, drawnFrom, EMPTY, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, ThumbnailIcon, why, type ThumbClip } from './shared'
 
 export { ThumbnailIcon, type ThumbClip } from './shared'
@@ -246,7 +246,7 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo, onCustomi
                     <h3 className="text-[13px] font-semibold">Sticker, circle and arrow</h3>
                     <div className="flex gap-1.5 overflow-x-auto pb-2">
                       {['none', ...new Set([...ready.plan.stickers, ...STICKERS])].map(s => {
-                        const on = s === (choice.sticker ?? ready.plan.stickers[0] ?? 'none')
+                        const on = s === (choice.sticker ?? (COVER_PICTURES ? ready.plan.stickers[0] : null) ?? 'none')
                         return (
                           <button key={s} type="button" aria-pressed={on} aria-label={s === 'none' ? 'No sticker' : s.replace('-', ' ')} onClick={() => change({ sticker: s })}
                             className="shrink-0 w-11 h-11 flex items-center justify-center rounded-lg text-[11px] font-semibold text-white/70 hover:bg-white/10" style={{ boxShadow: on ? 'inset 0 0 0 2px #c8ff00' : `inset 0 0 0 1px ${line}` }}>

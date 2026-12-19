@@ -172,6 +172,18 @@ const FOR_TONE: Record<Tone, number[]> = {
  * (words the user typed, nobody in the clip, or the AI gave none) still gets them: else it would have none
  */
 export const PREBUILT = false
+/**
+ * Pictures on covers: the picture backgrounds (a stock photo, a frame of the clip, the person's place blurred), emojis and
+ * the object sticker. Off (user 2026-12-19: "remove all background images and the object sticker too", to be reworked
+ * properly): covers made before are drawn without them too (asDrawn), and no sticker is put on by itself (draw.ts).
+ * The backend has the same switch (lib/thumbDesign.ts PICTURES)
+ */
+export const COVER_PICTURES = false
+/** A design as drawn: with pictures off, a picture background is drawn as its two colours, with no emojis or sticker */
+export const asDrawn = (d: Design): Design => (COVER_PICTURES ? d : {
+  ...d, emojis: [], sticker: false,
+  back: d.back.kind === 'blur' || d.back.kind === 'frame' || d.back.kind === 'photo' ? { kind: 'color', colors: d.back.colors, dark: d.back.dark } : d.back,
+})
 /** Each person's frames under the People tab (user 2026-12-18: every account, for testing on QA). SET false BEFORE LIVE */
 export const FRAME_STRIP = true
 /** Designs are still to come for this cover: with PREBUILT off it shows as being made till then (services/thumbnails.ts) */

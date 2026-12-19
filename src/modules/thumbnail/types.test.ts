@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { rowsList, wrapRow } from './pen'
-import { cleanChoice, STICKERS, STYLES, styleOrder, textsOf, type ThumbPlan, type ThumbPhoto } from './types'
+import { asDrawn, cleanChoice, COVER_PICTURES, STICKERS, STYLES, styleOrder, textsOf, type Design, type ThumbPlan, type ThumbPhoto } from './types'
 
 const plan: ThumbPlan = { tone: 'warning', text: { top: 'Never stop', key: 'medicines', bottom: 'early' }, question: null, number: null, topic: '', label: '', strip: '', stickers: ['pill'] }
 const photo: ThumbPhoto = { url: '', bg: '', w: 900, h: 1500, scene: false, soft: false, head: { cx: 400, top: 100, chin: 500 }, touch: null }
@@ -58,4 +58,11 @@ test('the AI designs come first, then the 20 styles; a design id is kept as a ch
   const c = cleanChoice({ style: DESIGN_BASE + 1, custom: { [DESIGN_BASE + 1]: { o: { holder: { dx: 10 } }, items: [] } } })
   assert.equal(c.style, DESIGN_BASE + 1); assert.equal(c.custom?.[DESIGN_BASE + 1]?.o.holder.dx, 10)
   assert.equal(cleanChoice({ style: 150 }).style, null)
+})
+test('pictures off: covers made before are drawn without a picture background, emojis or sticker', { skip: COVER_PICTURES && 'pictures on covers are on' }, () => {
+  const d = { name: 'x', idea: '', words: 'main', place: 'bottom', font: 'heavy', text: '#ffffff', key: '#ffd60a', accent: '#e8121d', holder: 'none', people: [], outline: null, chip: 'none',
+    emojis: ['laugh'], sticker: true, back: { kind: 'photo', url: 'https://x/y.jpg', colors: ['#111111', '#222222'], dark: .3 } } as Design
+  assert.deepEqual(asDrawn(d).back, { kind: 'color', colors: ['#111111', '#222222'], dark: .3 }); assert.deepEqual(asDrawn(d).emojis, []); assert.equal(asDrawn(d).sticker, false)
+  for (const kind of ['frame', 'blur'] as const) assert.equal(asDrawn({ ...d, back: { ...d.back, kind } }).back.kind, 'color')
+  assert.equal(asDrawn({ ...d, back: { ...d.back, kind: 'rays' } }).back.kind, 'rays')
 })
