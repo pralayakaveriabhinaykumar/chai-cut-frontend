@@ -1720,10 +1720,16 @@ function tyPlace(it, layer) {
   }
   if (style === 'behind' && layer === 'behind') {
     k = Math.min(1, (0.97 * bxW) / Math.max(bw, 1))
-    // at the forehead: the head hides about a third of a Latin word; an Indian script's word sits higher, the head
-    // only on its lower edge (its middle conjuncts hidden, it read as a broken word)
-    const indicHero = !!blk.querySelector('.indic')
-    cy = f ? (f[1] + f[3] * (indicHero ? -0.22 : 0.06)) * H : 0.3 * H
+    // ABOVE the head with its lower part tucked behind the hair — the head hides at most the lower ~40 % of the word, the
+    // top of every letter shows (spec 003a). At the forehead it hid the middle letters top to bottom: "MAR…NG",
+    // "BAC…ENE", "IN…IA" (19 Dec 2026). Tight room above the head: the word a little smaller (never under half size;
+    // typeset.py does not send a word behind when the head is near the top of the frame).
+    if (f) {
+      const headTop = (f[1] - f[3] * 0.62) * H
+      const room = headTop - safeT
+      k = Math.max(0.5, Math.min(k, room / Math.max(bh * 0.6, 1)))
+      cy = headTop + bh * k * 0.4 - bh * k / 2
+    } else cy = 0.3 * H
     cy = Math.max(safeT + bh * k / 2, cy)
   } else if ((style === 'chip' || style === 'mini') && ph.pin != null) {   // (a graphic hides the speaker: at the height make_visuals gave)
     k = Math.min(1, (0.9 * bxW) / Math.max(bw, 1))
