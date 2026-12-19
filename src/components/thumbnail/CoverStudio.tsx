@@ -7,7 +7,7 @@ import { coverFile, drawCover, freeLayers, loadCover, stickerUrl } from '@/modul
 import { FONT_LIST, type FontKind } from '@/modules/thumbnail/fontList'
 import { listFont, loadFamilies, previewFonts, scriptOf } from '@/modules/thumbnail/fonts'
 import { H, W, type Cover, type El } from '@/modules/thumbnail/pen'
-import { canPick, fieldsOf, firstOf, FRAME_MARK, FRAME_STRIP, FRAME_WHY, isDesign, LANGS, MAX_ITEMS, MAX_TEXT, mixedWhos, photosOf, readyWhos, STICKERS, styleName, styleOrder, TEXT_FIELDS, textsOf, whoKey, type Change, type CoverItem, type Custom, type Rows, type PersonFrames, type TextField, type ThumbChoice, type ThumbLang, type ThumbPerson, type ThumbReady, type ThumbState } from '@/modules/thumbnail/types'
+import { fieldsOf, firstOf, FRAME_MARK, FRAME_STRIP, FRAME_WHY, isDesign, LANGS, MAX_ITEMS, MAX_TEXT, mixedWhos, photosOf, readyWhos, STICKERS, styleName, styleOrder, TEXT_FIELDS, textsOf, whoKey, type Change, type CoverItem, type Custom, type Rows, type PersonFrames, type TextField, type ThumbChoice, type ThumbLang, type ThumbPerson, type ThumbReady, type ThumbState } from '@/modules/thumbnail/types'
 import { HowItWorks } from './HowItWorks'
 import { api, BTN, Card, drawnFrom, EMPTY, fg, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, ThumbnailIcon, why, type ThumbClip } from './shared'
 
@@ -1001,7 +1001,7 @@ function WhoMenu({ s, mix, onMix, onWho }: { s: CoverStudio; mix: boolean; onMix
     document.addEventListener('keydown', esc, true)
     return () => { document.removeEventListener('pointerdown', out); document.removeEventListener('keydown', esc, true) }
   }, [open])
-  const everyone = ready.people.filter(canPick).length, now = s.choice.who ?? null
+  const everyone = ready.people.length, now = s.choice.who ?? null
   const sizeOf = (k: string | null) => idsOf(ready, k).length
   const label = (k: string | null) => {
     const n = sizeOf(k)
@@ -1055,31 +1055,26 @@ function People({ s, onChosen }: { s: CoverStudio; onChosen: () => void }) {
   useEffect(() => { setPicked(nowKey.split('+').filter(Boolean)) }, [nowKey])
   if (!ready.people.length) return <p className="text-[12px] leading-relaxed" style={{ color: fg(0.6) }}>These covers were made before people could be picked. Press Make again on the Styles tab to choose who is on the cover.</p>
   const key = whoKey(picked), same = key === whoKey(now), making = !!s.pending
-  // (everyone is listed; those with no cut-out at all can't be picked: user 2026-12-18)
-  const listed = ready.people.length, can = ready.people.filter(canPick), everyone = can.length, n = picked.length
-  const rough = ready.people.filter(p => p.cut === 'rough' && picked.includes(p.id))
+  const everyone = ready.people.length, n = picked.length
   const edge = { border: `1px solid ${fg(0.14)}` }
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-baseline gap-2">
-        <p className="text-[13px] font-bold">{listed === 1 ? '1 person in this clip' : `${listed} people in this clip`}</p>
+        <p className="text-[13px] font-bold">{everyone === 1 ? '1 person in this clip' : `${everyone} people in this clip`}</p>
         {everyone > 1 && (
           <button type="button" className="ml-auto text-[11.5px] font-semibold underline-offset-2 hover:underline" style={{ color: fg(0.7) }}
-            onClick={() => setPicked(n === everyone ? [] : can.map(p => p.id))}>{n === everyone ? 'Clear' : 'Select all'}</button>
+            onClick={() => setPicked(n === everyone ? [] : ready.people.map(p => p.id))}>{n === everyone ? 'Clear' : 'Select all'}</button>
         )}
       </div>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(84px,1fr))] gap-2">
         {ready.people.map(p => {
-          const on = picked.includes(p.id), ok = canPick(p)
+          const on = picked.includes(p.id)
           return (
-            <button key={p.id} type="button" aria-pressed={on} aria-disabled={!ok}
-              title={p.cut === 'none' ? 'They couldn’t be cut out of this clip, so they can’t go on a cover' : p.cut === 'rough' ? 'No clean cut-out of them in this clip: the best one is used' : undefined}
-              onClick={() => { if (ok) setPicked(x => (on ? x.filter(y => y !== p.id) : [...x, p.id])); setFocus(p.id) }} className="flex flex-col gap-1 text-left">
-              <span className="relative block w-full aspect-square rounded-xl overflow-hidden" style={{ boxShadow: on ? '0 0 0 3px #c8ff00' : `0 0 0 1px ${fg(0.14)}`, opacity: ok ? 1 : .45 }}>
+            <button key={p.id} type="button" aria-pressed={on} onClick={() => { setPicked(x => (on ? x.filter(y => y !== p.id) : [...x, p.id])); setFocus(p.id) }} className="flex flex-col gap-1 text-left">
+              <span className="relative block w-full aspect-square rounded-xl overflow-hidden" style={{ boxShadow: on ? '0 0 0 3px #c8ff00' : `0 0 0 1px ${fg(0.14)}` }}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={p.face} alt={p.auto ? 'The person speaking' : 'A person in the clip'} className="w-full h-full object-cover" />
                 {p.auto && <span className="absolute left-1 bottom-1 px-1.5 py-0.5 rounded-md text-[9.5px] font-bold" style={{ background: 'rgba(0,0,0,0.7)', color: '#fff' }}>Speaking</span>}
-                {p.cut && <span className="absolute left-1 bottom-1 px-1.5 py-0.5 rounded-md text-[9.5px] font-bold" style={{ background: 'rgba(0,0,0,0.7)', color: p.cut === 'rough' ? '#ffd166' : '#fff' }}>{p.cut === 'rough' ? 'Rough cut' : 'Can’t cut out'}</span>}
                 {on && <span className="absolute right-1 top-1 w-5 h-5 rounded-full grid place-items-center text-[11px] font-black" style={{ background: '#c8ff00', color: '#000' }}>✓</span>}
               </span>
             </button>
@@ -1092,11 +1087,6 @@ function People({ s, onChosen }: { s: CoverStudio; onChosen: () => void }) {
           </span>
         )}
       </div>
-      {rough.length > 0 && (
-        <p className="text-[11.5px] leading-relaxed" style={{ color: '#ffd166' }}>
-          {rough.length === 1 && n === 1 ? 'This person has' : `${rough.length} of them ${rough.length === 1 ? 'has' : 'have'}`} no clean cut-out in this clip: the best we could make is used. A bit of the background or someone next to them may show.
-        </p>
-      )}
       <button type="button" disabled={!n || same || making} onClick={() => { onChosen(); void s.pickPeople(picked) }}
         className="w-full h-10 rounded-lg text-[13px] font-bold text-black bg-[#c8ff00] hover:bg-[#d4ff3d] disabled:opacity-50 inline-flex items-center justify-center gap-2">
         {making && <Spinner />}{making ? (n > 1 ? `Combining ${n} people…` : 'Cutting them out…') : same ? 'On the cover now' : !n ? 'Pick someone' : n === 1 ? 'Put this person on the cover' : n === everyone ? `Combine all ${n}` : `Combine ${n} people`}
