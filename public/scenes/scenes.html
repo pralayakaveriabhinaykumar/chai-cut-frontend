@@ -1387,6 +1387,13 @@ function inkColours() {
   return { ink, acc, plate: 'rgba(10,10,12,0.6)' }
 }
 // the footage behind a caption is light (relative luminance > 0.5): only then a plate behind the words (spec 006b)
+// white or near-black on a colour, whichever has the higher contrast ratio (WCAG relative luminance)
+function onAccentFor(c) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(c || '')); if (!m) return '#FFFFFF'
+  const lin = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }
+  const L = [0, 2, 4].map(i => lin(parseInt(m[1].slice(i, i + 2), 16))).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0)
+  return (1.05 / (L + 0.05)) >= ((L + 0.05) / (0.0035 + 0.05)) ? '#FFFFFF' : '#0B0B0E'
+}
 function lightUnder(under) {
   if (!under || !/^#[0-9a-f]{6}$/i.test(under)) return false
   const lin = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }
@@ -1809,7 +1816,9 @@ function applyLook(lk, fontDir) {
   const css = document.documentElement.style
   css.setProperty('--bg', pal.bg); css.setProperty('--card', pal.surface); css.setProperty('--text', pal.text)
   css.setProperty('--mute', rgba(pal.text, 0.6)); css.setProperty('--accent', pal.accent); css.setProperty('--accent2', pal.accent2)
-  css.setProperty('--line', rgba(pal.text, 0.12)); css.setProperty('--onAccent', light(pal.accent) ? '#0B0B0E' : '#FFFFFF')
+  // (the words on the accent: white or near-black, whichever reads better — measured; white on a light blue accent
+  // was 2.6:1, impeccable's scan, spec 006d)
+  css.setProperty('--line', rgba(pal.text, 0.12)); css.setProperty('--onAccent', onAccentFor(pal.accent))
   css.setProperty('--headCase', look.uppercase ? 'uppercase' : 'none')
   const shape = look.shape || 'rounded'
   const S = {
