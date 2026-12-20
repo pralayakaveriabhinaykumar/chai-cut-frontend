@@ -1386,6 +1386,24 @@ function inkColours() {
   if (lum < 95) { const k = 95 / Math.max(lum, 1); acc = `rgb(${Math.min(255, r * k + 40)},${Math.min(255, g * k + 40)},${Math.min(255, b * k + 40)})` }
   return { ink, acc, plate: 'rgba(10,10,12,0.6)' }
 }
+// the footage behind a caption is light (relative luminance > 0.5): only then a plate behind the words (spec 006b)
+function lightUnder(under) {
+  if (!under || !/^#[0-9a-f]{6}$/i.test(under)) return false
+  const lin = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(under.slice(i, i + 2), 16))
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b) > 0.5
+}
+// one caption word: bold sans with a soft shadow; the emphasis (hero) word in the voice's italic serif, a little bigger,
+// in the accent — the emphasis changes FONT, not only colour (the user's reference reels, spec 006b)
+function capWord(w, size, ink, acc, accOn, plated) {
+  const hero = !!w.hero && VOICE.S && VOICE.S !== VOICE.H[0]
+  const e = tyWord(w.text, hero ? 'S' : 'H', hero ? Math.round(size * 1.22) : size, hero && accOn ? acc : ink)
+  Object.assign(e.style, { textTransform: 'none', letterSpacing: '0' })
+  if (!hero) e.style.fontWeight = 760
+  e.dataset.base = e.style.color   // (kept while it is said: no moving karaoke colour — the AI-caption cliché)
+  e.style.textShadow = plated ? 'none' : `0 ${px(3)} ${px(14)} rgba(0,0,0,0.8), 0 0 ${px(3)} rgba(0,0,0,0.55)`
+  return e
+}
 function tyWord(text, role, size, colour) {
   const e = el('span', 'tyw', text)
   const ind = e.classList.contains('indic')
@@ -1473,7 +1491,9 @@ T.type = (d, dur) => {
     const style = ph.style === 'ghost' && layer !== 'behind' ? 'chip' : (ph.style || 'chip')
     // (this line's colours, fitted to the footage behind it)
     // (on its own dark plate a line keeps the light words, whatever is behind the plate)
-    const fitted = fitColours(ph.under, ink0, acc0), plated = style === 'chip' || style === 'mini'
+    // (no box — the user's reference reels: "small, bold, no box", spec 006b; a plate only where the footage behind the
+    // words is light: white words with a shadow vanished on a cream wall)
+    const fitted = fitColours(ph.under, ink0, acc0), plated = (style === 'chip' || style === 'mini') && lightUnder(ph.under)
     const { stroke, darkInk } = plated ? { stroke: null, darkInk: false } : fitted
     const ink = plated ? ink0 : fitted.ink, acc = plated ? acc0 : fitted.acc, acc_ = acc
     const ws = (ph.words || []).filter(w => String(w.text || '').trim())
@@ -1490,21 +1510,19 @@ T.type = (d, dur) => {
       // (a graphic on screen: 1–3 words, bold, no plate, a soft shadow — the reference reels' small caption that never
       // competes with the graphic, 11 Dec 2026)
       // (a small dark pill behind it: white words with only a shadow vanished on a cream wall)
-      Object.assign(blk.style, { display: 'flex', flexWrap: 'nowrap', justifyContent: 'center', alignItems: 'baseline', columnGap: px(14), maxWidth: px(990),
-        padding: `${px(6)} ${px(20)} ${px(10)}`, borderRadius: px(16), background: 'rgba(8,8,10,0.58)' })
+      Object.assign(blk.style, { display: 'flex', flexWrap: 'nowrap', justifyContent: 'center', alignItems: 'baseline', columnGap: px(14), maxWidth: px(990) },
+        plated ? { padding: `${px(6)} ${px(20)} ${px(10)}`, borderRadius: px(16), background: 'rgba(8,8,10,0.58)' } : {})
       ws.forEach((w, i) => {
-        const e = tyWord(w.text, 'H', 68, ink)
-        Object.assign(e.style, { fontWeight: 760, textTransform: 'none', letterSpacing: '0', textShadow: `0 ${px(3)} ${px(14)} rgba(0,0,0,0.85), 0 0 ${px(3)} rgba(0,0,0,0.6)` })
+        const e = capWord(w, 68, ink, acc, accOn, plated)
         blk.append(e); parts.push([e, w.at, !!w.hero, 'karaoke', i + 1 < ws.length ? ws[i + 1].at : ph.until])
       })
     } else if (style === 'chip') {
       // (user, 11 Dec 2026: the thin serif captions on a light plate were weak and the words not yet said were faded —
       // now a bold sans on a darker plate, every word fully there, the word being said in the accent)
       Object.assign(blk.style, { display: 'flex', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'baseline', columnGap: px(18), rowGap: px(2),
-        maxWidth: px(990), padding: `${px(14)} ${px(32)} ${px(18)}`, borderRadius: px(22), background: 'rgba(8,8,10,0.74)' })
+        maxWidth: px(990) }, plated ? { padding: `${px(14)} ${px(32)} ${px(18)}`, borderRadius: px(22), background: 'rgba(8,8,10,0.74)' } : {})
       ws.forEach((w, i) => {
-        const e = tyWord(w.text, 'H', 70, ink)
-        Object.assign(e.style, { textShadow: 'none', fontWeight: 720, textTransform: 'none', letterSpacing: '0' })
+        const e = capWord(w, 70, ink, acc, accOn, plated)
         blk.append(e); parts.push([e, w.at, !!w.hero, 'karaoke', i + 1 < ws.length ? ws[i + 1].at : ph.until])
       })
     } else if (style === 'single') {
@@ -1622,7 +1640,10 @@ T.type = (d, dur) => {
       outer.style.transform = `translate(${it.x}px, ${it.y - (1 - pout) * 16 * U}px) scale(${it.k * drift})`
       for (const [e, at, hero, kind, next] of parts) {
         const wa = Math.max(a, at - 60)
-        if (kind === 'karaoke') { const on = t >= wa && t < next - 30; e.style.opacity = 1; e.style.color = on ? accLit : ink; continue }
+        if (kind === 'karaoke') {
+          if (e.dataset.base) { e.style.opacity = 1; e.style.color = e.dataset.base; continue }   // (spec 006b: one colour, the emphasis by its font)
+          const on = t >= wa && t < next - 30; e.style.opacity = 1; e.style.color = on ? accLit : ink; continue
+        }
         if (kind === 'single') {
           const on = t >= wa && t < Math.max(wa + 220, next - 40)
           if (!on) { e.style.opacity = 0; continue }
