@@ -1433,9 +1433,9 @@ function tyZone(f, box) {
   if (f) { lowTop = Math.max((f[1] + f[3] * 1.12) * H + 0.03 * H, 0.4 * H); highBot = (f[1] - f[3] * 0.62) * H - 0.012 * H }
   return { safeT, safeB, lowTop, highBot, lowH: safeB - lowTop, highH: highBot - safeT }
 }
-function tyBox(e, maxW) {   // a word wider than the block is made smaller (a long Telugu word as a hero)
+function tyBox(e, maxW, minPx = 48) {   // a word wider than the block is made smaller (a long Telugu word as a hero) — never under 48 px
   const w = e.getBoundingClientRect().width, m = maxW * U
-  if (w > m) e.style.fontSize = `${parseFloat(e.style.fontSize) * m / w}px`
+  if (w > m) e.style.fontSize = `${Math.max(minPx * U, parseFloat(e.style.fontSize) * m / w)}px`
 }
 
 // a caption line's colours against the footage behind it (ph.under, measured by typeset.py): the accent must stand out
@@ -1510,20 +1510,24 @@ T.type = (d, dur) => {
       // (a graphic on screen: 1–3 words, bold, no plate, a soft shadow — the reference reels' small caption that never
       // competes with the graphic, 11 Dec 2026)
       // (a small dark pill behind it: white words with only a shadow vanished on a cream wall)
-      Object.assign(blk.style, { display: 'flex', flexWrap: 'nowrap', justifyContent: 'center', alignItems: 'baseline', columnGap: px(14), maxWidth: px(990) },
+      // (it wraps, inside the 60 px side margins, and a word too wide for a line is made smaller — "daaka okkasari
+      // teesukuragalaguthaayi" ran off both edges on one line, the user, QA e757223a, 20 Dec 2026)
+      Object.assign(blk.style, { display: 'flex', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'baseline', columnGap: px(14), rowGap: px(2), maxWidth: px(960) },
         plated ? { padding: `${px(6)} ${px(20)} ${px(10)}`, borderRadius: px(16), background: 'rgba(8,8,10,0.58)' } : {})
       ws.forEach((w, i) => {
         const e = capWord(w, 68, ink, acc, accOn, plated)
         blk.append(e); parts.push([e, w.at, !!w.hero, 'karaoke', i + 1 < ws.length ? ws[i + 1].at : ph.until])
+        afterFonts.push(() => tyBox(e, plated ? 920 : 960))
       })
     } else if (style === 'chip') {
       // (user, 11 Dec 2026: the thin serif captions on a light plate were weak and the words not yet said were faded —
       // now a bold sans on a darker plate, every word fully there, the word being said in the accent)
       Object.assign(blk.style, { display: 'flex', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'baseline', columnGap: px(18), rowGap: px(2),
-        maxWidth: px(990) }, plated ? { padding: `${px(14)} ${px(32)} ${px(18)}`, borderRadius: px(22), background: 'rgba(8,8,10,0.74)' } : {})
+        maxWidth: px(960) }, plated ? { padding: `${px(14)} ${px(32)} ${px(18)}`, borderRadius: px(22), background: 'rgba(8,8,10,0.74)' } : {})
       ws.forEach((w, i) => {
         const e = capWord(w, 70, ink, acc, accOn, plated)
         blk.append(e); parts.push([e, w.at, !!w.hero, 'karaoke', i + 1 < ws.length ? ws[i + 1].at : ph.until])
+        afterFonts.push(() => tyBox(e, plated ? 896 : 960))
       })
     } else if (style === 'single') {
       Object.assign(blk.style, { position: 'relative', width: px(1000), height: px(260) })
