@@ -393,6 +393,13 @@ T.countdown = (d, dur) => {
   const end = el('div', 'head', d.end_text || ''); Object.assign(end.style, { fontSize: px(110), color: 'var(--onAccent)', background: 'var(--accent)', padding: `${px(10)} ${px(40)}`, borderRadius: `calc(var(--radius) * 0.6)`, marginTop: px(20) })
   fit(end, 980)
   r.append(lab, n, unit); if (d.end_text) r.append(end)
+  // (the slam starts as big as still fits the frame, at most 1.8x: from 1.8x a wide verdict ran off both edges — "SHUT
+  // DOWN" cut off in the split, QA 17e82d8d)
+  // (measured on screen at each frame with its own transform off — the look's type carries a zoom applied late, 821 px
+  // laid out was 972 px on screen; its width tilted 8° — w·cos + h·sin — and the landing shake's ±10 px kept inside)
+  const startScale = () => { const tf = end.style.transform; end.style.transform = 'none'; const b = end.getBoundingClientRect(); end.style.transform = tf
+    const w = b.width * 0.99 + b.height * 0.14
+    return w > 0 ? Math.max(1, Math.min(1.8, (W - 40 * U) / w)) : 1.8 }
   const a = Number(d.from) || 0, b = Number(d.to) || 0, at = d.at_ms ?? 200
   const runFor = Math.max(900, (d.end_at_ms ?? dur * 0.65) - at)
   return t => {
@@ -402,7 +409,9 @@ T.countdown = (d, dur) => {
     const hit = at + runFor
     n.style.color = p >= 1 ? 'var(--accent)' : 'var(--text)'
     const pe = prog(t, hit, 380 * F.dur), s = back(pe)
-    end.style.opacity = clamp(pe * 3); end.style.transform = `scale(${1.8 - 0.8 * s}) rotate(${(1 - pe) * -8}deg)`
+    const k = pe > 0 && pe < 1 ? startScale() : 1.8
+    // (the back easing winds up below 0 first — that pushed the slam past its start size: not for the scale)
+    end.style.opacity = clamp(pe * 3); end.style.transform = `scale(${k - (k - 1) * Math.max(0, s)}) rotate(${(1 - pe) * -8}deg)`
     // the frame shakes once when the verdict lands
     const sh = t > hit && t < hit + 260 ? Math.sin(t / 14) * 10 * (1 - (t - hit) / 260) : 0
     r.style.translate = `${px(sh)} 0`
