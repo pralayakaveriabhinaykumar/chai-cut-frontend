@@ -13,6 +13,7 @@ import { GetObjectCommand, HeadObjectCommand, PutObjectCommand } from '@aws-sdk/
 import { randomUUID } from 'node:crypto'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { proEditOn } from './proEdit'
+import { chatRootOf } from '@/modules/editor/proSimple'
 
 const LANGUAGES: Record<string, string> = {
   te: 'Telugu', hi: 'Hindi', ta: 'Tamil', kn: 'Kannada', ml: 'Malayalam', bn: 'Bengali', mr: 'Marathi',
@@ -238,6 +239,20 @@ export async function getChat(userId: string, chatId: string): Promise<{ id: str
     return m
   }))
   return { id: chatId, messages }
+}
+
+/** The chat a Pro edit's editor clip came from (spec 008: the editor's "Back to chat"); null when not found */
+export async function proEditChatOf(userId: string, clipId: string): Promise<{ chatId: string; editId: string } | null> {
+  const [hit] = await sql`SELECT id FROM pro_edit_jobs WHERE user_id = ${userId} AND result->>'clip_id' = ${clipId} LIMIT 1`
+  if (!hit) return null
+  // (the chain up to the first message: a chat is at most a few dozen versions)
+  const rows = await sql<{ id: string; parent_id: string | null }[]>`
+    WITH RECURSIVE up AS (
+      SELECT id, parent_id, 0 AS depth FROM pro_edit_jobs WHERE id = ${hit.id} AND user_id = ${userId}
+      UNION ALL
+      SELECT j.id, j.parent_id, up.depth + 1 FROM pro_edit_jobs j JOIN up ON j.id = up.parent_id WHERE j.user_id = ${userId} AND up.depth < 200
+    ) SELECT id, parent_id FROM up`
+  return { chatId: chatRootOf(rows, hit.id as string), editId: hit.id as string }
 }
 
 /** The next message: a change to the chat's latest finished edit */

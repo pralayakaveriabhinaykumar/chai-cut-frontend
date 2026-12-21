@@ -294,7 +294,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
               </div>
             )}
           </div>
-          <p className="pe-foot">{isNew ? 'Several videos are edited into one, in this order.' : 'Ask for a change here, or press Edit video to change captions, graphics, B-roll, music and the end card yourself.'}</p>
+          <p className="pe-foot">{isNew ? 'Several videos are edited into one, in this order.' : 'Ask for a change here, or press Edit video to change anything yourself.'}</p>
         </div>
       </main>
       {editing && chatId && (
@@ -333,8 +333,11 @@ function Turn({ m, first, onEdit }: { m: Message; first: boolean; onEdit?: () =>
               {m.video_url && <video className="pe-video" src={m.video_url} controls playsInline preload="metadata" />}
               <div className="pe-actions">
                 {m.video_url && <a className="pe-btn pe-btn--main" href={m.video_url} download>Download</a>}
-                {onEdit && <button type="button" className="pe-btn pe-btn--edit" onClick={onEdit}>✎ Edit video</button>}
-                {m.clip_id && <Link className="pe-btn" href={`/editor/${m.clip_id}`}>Open in editor</Link>}
+                {/* (spec 008: one editor — every change shows at once; a version made before editor clips keeps the old
+                    edit screen) */}
+                {m.clip_id
+                  ? <Link className="pe-btn pe-btn--edit" href={`/editor/${m.clip_id}`} data-edit-video>✎ Edit video</Link>
+                  : onEdit && <button type="button" className="pe-btn pe-btn--edit" onClick={onEdit}>✎ Edit video</button>}
               </div>
               <p className="pe-meta">{[m.length_s ? `${Math.round(m.length_s)} s video` : '', m.look ? `${m.look} look` : '', m.seconds ? `made in ${mins(m.seconds * 1000)}` : ''].filter(Boolean).join(' · ')}</p>
             </>

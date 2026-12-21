@@ -90,12 +90,15 @@ interface VideoPreviewProps {
   subjectsAt?: (clipMs: number) => Array<{ id: string; label: string; color: string; box: BoxPosition }>
   /** While the clip's captions are made: the line shown under the scan over the picture (CaptionScan); null: none */
   captionScan?: string | null
+  /** Simple Pro mode (spec 008): no crop frame, handles or format tag — a Pro edit is already framed; its graphics
+   *  stay clickable */
+  plain?: boolean
 }
 
 export function VideoPreview({
   videoRef, videoUrl, currentTimeMs: timeProp, live = false, activeSegment: segmentProp, segmentAt,
   overlaySource, frameMedia, mainVideoId, getPositionAt, activeBoxId, onSelectBox, onBoxChange,
-  marking = false, onMark, subjectsAt, captionScan = null,
+  marking = false, onMark, subjectsAt, captionScan = null, plain = false,
 }: VideoPreviewProps) {
   // (redrawn at most ~30 times a second: the picture itself is drawn every frame, from the live time)
   const liveMs = useLiveTimeMs(live, LIVE_REDRAW_MS)
@@ -190,7 +193,7 @@ export function VideoPreview({
 
         {/* Crop boxes — each is locked to the shape of its slot in the output, so what's
             inside the box is exactly what gets exported */}
-        {activeSegment && !gapHere && !mediaFrame && (() => {
+        {activeSegment && !gapHere && !mediaFrame && !plain && (() => {
           const layout = activeSegment.layout
           const aspect = normalizedSlotAspect(layout, videoAR ?? undefined, frameBandShown(activeSegment))
           const frame = isFrameLayout(layout)

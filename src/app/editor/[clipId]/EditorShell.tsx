@@ -78,6 +78,7 @@ import { BrandCaptionLooks } from '@/components/brand/BrandCaptionLooks'
 import { setBrandPalette, setBrandLock } from '@/components/editor/brandPalette'
 import { setBrandFonts, ensureBrandFont } from '@/components/editor/brandFonts'
 import { EditorTour, hasSeenEditorTour } from '@/components/editor/EditorTour'
+import { isProEditTitle, isSimplePro, SIMPLE_TOOLS, simpleLabel, type ToolId } from '@/modules/editor/proSimple'
 import { FrameAddMenu, addChoices, type AddChoice } from '@/components/editor/FrameAddMenu'
 import { createFrameMediaPool } from '@/modules/editor/frameMedia'
 import { FRAME_TEMPLATES, isMainHold, sameLayer, newHoldAt, MIN_ITEM_MS as MIN_FREEZE_MS, isMediaFrame, isFrameLayout, frameOf, mainAudioVolume, withoutMainSlot, mainSlotSound, frameLanes, frameSlotLabels, emptySlotStretches, slotOffers, laneInRowKey, newItemCorners, frameSlotCount, itemAt, isTextLane, textLaneLook, type TextLane } from '@/modules/editor/frames'
@@ -129,7 +130,7 @@ import { transcriptWindowQuery } from '@/modules/editor/transcriptWindow'
 import { AiBrollPanel, type AiBrollSuggestion, type AiBrollInClip } from '@/components/editor/AiBrollPanel'
 import { cleanAiBrolls, withAiBrolls, aiBrollCredits, brollView, type AiBrollInfo } from '@/lib/aiBrolls'
 
-type Tool = 'format' | 'subjects' | 'hook' | 'frames' | 'captions' | 'transitions' | 'text' | 'templates' | 'media' | 'brolls' | 'music' | 'cleanup' | 'post' | 'thumbnail' | 'brand' | 'graphic' | 'effects'
+type Tool = ToolId
 /** Media: the user's imported media, or Library (stock footage) */
 type MediaFilter = 'all' | 'video' | 'audio' | 'image'
 /** 'retrying': no answer (the connection); 'refused': the server answered with a failure — both tried again */
@@ -177,6 +178,8 @@ interface Props {
   hooksEnabled?: boolean
   /** The clip's ready hooks, read with the page (its own fetch below refreshes them) */
   initialHooks?: HookItem[]
+  /** A Pro edit's clip: the chat it came from (spec 008, Simple Pro mode's "Back to chat"); null when not found */
+  proChat?: { chatId: string; editId: string } | null
   initialTransitions: Transition[]
   initialOverlays: Overlay[]
   /** The clip board it was opened from (the dashboard's AI edit / Manual edit choice), so "Clip board" returns to it */
@@ -351,7 +354,7 @@ type AutoRecord = { mode: AutoMode; places: Array<[number, number, string]>; gro
 export function EditorShell({
   clip: savedClip, aiMade = null, videoUrl, words: initialWords, initialSegments,
   initialCaptionStyles, initialTextOverlays, initialAudioTracks, initialTransitions, initialOverlays,
-  initialMusicUrls, initialOriginalSound, initialBrand, initialCredits, initialBrandKits, backStart, toolGuideLoops = true, toolGuideWho, exportIncluded = false, openTool, hooksEnabled = false, initialHooks,
+  initialMusicUrls, initialOriginalSound, initialBrand, initialCredits, initialBrandKits, backStart, toolGuideLoops = true, toolGuideWho, exportIncluded = false, openTool, hooksEnabled = false, initialHooks, proChat = null,
 }: Props) {
   // The picture inside the video's black bars (none: the whole frame): the views the editor makes keep inside it
   setFramePicture(pictureOrWhole((savedClip as { picture_box?: Parameters<typeof pictureOrWhole>[0] }).picture_box))
@@ -570,7 +573,7 @@ export function EditorShell({
   const showWatermark = useFreeWatermark()
   // The Pro editor: a pro edit's project opens with only the tools it needs (its graphics first); "All tools" brings the
   // rest back (remembered) — user, 14 Dec 2026: "so many we don't use"
-  const isProEdit = useMemo(() => /^Pro edit:/.test(String((savedClip as { title?: string | null }).title ?? ''))
+  const isProEdit = useMemo(() => isProEditTitle((savedClip as { title?: string | null }).title) || !!proChat
     || initialOverlays.some(o => o.graphic) || initialSegments.some(s => (s.crop_boxes ?? []).some(b => (b as { graphic?: unknown }).graphic)), []) // eslint-disable-line react-hooks/exhaustive-deps
   const [proMode, setProModeState] = useState(() => isProEdit && (typeof window === 'undefined' || window.localStorage.getItem('shortcut:pro-editor') !== 'off'))
   const setProMode = (on: boolean) => {
@@ -579,6 +582,9 @@ export function EditorShell({
     if (on && PRO_HIDE.includes(tool)) setTool('effects')
   }
   const [tool, setTool] = useState<Tool>(openTool ?? (isProEdit ? 'effects' : 'subjects'))
+  // Simple Pro mode (spec 008, user 21 Dec 2026: "no learning curve"): a real Pro edit in the Pro editor — one video
+  // view, no format bar, no output column, no tour, its few tools by the names a creator uses. "All tools" leaves it.
+  const simple = proMode && isSimplePro({ title: (savedClip as { title?: string | null }).title, chat: proChat })
   // The Transition tiles' two pictures of this clip (a quarter and two thirds in), read in the background soon
   // after the editor opens — not when the tool opens, which showed blank tiles for a moment (user, 2026-10-31).
   // (a second and a half in, so the preview's own video loads first; at once if Transitions opens before that)
@@ -761,7 +767,7 @@ export function EditorShell({
   // First-time tour: opens once the page has settled; the header's "?" replays it
   const [tourOpen, setTourOpen] = useState(false)
   useEffect(() => {
-    if (hasSeenEditorTour()) return
+    if (hasSeenEditorTour() || simple) return   // (Simple Pro mode: straight to the video — the "?" still plays it)
     const t = setTimeout(() => setTourOpen(true), 900)
     return () => clearTimeout(t)
   }, [])
@@ -7589,7 +7595,7 @@ export function EditorShell({
           </a>
           <SpinningBorderButton onClick={askRender} aria-label="Export again with your latest edits"
             className="ed-export rounded-[10px]" surfaceClassName="gap-1.5 h-8 px-3.5 text-xs font-bold">
-            <ExportIcon /> Export again{exportPrice}
+            <ExportIcon /> {simple ? 'Download again' : 'Export again'}{exportPrice}
           </SpinningBorderButton>
         </>
       ) : hasOutput ? (
@@ -7619,7 +7625,7 @@ export function EditorShell({
           data-pressed={exportPress || undefined}
           className="ed-export rounded-[10px]"
           surfaceClassName="gap-1.5 h-8 px-3.5 text-xs font-bold">
-          <ExportIcon /> Export{exportPrice}
+          <ExportIcon /> {simple ? 'Download' : 'Export'}{exportPrice}
         </SpinningBorderButton>
       )}
     </div>
@@ -7806,7 +7812,9 @@ export function EditorShell({
     editVersionRef.current++
     latestHandleSaveRef.current()
   }
-  const activeTool = TOOLS.find(t => t.id === tool)!
+  const toolDef = TOOLS.find(t => t.id === tool)!
+  // (Simple Pro mode: the panel is named as its rail button is)
+  const activeTool = simple && simpleLabel(tool) ? { ...toolDef, label: simpleLabel(tool)!, title: simpleLabel(tool)! } : toolDef
 
   /** A section picked: its card in the Format panel shows its contents (opened on a double tap on the timeline) */
   // A click anywhere outside the timeline's parts lets go of the picked part: on the page's empty
@@ -8473,6 +8481,14 @@ export function EditorShell({
 
         <div className="w-px h-6 shrink-0" style={{ background: 'rgb(var(--ed-fg) / 0.1)' }} />
 
+        {simple ? (
+          // (Simple Pro mode: one way back — to the chat the edit came from)
+          <a href={proChat ? `/pro-edit/${proChat.chatId}` : '/pro-edit'} onClick={e => leaveTo(e, proChat ? `/pro-edit/${proChat.chatId}` : '/pro-edit')}
+            data-back-to-chat className="shrink-0 flex items-center gap-1.5 text-sm font-semibold rounded-full px-3 py-1.5 transition-colors hover:bg-[rgb(var(--ed-fg)/0.08)]"
+            style={{ color: 'var(--ed-text)' }}>
+            <span aria-hidden="true">←</span> Back to chat
+          </a>
+        ) : (
         <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 min-w-0 text-sm">
           <a href="/dashboard" onClick={e => leaveTo(e, '/dashboard')}
             className="shrink-0 transition-colors hover:text-[var(--ed-text)]" style={{ color: 'rgb(var(--ed-fg) / 0.5)' }}>
@@ -8486,6 +8502,7 @@ export function EditorShell({
           <BreadcrumbChevron />
           <span aria-current="page" className="font-semibold text-[var(--ed-text)] shrink-0" title={clipTitle}>Editing board</span>
         </nav>
+        )}
         {isProEdit && (proMode ? (
           <span className="shrink-0 flex items-center gap-2" data-pro-editor="on">
             <span className="rounded-full px-3 py-1 text-xs font-semibold" style={{ background: 'rgb(200 255 0 / 0.14)', color: '#C8FF00', border: '1px solid rgb(200 255 0 / 0.5)' }}>✦ Pro editor</span>
@@ -8579,7 +8596,8 @@ export function EditorShell({
       <div className="ed-top flex flex-1 min-h-0 overflow-hidden">
 
         {/* Tool rail: always there, down the left (open or closed, the options panel sits beside it) */}
-        <ToolRail tool={tool} open={optionsOpen} hide={proMode ? PRO_HIDE : hooksOn ? undefined : HIDE_HOOK}
+        <ToolRail tool={tool} open={optionsOpen} hide={simple ? SIMPLE_HIDE : proMode ? PRO_HIDE : hooksOn ? undefined : HIDE_HOOK}
+          labels={simple ? SIMPLE_LABELS : undefined}
           onPick={id => {
             // (Brand kit pressed again while open: its workshop closes too, back to what was open before it)
             if (id === 'brand' && tool === 'brand') { closeKitStudio(); return }
@@ -9383,6 +9401,8 @@ export function EditorShell({
           )}
           {/* Canvas toolbar, centred: the layouts as one sliding switch, then the Motion button.
               Styles: .ed-fmt* and .ed-motion* at the end of globals.css */}
+{/* (Simple Pro mode: no formats or Motion — a Pro edit is already framed) */}
+          {!simple && (
           <div className="ed-canvas-bar shrink-0 flex items-center justify-center gap-3 px-4" style={{ minHeight: 60, borderBottom: '1px solid rgb(var(--ed-fg) / 0.06)' }}>
             {/* (in the empty space a deleted part left: nothing here — no layout to pick) */}
             {/* (nor on a frame made on media: it has no main video to lay out) */}
@@ -9407,6 +9427,7 @@ export function EditorShell({
               {motionMode ? 'Recording motion' : 'Motion'}
             </button>
           </div>
+          )}
 
           {/* (behind the stage and the play bar together) */}
           <AmbientGlow videoRef={videoRef} />
@@ -9422,9 +9443,10 @@ export function EditorShell({
                 // (no scan over the picture while captions are made — user, 2026-11-19: removed; the Captions panel
                 // shows how it's going. The phone editor keeps its own)
                 captionScan={null}
+                plain={simple}
               />
               {/* (from the live time: the editor isn't redrawn while playing, and the tag stayed on into the clip after a hook) */}
-              <LivePartTag partAtMs={ms => partAt(playParts, ms)} mainVideoId={mainVideoId} />
+              {!simple && <LivePartTag partAtMs={ms => partAt(playParts, ms)} mainVideoId={mainVideoId} />}
               {/* Motion on (user, 2026-11-12): what to do, said on the video itself */}
               {motionMode && (
                 <div className="ed-pv-tag ed-motion-tip absolute bottom-3 left-1/2 -translate-x-1/2 pointer-events-none" role="status">
@@ -9444,7 +9466,7 @@ export function EditorShell({
 
         {/* Right column: 9:16 output preview, always visible */}
         {/* Closed: a slim rail to bring the Preview back */}
-        {!previewOpen && (
+        {!previewOpen && !simple && (
           <div className="ed-preview-rail shrink-0 flex flex-col items-center gap-2 py-3" style={{ width: 52, background: 'var(--ed-panel)', borderLeft: '1px solid rgb(var(--ed-fg) / 0.07)' }}>
             {/* one chevron, pointing where the preview comes back from (styles: .ed-fold) */}
             <button onClick={() => togglePreview(true)} aria-label="Open the preview" title="Open the preview"
@@ -9458,6 +9480,8 @@ export function EditorShell({
             </button>
           </div>
         )}
+{/* (Simple Pro mode: one video view — the output column is the same picture again) */}
+        {!simple && (
         <aside data-layout-panel="Preview" aria-hidden={!previewOpen} className="ed-preview-col relative shrink-0 flex flex-col min-h-0 overflow-hidden" data-open={previewOpen || undefined} data-resizing={resizing === 'preview' || undefined}
           style={{ width: previewOpen ? shownPreviewW : 0, background: 'var(--ed-panel)' }}
           {...(!previewOpen ? { inert: true } : {})}>
@@ -9622,6 +9646,7 @@ export function EditorShell({
 
           </div>
         </aside>
+        )}
       </div>
 
       {/* Record voice: the recorder floats over the timeline (the picture stays in view) */}
@@ -10664,9 +10689,16 @@ const RAIL_TOOLS_ALL = TOOLS.filter(t => t.id !== 'format' && t.id !== 'graphic'
 const HIDE_HOOK: Tool[] = ['hook']
 /** The Pro editor's rail: a pro edit's project needs its graphics, captions, words, media, music and transitions only */
 const PRO_HIDE: Tool[] = ['frames', 'subjects', 'hook', 'templates', 'brolls', 'cleanup', 'thumbnail', 'brand']
+// Simple Pro mode's rail: only its tools, in its order, by its names (modules/editor/proSimple.ts)
+const SIMPLE_HIDE: Tool[] = TOOLS.map(t => t.id).filter(id => !SIMPLE_TOOLS.includes(id))
+const SIMPLE_LABELS: Partial<Record<Tool, string>> = Object.fromEntries(SIMPLE_TOOLS.map(id => [id, simpleLabel(id) ?? id]))
 
-function ToolRail({ tool, open, onPick, hide }: { tool: Tool; open: boolean; onPick: (t: Tool) => void; hide?: Tool[] }) {
-  const RAIL_TOOLS = hide ? RAIL_TOOLS_ALL.filter(t => !hide.includes(t.id)) : RAIL_TOOLS_ALL
+function ToolRail({ tool, open, onPick, hide, labels }: { tool: Tool; open: boolean; onPick: (t: Tool) => void; hide?: Tool[]; labels?: Partial<Record<Tool, string>> }) {
+  const shownTools = hide ? RAIL_TOOLS_ALL.filter(t => !hide.includes(t.id)) : RAIL_TOOLS_ALL
+  // (Simple Pro mode: its own names, in its own order)
+  const RAIL_TOOLS = labels
+    ? shownTools.filter(t => labels[t.id]).sort((a, b) => Object.keys(labels).indexOf(a.id) - Object.keys(labels).indexOf(b.id)).map(t => ({ ...t, label: labels[t.id]!, title: labels[t.id]! }))
+    : shownTools
   const ref = useRef<HTMLDivElement>(null)
   const [more, setMore] = useState({ up: false, down: false })
   // The hovered tool's name, beside the rail (shown where the rail is icons only: light mode)
