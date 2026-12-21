@@ -9565,7 +9565,7 @@ export function EditorShell({
           {exportOutdated && !rendering && staleNote > 0 && (
             <p key={staleNote} role="status" className="ed-pv-stale shrink-0 mx-2 mt-2 flex items-start gap-2 px-2.5 py-2 rounded-lg text-[11px] leading-snug">
               <span className="ed-pv-stale-dot" aria-hidden="true" />
-              <span>Your latest edits aren&apos;t in the downloaded file yet. Press <b>Export again</b> to add them.</span>
+              <span>Your latest edits aren&apos;t in the downloaded file yet. Press <b>{simple ? 'Download again' : 'Export again'}</b> to add them.</span>
             </p>
           )}
           {/* Preview fills the column: as wide as it can be while the full 9:16 frame fits the height */}
