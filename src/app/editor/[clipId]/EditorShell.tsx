@@ -78,7 +78,9 @@ import { BrandCaptionLooks } from '@/components/brand/BrandCaptionLooks'
 import { setBrandPalette, setBrandLock } from '@/components/editor/brandPalette'
 import { setBrandFonts, ensureBrandFont } from '@/components/editor/brandFonts'
 import { EditorTour, hasSeenEditorTour } from '@/components/editor/EditorTour'
-import { isProEditTitle, isSimplePro, SIMPLE_TOOLS, simpleLabel, type ToolId } from '@/modules/editor/proSimple'
+import { isProEditTitle, isSimplePro, SIMPLE_TOOLS, simpleHint, simpleLabel, type ToolId } from '@/modules/editor/proSimple'
+import { captionLines as proCaptionLines, isCaptionGraphic, lineAt, setLineText, type CaptionLine } from '@/modules/editor/proWords'
+import { WordsPanel, type WordsFocus } from '@/components/editor/WordsPanel'
 import { FrameAddMenu, addChoices, type AddChoice } from '@/components/editor/FrameAddMenu'
 import { createFrameMediaPool } from '@/modules/editor/frameMedia'
 import { FRAME_TEMPLATES, isMainHold, sameLayer, newHoldAt, MIN_ITEM_MS as MIN_FREEZE_MS, isMediaFrame, isFrameLayout, frameOf, mainAudioVolume, withoutMainSlot, mainSlotSound, frameLanes, frameSlotLabels, emptySlotStretches, slotOffers, laneInRowKey, newItemCorners, frameSlotCount, itemAt, isTextLane, textLaneLook, type TextLane } from '@/modules/editor/frames'
@@ -1365,6 +1367,27 @@ export function EditorShell({
   const sectionListRef = useRef<HTMLDivElement>(null)
   // Picking a photo, text or music (timeline, preview or its panel) opens its settings on the left
   const openSettings = (t: Tool) => { setTool(t); toggleOptions(true) }
+  // Simple Pro mode's Words (spec 008 stage 3): the Pro edit's captions, line by line
+  const [wordsFocus, setWordsFocus] = useState<WordsFocus>(null)
+  /** Simple Pro mode: a caption clicked (video or timeline) opens Words with the cursor in its line, not the Graphic
+   *  panel's pieces; false when it is not a caption (or not Simple mode) */
+  function pickCaption(id: string): boolean {
+    if (!simple) return false
+    const o = useMediaStore.getState().overlays.find(x => x.id === id)
+    if (!o || !isCaptionGraphic(o.graphic)) return false
+    const lines = proCaptionLines([o]), t = usePlayerStore.getState().currentTimeMs
+    const l = lineAt(lines, t) ?? lines.find(x => x.startMs >= t) ?? lines[lines.length - 1]
+    if (l) setWordsFocus(f => ({ overlayId: l.overlayId, phrase: l.phrase, n: (f?.n ?? 0) + 1 }))
+    setActiveOverlayId(null); setSceneGraphicId(null)
+    openSettings('captions')
+    return true
+  }
+  /** A caption line retyped in Words: its graphic gets the words, each keeping its time; drawn again at export */
+  function setCaptionText(l: CaptionLine, text: string) {
+    const o = useMediaStore.getState().overlays.find(x => x.id === l.overlayId)
+    if (!o?.graphic || blocked({ kind: 'photo', id: o.id })) return
+    updateOverlay(o.id, { graphic: setLineText(o.graphic, l.phrase, text) })
+  }
   // Media: the library (Import ▸ Media, or Library = stock footage), and the item whose settings
   // are open over it (picked on the timeline, or just added)
   const [mediaSection, setMediaSection] = useState<MediaSection>('media')
@@ -1378,6 +1401,7 @@ export function EditorShell({
   // picked last (they used to act on an earlier pick that was still held: bug #5)
   /** A photo picked (timeline, preview): selected — moved, resized and turned on the preview, trimmed on the timeline (no settings page) */
   function pickPhoto(id: string, _open = true) {
+    if (pickCaption(id)) return
     setActiveOverlayId(id); setActiveTextOverlayId(null); setPickedSegIdState(null); setPickedMusicId(null); setLastPick('overlay'); setSceneGraphicId(null)
     // (a pro edit's graphic: its words and colours open beside it)
     if (useMediaStore.getState().overlays.find(o => o.id === id)?.graphic) openSettings('graphic')
@@ -7814,7 +7838,8 @@ export function EditorShell({
   }
   const toolDef = TOOLS.find(t => t.id === tool)!
   // (Simple Pro mode: the panel is named as its rail button is)
-  const activeTool = simple && simpleLabel(tool) ? { ...toolDef, label: simpleLabel(tool)!, title: simpleLabel(tool)! } : toolDef
+  const activeTool = simple && simpleLabel(tool) ? { ...toolDef, label: simpleLabel(tool)!, title: simpleLabel(tool)!, hint: simpleHint(tool) ?? toolDef.hint } : toolDef
+  const wordLines = useMemo(() => (simple ? proCaptionLines(overlays) : []), [simple, overlays])
 
   /** A section picked: its card in the Format panel shows its contents (opened on a double tap on the timeline) */
   // A click anywhere outside the timeline's parts lets go of the picked part: on the page's empty
@@ -8634,7 +8659,7 @@ export function EditorShell({
           {/* (no title: the tool's tab above already says which it is; its ⓘ explains it) */}
           <div className="shrink-0 pl-3 pr-2 py-1.5 flex items-center gap-2" style={{ borderBottom: '1px solid rgb(var(--ed-fg) / 0.06)' }}>
             <div className="flex-1 min-w-0">
-            {tool === 'captions' && editingTranscript ? (
+            {tool === 'captions' && editingTranscript && !simple ? (
               <button onClick={() => setEditingTranscript(false)} className="flex items-center gap-1.5 text-sm font-semibold text-[var(--ed-text)] hover:opacity-80">
                 <svg width="12" height="12" viewBox="0 0 14 14" fill="none"><path d="M9 2.5L4.5 7 9 11.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
                 Edit caption text
@@ -8899,7 +8924,11 @@ export function EditorShell({
               />
             )}
 
-            {tool === 'captions' && (
+            {tool === 'captions' && simple && (
+              <WordsPanel lines={wordLines} nowMs={currentTimeMs} focus={wordsFocus}
+                onSeek={ms => { pause(); seekToMs(ms) }} onText={setCaptionText} />
+            )}
+            {tool === 'captions' && !simple && (
               isFreePlan ? (
                 <div className="m-4 flex flex-col items-center gap-3 py-8 px-4 rounded-xl text-center"
                   style={{ background: 'rgb(var(--ed-fg) / 0.03)', border: '1px solid rgb(var(--ed-fg) / 0.08)' }}>
@@ -9300,7 +9329,8 @@ export function EditorShell({
             )}
             {tool === 'effects' && <EffectsPanel matchLook={lookInUse([...overlays, ...sceneGraphics])} onAdd={(g, ms) => addGraphicAt(g, ms, currentTimeMs)}
               inVideo={[
-                ...overlays.filter(o => o.graphic?.spec && !o.hidden).map(o => ({ kind: 'overlay' as const, id: o.id, name: graphicName(o.graphic!.spec), start_ms: o.start_ms, end_ms: o.end_ms, behind: !!o.graphic!.behind })),
+                // (Simple mode: the captions are in Words, not here)
+                ...overlays.filter(o => o.graphic?.spec && !o.hidden && !(simple && isCaptionGraphic(o.graphic))).map(o => ({ kind: 'overlay' as const, id: o.id, name: graphicName(o.graphic!.spec), start_ms: o.start_ms, end_ms: o.end_ms, behind: !!o.graphic!.behind })),
                 ...sceneGraphics.map(sg => ({ kind: 'scene' as const, id: sg.videoId, name: graphicName(sg.graphic.spec), start_ms: sg.start_ms, end_ms: sg.end_ms, behind: false })),
               ].sort((a, b) => a.start_ms - b.start_ms)}
               onEdit={pickGraphic} />}
@@ -9391,7 +9421,9 @@ export function EditorShell({
         </aside>
 
         {/* The player: format bar, the video, play controls */}
-        <main data-layout-panel="Video view" className="ed-card ed-video relative flex flex-col flex-1 min-w-0 min-h-0">
+        {/* (Simple Pro mode: the source view stays — the Preview plays from its video — under the Preview, unseen) */}
+        <main data-layout-panel="Video view" className="ed-card ed-video relative flex flex-col flex-1 min-w-0 min-h-0"
+          {...(simple ? { 'aria-hidden': true, inert: true, style: SIMPLE_SOURCE_STYLE } : {})}>
           {/* Brand kit: its workshop in the video's place (the video stays underneath: the Preview plays from it) */}
           {/* (not tied to the options sidebar: closing that leaves the workshop open — user, 2026-10-20) */}
           {tool === 'brand' && kitStudio && (
@@ -9480,20 +9512,21 @@ export function EditorShell({
             </button>
           </div>
         )}
-{/* (Simple Pro mode: one video view — the output column is the same picture again) */}
-        {!simple && (
-        <aside data-layout-panel="Preview" aria-hidden={!previewOpen} className="ed-preview-col relative shrink-0 flex flex-col min-h-0 overflow-hidden" data-open={previewOpen || undefined} data-resizing={resizing === 'preview' || undefined}
-          style={{ width: previewOpen ? shownPreviewW : 0, background: 'var(--ed-panel)' }}
-          {...(!previewOpen ? { inert: true } : {})}>
+        {/* (Simple Pro mode: the Preview is the one big video — the finished look, captions and graphics drawn and
+            clickable; the source view above has none of them) */}
+        <aside data-layout-panel="Preview" data-simple={simple || undefined} aria-hidden={!previewOpen && !simple} className={`${simple ? 'ed-card' : 'ed-preview-col shrink-0'} relative flex flex-col min-h-0 overflow-hidden`} data-open={previewOpen || simple || undefined} data-resizing={resizing === 'preview' || undefined}
+          style={simple ? { flex: '1 1 0%', minWidth: 0, background: 'var(--ed-panel)' } : { width: previewOpen ? shownPreviewW : 0, background: 'var(--ed-panel)' }}
+          {...(!previewOpen && !simple ? { inert: true } : {})}>
           {/* Its left edge: drag to make the preview wider or narrower */}
-          {previewOpen && (
+          {previewOpen && !simple && (
             <div role="separator" aria-orientation="vertical" aria-label="Drag to resize the preview. Double-click to reset."
               title="Drag to resize · double-click to reset" className="ed-col-handle" style={{ left: 0 }} data-on={resizing === 'preview' || undefined}
               onPointerDown={e => startColumnResize(e, 'preview')} onDoubleClick={() => resetColumn('preview')} />
           )}
-          <div className="ed-preview-inner flex flex-col min-h-0 h-full" style={{ width: shownPreviewW }}>
+          <div className="ed-preview-inner flex flex-col min-h-0 h-full" style={{ width: simple ? '100%' : shownPreviewW }}>
           {/* One row (user, 2026-10-29: more room for the phone): close · how it looks inside each app · Export */}
-          <div className="ed-pv-head shrink-0 px-3 flex items-center gap-2" style={{ height: 52, borderBottom: '1px solid rgb(var(--ed-fg) / 0.06)' }}>
+          {/* (Simple Pro mode: none — just the video) */}
+          {!simple && <div className="ed-pv-head shrink-0 px-3 flex items-center gap-2" style={{ height: 52, borderBottom: '1px solid rgb(var(--ed-fg) / 0.06)' }}>
             <span className="flex items-center shrink-0">
               {/* one chevron: sends the preview off to the right (styles: .ed-fold) */}
               <button onClick={() => togglePreview(false)} aria-label="Close the preview" title="Close the preview (more room to edit)"
@@ -9526,7 +9559,7 @@ export function EditorShell({
               <span className="truncate">Cover</span>
             </button>
           </div>
-          </div>
+          </div>}
 
           {/* Edited since the export (user, 2026-11-12): said where the reel is watched; the top bar's Export again fixes it */}
           {exportOutdated && !rendering && staleNote > 0 && (
@@ -9573,7 +9606,7 @@ export function EditorShell({
                   overlays={overlays.filter(o => !o.hidden).map(o => (o.type === 'video' && o.source_video_id ? { ...o, preview_url: videoUrls[o.source_video_id] ?? o.preview_url } : o))} activeOverlayId={activeOverlayId}
                   sceneGraphicId={tool === 'graphic' ? sceneGraphicId : null}
                   onSceneGraphicChange={setSceneGraphic}
-                  onOverlayChange={(id, u) => { if (!blocked({ kind: 'photo', id })) updateOverlay(id, u) }} onSelectOverlay={id => { const o = overlays.find(x => x.id === id); if (o?.type === 'image') pickPhoto(id); else { setActiveOverlayId(id); setLastPick('overlay'); if (o?.graphic) openSettings('graphic') } }} onDeleteOverlay={askDeleteOverlay}
+                  onOverlayChange={(id, u) => { if (!blocked({ kind: 'photo', id })) updateOverlay(id, u) }} onSelectOverlay={id => { if (pickCaption(id)) return; const o = overlays.find(x => x.id === id); if (o?.type === 'image') pickPhoto(id); else { setActiveOverlayId(id); setLastPick('overlay'); if (o?.graphic) openSettings('graphic') } }} onDeleteOverlay={askDeleteOverlay}
                   textOverlays={shownTextOverlays.filter(o => !o.hidden)} activeTextOverlayId={activeTextOverlayId}
                   onTextOverlayChange={(id, u) => {
                     if (blocked({ kind: 'text', id })) return
@@ -9646,7 +9679,6 @@ export function EditorShell({
 
           </div>
         </aside>
-        )}
       </div>
 
       {/* Record voice: the recorder floats over the timeline (the picture stays in view) */}
@@ -10691,6 +10723,9 @@ const HIDE_HOOK: Tool[] = ['hook']
 const PRO_HIDE: Tool[] = ['frames', 'subjects', 'hook', 'templates', 'brolls', 'cleanup', 'thumbnail', 'brand']
 // Simple Pro mode's rail: only its tools, in its order, by its names (modules/editor/proSimple.ts)
 const SIMPLE_HIDE: Tool[] = TOOLS.map(t => t.id).filter(id => !SIMPLE_TOOLS.includes(id))
+/** Simple Pro mode: the source view, out of sight under the Preview — still laid out at a real size and painted,
+ *  so its video plays and the Preview draws from it */
+const SIMPLE_SOURCE_STYLE: React.CSSProperties = { position: 'absolute', left: 0, top: 0, width: 360, height: 640, flex: 'none', opacity: 0, pointerEvents: 'none', zIndex: -1 }
 const SIMPLE_LABELS: Partial<Record<Tool, string>> = Object.fromEntries(SIMPLE_TOOLS.map(id => [id, simpleLabel(id) ?? id]))
 
 function ToolRail({ tool, open, onPick, hide, labels }: { tool: Tool; open: boolean; onPick: (t: Tool) => void; hide?: Tool[]; labels?: Partial<Record<Tool, string>> }) {

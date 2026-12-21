@@ -17,10 +17,23 @@ export function isSimplePro({ title, chat }: { title: string | null | undefined;
   return isProEditTitle(title) || !!chat
 }
 
-/** The tools in Simple mode, in rail order (Words: Stage 3, End card: Stage 6) */
-export const SIMPLE_TOOLS: readonly ToolId[] = ['effects', 'media', 'music']
+/** The tools in Simple mode, in rail order (End card: Stage 6). Words is the editor's Captions tool showing the Pro
+ *  edit's own captions (modules/editor/proWords.ts) */
+export const SIMPLE_TOOLS: readonly ToolId[] = ['captions', 'effects', 'media', 'music']
 
-const LABELS: Partial<Record<ToolId, string>> = { effects: 'Graphics', media: 'B-roll', music: 'Music' }
+const LABELS: Partial<Record<ToolId, string>> = { captions: 'Words', effects: 'Graphics', media: 'B-roll', music: 'Music' }
+
+const HINTS: Partial<Record<ToolId, string>> = {
+  captions: 'Fix any caption: click a line to go there, type to change it. Its timing stays the same.',
+  effects: 'The cards, titles and big words in your video. Click one to change its words and colours.',
+  media: 'Videos and photos over your video. Add one at the playhead, or swap one.',
+  music: 'The music under your video: change it, make it quieter, or take it out.',
+}
+
+/** A Simple tool's one-line explanation (behind its ⓘ); null when it is not one of its tools */
+export function simpleHint(tool: ToolId): string | null {
+  return HINTS[tool] ?? null
+}
 
 /** A tool's name in Simple mode; null when it is not one of its tools */
 export function simpleLabel(tool: ToolId): string | null {

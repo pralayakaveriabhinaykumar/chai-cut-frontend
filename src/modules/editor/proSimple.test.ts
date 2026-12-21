@@ -17,12 +17,19 @@ test('Simple mode only for a real Pro edit — a normal clip with a graphic keep
   assert.equal(isSimplePro({ title: 'My clip', chat: null }), false)
 })
 
-test('five tools named the way a creator thinks (Stage 2: three of them)', () => {
-  assert.deepEqual([...SIMPLE_TOOLS], ['effects', 'media', 'music'])
+test('five tools named the way a creator thinks (Stage 3: four of them, Words first)', () => {
+  assert.deepEqual([...SIMPLE_TOOLS], ['captions', 'effects', 'media', 'music'])
+  assert.equal(simpleLabel('captions'), 'Words')
   assert.equal(simpleLabel('effects'), 'Graphics')
   assert.equal(simpleLabel('media'), 'B-roll')
   assert.equal(simpleLabel('music'), 'Music')
   assert.equal(simpleLabel('format'), null)
+})
+
+test('each Simple tool says in one line what it does', async () => {
+  const { simpleHint } = await import('./proSimple')
+  for (const t of SIMPLE_TOOLS) assert.ok((simpleHint(t) ?? '').length > 10, t)
+  assert.equal(simpleHint('format'), null)
 })
 
 test('a version is traced back to its chat (the first message)', async () => {

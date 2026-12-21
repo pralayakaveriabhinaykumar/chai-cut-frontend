@@ -53,3 +53,34 @@ test('setting a line marks the graphic edited and changes nothing else', () => {
   assert.equal(g.spec.data.phrases[0].words[0].text, 'hi')
   assert.equal(ov.graphic.spec.data.phrases[1].words[0].text, 'narasimha')   // (the original untouched)
 })
+
+test('a hidden caption graphic has no lines; a trimmed one only the lines still in it, at their real time', () => {
+  const hidden = { ...typeOverlay('h', 0, [phrase(100, 900, [['gone', 100]])]), hidden: true }
+  // (its first 1 s trimmed off on the timeline: starts at 5000, plays the graphic from its 1000 ms)
+  const trimmed = { ...typeOverlay('t', 5000, [phrase(100, 900, [['cut', 100]]), phrase(1200, 2000, [['kept', 1200]]), phrase(8000, 8800, [['after', 8000]])]),
+    source_offset_ms: 1000, end_ms: 5000 + 6000 }
+  const lines = captionLines([hidden, trimmed])
+  assert.deepEqual(lines.map(l => [l.overlayId, l.phrase, l.startMs, l.endMs, l.text]), [['t', 1, 5200, 6000, 'kept']])
+})
+
+test('the line under the playhead (between lines: none)', async () => {
+  const { lineAt } = await import('./proWords')
+  const lines = captionLines([typeOverlay('a', 0, [phrase(150, 950, [['hi', 150]]), phrase(1000, 1800, [['there', 1000]])])])
+  assert.equal(lineAt(lines, 500)?.phrase, 0)
+  assert.equal(lineAt(lines, 1000)?.phrase, 1)
+  assert.equal(lineAt(lines, 975), null)
+  assert.equal(lineAt(lines, 1800), null)
+})
+
+test('a caption graphic is told from the other graphics (a big word behind the head is not a caption)', async () => {
+  const { isCaptionGraphic } = await import('./proWords')
+  assert.equal(isCaptionGraphic(typeOverlay('a', 0, []).graphic), true)
+  assert.equal(isCaptionGraphic({ spec: { template: 'type', data: { layer: 'behind' } } }), false)
+  assert.equal(isCaptionGraphic({ spec: { template: 'sticker', data: {} } }), false)
+  assert.equal(isCaptionGraphic(null), false)
+})
+
+test('a graphic marked behind the speaker on the layer itself is not a caption either', async () => {
+  const { isCaptionGraphic } = await import('./proWords')
+  assert.equal(isCaptionGraphic({ behind: true, spec: { template: 'type', data: { layer: 'front' } } }), false)
+})
