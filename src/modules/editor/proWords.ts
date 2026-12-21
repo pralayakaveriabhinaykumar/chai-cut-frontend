@@ -20,7 +20,8 @@ export function isCaptionGraphic(g: Graphic | null | undefined): boolean {
 
 /** One caption line on the clip's timeline */
 export type CaptionLine = { overlayId: string; phrase: number; startMs: number; endMs: number; text: string
-  /** Where all its words are showing (they come in one by one): where "go to this line" stops */
+  /** Where "go to this line" stops: its middle (the next line may be coming in near its end), not later than just
+   *  after its last word comes in (some styles bring the words in one by one) */
   fullMs: number }
 
 /** Every caption line of the clip, in time order (the words in front only: a big word behind the head is a graphic).
@@ -36,7 +37,7 @@ export function captionLines(overlays: WithGraphic[]): CaptionLine[] {
       const startMs = Math.max(o.start_ms, shift + p.at), endMs = Math.min(end, shift + p.until)
       if (endMs <= startMs) return
       const lastIn = Math.max(p.at, ...p.words.map(w => Number(w.at) || 0))
-      const fullMs = Math.max(startMs, Math.min(endMs - 40, shift + lastIn + 200))
+      const fullMs = Math.max(startMs, Math.min(Math.round((startMs + endMs) / 2), shift + lastIn + 200))
       out.push({ overlayId: o.id, phrase: i, startMs, endMs, text: p.words.map(w => w.text).join(' ').trim(), fullMs })
     })
   }

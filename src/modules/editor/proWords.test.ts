@@ -85,8 +85,13 @@ test('a graphic marked behind the speaker on the layer itself is not a caption e
   assert.equal(isCaptionGraphic({ behind: true, spec: { template: 'type', data: { layer: 'front' } } }), false)
 })
 
-test('going to a line stops where all its words are showing (they come in one by one), inside the line', () => {
-  const [a, b] = captionLines([typeOverlay('a', 1000, [phrase(150, 1500, [['hi', 150], ['my', 590], ['name', 690], ['is', 830]]), phrase(1600, 1700, [['short', 1600], ['one', 1690]])])])
-  assert.equal(a.fullMs, 1000 + 830 + 200)                  // (the last word in, then a moment)
-  assert.ok(b.fullMs >= b.startMs && b.fullMs < b.endMs)    // (a short line: still inside it)
+test('going to a line stops in its middle — not later than just after its last word comes in', () => {
+  const [a, b, c] = captionLines([typeOverlay('a', 1000, [
+    phrase(150, 950, [['hi', 150], ['my', 590], ['name', 690], ['is', 830]]),   // (whole-line style: shown from its start)
+    phrase(1000, 4000, [['slow', 1000], ['reveal', 1300]]),                    // (a long line: its words are all in early)
+    phrase(4100, 4150, [['blink', 4100]]),                                     // (a very short line)
+  ])])
+  assert.equal(a.fullMs, 1000 + 550)               // (the middle of 150–950, so the next line isn't coming in yet)
+  assert.equal(b.fullMs, 1000 + 1300 + 200)        // (just after its last word, before the middle)
+  assert.ok(c.fullMs >= c.startMs && c.fullMs < c.endMs)
 })
