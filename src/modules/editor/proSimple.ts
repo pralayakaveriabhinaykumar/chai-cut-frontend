@@ -21,13 +21,16 @@ export function isSimplePro({ title, chat }: { title: string | null | undefined;
  *  edit's own captions (modules/editor/proWords.ts) */
 export const SIMPLE_TOOLS: readonly ToolId[] = ['captions', 'effects', 'media', 'music']
 
-const LABELS: Partial<Record<ToolId, string>> = { captions: 'Words', effects: 'Graphics', media: 'B-roll', music: 'Music' }
+const LABELS: Partial<Record<ToolId, string>> = { captions: 'Words', effects: 'Graphics', media: 'B-roll', music: 'Music',
+  // (not on the rail: a picked graphic's panel, opened from Graphics or the video)
+  graphic: 'Graphic' }
 
 const HINTS: Partial<Record<ToolId, string>> = {
   captions: 'Fix any caption: click a line to go there, type to change it. Its timing stays the same.',
   effects: 'The cards, titles and big words in your video. Click one to change its words and colours.',
   media: 'Videos and photos over your video. Add one at the playhead, or swap one.',
   music: 'The music under your video: change it, make it quieter, or take it out.',
+  graphic: 'Change its words and colours, or remove it. Drag it on the video to move it.',
 }
 
 /** A Simple tool's one-line explanation (behind its ⓘ); null when it is not one of its tools */
@@ -50,4 +53,10 @@ export function chatRootOf(rows: { id: string; parent_id: string | null }[], edi
     at = up
   }
   return at
+}
+
+/** The full-screen / split graphic showing at `ms` (a click on the video picks it): inside one of its parts */
+export function sceneAt<S extends { videoId: string; parts: string[] }>(scenes: S[], parts: { id: string; start_ms: number; end_ms: number }[], ms: number): S | null {
+  const at = new Map(parts.map(p => [p.id, p]))
+  return scenes.find(s => s.parts.some(id => { const p = at.get(id); return !!p && ms >= p.start_ms && ms < p.end_ms })) ?? null
 }

@@ -12,9 +12,16 @@ import { hostedRenderer } from './GraphicFrame'
 
 
 /** `graphic`: the picked one — a graphic on top (overlays) or a full-screen / split one playing in the video's parts */
-export function GraphicPanel({ graphic, onChange, ownerId = null }: { graphic: GraphicLayer | null; onChange: (g: GraphicLayer) => void
+export function GraphicPanel({ graphic, onChange, ownerId = null, simple = false, where, onRemove, onBack }: { graphic: GraphicLayer | null; onChange: (g: GraphicLayer) => void
   /** The overlay it is (its pieces, reported by the live preview, can then be changed one by one) */
-  ownerId?: string | null }) {
+  ownerId?: string | null
+  /** Simple Pro mode (spec 008 stage 4): its words, its colours and Remove — no pieces, sizes or turns */
+  simple?: boolean
+  /** Where it is ("0:14 · full screen"), under its name */
+  where?: string
+  onRemove?: () => void
+  /** Back to the list of graphics */
+  onBack?: () => void }) {
   const g = graphic
   const pieces = useGraphicPieces(st => (ownerId && st.owner === ownerId ? st.pieces : NO_PIECES))
   const picked = useGraphicPieces(st => (ownerId && st.owner === ownerId ? st.picked : null))
@@ -23,6 +30,7 @@ export function GraphicPanel({ graphic, onChange, ownerId = null }: { graphic: G
   const [hosted, setHosted] = useState<string | null>(null)
   useEffect(() => { void hostedRenderer().then(setHosted) }, [])
 
+  if (simple) return <SimpleGraphic g={g} fields={fields} where={where} onChange={onChange} onRemove={onRemove} onBack={onBack} />
   if (!g) {
     return <div data-graphic-panel className="p-4 text-sm" style={{ color: 'rgb(var(--ed-fg) / 0.6)' }}>
       Pick a graphic on the preview (a card, a sticker, a title from your pro edit) to change its words and colours.
@@ -73,6 +81,67 @@ export function GraphicPanel({ graphic, onChange, ownerId = null }: { graphic: G
 
       {g.edited && <p className="text-xs" style={{ color: 'rgb(var(--ed-fg) / 0.55)' }}>Changed — drawn again when you export.</p>}
 
+    </div>
+  )
+}
+
+/** Simple Pro mode's graphic: its words, its colours, Remove (asked once) */
+function SimpleGraphic({ g, fields, where, onChange, onRemove, onBack }: {
+  g: GraphicLayer | null; fields: ReturnType<typeof graphicFields>; where?: string
+  onChange: (g: GraphicLayer) => void; onRemove?: () => void; onBack?: () => void
+}) {
+  const [sure, setSure] = useState(false)
+  useEffect(() => setSure(false), [g?.spec])
+  const back = onBack && (
+    <button type="button" onClick={onBack} data-graphics-back className="self-start text-xs font-medium hover:underline" style={{ color: 'rgb(var(--ed-fg) / 0.7)' }}>
+      ← All graphics
+    </button>
+  )
+  if (!g) return (
+    <div data-graphic-panel data-simple className="flex flex-col gap-3 p-4 text-sm" style={{ color: 'rgb(var(--ed-fg) / 0.6)' }}>
+      {back}
+      <p>Click a graphic on the video, or pick one from the list, to change it.</p>
+    </div>
+  )
+  return (
+    <div data-graphic-panel data-simple className="flex flex-col gap-4 p-4">
+      {back}
+      <div>
+        <p className="text-sm font-semibold" style={{ color: 'rgb(var(--ed-fg))' }}>{graphicName(g.spec)}</p>
+        {where && <p className="text-xs mt-0.5" style={{ color: 'rgb(var(--ed-fg) / 0.55)' }}>{where}</p>}
+      </div>
+      {fields.length > 0 ? (
+        <div className="flex flex-col gap-3" data-graphic-words>
+          {fields.map(f => (
+            <label key={f.path} className="flex flex-col gap-1">
+              <span className="text-xs" style={{ color: 'rgb(var(--ed-fg) / 0.6)' }}>{f.label}</span>
+              <input className="rounded-md px-2.5 py-1.5 text-sm" style={inputStyle} value={f.value} maxLength={120} aria-label={f.label}
+                onChange={e => onChange(withGraphicText(g, f.path, e.target.value))} />
+            </label>
+          ))}
+        </div>
+      ) : <p className="text-xs" style={{ color: 'rgb(var(--ed-fg) / 0.55)' }}>This one has no words to change.</p>}
+      <div className="flex flex-wrap gap-4" data-graphic-colours>
+        {GRAPHIC_COLOURS.map(([k, label]) => (
+          <label key={k} className="flex items-center gap-2 text-xs" style={{ color: 'rgb(var(--ed-fg) / 0.7)' }}>
+            <input type="color" value={graphicColour(g, k)} aria-label={`${label} colour`}
+              onChange={e => onChange(withGraphicColour(g, k, e.target.value))}
+              style={{ width: 28, height: 28, border: 0, background: 'transparent', padding: 0, cursor: 'pointer' }} />
+            {label}
+          </label>
+        ))}
+      </div>
+      {onRemove && (sure ? (
+        <div className="flex items-center gap-2" data-graphic-remove-confirm>
+          <span className="text-xs flex-1" style={{ color: 'rgb(var(--ed-fg) / 0.7)' }}>Take it out of the video?</span>
+          <button type="button" onClick={() => setSure(false)} className="rounded-md px-2.5 py-1.5 text-xs" style={{ border: '1px solid rgb(var(--ed-fg) / 0.15)', color: 'rgb(var(--ed-fg))' }}>Keep</button>
+          <button type="button" onClick={onRemove} data-graphic-remove-yes className="rounded-md px-2.5 py-1.5 text-xs font-semibold" style={{ background: '#ef4444', color: '#fff' }}>Remove</button>
+        </div>
+      ) : (
+        <button type="button" onClick={() => setSure(true)} data-graphic-remove className="self-start rounded-md px-3 py-1.5 text-xs font-medium"
+          style={{ border: '1px solid rgb(239 68 68 / 0.5)', color: '#ef4444' }}>Remove this graphic</button>
+      ))}
+      {g.edited && <p className="text-xs" style={{ color: 'rgb(var(--ed-fg) / 0.55)' }}>Changed — in your next download.</p>}
     </div>
   )
 }

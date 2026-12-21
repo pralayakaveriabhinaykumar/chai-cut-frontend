@@ -78,7 +78,7 @@ import { BrandCaptionLooks } from '@/components/brand/BrandCaptionLooks'
 import { setBrandPalette, setBrandLock } from '@/components/editor/brandPalette'
 import { setBrandFonts, ensureBrandFont } from '@/components/editor/brandFonts'
 import { EditorTour, hasSeenEditorTour } from '@/components/editor/EditorTour'
-import { isProEditTitle, isSimplePro, SIMPLE_TOOLS, simpleHint, simpleLabel, type ToolId } from '@/modules/editor/proSimple'
+import { isProEditTitle, isSimplePro, sceneAt, SIMPLE_TOOLS, simpleHint, simpleLabel, type ToolId } from '@/modules/editor/proSimple'
 import { captionLines as proCaptionLines, isCaptionGraphic, lineAt, setLineText, type CaptionLine } from '@/modules/editor/proWords'
 import { WordsPanel, type WordsFocus } from '@/components/editor/WordsPanel'
 import { FrameAddMenu, addChoices, type AddChoice } from '@/components/editor/FrameAddMenu'
@@ -881,6 +881,23 @@ export function EditorShell({
       if (blocked({ kind: 'broll', id: seg.id })) continue
       updateSegment(seg.id, { crop_boxes: seg.crop_boxes.map(b => (b.source_video_id === videoId && b.graphic ? { ...b, graphic: g } : b)) })
     }
+  }
+  /** Simple Pro mode: the picked graphic taken out — a card on top deleted; a full-screen one's parts (layers over the
+   *  speaker's row) removed, so the speaker shows there again and the voice never stopped. Back to the list. */
+  function removePickedGraphic() {
+    if (activeOverlayId && overlays.some(o => o.id === activeOverlayId && o.graphic)) askDeleteOverlay(activeOverlayId)
+    else if (sceneGraphicId) {
+      const sg = sceneGraphics.find(x => x.videoId === sceneGraphicId)
+      for (const id of sg?.parts ?? []) removeBroll(id)
+    }
+    setActiveOverlayId(null); setSceneGraphicId(null)
+    openSettings('effects')
+  }
+  /** Simple Pro mode: a click on the picture (not on a card or a caption) while a full-screen graphic shows picks it */
+  function pickSceneOnVideo() {
+    const sg = sceneAt(sceneGraphics, segments, usePlayerStore.getState().currentTimeMs)
+    if (!sg) return
+    setActiveOverlayId(null); setSceneGraphicId(sg.videoId); openSettings('graphic')
   }
   /** A graphic from the list (Effects: in this video) picked: the playhead goes there, it opens in the Graphic panel */
   function pickGraphic(item: { kind: 'overlay' | 'scene'; id: string; start_ms: number; end_ms: number }) {
@@ -8621,7 +8638,7 @@ export function EditorShell({
       <div className="ed-top flex flex-1 min-h-0 overflow-hidden">
 
         {/* Tool rail: always there, down the left (open or closed, the options panel sits beside it) */}
-        <ToolRail tool={tool} open={optionsOpen} hide={simple ? SIMPLE_HIDE : proMode ? PRO_HIDE : hooksOn ? undefined : HIDE_HOOK}
+        <ToolRail tool={simple && tool === 'graphic' ? 'effects' : tool} open={optionsOpen} hide={simple ? SIMPLE_HIDE : proMode ? PRO_HIDE : hooksOn ? undefined : HIDE_HOOK}
           labels={simple ? SIMPLE_LABELS : undefined}
           onPick={id => {
             // (Brand kit pressed again while open: its workshop closes too, back to what was open before it)
@@ -9327,7 +9344,7 @@ export function EditorShell({
                 onFind={findAiBrolls} onAdd={addAiBroll} onDismiss={i => setAiSuggestions(list => (list ? list.filter((_, k) => k !== i) : list))}
                 onSeek={ms => { pause(); seekToMs(ms) }} onSelect={selectAiBroll} onSwap={swapAiBroll} onRemove={removeAiBroll} />
             )}
-            {tool === 'effects' && <EffectsPanel matchLook={lookInUse([...overlays, ...sceneGraphics])} onAdd={(g, ms) => addGraphicAt(g, ms, currentTimeMs)}
+            {tool === 'effects' && <EffectsPanel simple={simple} matchLook={lookInUse([...overlays, ...sceneGraphics])} onAdd={(g, ms) => addGraphicAt(g, ms, currentTimeMs)}
               inVideo={[
                 // (Simple mode: the captions are in Words, not here)
                 ...overlays.filter(o => o.graphic?.spec && !o.hidden && !(simple && isCaptionGraphic(o.graphic))).map(o => ({ kind: 'overlay' as const, id: o.id, name: graphicName(o.graphic!.spec), start_ms: o.start_ms, end_ms: o.end_ms, behind: !!o.graphic!.behind })),
@@ -9339,7 +9356,11 @@ export function EditorShell({
               const o = activeOverlayId ? overlays.find(x => x.id === activeOverlayId && x.graphic) ?? null : null
               // (a full-screen / split graphic picked from the list: every part showing that scene changes together)
               const scene = !o && sceneGraphicId ? sceneGraphics.find(x => x.videoId === sceneGraphicId) ?? null : null
+              const mmss = (ms: number) => { const t = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}` }
               return <GraphicPanel graphic={o?.graphic ?? scene?.graphic ?? null} ownerId={o?.id ?? (scene ? `scene:${scene.videoId}` : null)}
+                simple={simple} onBack={simple ? () => { setActiveOverlayId(null); setSceneGraphicId(null); openSettings('effects') } : undefined}
+                onRemove={simple && (o || scene) ? removePickedGraphic : undefined}
+                where={o ? `${mmss(o.start_ms)} · ${o.graphic?.behind ? 'behind you' : 'on the video'}` : scene ? `${mmss(scene.start_ms)} · full screen` : undefined}
                 onChange={g => { if (o) { if (!blocked({ kind: 'photo', id: o.id })) updateOverlay(o.id, { graphic: g }) } else if (scene) setSceneGraphic(scene.videoId, g) }} />
             })()}
 
@@ -9614,6 +9635,7 @@ export function EditorShell({
                     const v = titleFromKit && 'size' in u ? (({ size: _size, ...rest }) => rest)(u) : u
                     if (Object.keys(v).length) updateTextOverlay(id, v)
                   }} onSelectTextOverlay={id => { if (id) pickText(id, false); else setActiveTextOverlayId(null) }}
+                  onPictureClick={simple ? pickSceneOnVideo : undefined}
                   editTextOverlayId={previewOpen ? editTextId : null} onEditTextDone={() => setEditTextId(null)} onDeleteTextOverlay={askDeleteTextOverlay}
                   templates={templatesOnPreview} templatePhotoIds={tplPhotos}
                   activeTemplateId={textOverlays.find(t => t.id === activeTextOverlayId)?.tpl_id ?? null}

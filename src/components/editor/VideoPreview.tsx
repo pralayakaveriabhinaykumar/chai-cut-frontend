@@ -2265,6 +2265,8 @@ function drawCenteredText(ctx: CanvasRenderingContext2D, o: TextOverlayType) {
 // ── 9:16 output canvas ────────────────────────────────────────────────────────
 
 interface OutputCanvasProps {
+  /** A click on the picture itself — not on a card, a caption or a text (Simple Pro mode: a full-screen graphic) */
+  onPictureClick?: () => void
   /** A pro edit's full-screen / split graphic picked (its scene video's id): drawn live in its part's slot */
   sceneGraphicId?: string | null
   /** The picked full-screen / split graphic changed on the preview (one of its pieces moved, resized, typed in) */
@@ -2397,7 +2399,7 @@ export function OutputCanvas({
   textOverlays = [], activeTextOverlayId, onTextOverlayChange, onSelectTextOverlay, onDeleteTextOverlay, editTextOverlayId, onEditTextDone,
   onCaptionPositionChange, onCaptionSizeChange, onCaptionTap, transitionCuts, watermark, timelineToVideo, clock, frameMedia, onFrameLaneClick, onFrameItemClick, activeFrameItemId, onFrameItemChange, onDeleteFrameItem, onFrameRowsChange, onFrameRowsSwap, onFrameBarChange, onFrameFaceChange, onFrameMainRectChange, onFrameMainViewChange,
   templates = [], templatePhotoIds, activeTemplateId, onSelectTemplate, onTemplateMove, onDeleteTemplate, onOpenTemplate,
-  sceneGraphicId = null,
+  sceneGraphicId = null, onPictureClick,
   onSceneGraphicChange,
 }: OutputCanvasProps) {
   // The fonts texts and frame texts are in, as soon as the picture shows (the export always has its
@@ -2973,10 +2975,11 @@ export function OutputCanvas({
     {/* (isolate: the boxes' z-indexes order them among themselves only, so the platform's buttons and
         the full view button over the preview stay over them) */}
     <div className={className} style={{ ...style, position: 'relative', containerType: 'inline-size', isolation: 'isolate' }}
-      onClick={() => {
+      onClick={e => {
         // A click on an empty part of the preview unselects (a text, and anything picked in a frame)
         onSelectTextOverlay?.(null)
         if (activeFrameItemId) onFrameItemClick?.(null)
+        if (onPictureClick && !(e.target as HTMLElement).closest('[data-photo-id], button, input, textarea, [role="dialog"]')) onPictureClick()
       }}>
       {guides?.v !== undefined && (
         <div className="absolute top-0 bottom-0 pointer-events-none" style={{ left: `calc(${guides.v * 100}% - 0.5px)`, width: 1, background: '#c8ff00', boxShadow: '0 0 6px rgba(200,255,0,0.8)', zIndex: 60 }} />

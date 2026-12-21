@@ -41,3 +41,14 @@ test('a version is traced back to its chat (the first message)', async () => {
   // (a loop in bad data never hangs)
   assert.ok(['p', 'q'].includes(chatRootOf([{ id: 'p', parent_id: 'q' }, { id: 'q', parent_id: 'p' }], 'p')))
 })
+
+test('a click on the video picks the full-screen graphic showing then (its parts may have gaps between them)', async () => {
+  const { sceneAt } = await import('./proSimple')
+  const scenes = [{ videoId: 'logos', start_ms: 14793, end_ms: 21033, parts: ['a', 'b'] }, { videoId: 'steps', start_ms: 38300, end_ms: 42000, parts: ['c'] }]
+  const parts = [{ id: 'a', start_ms: 14793, end_ms: 17100 }, { id: 'b', start_ms: 18000, end_ms: 21033 }, { id: 'c', start_ms: 38300, end_ms: 42000 }]
+  assert.equal(sceneAt(scenes, parts, 15000)?.videoId, 'logos')
+  assert.equal(sceneAt(scenes, parts, 17500), null)          // (between its parts: the speaker shows)
+  assert.equal(sceneAt(scenes, parts, 38300)?.videoId, 'steps')
+  assert.equal(sceneAt(scenes, parts, 42000), null)
+  assert.equal(sceneAt([], parts, 15000), null)
+})

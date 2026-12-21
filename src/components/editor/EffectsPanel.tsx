@@ -69,11 +69,13 @@ interface Props {
   /** The graphics already in the video — each opens in the Graphic panel */
   inVideo?: GraphicInVideo[]
   onEdit?: (g: GraphicInVideo) => void
+  /** Simple Pro mode (spec 008 stage 4): the video's own graphics only — no library to add from */
+  simple?: boolean
 }
 
 const clock = (ms: number) => { const s = Math.max(0, Math.round(ms / 100) / 10); return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}` }
 
-export function EffectsPanel({ matchLook, onAdd, inVideo = [], onEdit }: Props) {
+export function EffectsPanel({ matchLook, onAdd, inVideo = [], onEdit, simple = false }: Props) {
   const [looks, setLooks] = useState<Record<string, GraphicLook>>({})
   useEffect(() => { void graphicLooks().then(setLooks) }, [])
   const [styleId, setStyleId] = useState(GRAPHIC_STYLES[0].id)
@@ -84,6 +86,23 @@ export function EffectsPanel({ matchLook, onAdd, inVideo = [], onEdit }: Props) 
   const groups = [...new Set(GRAPHIC_STYLES.map(s => s.group))]
   const lookIds = [...(matchLook ? ['match'] : []), ...Object.keys(looks)]
 
+  if (simple) return (
+    <div className="flex flex-col gap-3 p-4" data-effects-panel data-simple>
+      <p className="text-xs" style={{ color: 'rgb(var(--ed-fg) / 0.55)' }}>Click one to change its words or colours, or to remove it. You can also click it on the video.</p>
+      {inVideo.length && onEdit ? (
+        <div className="flex flex-col gap-1" data-graphics-in-video>
+          {inVideo.map(g => (
+            <button key={`${g.kind}:${g.id}`} type="button" onClick={() => onEdit(g)}
+              className="flex items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-sm"
+              style={{ background: 'rgb(var(--ed-fg) / 0.05)', border: '1px solid rgb(var(--ed-fg) / 0.1)', color: 'rgb(var(--ed-fg))' }}>
+              <span className="truncate">{g.name}{g.kind === 'scene' ? ' · full screen' : g.behind ? ' · behind you' : ''}</span>
+              <span className="shrink-0 text-xs tabular-nums" style={{ color: 'rgb(var(--ed-fg) / 0.5)' }}>{clock(g.start_ms)}</span>
+            </button>
+          ))}
+        </div>
+      ) : <p className="text-sm" style={{ color: 'rgb(var(--ed-fg) / 0.6)' }}>This video has no graphics.</p>}
+    </div>
+  )
   return (
     <div className="flex flex-col gap-4 p-4" data-effects-panel>
       {inVideo.length > 0 && onEdit && (
