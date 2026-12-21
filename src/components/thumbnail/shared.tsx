@@ -43,7 +43,13 @@ export async function saveFiles(files: File[]) {
 }
 
 /** The cover a clip is saved with: the style picked, else the first that suits it */
-export const styleOf = (t: ThumbReady, c: ThumbChoice) => c.style ?? styleOrder(t.plan, photosOf(t, c.who)[0])[0]
+export const styleOf = (t: ThumbReady, c: ThumbChoice) => c.style ?? styleOrder(t.plan)[0]
+/** Whether a clip made has covers: the AI's designs (the 20 pre-built styles are gone, 2026-12-19) */
+export const hasCovers = (t: ThumbReady) => styleOrder(t.plan).length > 0
+/** Why a clip made has no covers: nobody in it cut out cleanly (covers are made only from clean cut-outs), or the AI gave none */
+export const noCovers = (t: ThumbReady) => (t.photos[0]?.scene && !t.people.some(p => !p.auto)
+  ? 'No clean cut-out of anyone was found in this clip, so it has no covers.'
+  : 'The covers could not be designed this time. Press Make again.')
 export const isCustom = (c: Custom | undefined) => !!c && (c.items.length > 0 || Object.keys(c.o).length > 0)
 /** What the covers are drawn from, as text: a poll gives new links to the same files, which must not redraw them */
 export const drawnFrom = (id: string, t: ThumbReady, c: ThumbChoice, who: string | null | undefined = c.who) => {

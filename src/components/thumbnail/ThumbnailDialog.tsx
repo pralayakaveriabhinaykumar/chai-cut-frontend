@@ -6,8 +6,8 @@ import { Spinner } from '@/components/ui/spinner'
 import { usePolling } from '@/lib/usePolling'
 import { coverFile, freeLayers, loadCover, stickerUrl } from '@/modules/thumbnail/draw'
 import type { Cover } from '@/modules/thumbnail/pen'
-import { COVER_PICTURES, fieldsOf, firstOf, MAX_TEXT, photosOf, STICKERS, styleName, styleOrder, TEXT_FIELDS, textsOf, type TextField, type ThumbChoice, type ThumbState } from '@/modules/thumbnail/types'
-import { api, Card, drawnFrom, EMPTY, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, ThumbnailIcon, why, type ThumbClip } from './shared'
+import { COVER_PICTURES, fieldsOf, MAX_TEXT, photosOf, STICKERS, styleName, styleOrder, TEXT_FIELDS, textsOf, type TextField, type ThumbChoice, type ThumbState } from '@/modules/thumbnail/types'
+import { api, Card, drawnFrom, EMPTY, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, hasCovers, noCovers, ThumbnailIcon, why, type ThumbClip } from './shared'
 
 export { ThumbnailIcon, type ThumbClip } from './shared'
 
@@ -107,11 +107,11 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo, onCustomi
     timer.current = setTimeout(flush, 700)
   }, [clip.id, flush])
 
-  const order = ready ? styleOrder(ready.plan, photosOf(ready, choice.who)[0]) : []
+  // (the covers: the AI's designs; the 20 pre-built styles are gone, 2026-12-19)
+  const order = ready ? styleOrder(ready.plan) : []
   const picked = ready ? styleOf(ready, choice) : 0
-  // (a style picked before from "More styles" opens them)
-  const first = ready ? firstOf(ready.plan) : 6
-  const all = more || (!!choice.style && order.indexOf(choice.style) >= first)
+  const first = order.length
+  const all = more
   const texts = ready ? textsOf(ready.plan, choice, ready.brand) : null
   const fields = ready && picked ? fieldsOf(ready.plan, picked) : []
   const pickedRef = useRef(picked)
@@ -155,14 +155,14 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo, onCustomi
       const files: File[] = []
       for (const c of clips) {
         const t = states[c.id]
-        if (t?.status !== 'done') continue
+        if (t?.status !== 'done' || !hasCovers(t)) continue
         const ch = choices[c.id] ?? t.choice ?? EMPTY
         files.push(new File([await coverFile(await loadCover(t, ch), styleOf(t, ch), ch.custom?.[styleOf(t, ch)])], fileName(c.title), { type: 'image/jpeg' }))
       }
       await saveFiles(files)
     } catch (e) { setError((e as Error).message) } finally { setBusy(null) }
   }
-  const doneCount = ids.filter(id => states[id]?.status === 'done').length
+  const doneCount = ids.filter(id => { const t = states[id]; return t?.status === 'done' && hasCovers(t) }).length
 
   const note = !state ? (error ? null : 'busy')
     : state.status === 'queued' || state.status === 'running' ? 'busy'
@@ -216,7 +216,7 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo, onCustomi
                   <Card key={id} cover={cover} style={id} name={styleName(ready!.plan, id)} custom={choice.custom?.[id]} on={id === picked} first={id === picked} onPick={pick} />
                 ))}
               </div>
-              {!all && order.length > first && <button type="button" onClick={() => setMore(true)} className={`${quiet} self-start shrink-0`} style={{ border: `1px solid ${line}` }}>More styles ({order.length - first})</button>}
+              {!order.length && <p role="status" className="text-sm text-white/75 leading-relaxed">{ready.more ? 'Designing covers for this clip…' : noCovers(ready)}</p>}
 
               <div className="grid gap-5 lg:grid-cols-[1.2fr_1fr]">
                 <div ref={words} className="flex flex-col gap-2.5">
@@ -271,8 +271,8 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo, onCustomi
             {ready && <button type="button" disabled={!!busy || ready.more} onClick={again} className={quiet} style={{ border: `1px solid ${line}` }}>{busy === 'again' && <Spinner />}Make again</button>}
             {ready && onCustomize && <button type="button" disabled={!!busy} onClick={customize} className={quiet} style={{ border: `1px solid ${line}` }}>{busy === 'open' && <Spinner />}Customize</button>}
             {clips.length > 1 && doneCount > 1 && <button type="button" disabled={!!busy} onClick={saveAll} className={quiet} style={{ border: `1px solid ${line}` }}>{busy === 'all' && <Spinner />}Download all {doneCount}</button>}
-            {ready && onVideo && videoReady?.(clip.id) && <button type="button" disabled={!!busy || !cover} onClick={() => save(true)} className={quiet} style={{ border: `1px solid ${line}` }}>Cover + video</button>}
-            {ready && <button type="button" disabled={!!busy || !cover} onClick={() => save()} className="h-9 px-4 inline-flex items-center gap-2 rounded-lg text-[13px] font-bold text-black bg-[#c8ff00] hover:bg-[#d4ff3d] disabled:opacity-50">{busy === 'save' && <Spinner />}Download cover</button>}
+            {ready && onVideo && videoReady?.(clip.id) && <button type="button" disabled={!!busy || !cover || !order.length} onClick={() => save(true)} className={quiet} style={{ border: `1px solid ${line}` }}>Cover + video</button>}
+            {ready && <button type="button" disabled={!!busy || !cover || !order.length} onClick={() => save()} className="h-9 px-4 inline-flex items-center gap-2 rounded-lg text-[13px] font-bold text-black bg-[#c8ff00] hover:bg-[#d4ff3d] disabled:opacity-50">{busy === 'save' && <Spinner />}Download cover</button>}
           </footer>
         )}
       </div>
