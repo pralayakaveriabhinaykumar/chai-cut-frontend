@@ -583,10 +583,11 @@ export function EditorShell({
     try { window.localStorage.setItem('shortcut:pro-editor', on ? 'on' : 'off') } catch { /* private mode */ }
     if (on && PRO_HIDE.includes(tool)) setTool('effects')
   }
-  const [tool, setTool] = useState<Tool>(openTool ?? (isProEdit ? 'effects' : 'subjects'))
   // Simple Pro mode (spec 008, user 21 Dec 2026: "no learning curve"): a real Pro edit in the Pro editor — one video
   // view, no format bar, no output column, no tour, its few tools by the names a creator uses. "All tools" leaves it.
   const simple = proMode && isSimplePro({ title: (savedClip as { title?: string | null }).title, chat: proChat })
+  // (Simple Pro mode opens on Words, its first tool: fixing a caption is the commonest change)
+  const [tool, setTool] = useState<Tool>(openTool ?? (simple ? 'captions' : isProEdit ? 'effects' : 'subjects'))
   // The Transition tiles' two pictures of this clip (a quarter and two thirds in), read in the background soon
   // after the editor opens — not when the tool opens, which showed blank tiles for a moment (user, 2026-10-31).
   // (a second and a half in, so the preview's own video loads first; at once if Transitions opens before that)
