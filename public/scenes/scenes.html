@@ -291,7 +291,8 @@ T.diagram = (d, dur) => {
     const c = el('div', 'card'); Object.assign(c.style, { padding: `${px(wide ? 30 : 22)} ${px(18)}`, width: px(boxW), textAlign: 'center' })
     const ic = iconEl(n._icon, (wide ? Math.min(64, boxW / 4) : 72) * U); if (ic) { ic.style.margin = `0 auto ${px(10)}`; ic.style.display = 'block'; c.append(ic) }
     const a = el('div', 'head', n.text || ''); a.style.fontSize = px(wide ? Math.max(46, Math.min(60, boxW / 5)) : 66)
-    const b = el('div', 'body', n.sub || ''); Object.assign(b.style, { fontSize: px(wide ? Math.max(36, Math.min(40, boxW / 8)) : 42), color: 'var(--mute)', marginTop: px(8) })
+    // (the sub-line at least 48 px as drawn: at 36–42 it came out ~30 px once the diagram shrank into a split, 21 Dec 2026)
+    const b = el('div', 'body', n.sub || ''); Object.assign(b.style, { fontSize: px(wide ? Math.max(48, Math.min(52, boxW / 7)) : 52), color: 'var(--mute)', marginTop: px(8) })
     c.append(a, b); row.append(c); parts.push(['node', c, n.at_ms])
   })
   r.append(h, row)
@@ -498,7 +499,7 @@ T.headline = (d, dur) => {
       fit(e, 940); return e
     })
     const rule = el('div'); Object.assign(rule.style, { width: px(420), height: px(14), background: 'var(--accent)', borderRadius: px(14), marginTop: px(44), transformOrigin: 'left center' })
-    const src = el('div', 'body', d.source || ''); Object.assign(src.style, { fontSize: px(46), color: 'var(--mute)', marginTop: px(30), textAlign: 'left' })
+    const src = el('div', 'body', d.source || ''); Object.assign(src.style, { fontSize: px(58), color: 'var(--mute)', marginTop: px(30), textAlign: 'left' })   // (46 came out ~35 px in a split)
     r.append(strip, ...rows, rule); if (d.source) r.append(src)
     return t => {
       slideIn(strip, t, 0, 420, -60)
@@ -1945,11 +1946,12 @@ function buildChrome(sc) {
     ;['#FF5F57', '#FEBC2E', '#28C840'].forEach(col => { const b = el('span'); Object.assign(b.style, { width: px(18), height: px(18), borderRadius: '50%', background: col, flex: 'none' }); bar.append(b) })
     const d = sc.data || {}
     if (sc.chrome === 'browser') {
-      const url = el('div', 'body', d.url || d.source || 'shortcutapp.in'); Object.assign(url.style, { flex: 1, marginLeft: px(18), height: px(46), borderRadius: px(23), background: 'rgba(255,255,255,0.07)',
+      // (the address bar is decoration — data-deco; no made-up address: "shortcutapp.in" put our domain in a creator's reel)
+      const url = el('div', 'body', d.url || d.source || ''); url.dataset.deco = '1'; Object.assign(url.style, { flex: 1, marginLeft: px(18), height: px(46), borderRadius: px(23), background: 'rgba(255,255,255,0.07)',
         display: 'flex', alignItems: 'center', padding: `0 ${px(22)}`, fontSize: px(24), color: 'var(--mute)', whiteSpace: 'nowrap', overflow: 'hidden' })
-      url.textContent = '🔒  ' + url.textContent; bar.append(url)
+      if (url.textContent) url.textContent = '🔒  ' + url.textContent; bar.append(url)
     } else {
-      const ti = el('div', 'kicker', d.app || d.file || d.title || d.heading || ''); Object.assign(ti.style, { marginLeft: px(16), fontSize: px(22), color: 'var(--mute)', overflow: 'hidden', textOverflow: 'ellipsis' }); bar.append(ti)
+      const ti = el('div', 'kicker', d.app || d.file || d.title || d.heading || ''); ti.dataset.deco = '1'; Object.assign(ti.style, { marginLeft: px(16), fontSize: px(22), color: 'var(--mute)', overflow: 'hidden', textOverflow: 'ellipsis' }); bar.append(ti)
     }
     p.append(bar)
   }
@@ -2022,8 +2024,23 @@ window.setup = (sc, w, h, fontDir) => {
       const availW = r.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
       const f0 = Math.min(need > avail ? avail / need : 1, needW > availW ? availW / needW : 1)
       if (f0 < 1) {
-        const f = Math.max(0.4, f0 * 0.92); for (const c of r.children) c.style.zoom = f
-        const g = parseFloat(cs.rowGap || cs.gap || '0'); if (g) r.style.gap = `${g * f}px`   // (the gaps shrink with it)
+        // (shrunk to fit — but the small lines keep 42 px as seen, and the big words give way: everything shrinking by one
+        // factor took a headline's source and a diagram's sub-lines to ~33 px in a split, QA f836c559, 21 Dec 2026)
+        const g0 = parseFloat(cs.rowGap || cs.gap || '0')
+        const texts = [...r.querySelectorAll('*')].filter(e => !e.closest('[data-deco]') &&
+          [...e.childNodes].some(n => n.nodeType === 3 && /[\p{L}\p{N}]/u.test(n.textContent)))
+        const base = texts.map(e => [e, parseFloat(getComputedStyle(e).fontSize) || 0])
+        let f = Math.max(0.4, f0 * 0.92)
+        for (let i = 0; i < 6; i++) {
+          for (const c of r.children) c.style.zoom = f
+          if (g0) r.style.gap = `${g0 * f}px`   // (the gaps shrink with it)
+          for (const [e, fs] of base) if (fs) e.style.fontSize = fs * f < 42 ? `${42 / f}px` : `${fs}px`
+          const bx = [...r.children].map(c => c.getBoundingClientRect())
+          const nH = Math.max(...bx.map(b => b.bottom)) - Math.min(...bx.map(b => b.top))
+          const nW = Math.max(...bx.map(b => b.right)) - Math.min(...bx.map(b => b.left))
+          if (nH <= avail + 1 && nW <= availW + 1) break
+          f = Math.max(0.3, f * Math.min(avail / nH, availW / nW) * 0.98)
+        }
       }
       // and smaller than its box: grown to fill it (a gauge or a diagram sat small in a big empty panel, its words too
       // small to read on a phone — user, 11 Dec 2026), never past 1.7×
