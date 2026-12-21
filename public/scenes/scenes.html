@@ -1509,7 +1509,9 @@ T.type = (d, dur) => {
     // (on its own dark plate a line keeps the light words, whatever is behind the plate)
     // (no box — the user's reference reels: "small, bold, no box", spec 006b; a plate only where the footage behind the
     // words is light: white words with a shadow vanished on a cream wall)
-    const fitted = fitColours(ph.under, ink0, acc0), plated = (style === 'chip' || style === 'mini') && lightUnder(ph.under)
+    // (or part light, part dark — a white desk under a black shirt: no one colour reads on both, the average grey chose
+    // dark words on the shirt, QA 9c9e907f, 21 Dec 2026)
+    const fitted = fitColours(ph.under, ink0, acc0), plated = (style === 'chip' || style === 'mini') && (lightUnder(ph.under) || !!ph.mixed)
     const { stroke, darkInk } = plated ? { stroke: null, darkInk: false } : fitted
     const ink = plated ? ink0 : fitted.ink, acc = plated ? acc0 : fitted.acc, acc_ = acc
     const ws = (ph.words || []).filter(w => String(w.text || '').trim())
@@ -1551,6 +1553,7 @@ T.type = (d, dur) => {
         const e = tyWord(w.text, 'H', w.hero ? 168 : 124, w.hero && accOn ? acc : ink)
         Object.assign(e.style, { position: 'absolute', left: '50%', top: '50%', translate: '-50% -50%' })
         blk.append(e); parts.push([e, w.at, w.hero, 'single', i + 1 < ws.length ? ws[i + 1].at : 1e9])
+        afterFonts.push(() => tyBox(e, 940))   // (a long word made smaller: "matladabothunna" at 168 px ran off both edges)
       })
     } else if (style === 'stack') {
       Object.assign(blk.style, { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: px(0), width: px(900) })
@@ -1787,10 +1790,14 @@ function tyPlace(it, layer) {
     k = Math.min(1, highH / bh, (0.94 * bxW) / bw)
     cy = safeT + highH / 2
   } else {
-    k = Math.min(1, lowH / bh, (0.94 * bxW) / bw)
-    const room = Math.min(lowH, 0.3 * H)
-    cy = lowTop + Math.max(bh * k / 2, room * 0.45)
-    if (style === 'behind') cy = lowTop + bh * k / 2 + 0.01 * H
+    // (no room under the chin — a selfie, the chin below the safe line: the words take the band above the safe line, never
+    // a negative room. It was drawn at a negative scale, upside-down: "EROJU MANAM…", "SERIAL", QA f773ef6e, 21 Dec 2026.
+    // typeset.py sends such a line as a plain caption; this is the net under it)
+    const band = Math.max(lowH, 0.2 * H), top = Math.min(lowTop, safeB - band)
+    k = Math.min(1, band / bh, (0.94 * bxW) / bw)
+    const room = Math.min(band, 0.3 * H)
+    cy = top + Math.max(bh * k / 2, room * 0.45)
+    if (style === 'behind') cy = top + bh * k / 2 + 0.01 * H
     cy = Math.min(cy, safeB - bh * k / 2)
   }
   // (a card on screen meanwhile: the plate moved clear of it — under it when there is room above the safe line, else
