@@ -29,9 +29,13 @@ export function WordsPanel({ lines, nowMs, focus, onSeek, onText }: {
   }, [nowKey])
   useEffect(() => {
     if (!focus) return
-    const input = list.current?.querySelector<HTMLInputElement>(`[data-line="${keyOf(focus)}"] input`)
-    input?.scrollIntoView({ block: 'center' })
-    input?.focus()
+    // (after the click that asked for it is done: a press on the video would take the focus back to the page)
+    const t = setTimeout(() => {
+      const input = list.current?.querySelector<HTMLInputElement>(`[data-line="${keyOf(focus)}"] input`)
+      input?.scrollIntoView({ block: 'center' })
+      input?.focus()
+    }, 0)
+    return () => clearTimeout(t)
   }, [focus])
 
   if (!lines.length) {
