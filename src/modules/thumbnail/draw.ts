@@ -1,7 +1,6 @@
 import { loadFamilies, loadFonts } from './fonts'
 import { drawDesign } from './design'
 import { H, Pen, W, type Cover, type DesignLook, type El } from './pen'
-import { COVERS } from './styles'
 import { asDrawn, COVER_PICTURES, DESIGN_BASE, MAX_DESIGNS, photosOf, textsOf, type Custom, type Design, type ThumbChoice, type ThumbReady } from './types'
 
 export { freeLayers } from './pen'
@@ -25,8 +24,6 @@ function picture(url: string | null | undefined): Promise<HTMLImageElement | nul
   return p
 }
 export const stickerUrl = (name: string) => `/thumbnail/stickers/${name}.webp`
-/** Stickers the styles use themselves */
-const OWN = ['police', 'mic', 'question', 'pin', 'boom', 'point-right', 'point-down']
 
 /**
  * The AI's designs' pictures. Someone picked for the cover (`who`) is on every design, in its first person's place;
@@ -60,7 +57,7 @@ export async function loadCover(t: ThumbReady, choice: ThumbChoice | null, who: 
   const sticker = choice?.sticker === 'none' ? null : choice?.sticker ?? (COVER_PICTURES ? t.plan.stickers[0] : null) ?? null
   const items = Object.values(choice?.custom ?? {}).flatMap(c => c.items)
   // (and the emojis the AI put on its designs)
-  const names = [...new Set([...OWN, ...(sticker ? [sticker] : []), ...items.flatMap(i => i.sticker ?? []), ...(t.plan.designs ?? []).flatMap(d => asDrawn(d).emojis ?? [])])]
+  const names = [...new Set([...(sticker ? [sticker] : []), ...items.flatMap(i => i.sticker ?? []), ...(t.plan.designs ?? []).flatMap(d => asDrawn(d).emojis ?? [])])]
   const keys = [...new Set(items.flatMap(i => i.key ?? []))]
   // (fonts of the list a line was set in)
   const families = Object.values(choice?.custom ?? {}).flatMap(c => Object.values(c.o).flatMap(v => v.font ?? []))
@@ -81,8 +78,9 @@ export function drawCover(canvas: HTMLCanvasElement, cover: Cover, style: number
   c.imageSmoothingQuality = 'high'
   const pen = new Pen(c, width / W, cover, custom)
   const look = cover.designs?.get(style)
+  // (no design of that number: nothing drawn; the 20 pre-built styles are gone, 2026-12-19)
   if (look) drawDesign(pen, look)
-  else (COVERS[style] ?? COVERS[1])(pen)
+  else { c.fillStyle = '#0b0b0d'; c.fillRect(0, 0, width, height) }
   return pen.finish()
 }
 

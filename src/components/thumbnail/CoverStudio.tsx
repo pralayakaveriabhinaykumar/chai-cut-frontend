@@ -7,9 +7,9 @@ import { coverFile, drawCover, freeLayers, loadCover, stickerUrl } from '@/modul
 import { FONT_LIST, type FontKind } from '@/modules/thumbnail/fontList'
 import { listFont, loadFamilies, previewFonts, scriptOf } from '@/modules/thumbnail/fonts'
 import { H, W, type Cover, type El } from '@/modules/thumbnail/pen'
-import { fieldsOf, firstOf, FRAME_MARK, FRAME_STRIP, FRAME_WHY, isDesign, LANGS, MAX_ITEMS, MAX_TEXT, mixedWhos, photosOf, readyWhos, STICKERS, styleName, styleOrder, TEXT_FIELDS, textsOf, whoKey, type Change, type CoverItem, type Custom, type Rows, type PersonFrames, type TextField, type ThumbChoice, type ThumbLang, type ThumbPerson, type ThumbReady, type ThumbState } from '@/modules/thumbnail/types'
+import { fieldsOf, FRAME_MARK, FRAME_STRIP, FRAME_WHY, isDesign, LANGS, MAX_ITEMS, MAX_TEXT, mixedWhos, photosOf, readyWhos, STICKERS, styleName, styleOrder, TEXT_FIELDS, textsOf, whoKey, type Change, type CoverItem, type Custom, type Rows, type PersonFrames, type TextField, type ThumbChoice, type ThumbLang, type ThumbPerson, type ThumbReady, type ThumbState } from '@/modules/thumbnail/types'
 import { HowItWorks } from './HowItWorks'
-import { api, BTN, Card, drawnFrom, EMPTY, fg, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, ThumbnailIcon, why, type ThumbClip } from './shared'
+import { api, BTN, Card, drawnFrom, EMPTY, fg, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, hasCovers, noCovers, ThumbnailIcon, why, type ThumbClip } from './shared'
 
 // ── The editor's Thumbnail tool (user, 2026-12-08) ────────────────────────────
 // The covers and every control are in the sidebar (CoverPanel); the picked cover shows in the Preview column, its
@@ -257,7 +257,7 @@ export function useCoverStudio({ clip, on, startOpen, before, makeWords }: {
     change({ custom: rest }); setSel(null)
   }
   return {
-    state, ready, choice, style, custom, cover, coverFor, whos, mixed, pickPeople, pending, shown, setShown, open: shown && !!ready, els, setEls, sel, setSel, taps, tap, busy, error, change, setCustom, edit, remove, add, undo, redo, canUndo: past.length > 0, canRedo: next.length > 0,
+    state, ready, choice, style, custom, cover, coverFor, whos, mixed, pickPeople, pending, shown, setShown, open: shown && !!ready && hasCovers(ready), els, setEls, sel, setSel, taps, tap, busy, error, change, setCustom, edit, remove, add, undo, redo, canUndo: past.length > 0, canRedo: next.length > 0,
     start, captionsFirst, addPhotos, download, original, retry: load, title: clip.title, wanted: asking ?? wanted, setLang,
   }
 }
@@ -419,7 +419,7 @@ export function CoverStage({ s }: { s: CoverStudio }) {
 /** The preview's Thumbnail view before the covers are made: where the cover will be */
 export function CoverWaiting({ s }: { s: CoverStudio }) {
   const st = s.state?.status
-  const text = st === 'queued' || st === 'running' ? 'Making your covers…' : st === 'no_words' ? 'This clip needs captions first: see the sidebar.' : st === 'unavailable' ? 'Thumbnails are being set up.' : 'Your cover will show here. Press Make thumbnail in the sidebar.'
+  const text = s.ready && !hasCovers(s.ready) ? noCovers(s.ready) : st === 'queued' || st === 'running' ? 'Making your covers…' : st === 'no_words' ? 'This clip needs captions first: see the sidebar.' : st === 'unavailable' ? 'Thumbnails are being set up.' : 'Your cover will show here. Press Make thumbnail in the sidebar.'
   return (
     <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-5 text-center rounded-[10px]" style={{ background: '#0b0b0d', border: '1px dashed rgba(255,255,255,0.18)' }}>
       {st === 'queued' || st === 'running' ? <Spinner /> : <span style={{ color: '#c8ff00' }}><ThumbnailIcon size={26} /></span>}
@@ -660,7 +660,6 @@ const tabOf = (e: El): Tab => (e.kind === 'text' || e.item?.type === 'text' ? 't
 export function CoverPanel({ s }: { s: CoverStudio }) {
   const { ready, state, choice, style, custom, cover } = s
   const [tab, setTab] = useState<Tab>('styles')
-  const [all, setAll] = useState(false)
   const [sure, setSure] = useState(false)
   /** The language to make the covers in (before the first Make thumbnail) */
   const [picked1, setFirst] = useState<ThumbLang | null>(null)
@@ -703,7 +702,7 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
           <div className="flex flex-col gap-3 min-h-full">
             {state.status === 'failed'
               ? <p role="alert" className="text-xs leading-relaxed" style={{ color: fg(0.75) }}>The thumbnail could not be made this time. Nothing was used.</p>
-              : <p className="text-xs leading-relaxed" style={{ color: fg(0.6) }}>Covers for this clip in <b style={{ color: 'var(--ed-text)' }}>20 styles</b>, made from what is said in it and its best photo.</p>}
+              : <p className="text-xs leading-relaxed" style={{ color: fg(0.6) }}>Covers designed for this clip from <b style={{ color: 'var(--ed-text)' }}>clean cut-outs</b> of the people in it and what is said in it.</p>}
             <HowItWorks />
             {/* (kept in sight at the foot of the sidebar however short the window: user, 2026-12-09) */}
             <div className="sticky bottom-0 -mx-4 -mb-4 px-4 pt-3 pb-4 mt-auto flex flex-col gap-2" style={{ background: 'linear-gradient(transparent, var(--ed-panel) 14px)' }}>
@@ -725,11 +724,10 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
     )
   }
 
-  const who = choice.who ?? null, theirs = photosOf(ready, who)
-  const order = styleOrder(ready.plan, theirs[0]), texts = textsOf(ready.plan, choice, ready.brand), fields = fieldsOf(ready.plan, style)
-  // (the AI's designs first, the 20 styles under More styles: user, 2026-12-13)
-  const firstN = firstOf(ready.plan), designing = ready.more && !ready.plan.designs?.length && ready.plan.from !== 'typed'
-  const more = all || order.indexOf(style) >= firstN
+  const who = choice.who ?? null
+  // (the covers: the AI's designs from the clean cut-outs and the words; the 20 pre-built styles are gone, 2026-12-19)
+  const order = styleOrder(ready.plan), texts = textsOf(ready.plan, choice, ready.brand), fields = fieldsOf(ready.plan, style)
+  const firstN = order.length, designing = ready.more && !order.length
   const changed = Object.values(choice.custom ?? {}).some(isCustom) || Object.keys(choice.texts).length > 0
   const add = 'flex flex-col items-center justify-center gap-1 h-16 rounded-lg text-[12px] font-semibold transition-colors hover:bg-[rgb(var(--ed-fg)/0.08)]', edge = { border: `1px solid ${fg(0.14)}` }
   const stickers = (on: string | null, onPick: (x: string) => void, list: readonly string[]) => (
@@ -764,7 +762,7 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
           </button>
         )}
         {ready.lang?.indic && ready.plan.from !== 'typed' && <LangMenu s={s} />}
-        <button type="button" disabled={!cover || !!s.busy} onClick={s.download} title="Download the selected cover"
+        <button type="button" disabled={!cover || !!s.busy || !order.length} onClick={s.download} title="Download the selected cover"
           className="ml-auto h-8 pl-2.5 pr-3 inline-flex items-center gap-1.5 rounded-lg text-[12px] font-bold text-black bg-[#c8ff00] hover:bg-[#d4ff3d] disabled:opacity-50">
           {s.busy === 'save' ? <Spinner /> : <Icon d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 20h14" />}Download
         </button>
@@ -783,7 +781,7 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
           <div className="grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-3 p-0.5">
             {/* Mixed: the first ones show different people and groups in turn, the one picked first; the rest (and every
                 one once a combination is chosen) the one picked */}
-            {(more ? order : order.slice(0, firstN)).map((id, i) => {
+            {order.map((id, i) => {
               // (a design has the people the AI put on it: not mixed)
               const ws = [who, ...s.mixed.filter(w => w !== who)], w = mix && i < firstN && !isDesign(id) ? ws[i % ws.length] : who
               const name = ready.people.length > 1 ? `${styleName(ready.plan, id)}${w === who ? '' : ` · ${w?.includes('+') ? 'group' : 'another person'}`}` : styleName(ready.plan, id)
@@ -791,7 +789,7 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
               return <Card key={`${id}-${w}`} cover={s.coverFor(w)} style={id} width={280} name={name} custom={choice.custom?.[id]} on={id === style && w === who} first={id === style && w === who} onPick={x => pick(x, w === who ? undefined : w)} />
             })}
           </div>
-          {!more && order.length > firstN && <button type="button" onClick={() => setAll(true)} className={`${BTN} h-9 text-[13px]`} style={edge}>More styles ({order.length - firstN})</button>}
+          {!order.length && !ready.more && <p role="status" className="p-3 rounded-lg text-[12px] leading-relaxed" style={{ ...edge, color: fg(0.75) }}>{noCovers(ready)}</p>}
           {ready.changed && <p className="text-[12px]" style={{ color: fg(0.6) }}>The clip was trimmed since. Make again for new words and photos.</p>}
           {sure ? (
             <div className="p-3 rounded-lg flex flex-col gap-2 text-[12px]" style={edge}>

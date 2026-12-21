@@ -138,40 +138,16 @@ export const STICKERS = ['pill', 'bone', 'syringe', 'stethoscope', 'blood', 'hea
   'laugh', 'robot', 'document', 'boom', 'eyes', 'warning'] as const
 
 const MAIN: TextField[] = ['top', 'key', 'bottom']
-export const STYLES: Array<{ id: number; name: string; fields: TextField[] }> = [
-  { id: 1, name: 'Yellow drama', fields: MAIN }, { id: 2, name: 'Red alert', fields: MAIN }, { id: 3, name: 'Solid colour', fields: MAIN },
-  { id: 4, name: 'Text behind', fields: MAIN }, { id: 5, name: 'Close-up', fields: MAIN }, { id: 6, name: 'Clean white', fields: MAIN },
-  { id: 7, name: 'Minimal', fields: MAIN }, { id: 8, name: 'Magazine', fields: ['topic', ...MAIN, 'label'] }, { id: 9, name: 'Podcast quote', fields: [...MAIN, 'name'] },
-  { id: 10, name: 'Brand card', fields: MAIN }, { id: 11, name: 'Movie poster', fields: MAIN }, { id: 12, name: 'Black and white', fields: MAIN },
-  { id: 13, name: 'Dark mystery', fields: MAIN }, { id: 14, name: 'Torn paper', fields: MAIN }, { id: 15, name: 'Breaking news', fields: ['label', ...MAIN, 'strip'] },
-  { id: 16, name: 'Big number', fields: ['n', 'nTop', 'nBottom'] }, { id: 17, name: 'Question', fields: ['qTop', 'qKey', 'qBottom'] }, { id: 18, name: 'Neon', fields: MAIN },
-  { id: 19, name: 'Comic', fields: MAIN }, { id: 20, name: 'Sticky notes', fields: MAIN },
-]
-/** How many styles show before "More styles" */
-export const FIRST_STYLES = 6
-/** How many show before "More styles": the designs when there are some (the 20 styles below them), else the first 6 */
-export const firstOf = (plan: ThumbPlan) => plan.designs?.length || FIRST_STYLES
 /** A style's name, or a design's */
-export const styleName = (plan: ThumbPlan, style: number) => designOf(plan, style)?.name ?? STYLES.find(s => s.id === style)?.name ?? 'Cover'
+export const styleName = (plan: ThumbPlan, style: number) => designOf(plan, style)?.name ?? 'Cover'
 /** The words a style shows, to type over */
 export function fieldsOf(plan: ThumbPlan, style: number): TextField[] {
   const d = designOf(plan, style)
-  if (!d) return STYLES.find(s => s.id === style)?.fields ?? []
+  if (!d) return MAIN
   const words: TextField[] = d.words === 'question' ? ['qTop', 'qKey', 'qBottom'] : d.words === 'number' ? ['n', 'nTop', 'nBottom'] : MAIN
   return [...(d.chip === 'label' ? ['label' as const] : []), ...words, ...(d.chip === 'strip' ? ['strip' as const] : [])]
 }
 
-const FOR_TONE: Record<Tone, number[]> = {
-  warning: [2, 1, 15, 6, 12, 14], shock: [1, 5, 19, 2, 4, 13], emotional: [11, 12, 6, 9, 8, 14], funny: [19, 3, 20, 1, 4, 10],
-  motivational: [11, 4, 1, 6, 10, 3], educational: [6, 3, 20, 7, 1, 10], business: [10, 6, 4, 7, 1, 8], news: [15, 2, 14, 6, 12, 3],
-  debate: [2, 9, 1, 12, 5, 15], mystery: [13, 11, 12, 18, 5, 14], calm: [7, 8, 6, 9, 11, 10],
-}
-
-/**
- * The 20 pre-built styles: switched off while the designed covers are tested (user, 2026-12-13). A cover with no designs
- * (words the user typed, nobody in the clip, or the AI gave none) still gets them: else it would have none
- */
-export const PREBUILT = false
 /**
  * Pictures on covers: the picture backgrounds (a stock photo, a frame of the clip, the person's place blurred), emojis and
  * the object sticker. Off (user 2026-12-19: "remove all background images and the object sticker too", to be reworked
@@ -186,24 +162,14 @@ export const asDrawn = (d: Design): Design => (COVER_PICTURES ? d : {
 })
 /** Each person's frames under the People tab (user 2026-12-18: every account, for testing on QA). SET false BEFORE LIVE */
 export const FRAME_STRIP = true
-/** Designs are still to come for this cover: with PREBUILT off it shows as being made till then (services/thumbnails.ts) */
-export const designsDue = (plan: ThumbPlan, photo: { scene?: boolean } | undefined, more: boolean) => more && !plan.designs?.length && plan.from !== 'typed' && !!photo && !photo.scene
-/** The designs first (when there are some), then the 20 styles, those that suit this clip first (with PREBUILT off: only when there are no designs) */
-export function styleOrder(plan: ThumbPlan, photo: ThumbPhoto | undefined): number[] {
-  const designs = (plan.designs ?? []).slice(0, MAX_DESIGNS).map((_, i) => DESIGN_BASE + i)
-  return [...designs, ...(PREBUILT || !designs.length ? styleOrder20(plan, photo) : [])]
-}
-function styleOrder20(plan: ThumbPlan, photo: ThumbPhoto | undefined): number[] {
-  const first = [...(FOR_TONE[plan.tone] ?? FOR_TONE.educational)]
-  if (plan.question) first.splice(2, 0, 17)
-  if (plan.number) first.splice(2, 0, 16)
-  const last = [...(plan.question ? [] : [17]), ...(plan.number ? [] : [16]), 
-    // (a face not big enough in the video to fill the cover; a group has no one face to fill it with, nor one head to stand
-    // in front of the big word)
-    ...(!photo?.head || photo.soft || photo.group || photo.head.chin - photo.head.top < 300 ? [5] : []), ...(photo?.group ? [4] : [])]
-  const all = [...new Set([...first, ...STYLES.map(s => s.id)])]
-  return [...all.filter(i => !last.includes(i)), ...last.reverse()]
-}
+/** Designs are still to come for this cover: it shows as being made till then (services/thumbnails.ts) */
+export const designsDue = (plan: ThumbPlan, more: boolean) => more && !plan.designs?.length
+/**
+ * The covers: the AI's designs, made from the clip's clean cut-outs and its words. The 20 pre-built styles are gone
+ * (user 2026-12-19: "fully remove static styles"; covers are to be built from the cut-outs and the words). None: no
+ * clean cut-out of anyone in the clip, or the AI gave none (Make again)
+ */
+export const styleOrder = (plan: ThumbPlan): number[] => (plan.designs ?? []).slice(0, MAX_DESIGNS).map((_, i) => DESIGN_BASE + i)
 
 /**
  * The words on the cover: typed, else the AI's. A style whose own words are missing (no question, no number in
@@ -285,12 +251,13 @@ export function cleanChoice(raw: unknown, clipId = ''): ThumbChoice {
   const texts: Partial<Texts> = {}
   for (const k of Object.keys(TEXT_FIELDS) as TextField[]) if (typeof t[k] === 'string') texts[k] = [...(t[k] as string).replace(/\s+/g, ' ')].slice(0, MAX_TEXT).join('')
   const custom: Record<string, Custom> = {}
-  for (const id of [...STYLES.map(s => s.id), ...Array.from({ length: MAX_DESIGNS }, (_, i) => DESIGN_BASE + i)]) {
+  for (const id of Array.from({ length: MAX_DESIGNS }, (_, i) => DESIGN_BASE + i)) {
     const c = (o.custom as Record<string, unknown> | undefined)?.[id]
     if (c) custom[id] = cleanCustom(c, clipId)
   }
   return {
-    style: STYLES.some(s => s.id === o.style) || (Number.isInteger(o.style) && isDesign(o.style as number)) ? o.style as number : null,
+    // (a style of the 20 picked before they went: the first design)
+    style: Number.isInteger(o.style) && isDesign(o.style as number) ? o.style as number : null,
     photo: Number.isInteger(o.photo) ? Math.min(9, Math.max(0, o.photo as number)) : 0,
     ...(Object.keys(custom).length ? { custom } : {}),
     ...(typeof o.who === 'string' && WHO.test(o.who) ? { who: o.who } : {}),
