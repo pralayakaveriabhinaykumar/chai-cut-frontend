@@ -2,7 +2,7 @@ import { GetObjectCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-s
 import sql from '@/lib/db'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import { hashPassword, validatePassword, verifyPassword } from '@/modules/auth/password'
-import { deleteR2Keys, proxyKeyFor } from './videos'
+import { deleteR2Keys, posterKeyFor, proxyKeyFor } from './videos'
 import { getUserPlanConfig } from './quota'
 import { ensureDeletionSchema } from './accountDeletion'
 import { ensureDeletedAccountsSchema, noteDeletedAccount } from './deletedAccounts'
@@ -176,7 +176,7 @@ export async function purgeAccount(userId: string): Promise<void> {
   for (const v of videos) {
     if (!v.storage_path) continue
     // (_audio.flac: the sound kept for captions; _reading.json: a whole-video reading that stopped part-way)
-    keys.push(v.storage_path, v.storage_path.replace(/\.[^.]+$/, '_audio.flac'), v.storage_path.replace(/\.[^.]+$/, '_reading.json'), proxyKeyFor(v.storage_path))
+    keys.push(v.storage_path, v.storage_path.replace(/\.[^.]+$/, '_audio.flac'), v.storage_path.replace(/\.[^.]+$/, '_reading.json'), proxyKeyFor(v.storage_path), posterKeyFor(v.storage_path))
   }
   for (const c of clipOutputs) keys.push(c.output_storage_path)
   const { thumbnailKeys } = await import('./thumbnails')
