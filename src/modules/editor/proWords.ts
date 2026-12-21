@@ -19,7 +19,9 @@ export function isCaptionGraphic(g: Graphic | null | undefined): boolean {
 }
 
 /** One caption line on the clip's timeline */
-export type CaptionLine = { overlayId: string; phrase: number; startMs: number; endMs: number; text: string }
+export type CaptionLine = { overlayId: string; phrase: number; startMs: number; endMs: number; text: string
+  /** Where all its words are showing (they come in one by one): where "go to this line" stops */
+  fullMs: number }
 
 /** Every caption line of the clip, in time order (the words in front only: a big word behind the head is a graphic).
  *  A hidden caption graphic has none; one trimmed on the timeline only the lines still showing, cut to what shows. */
@@ -33,7 +35,9 @@ export function captionLines(overlays: WithGraphic[]): CaptionLine[] {
     phrasesOf(o.graphic).forEach((p, i) => {
       const startMs = Math.max(o.start_ms, shift + p.at), endMs = Math.min(end, shift + p.until)
       if (endMs <= startMs) return
-      out.push({ overlayId: o.id, phrase: i, startMs, endMs, text: p.words.map(w => w.text).join(' ').trim() })
+      const lastIn = Math.max(p.at, ...p.words.map(w => Number(w.at) || 0))
+      const fullMs = Math.max(startMs, Math.min(endMs - 40, shift + lastIn + 200))
+      out.push({ overlayId: o.id, phrase: i, startMs, endMs, text: p.words.map(w => w.text).join(' ').trim(), fullMs })
     })
   }
   return out.sort((a, b) => a.startMs - b.startMs || a.phrase - b.phrase)

@@ -57,7 +57,7 @@ const Line = memo(function Line({ line, lit, inside, onSeek, onText }: {
 }) {
   // (what is typed is shown as typed — a space at the end, a line emptied — while the saved words drop the spaces)
   const [draft, setDraft] = useState<string | null>(null)
-  const go = () => onSeek(line.startMs + 1)
+  const go = () => onSeek(line.fullMs)
   return (
     <li data-line={keyOf(line)} data-lit={lit || undefined}
       className="flex items-center gap-2 rounded-md px-2 py-1.5"

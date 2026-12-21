@@ -84,3 +84,9 @@ test('a graphic marked behind the speaker on the layer itself is not a caption e
   const { isCaptionGraphic } = await import('./proWords')
   assert.equal(isCaptionGraphic({ behind: true, spec: { template: 'type', data: { layer: 'front' } } }), false)
 })
+
+test('going to a line stops where all its words are showing (they come in one by one), inside the line', () => {
+  const [a, b] = captionLines([typeOverlay('a', 1000, [phrase(150, 1500, [['hi', 150], ['my', 590], ['name', 690], ['is', 830]]), phrase(1600, 1700, [['short', 1600], ['one', 1690]])])])
+  assert.equal(a.fullMs, 1000 + 830 + 200)                  // (the last word in, then a moment)
+  assert.ok(b.fullMs >= b.startMs && b.fullMs < b.endMs)    // (a short line: still inside it)
+})
