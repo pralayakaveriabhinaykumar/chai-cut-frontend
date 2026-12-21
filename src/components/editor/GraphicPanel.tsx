@@ -12,7 +12,7 @@ import { hostedRenderer } from './GraphicFrame'
 
 
 /** `graphic`: the picked one — a graphic on top (overlays) or a full-screen / split one playing in the video's parts */
-export function GraphicPanel({ graphic, onChange, ownerId = null, simple = false, where, onRemove, onBack }: { graphic: GraphicLayer | null; onChange: (g: GraphicLayer) => void
+export function GraphicPanel({ graphic, onChange, ownerId = null, simple = false, where, onRemove, removeNote, onBack }: { graphic: GraphicLayer | null; onChange: (g: GraphicLayer) => void
   /** The overlay it is (its pieces, reported by the live preview, can then be changed one by one) */
   ownerId?: string | null
   /** Simple Pro mode (spec 008 stage 4): its words, its colours and Remove — no pieces, sizes or turns */
@@ -20,6 +20,8 @@ export function GraphicPanel({ graphic, onChange, ownerId = null, simple = false
   /** Where it is ("0:14 · full screen"), under its name */
   where?: string
   onRemove?: () => void
+  /** Why it can't be removed here (shown in Remove's place) */
+  removeNote?: string
   /** Back to the list of graphics */
   onBack?: () => void }) {
   const g = graphic
@@ -30,7 +32,7 @@ export function GraphicPanel({ graphic, onChange, ownerId = null, simple = false
   const [hosted, setHosted] = useState<string | null>(null)
   useEffect(() => { void hostedRenderer().then(setHosted) }, [])
 
-  if (simple) return <SimpleGraphic g={g} fields={fields} where={where} onChange={onChange} onRemove={onRemove} onBack={onBack} />
+  if (simple) return <SimpleGraphic g={g} fields={fields} where={where} onChange={onChange} onRemove={onRemove} removeNote={removeNote} onBack={onBack} />
   if (!g) {
     return <div data-graphic-panel className="p-4 text-sm" style={{ color: 'rgb(var(--ed-fg) / 0.6)' }}>
       Pick a graphic on the preview (a card, a sticker, a title from your pro edit) to change its words and colours.
@@ -86,9 +88,9 @@ export function GraphicPanel({ graphic, onChange, ownerId = null, simple = false
 }
 
 /** Simple Pro mode's graphic: its words, its colours, Remove (asked once) */
-function SimpleGraphic({ g, fields, where, onChange, onRemove, onBack }: {
+function SimpleGraphic({ g, fields, where, onChange, onRemove, removeNote, onBack }: {
   g: GraphicLayer | null; fields: ReturnType<typeof graphicFields>; where?: string
-  onChange: (g: GraphicLayer) => void; onRemove?: () => void; onBack?: () => void
+  onChange: (g: GraphicLayer) => void; onRemove?: () => void; removeNote?: string; onBack?: () => void
 }) {
   const [sure, setSure] = useState(false)
   useEffect(() => setSure(false), [g?.spec])
@@ -141,6 +143,7 @@ function SimpleGraphic({ g, fields, where, onChange, onRemove, onBack }: {
         <button type="button" onClick={() => setSure(true)} data-graphic-remove className="self-start rounded-md px-3 py-1.5 text-xs font-medium"
           style={{ border: '1px solid rgb(239 68 68 / 0.5)', color: '#ef4444' }}>Remove this graphic</button>
       ))}
+      {!onRemove && removeNote && <p className="text-xs" data-graphic-remove-note style={{ color: 'rgb(var(--ed-fg) / 0.6)' }}>{removeNote}</p>}
       {g.edited && <p className="text-xs" style={{ color: 'rgb(var(--ed-fg) / 0.55)' }}>Changed — in your next download.</p>}
     </div>
   )

@@ -52,3 +52,12 @@ test('a click on the video picks the full-screen graphic showing then (its parts
   assert.equal(sceneAt(scenes, parts, 42000), null)
   assert.equal(sceneAt([], parts, 15000), null)
 })
+
+test('a graphic that shares the screen with the speaker is a split screen (the speaker is drawn inside it); the end card is full screen', async () => {
+  const { sceneShape } = await import('./proSimple')
+  assert.equal(sceneShape({ placement: 'presenter', shape: 'split_top_60' }), 'split')
+  assert.equal(sceneShape({ placement: 'presenter', shape: 'inset_cards' }), 'split')
+  assert.equal(sceneShape({ placement: 'full' }), 'full')
+  assert.equal(sceneShape({}), 'full')
+  assert.equal(sceneShape(null), 'full')
+})

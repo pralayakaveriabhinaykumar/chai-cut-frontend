@@ -60,3 +60,10 @@ export function sceneAt<S extends { videoId: string; parts: string[] }>(scenes: 
   const at = new Map(parts.map(p => [p.id, p]))
   return scenes.find(s => s.parts.some(id => { const p = at.get(id); return !!p && ms >= p.start_ms && ms < p.end_ms })) ?? null
 }
+
+/** A full-screen-part graphic's shape: 'split' when it shares the screen with the speaker — the worker draws the speaker
+ *  inside it (spec.placement 'presenter': split_top, inset_cards…) and the video under it is not meant to be seen, so
+ *  it can't be taken out here (a chat change makes the edit again); 'full' when it is the whole screen (the end card) */
+export function sceneShape(spec: { [k: string]: unknown } | null | undefined): 'split' | 'full' {
+  return spec?.placement === 'presenter' ? 'split' : 'full'
+}

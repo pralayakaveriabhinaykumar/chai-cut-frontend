@@ -78,7 +78,7 @@ import { BrandCaptionLooks } from '@/components/brand/BrandCaptionLooks'
 import { setBrandPalette, setBrandLock } from '@/components/editor/brandPalette'
 import { setBrandFonts, ensureBrandFont } from '@/components/editor/brandFonts'
 import { EditorTour, hasSeenEditorTour } from '@/components/editor/EditorTour'
-import { isProEditTitle, isSimplePro, sceneAt, SIMPLE_TOOLS, simpleHint, simpleLabel, type ToolId } from '@/modules/editor/proSimple'
+import { isProEditTitle, isSimplePro, sceneAt, sceneShape, SIMPLE_TOOLS, simpleHint, simpleLabel, type ToolId } from '@/modules/editor/proSimple'
 import { captionLines as proCaptionLines, isCaptionGraphic, lineAt, setLineText, type CaptionLine } from '@/modules/editor/proWords'
 import { WordsPanel, type WordsFocus } from '@/components/editor/WordsPanel'
 import { FrameAddMenu, addChoices, type AddChoice } from '@/components/editor/FrameAddMenu'
@@ -883,14 +883,10 @@ export function EditorShell({
       updateSegment(seg.id, { crop_boxes: seg.crop_boxes.map(b => (b.source_video_id === videoId && b.graphic ? { ...b, graphic: g } : b)) })
     }
   }
-  /** Simple Pro mode: the picked graphic taken out — a card on top deleted; a full-screen one's parts (layers over the
-   *  speaker's row) removed, so the speaker shows there again and the voice never stopped. Back to the list. */
+  /** Simple Pro mode: the picked card / words on the video taken out; back to the list. (Not a split-screen or
+   *  full-screen one: the speaker is drawn inside those and the video under them isn't meant to be seen — sceneShape) */
   function removePickedGraphic() {
     if (activeOverlayId && overlays.some(o => o.id === activeOverlayId && o.graphic)) askDeleteOverlay(activeOverlayId)
-    else if (sceneGraphicId) {
-      const sg = sceneGraphics.find(x => x.videoId === sceneGraphicId)
-      for (const id of sg?.parts ?? []) removeBroll(id)
-    }
     setActiveOverlayId(null); setSceneGraphicId(null)
     openSettings('effects')
   }
@@ -9356,7 +9352,7 @@ export function EditorShell({
               inVideo={[
                 // (Simple mode: the captions are in Words, not here)
                 ...overlays.filter(o => o.graphic?.spec && !o.hidden && !(simple && isCaptionGraphic(o.graphic))).map(o => ({ kind: 'overlay' as const, id: o.id, name: graphicName(o.graphic!.spec), start_ms: o.start_ms, end_ms: o.end_ms, behind: !!o.graphic!.behind })),
-                ...sceneGraphics.map(sg => ({ kind: 'scene' as const, id: sg.videoId, name: graphicName(sg.graphic.spec), start_ms: sg.start_ms, end_ms: sg.end_ms, behind: false })),
+                ...sceneGraphics.map(sg => ({ kind: 'scene' as const, id: sg.videoId, name: graphicName(sg.graphic.spec), start_ms: sg.start_ms, end_ms: sg.end_ms, behind: false, split: sceneShape(sg.graphic.spec) === 'split' })),
               ].sort((a, b) => a.start_ms - b.start_ms)}
               onEdit={pickGraphic} />}
 
@@ -9367,8 +9363,9 @@ export function EditorShell({
               const mmss = (ms: number) => { const t = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}` }
               return <GraphicPanel graphic={o?.graphic ?? scene?.graphic ?? null} ownerId={o?.id ?? (scene ? `scene:${scene.videoId}` : null)}
                 simple={simple} onBack={simple ? () => { setActiveOverlayId(null); setSceneGraphicId(null); openSettings('effects') } : undefined}
-                onRemove={simple && (o || scene) ? removePickedGraphic : undefined}
-                where={o ? `${mmss(o.start_ms)} · ${o.graphic?.behind ? 'behind you' : 'on the video'}` : scene ? `${mmss(scene.start_ms)} · full screen` : undefined}
+                onRemove={simple && o ? removePickedGraphic : undefined}
+                removeNote={scene ? `To take it out, ask in the chat (for example “remove the ${graphicName(scene.graphic.spec).toLowerCase()} screen at ${mmss(scene.start_ms)}”) — the edit is made again without it.` : undefined}
+                where={o ? `${mmss(o.start_ms)} · ${o.graphic?.behind ? 'behind you' : 'on the video'}` : scene ? `${mmss(scene.start_ms)} · ${sceneShape(scene.graphic.spec) === 'split' ? 'split screen' : 'full screen'}` : undefined}
                 onChange={g => { if (o) { if (!blocked({ kind: 'photo', id: o.id })) updateOverlay(o.id, { graphic: g }) } else if (scene) setSceneGraphic(scene.videoId, g) }} />
             })()}
 
