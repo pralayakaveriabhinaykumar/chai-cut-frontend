@@ -1025,7 +1025,8 @@ export function EditorShell({
   }
   // (with videos put in between, the clip's clock runs the added videos: the main video waits during one)
   const brollSource = useBrollSources(videoRef, clip.start_ms, id => videoLibraryRef.current[id]?.url, mainVideoId, videoToTimeline,
-    hasInserts || hasFreeze || pieces.some(p => p.hold != null) ? () => ({ ms: liveTime.get(), playing: usePlayerStore.getState().playing }) : undefined)
+    hasInserts || hasFreeze || pieces.some(p => p.hold != null) ? () => ({ ms: liveTime.get(), playing: usePlayerStore.getState().playing }) : undefined,
+    true)   // (21 Dec) a video that never shows a picture is made again (this is the desktop editor; phones: EditorShellMobile)
   brollSourceRef.current = brollSource
   heldPlayedRef.current = id => {
     const seg = useEditorStore.getState().segments.find(s => s.id === id)
@@ -4706,6 +4707,12 @@ export function EditorShell({
     // (in the script picked in the Hook panel: Native or Hybrid; by default the captions' own, 14 Dec)
     if (id && h.title?.text) addHookTitle(hookTitleIn(h.title, hookTitleScript), h.duration_ms)
     seekAfterInsertRef.current = 0
+    // (21 Dec) its first picture got ready now that it IS at the start: hooksReady asked before the hook was put in
+    // (no hook at the start then, so nothing was readied) and the big preview stayed black until a refresh
+    if (id) requestAnimationFrame(() => {
+      const seg = hookInClip()
+      if (seg && !usePlayerStore.getState().playing) brollSourceRef.current?.prepare(seg)
+    })
   }
   /**
    * The hook's title (14 Dec), over the hook for its whole length: an ordinary text, so the user edits, moves or
