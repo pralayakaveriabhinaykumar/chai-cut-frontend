@@ -66,3 +66,16 @@ test('deleting an account keeps its invoices and AI costs (unlinked) and deletes
   assert.ok(ai, 'the AI cost row is kept')
   assert.equal(ai.user_id, null, 'its link to the account is cleared')
 })
+
+test("a video's files all go with the account: its sound, its editing copy and its picture", opts, async () => {
+  const { r2 } = await import('@/lib/r2')
+  const gone: string[] = [], send = r2.send
+  // (storage faked: nothing real is listed or deleted)
+  r2.send = (async (c: { input: { Delete?: { Objects: { Key: string }[] } } }) => { gone.push(...(c.input.Delete?.Objects ?? []).map(o => o.Key)); return {} }) as never
+  try {
+    const [u] = await sql<{ id: string }[]>`INSERT INTO users (email, plan, name, "emailVerified") VALUES (${`purge-${tag}@example.test`}, 'free', 'Test Files', now()) RETURNING id`
+    await sql`INSERT INTO videos (user_id, source_type, storage_path, status) VALUES (${u.id}, 'upload', ${`raw/${u.id}/v1.mp4`}, 'ready')`
+    await account.purgeAccount(u.id)
+    for (const f of ['v1.mp4', 'v1_audio.flac', 'v1_proxy.mp4', 'v1_poster.jpg']) assert.ok(gone.includes(`raw/${u.id}/${f}`), `${f} was left in storage`)
+  } finally { r2.send = send }
+})
