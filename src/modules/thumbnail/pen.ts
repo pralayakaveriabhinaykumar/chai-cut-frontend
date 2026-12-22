@@ -1,5 +1,5 @@
 import { fontOf, listFont, scriptOf, type Face } from './fonts'
-import type { CoverItem, Custom, Design, Rows, TextField, Texts, ThumbBrand, ThumbPhoto } from './types'
+import type { Change, CoverItem, Custom, Design, Rows, TextField, Texts, ThumbBrand, ThumbPhoto } from './types'
 
 // ── Drawing tools for the covers (styles.ts) ──────────────────────────────────
 // Everything is in the 1080 x 1920 cover's own units; `k` is the size it is drawn at (a card, the editor's big
@@ -29,10 +29,12 @@ export interface Cover {
 export interface DesignLook { d: Design; people: Array<{ photo: ThumbPhoto; img: HTMLImageElement; side: Design['people'][number]['side']; size: Design['people'][number]['size'] }>; bg: HTMLImageElement | null; frame: HTMLImageElement | null }
 export interface Tone { b?: number; c?: number; s?: number; sepia?: number }
 /** A line of words laid out; `id`: the field it is from (a long one is more than one line) */
-export interface Line { id: string; t: string; key: boolean; px: number; font: string; w: number; a: number; x: number; y0: number; y: number; y1: number }
+/** A word of a line with a look of its own (a painted cover's title): where it starts in the line, its colour and edge; `sign`: a cross or tick we draw */
+export interface Part { t: string; x: number; w: number; color: string; edge: string | null; sign?: 'cross' | 'tick' }
+export interface Line { parts?: Part[]; id: string; t: string; key: boolean; px: number; font: string; w: number; a: number; x: number; y0: number; y: number; y1: number }
 export interface RowSet { rows: string[]; key: number; ids?: string[] }
 interface LayOpts { f?: Face; px?: number; keyPx?: number; gap?: number; pad?: number; v?: 'top' | 'mid' | 'end'; left?: boolean }
-interface TextOpts { color: Paint; keyColor?: Paint; stroke?: number; strokeColor?: string; depth?: number; box?: string; round?: number; flat?: boolean; mark?: string; line?: string; shadow?: [string, number, number]; neon?: [string, string] }
+interface TextOpts { color: Paint; keyColor?: Paint; stroke?: number; strokeColor?: string; depth?: number; box?: string; round?: number; flat?: boolean; mark?: string; line?: string; shadow?: [string, number, number]; /** Leaning by itself, radians: the user's own turn replaces it */ turn?: number; neon?: [string, string] }
 interface PersonOpts { /** Someone other than the cover's own photo (a design's second person), and their id on the cover */ photo?: ThumbPhoto; img?: HTMLImageElement; id?: string; tone?: Tone; outline?: string; r?: number; outline2?: [string, number]; glow?: string; cut?: number; clip?: (c: Ctx) => void; span?: [number, number]; floor?: number; paint?: (c: Ctx) => void }
 
 export type ElKind = 'person' | 'text' | 'sticker' | 'ring' | 'arrow' | 'logo' | 'shape' | 'photo'
@@ -94,9 +96,12 @@ export class Pen {
   private steps: Step[] = []
   private drawing = false
   private zoom = 1
-  private found = new Map<string, { kind: ElKind; box: Box; z: number; item: CoverItem | null }>()
+  private found = new Map<string, { kind: ElKind; box: Box; z: number; item: CoverItem | null; turn?: number }>()
   private words = new Map<string, string>()
   constructor(readonly c: Ctx, readonly k: number, readonly o: Cover, private custom: Custom = { o: {}, items: [] }) { c.setTransform(k, 0, 0, k, 0, 0); c.lineJoin = 'round' }
+
+  /** The user's own changes to a line, for a layout made elsewhere (design.ts) */
+  changeOf(id: string): Change | undefined { return this.custom.o[id] }
 
   // ── Steps ──
   /** Part of the background: always there, where the style puts it */
@@ -105,10 +110,11 @@ export class Pen {
     else this.steps.push({ z: this.steps.length * 10, run: () => this.save(run) })
   }
   /** A thing on the cover. The same id twice is one thing in two steps (a line's outline, then its letters) */
-  el(id: string, kind: ElKind, box: Box, run: (c: Ctx) => void, own = false) {
+  // (`turn`: it leans by itself, round its middle)
+  el(id: string, kind: ElKind, box: Box, run: (c: Ctx) => void, own = false, turn = 0) {
     if (this.drawing) { run(this.c); return }
     const z = this.custom.o[id]?.z ?? this.steps.length * 10, was = this.found.get(id)
-    this.found.set(id, { kind, box: was ? around([was.box, box]) : box, z: was ? Math.max(was.z, z) : z, item: null })
+    this.found.set(id, { kind, box: was ? around([was.box, box]) : box, z: was ? Math.max(was.z, z) : z, item: null, turn })
     if (this.custom.o[id]?.hide) { this.deco(() => {}); return }
     this.steps.push({ z, run: () => this.save(c => { if (!own) this.change(id, c); run(c); this.zoom = 1 }) })
   }
@@ -116,10 +122,10 @@ export class Pen {
   private free(id: string) { let n = 1, x = id; while (this.found.has(x)) x = `${id}${++n}`; return x }
   /** The user's move, size and turn of `id`, round its middle */
   private change(id: string, c: Ctx) {
-    const v = this.custom.o[id], b = this.found.get(id)?.box
-    if (!v || !b) return
-    const cx = b.x + b.w / 2, cy = b.y + b.h / 2, s = v.s ?? 1
-    c.translate(cx + (v.dx ?? 0), cy + (v.dy ?? 0)); c.rotate(v.r ?? 0); c.scale(s, s); c.translate(-cx, -cy)
+    const v = this.custom.o[id], is = this.found.get(id), b = is?.box, turn = v?.r ?? is?.turn ?? 0
+    if (!b || (!v && !turn)) return
+    const cx = b.x + b.w / 2, cy = b.y + b.h / 2, s = v?.s ?? 1
+    c.translate(cx + (v?.dx ?? 0), cy + (v?.dy ?? 0)); c.rotate(turn); c.scale(s, s); c.translate(-cx, -cy)
     if (c === this.c) this.zoom = s
   }
   /** Draws it all; gives back the things on the cover, the front one last */
@@ -127,10 +133,10 @@ export class Pen {
     this.custom.items.forEach((it, i) => this.added(it, i))
     this.drawing = true
     this.steps.map((s, i) => ({ ...s, i })).sort((a, b) => a.z - b.z || a.i - b.i).forEach(s => s.run())
-    return [...this.found].map(([id, { kind, box: b, z, item }]): El => {
+    return [...this.found].map(([id, { kind, box: b, z, item, turn }]): El => {
       const v = this.custom.o[id]
       return item ? { id, kind, cx: item.x, cy: item.y, w: b.w, h: b.h, s: 1, r: item.r, z, hidden: false, item }
-        : { id, kind, cx: b.x + b.w / 2 + (v?.dx ?? 0), cy: b.y + b.h / 2 + (v?.dy ?? 0), w: b.w, h: b.h, s: v?.s ?? 1, r: v?.r ?? 0, z, hidden: !!v?.hide, item: null, text: this.words.get(id) }
+        : { id, kind, cx: b.x + b.w / 2 + (v?.dx ?? 0), cy: b.y + b.h / 2 + (v?.dy ?? 0), w: b.w, h: b.h, s: v?.s ?? 1, r: v?.r ?? turn ?? 0, z, hidden: !!v?.hide, item: null, text: this.words.get(id) }
     }).sort((a, b) => a.z - b.z)
   }
 
@@ -339,12 +345,25 @@ export class Pen {
     for (const id of ids) this.words.set(id, R.filter(r => r.id === id).map(r => r.t).join(' '))
     const each = (draw: (c: Ctx, r: Line) => void) => ids.forEach(id => {
       const mine = R.filter(r => r.id === id)
-      this.el(id, 'text', around(mine.map(r => (r.key && o.box ? { x: r.x - 34, y: r.y0 - 30, w: r.w + 68, h: r.y1 - r.y0 + 60 } : { x: r.x - 10, y: r.y0 - 10, w: r.w + 20, h: r.y1 - r.y0 + 20 }))), c => mine.forEach(r => draw(c, r)))
+      this.el(id, 'text', around(mine.map(r => (r.key && o.box ? { x: r.x - 34, y: r.y0 - 30, w: r.w + 68, h: r.y1 - r.y0 + 60 } : { x: r.x - 10, y: r.y0 - 10, w: r.w + 20, h: r.y1 - r.y0 + 20 }))), c => mine.forEach(r => draw(c, r)), false, o.turn)
     })
     // (the outlines: the style's, a line's own (another colour, thickness, or none))
-    if (o.stroke || ids.some(id => this.custom.o[id]?.outline || this.custom.o[id]?.outlineW)) each((c, r) => {
+    if (o.stroke || R.some(r => r.parts?.some(p => p.edge)) || ids.some(id => this.custom.o[id]?.outline || this.custom.o[id]?.outlineW)) each((c, r) => {
       const ch = this.custom.o[r.id], color = ch?.outline === null ? null : ch?.outline ?? (o.stroke ? o.strokeColor ?? '#000' : ch?.outlineW ? '#000' : null)
       const w = ch?.outlineW ?? o.stroke ?? 18
+      // (each word its own edge, thick as its letters are big; the user's outline is for all of them)
+      if (r.parts) {
+        const wide = ch?.outlineW ?? r.px * .15
+        if (ch?.alpha) c.globalAlpha = ch.alpha
+        c.font = r.font
+        for (const p of r.parts) {
+          const edge = ch?.outline === null ? null : ch?.outline ?? p.edge ?? (ch?.outlineW ? '#000000' : null)
+          if (!edge || !wide || p.sign) continue
+          c.strokeStyle = edge; c.lineWidth = wide
+          for (let i = 0; i <= (ch?.outlineW === undefined ? r.px * .05 : 0); i += 3) c.strokeText(p.t, r.x + p.x, r.y + i)
+        }
+        return
+      }
       if (!color || !w || (r.key && o.box && !ch?.outline)) return
       if (ch?.alpha) c.globalAlpha = ch.alpha
       c.font = r.font; c.strokeStyle = color; c.lineWidth = w
@@ -365,8 +384,16 @@ export class Pen {
       const def = r.key ? o.keyColor ?? o.color : o.color
       const v: Paint = ch?.color2 ? [[0, ch.color ?? (Array.isArray(def) ? def[0][1] : def)], [1, ch.color2]] : ch?.color ?? def
       c.fillStyle = Array.isArray(v) ? this.lin(0, r.y0, 0, r.y1, v) : v
-      if (sh === 'glow') { for (const b of [64, 28]) { this.shadow(ch!.shadowColor ?? '#c8ff00', b); c.fillText(r.t, r.x, r.y) } this.shadow('transparent', 0) }
-      c.fillText(r.t, r.x, r.y)
+      const letters = () => {
+        if (!r.parts) { c.fillText(r.t, r.x, r.y); return }
+        for (const p of r.parts) {
+          if (p.sign) { drawSign(c, p.sign, r.x + p.x, r.y - r.a, p.w); continue }
+          if (!ch?.color && !ch?.color2) c.fillStyle = p.color
+          c.fillText(p.t, r.x + p.x, r.y)
+        }
+      }
+      if (sh === 'glow') { for (const b of [64, 28]) { this.shadow(ch!.shadowColor ?? '#c8ff00', b); letters() } this.shadow('transparent', 0) }
+      letters()
       if (r.key && o.line) { this.shadow('transparent', 0); c.strokeStyle = o.line; c.lineWidth = 15; c.lineCap = 'round'; c.beginPath(); c.moveTo(r.x, r.y1 + 20); c.quadraticCurveTo(r.x + r.w * .5, r.y1 + 4, r.x + r.w, r.y1 + 16); c.stroke() }
     }))
     return R
@@ -443,6 +470,20 @@ export class Pen {
       c.drawImage(img, x + 18, y + 14, w, h)
     })
   }
+}
+
+/** A red cross or a green tick in a white-edged square, `s` wide: ours, not a phone's emoji (each phone draws its own) */
+function drawSign(c: Ctx, sign: 'cross' | 'tick', x: number, y: number, s: number) {
+  c.save()
+  c.translate(x, y); c.lineCap = 'round'; c.lineJoin = 'round'
+  const path = () => {
+    c.beginPath()
+    if (sign === 'cross') { c.moveTo(s * .2, s * .2); c.lineTo(s * .8, s * .8); c.moveTo(s * .8, s * .2); c.lineTo(s * .2, s * .8) } else { c.moveTo(s * .14, s * .55); c.lineTo(s * .4, s * .8); c.lineTo(s * .86, s * .2) }
+  }
+  path(); c.strokeStyle = '#ffffff'; c.lineWidth = s * .36; c.stroke()
+  c.shadowColor = 'transparent'
+  path(); c.strokeStyle = sign === 'cross' ? '#e8121d' : '#17a84b'; c.lineWidth = s * .22; c.stroke()
+  c.restore()
 }
 
 /** (roundRect is missing in iPhones before iOS 16) */

@@ -7,9 +7,9 @@ import { coverFile, drawCover, freeLayers, loadCover, stickerUrl } from '@/modul
 import { FONT_LIST, type FontKind } from '@/modules/thumbnail/fontList'
 import { listFont, loadFamilies, previewFonts, scriptOf } from '@/modules/thumbnail/fonts'
 import { H, W, type Cover, type El } from '@/modules/thumbnail/pen'
-import { fieldsOf, FRAME_MARK, FRAME_STRIP, FRAME_WHY, isDesign, LANGS, MAX_ITEMS, MAX_TEXT, mixedWhos, photosOf, readyWhos, STICKERS, styleName, styleOrder, TEXT_FIELDS, textsOf, whoKey, type Change, type CoverItem, type Custom, type Rows, type PersonFrames, type TextField, type ThumbChoice, type ThumbLang, type ThumbPerson, type ThumbReady, type ThumbState } from '@/modules/thumbnail/types'
+import { designOf, fieldsOf, FRAME_MARK, FRAME_STRIP, FRAME_WHY, isDesign, LANGS, MAX_ITEMS, MAX_TEXT, mixedWhos, photosOf, readyWhos, STICKERS, styleName, styleOrder, TEXT_FIELDS, textsOf, whoKey, type Change, type CoverItem, type Custom, type Rows, type PersonFrames, type TextField, type ThumbChoice, type ThumbLang, type ThumbPerson, type ThumbReady, type ThumbState } from '@/modules/thumbnail/types'
 import { HowItWorks } from './HowItWorks'
-import { api, BTN, Card, drawnFrom, EMPTY, fg, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, hasCovers, noCovers, ThumbnailIcon, why, type ThumbClip } from './shared'
+import { NOT_REMADE, REMAKING, api, BTN, Card, drawnFrom, EMPTY, fg, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, hasCovers, noCovers, ThumbnailIcon, why, type ThumbClip } from './shared'
 
 // ── The editor's Thumbnail tool (user, 2026-12-08) ────────────────────────────
 // The covers and every control are in the sidebar (CoverPanel); the picked cover shows in the Preview column, its
@@ -109,7 +109,8 @@ export function useCoverStudio({ clip, on, startOpen, before, makeWords }: {
     const { ready: r, choice: c } = now.current
     if (!on || !othersFrom || !r) return
     let off = false
-    for (const w of mixedWhos(r)) {
+    // (painted covers have their people in the picture: nobody else's to load)
+    for (const w of r.plan.designs?.every(d => d.paint) ? [] : mixedWhos(r)) {
       if (w === (c.who ?? null)) continue
       loadCover(r, c, w).then(x => { if (!off) setOthers(o => ({ ...o, [w ?? '']: x })) }, () => {})
     }
@@ -124,7 +125,7 @@ export function useCoverStudio({ clip, on, startOpen, before, makeWords }: {
     const c = unsaved.current
     if (!c) return
     unsaved.current = null
-    keepChoice(clip.id, c).then(r => { if (!r.ok) throw new Error() }).catch(() => { unsaved.current ??= c; setError('Your cover’s last changes aren’t saved yet. Check your connection.') })
+    keepChoice(clip.id, c, now.current.ready?.set).then(r => { if (!r.ok) throw new Error() }).catch(() => { unsaved.current ??= c; setError('Your cover’s last changes aren’t saved yet. Check your connection.') })
   }, [clip.id])
   useEffect(() => {
     window.addEventListener('pagehide', flush)
@@ -198,10 +199,39 @@ export function useCoverStudio({ clip, on, startOpen, before, makeWords }: {
     setPending(null)
   }, [pending, ready]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Made again: the old covers stay, with their changes, until the first new one is there (user 2026-12-22)
+  const shownSet = useRef<{ set: string; remaking: boolean } | null>(null)
+  useEffect(() => {
+    if (!ready) return
+    const was = shownSet.current
+    shownSet.current = { set: ready.set, remaking: !!ready.remaking }
+    if (!was) return
+    if (was.set !== ready.set) {
+      unsaved.current = null; if (timer.current) clearTimeout(timer.current)
+      setMine(null); setPast([]); setNext([]); setSel(null)
+    } else if (was.remaking && !ready.remaking) setError(NOT_REMADE)
+  }, [ready])
+
+  /** More painted covers with these people, after the ones there (user 2026-12-21); `had`: how many there were */
+  const [painting, setPainting] = useState<{ had: number } | null>(null)
+  async function paintPeople(ids: string[]) {
+    setError(null)
+    const had = ready?.plan.designs?.length ?? 0
+    try {
+      setState(await api<ThumbState>(`/api/clips/${clip.id}/thumbnail/people`, { method: 'POST', body: JSON.stringify({ people: ids, paint: true }) }))
+      setPainting({ had })
+    } catch (e) { setError(why(e)) }
+  }
+  useEffect(() => {
+    if (!painting || !ready || ready.more) return
+    if ((ready.plan.designs?.length ?? 0) <= painting.had) setError('No good cover came out with these people this time. Try again, or pick other people.')
+    setPainting(null)
+  }, [painting, ready])
+
   async function start(opts: { again?: boolean; text?: Rows; lang?: ThumbLang } = {}) {
     setBusy('make'); setError(null)
     try {
-      if (opts.again) { unsaved.current = null; if (timer.current) clearTimeout(timer.current) }
+      if (opts.again) flush()
       await before()
       const [s] = await makeThumbs([clip.id], opts.again, opts.text, opts.lang)
       // (words, places and additions belonged to the old covers)
@@ -257,7 +287,7 @@ export function useCoverStudio({ clip, on, startOpen, before, makeWords }: {
     change({ custom: rest }); setSel(null)
   }
   return {
-    state, ready, choice, style, custom, cover, coverFor, whos, mixed, pickPeople, pending, shown, setShown, open: shown && !!ready && hasCovers(ready), els, setEls, sel, setSel, taps, tap, busy, error, change, setCustom, edit, remove, add, undo, redo, canUndo: past.length > 0, canRedo: next.length > 0,
+    state, ready, choice, style, custom, cover, coverFor, whos, mixed, pickPeople, paintPeople, painting: !!painting, pending, shown, setShown, open: shown && !!ready && hasCovers(ready), els, setEls, sel, setSel, taps, tap, busy, error, change, setCustom, edit, remove, add, undo, redo, canUndo: past.length > 0, canRedo: next.length > 0,
     start, captionsFirst, addPhotos, download, original, retry: load, title: clip.title, wanted: asking ?? wanted, setLang,
   }
 }
@@ -596,7 +626,7 @@ function FontMenu({ s, el, value, onPick }: { s: CoverStudio; el: El; value: str
 function LineStyle({ s, el, onOrder }: { s: CoverStudio; el: El; onOrder: (front: boolean) => void }) {
   const ch: Change = s.custom.o[el.id] ?? {}
   const set = (c: Partial<Change>, tag: string) => s.edit(el.id, c, tag)
-  const deg = Math.round((ch.r ?? 0) * 180 / Math.PI)
+  const deg = Math.round((ch.r ?? el.r) * 180 / Math.PI)
   // (not chosen yet: what the style shows, so one is always lit; a script without capitals: As typed)
   const t = el.text ?? '', caps = ch.caps ?? (t !== t.toLowerCase() && t === t.toUpperCase() ? 'upper' : t !== t.toUpperCase() && t === t.toLowerCase() ? 'lower' : 'as')
   const row = 'grid grid-cols-[62px_1fr] items-center gap-x-2 gap-y-1', name = 'text-[11px] font-semibold', quiet = { color: fg(0.6) }
@@ -696,7 +726,7 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
     return (
       <div className="p-4 min-h-full flex flex-col">
         {working ? (
-          <div role="status" className="flex flex-col items-center gap-3 py-8 text-center"><Spinner /><p className="text-[13px] font-semibold">Making your covers</p><p className="text-[12px]" style={{ color: fg(0.6) }}>Finding the best line and the best photo. Usually under a minute.</p></div>
+          <div role="status" className="flex flex-col items-center gap-3 py-8 text-center"><Spinner /><p className="text-[13px] font-semibold">Making your covers</p><p className="text-[12px]" style={{ color: fg(0.6) }}>Cutting out the people, then painting the covers: a few minutes. You can go on editing, or close this and come back.</p></div>
         ) : state.status === 'no_words' ? <NoWords state={state} onCaptions={s.captionsFirst} onType={t => s.start({ text: t })} />
           : state.status === 'unavailable' ? <p className="text-[13px]" style={{ color: fg(0.7) }}>Thumbnails are being set up. Try again in a few minutes.</p> : (
           <div className="flex flex-col gap-3 min-h-full">
@@ -715,7 +745,7 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
                 </div>
               )}
               <button type="button" disabled={!!s.busy} onClick={() => s.start({ lang: state.lang?.indic ? first : undefined })} className={lime}>{s.busy ? <Spinner /> : <ThumbnailIcon />}{state.status === 'failed' ? 'Try again' : 'Make thumbnail'}</button>
-              <p className="text-[11px] text-center" style={{ color: fg(0.55) }}>Uses AI once for this clip · saved with it · about 20 seconds</p>
+              <p className="text-[11px] text-center" style={{ color: fg(0.55) }}>Uses AI once for this clip · saved with it · takes a few minutes</p>
             </div>
           </div>
         )}
@@ -727,6 +757,8 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
   const who = choice.who ?? null
   // (the covers: the AI's designs from the clean cut-outs and the words; the 20 pre-built styles are gone, 2026-12-19)
   const order = styleOrder(ready.plan), texts = textsOf(ready.plan, choice, ready.brand), fields = fieldsOf(ready.plan, style)
+  // (painted covers: their people are in the picture, and each has a title of its own)
+  const painted = !!order.length && !!ready.plan.designs?.every(d => d.paint), own = !!designOf(ready.plan, style)?.paint
   const firstN = order.length, designing = ready.more && !order.length
   const changed = Object.values(choice.custom ?? {}).some(isCustom) || Object.keys(choice.texts).length > 0
   const add = 'flex flex-col items-center justify-center gap-1 h-16 rounded-lg text-[12px] font-semibold transition-colors hover:bg-[rgb(var(--ed-fg)/0.08)]', edge = { border: `1px solid ${fg(0.14)}` }
@@ -775,7 +807,7 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
 
       {tab === 'styles' && (
         <>
-          {ready.people.length > 1 && s.whos.length > 1 && <WhoMenu s={s} mix={mix} onMix={() => setMix(true)} onWho={k => { setMix(false); s.change({ who: k, photo: 0 }) }} />}
+          {!painted && ready.people.length > 1 && s.whos.length > 1 && <WhoMenu s={s} mix={mix} onMix={() => setMix(true)} onWho={k => { setMix(false); s.change({ who: k, photo: 0 }) }} />}
           {/* As many covers a row as the sidebar's width holds: 1, 2 or 3 (user, 2026-12-10), each a share of the 6 first */}
           {designing && <p role="status" className="text-[12px] flex items-center gap-2" style={{ color: fg(0.65) }}><Spinner />Designing covers for this clip…</p>}
           <div className="grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-3 p-0.5">
@@ -784,16 +816,18 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
             {order.map((id, i) => {
               // (a design has the people the AI put on it: not mixed)
               const ws = [who, ...s.mixed.filter(w => w !== who)], w = mix && i < firstN && !isDesign(id) ? ws[i % ws.length] : who
-              const name = ready.people.length > 1 ? `${styleName(ready.plan, id)}${w === who ? '' : ` · ${w?.includes('+') ? 'group' : 'another person'}`}` : styleName(ready.plan, id)
+              const name = !painted && ready.people.length > 1 ? `${styleName(ready.plan, id)}${w === who ? '' : ` · ${w?.includes('+') ? 'group' : 'another person'}`}` : styleName(ready.plan, id)
               // (marked whether or not the preview shows it: it is the one Download saves)
               return <Card key={`${id}-${w}`} cover={s.coverFor(w)} style={id} width={280} name={name} custom={choice.custom?.[id]} on={id === style && w === who} first={id === style && w === who} onPick={x => pick(x, w === who ? undefined : w)} />
             })}
           </div>
+          {ready.remaking && <p role="status" className="text-[12px] leading-relaxed flex items-start gap-2" style={{ color: fg(0.75) }}><Spinner />{REMAKING}</p>}
+          {painted && ready.more && !ready.remaking && <p role="status" className="text-[12px] flex items-center gap-2" style={{ color: fg(0.65) }}><Spinner />{s.painting ? 'Painting covers with the people you picked…' : 'More covers are being painted…'}</p>}
           {!order.length && !ready.more && <p role="status" className="p-3 rounded-lg text-[12px] leading-relaxed" style={{ ...edge, color: fg(0.75) }}>{noCovers(ready)}</p>}
           {ready.changed && <p className="text-[12px]" style={{ color: fg(0.6) }}>The clip was trimmed since. Make again for new words and photos.</p>}
           {sure ? (
             <div className="p-3 rounded-lg flex flex-col gap-2 text-[12px]" style={edge}>
-              New words and photos replace these, and your changes to the covers go.
+              New covers take the place of these when they are ready, and your changes to these go.
               <span className="flex gap-2"><button type="button" onClick={() => setSure(false)} className={`${BTN} h-8 flex-1`} style={edge}>Keep these</button><button type="button" onClick={() => { setSure(false); void s.start({ again: true, lang: ready.lang?.now }) }} className={`${BTN} h-8 flex-1`} style={{ ...edge, color: '#f87171' }}>Make again</button></span>
             </div>
           ) : <button type="button" disabled={!!s.busy || ready.more} onClick={() => (changed ? setSure(true) : void s.start({ again: true, lang: ready.lang?.now }))} className={`${BTN} h-9 text-[13px]`} style={edge}>{s.busy === 'make' && <Spinner />}Make again</button>}
@@ -803,9 +837,9 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
       {tab === 'title' && (
         <div className="flex flex-col gap-2.5">
           {picked && pickedTab === 'title' && !fields.includes(picked.id as TextField) && <PickedBar s={s} el={picked} onOrder={toFront} />}
-          <p className="text-[12px] font-semibold">Titles from your clip <span className="font-normal" style={{ color: fg(0.55) }}>· best first</span></p>
-          <TitleMenu titles={ready.plan.titles?.length ? ready.plan.titles : [ready.plan.text]} texts={texts} onPick={t => s.change({ texts: { ...choice.texts, top: t.top, key: t.key, bottom: t.bottom } }, 'title')} />
-          <p className="text-[12px] font-semibold mt-2">Edit the title</p>
+          {!own && <><p className="text-[12px] font-semibold">Titles from your clip <span className="font-normal" style={{ color: fg(0.55) }}>· best first</span></p>
+          <TitleMenu titles={ready.plan.titles?.length ? ready.plan.titles : [ready.plan.text]} texts={texts} onPick={t => s.change({ texts: { ...choice.texts, top: t.top, key: t.key, bottom: t.bottom } }, 'title')} /></>}
+          <p className={`text-[12px] font-semibold ${own ? '' : 'mt-2'}`}>{own ? 'This cover’s title' : 'Edit the title'}{own && <span className="font-normal" style={{ color: fg(0.55) }}> · type your own words over it</span>}</p>
           {fields.map((f, i) => {
             const lit = picked?.id === f
             return (
@@ -828,7 +862,7 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
       )}
 
       {tab === 'people' && picked && pickedTab === 'people' && <PickedBar s={s} el={picked} onOrder={toFront} />}
-      {tab === 'people' && <People s={s} onChosen={() => setMix(false)} />}
+      {tab === 'people' && painted ? <PaintWith key={`${style}`} s={s} on={designOf(ready.plan, style)?.paint?.who ?? []} /> : tab === 'people' && <People s={s} onChosen={() => setMix(false)} />}
 
       {tab === 'add' && (
         <>
@@ -1038,6 +1072,43 @@ function WhoMenu({ s, mix, onMix, onWho }: { s: CoverStudio; mix: boolean; onMix
           })}
         </div>
       )}
+    </div>
+  )
+}
+
+/**
+ * Painted covers' People: everyone with a clean cut-out; the ones picked get covers of their own, painted after the
+ * others (user 2026-12-21). `on`: who is on the cover shown
+ */
+function PaintWith({ s, on }: { s: CoverStudio; on: string[] }) {
+  const ready = s.ready!, can = ready.people.filter(p => ready.paintable?.includes(p.id))
+  const [picked, setPicked] = useState<string[]>(() => on.filter(id => can.some(p => p.id === id)))
+  const n = picked.length
+  if (!can.length) return <p className="text-[12px] leading-relaxed" style={{ color: fg(0.6) }}>Press Make again on the Styles tab to choose who is on the covers.</p>
+  const one = ready.people.find(p => p.id === picked[picked.length - 1]) ?? can[0]
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-[13px] font-bold">{can.length === 1 ? '1 person to put on covers' : `${can.length} people to put on covers`}</p>
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(84px,1fr))] gap-2">
+        {can.map(p => {
+          const sel = picked.includes(p.id)
+          return (
+            <button key={p.id} type="button" aria-pressed={sel} aria-label={p.auto ? 'The person speaking' : 'A person in the clip'} onClick={() => setPicked(x => (sel ? x.filter(y => y !== p.id) : [...x, p.id]))}
+              className="relative block w-full aspect-square rounded-xl overflow-hidden" style={{ boxShadow: sel ? '0 0 0 3px #c8ff00' : `0 0 0 1px ${fg(0.14)}` }}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={p.face} alt="" className="w-full h-full object-cover" />
+              {p.auto && <span className="absolute left-1 bottom-1 px-1.5 py-0.5 rounded-md text-[9.5px] font-bold" style={{ background: 'rgba(0,0,0,0.7)', color: '#fff' }}>Speaking</span>}
+              {sel && <span className="absolute right-1 top-1 w-5 h-5 rounded-full grid place-items-center text-[11px] font-black" style={{ background: '#c8ff00', color: '#000' }}>✓</span>}
+            </button>
+          )
+        })}
+      </div>
+      <button type="button" disabled={!n || n > 5 || ready.more} onClick={() => void s.paintPeople(picked)}
+        className="w-full h-10 rounded-lg text-[13px] font-bold text-black bg-[#c8ff00] hover:bg-[#d4ff3d] disabled:opacity-50 inline-flex items-center justify-center gap-2">
+        {ready.more && <Spinner />}{ready.more ? 'Painting covers…' : !n ? 'Pick someone' : n > 5 ? 'Up to 5 people' : n === 1 ? 'Paint covers with this person' : `Paint covers with these ${n}`}
+      </button>
+      <p className="text-[11.5px] leading-snug" style={{ color: fg(0.6) }}>Up to 2 new covers, after the ones you have. It takes a few minutes.</p>
+      {FRAME_STRIP && <FramesOf key={one.id} clipId={ready.clip_id} person={one} />}
     </div>
   )
 }

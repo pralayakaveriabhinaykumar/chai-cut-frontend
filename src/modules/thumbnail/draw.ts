@@ -31,6 +31,9 @@ export const stickerUrl = (name: string) => `/thumbnail/stickers/${name}.webp`
  */
 async function designLooks(t: ThumbReady, choice: ThumbChoice | null, who: string | null | undefined): Promise<Map<number, DesignLook>> {
   const looks = await Promise.all((t.plan.designs ?? []).slice(0, MAX_DESIGNS).map(asDrawn).map(async (d: Design, i): Promise<[number, DesignLook]> => {
+    // (painted: the people are in the picture)
+    // (its picture asked for once more when it does not come: a title on a plain colour is no cover)
+    if (d.paint) return [DESIGN_BASE + i, { d, people: [], bg: null, frame: await picture(d.paint.url) ?? await picture(d.paint.url) }]
     const crew = who ? [{ ...(d.people[0] ?? { side: 'center' as const, size: 'big' as const }), who, photo: who === (choice?.who ?? null) ? choice?.photo ?? 0 : 0 }] : d.people
     const people = (await Promise.all(crew.map(async m => {
       // (a pick not cut out: left off, never the one talking twice)
@@ -61,10 +64,13 @@ export async function loadCover(t: ThumbReady, choice: ThumbChoice | null, who: 
   const keys = [...new Set(items.flatMap(i => i.key ?? []))]
   // (fonts of the list a line was set in)
   const families = Object.values(choice?.custom ?? {}).flatMap(c => Object.values(c.o).flatMap(v => v.font ?? []))
+    .concat((t.plan.designs ?? []).flatMap(d => d.paint?.rows.map(r => r.font) ?? []))
   const [person, bg, logo, stickers, photos, designs] = await Promise.all([
     picture(photo?.url), picture(photo?.bg), picture(null), Promise.all(names.map(n => picture(stickerUrl(n)))),
     Promise.all(keys.map(k => picture(t.uploads[k]))), designLooks(t, choice, who), loadFonts([...Object.values(texts), ...items.map(i => i.text ?? '')]), loadFamilies(families, Object.values(texts)),
   ])
+  const missing = [...designs.values()].filter(l => l.d.paint && !l.frame).length
+  if (missing && missing === designs.size) throw new Error('The covers could not be loaded. Check your connection and try again.')
   if (photo && !person) throw new Error('The photo could not be loaded. Check your connection and try again.')
   return { photo, person, bg, logo, brand: t.brand, texts, sticker, designs, photos: new Map(keys.flatMap((k, i) => (photos[i] ? [[k, photos[i]!] as const] : []))), stickers: new Map(names.flatMap((n, i) => (stickers[i] ? [[n, stickers[i]!] as const] : []))) }
 }
@@ -79,13 +85,21 @@ export function drawCover(canvas: HTMLCanvasElement, cover: Cover, style: number
   const pen = new Pen(c, width / W, cover, custom)
   const look = cover.designs?.get(style)
   // (no design of that number: nothing drawn; the 20 pre-built styles are gone, 2026-12-19)
-  if (look) drawDesign(pen, look)
+  if (look?.d.paint && !look.frame) {
+    c.fillStyle = '#0b0b0d'; c.fillRect(0, 0, width, height)
+    c.fillStyle = 'rgba(255,255,255,.7)'; c.font = `600 ${Math.round(width * .055)}px sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle'
+    c.fillText('This cover didn’t load', width / 2, height / 2)
+    return []
+  }
+  if (look) drawDesign(pen, look, style - DESIGN_BASE)
   else { c.fillStyle = '#0b0b0d'; c.fillRect(0, 0, width, height) }
   return pen.finish()
 }
 
 /** The picture to save: 1080 x 1920 JPG */
 export async function coverFile(cover: Cover, style: number, custom?: Custom): Promise<Blob> {
+  const look = cover.designs?.get(style)
+  if (look?.d.paint && !look.frame) throw new Error('This cover’s picture didn’t load. Check your connection, close this and open it again.')
   const canvas = document.createElement('canvas')
   drawCover(canvas, cover, style, W, custom)
   const blob = await new Promise<Blob | null>(done => canvas.toBlob(done, 'image/jpeg', .93))

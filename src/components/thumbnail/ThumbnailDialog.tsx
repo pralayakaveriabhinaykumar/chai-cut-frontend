@@ -6,8 +6,8 @@ import { Spinner } from '@/components/ui/spinner'
 import { usePolling } from '@/lib/usePolling'
 import { coverFile, freeLayers, loadCover, stickerUrl } from '@/modules/thumbnail/draw'
 import type { Cover } from '@/modules/thumbnail/pen'
-import { COVER_PICTURES, fieldsOf, MAX_TEXT, photosOf, STICKERS, styleName, styleOrder, TEXT_FIELDS, textsOf, type TextField, type ThumbChoice, type ThumbState } from '@/modules/thumbnail/types'
-import { api, Card, drawnFrom, EMPTY, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, hasCovers, noCovers, ThumbnailIcon, why, type ThumbClip } from './shared'
+import { COVER_PICTURES, designOf, fieldsOf, MAX_TEXT, photosOf, STICKERS, styleName, styleOrder, TEXT_FIELDS, textsOf, type TextField, type ThumbChoice, type ThumbState } from '@/modules/thumbnail/types'
+import { api, Card, drawnFrom, NOT_REMADE, REMAKING, EMPTY, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, hasCovers, noCovers, ThumbnailIcon, why, type ThumbClip } from './shared'
 
 export { ThumbnailIcon, type ThumbClip } from './shared'
 
@@ -45,7 +45,19 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo, onCustomi
   const ready = state?.status === 'done' ? state : null
   const choice = choices[clip.id] ?? ready?.choice ?? EMPTY
 
-  const take = useCallback((list: ThumbState[]) => setStates(old => ({ ...old, ...Object.fromEntries(list.map(s => [s.clip_id, s])) })), [])
+  const seen = useRef<Record<string, ThumbState>>({}), unsaved = useRef(new Map<string, ThumbChoice>())
+  const take = useCallback((list: ThumbState[]) => {
+    // (made again: the changes were the old covers', which stay until the first new one is there; user 2026-12-22)
+    for (const s of list) {
+      const was = seen.current[s.clip_id]
+      if (was?.status === 'done' && s.status === 'done') {
+        if (was.set !== s.set) { unsaved.current.delete(s.clip_id); setChoices(({ [s.clip_id]: _, ...rest }) => rest) }
+        else if (was.remaking && !s.remaking) setError(NOT_REMADE)
+      }
+      seen.current[s.clip_id] = s
+    }
+    setStates(old => ({ ...old, ...Object.fromEntries(list.map(s => [s.clip_id, s])) }))
+  }, [])
   const start = useCallback(async (which: string[], again = false) => {
     setError(null)
     try { take(await makeThumbs(which, again)) } catch (e) { setError(why(e)) }
@@ -91,9 +103,8 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo, onCustomi
   }, [drawn, clip.id])
 
   // Kept a moment after the last change
-  const unsaved = useRef(new Map<string, ThumbChoice>())
   const flush = useCallback(() => {
-    const all = [...unsaved.current].map(([id, c]) => keepChoice(id, c).catch(() => {}))
+    const all = [...unsaved.current].map(([id, c]) => { const s = seen.current[id]; return keepChoice(id, c, s?.status === 'done' ? s.set : undefined).catch(() => {}) })
     unsaved.current.clear()
     return Promise.all(all)
   }, [])
@@ -114,6 +125,8 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo, onCustomi
   const all = more
   const texts = ready ? textsOf(ready.plan, choice, ready.brand) : null
   const fields = ready && picked ? fieldsOf(ready.plan, picked) : []
+  // (painted: its people are in the picture, no photo or sticker to choose)
+  const painted = !!ready && !!designOf(ready.plan, picked)?.paint
   const pickedRef = useRef(picked)
   pickedRef.current = picked
   // A tap picks the cover; a tap on the picked one goes to its words
@@ -135,9 +148,8 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo, onCustomi
     if (changed && !sure) { setSure(true); return }
     setSure(false)
     setBusy('again')
-    // What was typed belongs to the old words
-    unsaved.current.delete(clip.id)
-    setChoices(({ [clip.id]: _, ...rest }) => rest)
+    // (the old covers stay as they are, with what was typed, until the first new one is there)
+    await flush()
     await start([clip.id], true)
     setBusy(null)
   }
@@ -193,7 +205,7 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo, onCustomi
             <div role="status" className="min-h-[300px] flex flex-col items-center justify-center gap-3 text-center">
               <Spinner />
               <p className="text-sm font-semibold">Making your covers</p>
-              <p className="text-[13px] text-white/60">Finding the best line and the best photo. Usually under a minute.</p>
+              <p className="text-[13px] text-white/60">Cutting out the people, then painting the covers: a few minutes. You can close this and come back.</p>
             </div>
           )}
           {note && note !== 'busy' && (
@@ -216,6 +228,8 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo, onCustomi
                   <Card key={id} cover={cover} style={id} name={styleName(ready!.plan, id)} custom={choice.custom?.[id]} on={id === picked} first={id === picked} onPick={pick} />
                 ))}
               </div>
+              {ready.remaking && <p role="status" className="-mt-3 flex items-center gap-2 text-[12px] text-white/70"><Spinner />{REMAKING}</p>}
+              {order.length > 0 && ready.more && !ready.remaking && painted && <p role="status" className="-mt-3 flex items-center gap-2 text-[12px] text-white/60"><Spinner />More covers are being painted…</p>}
               {!order.length && <p role="status" className="text-sm text-white/75 leading-relaxed">{ready.more ? 'Designing covers for this clip…' : noCovers(ready)}</p>}
 
               <div className="grid gap-5 lg:grid-cols-[1.2fr_1fr]">
@@ -229,7 +243,7 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo, onCustomi
                     </label>
                   ))}
                 </div>
-                <div className="min-w-0 flex flex-col gap-4">
+                {!painted && <div className="min-w-0 flex flex-col gap-4">
                   <div className="flex flex-col gap-2">
                     <h3 className="text-[13px] font-semibold flex items-center gap-2">Photo{ready.more && <span className="flex items-center gap-1.5 font-normal text-[12px] text-white/50"><Spinner />more coming</span>}</h3>
                     <div className="flex gap-2">
@@ -257,7 +271,7 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo, onCustomi
                       })}
                     </div>
                   </div>
-                </div>
+                </div>}
               </div>
             </>
           )}
@@ -266,7 +280,7 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo, onCustomi
         {(error || ready || doneCount > 1) && (
           <footer className="shrink-0 flex flex-wrap items-center justify-end gap-2 px-4 sm:px-5 py-3" style={{ borderTop: `1px solid ${line}` }}>
             {error ? <p role="alert" className="mr-auto text-[13px]" style={{ color: '#f87171' }}>{error}{!state && <button type="button" onClick={() => start(ids)} className="ml-2 underline">Try again</button>}</p>
-              : sure ? <p className="mr-auto text-[12px] text-white/60">New words and photos replace these, and your changes go. Press Make again to go on.</p>
+              : sure ? <p className="mr-auto text-[12px] text-white/60">New covers take the place of these when they are ready, and your changes go. Press Make again to go on.</p>
               : ready?.changed && <p className="mr-auto text-[12px] text-white/60">The clip was trimmed since. Make again for new words and photos.</p>}
             {ready && <button type="button" disabled={!!busy || ready.more} onClick={again} className={quiet} style={{ border: `1px solid ${line}` }}>{busy === 'again' && <Spinner />}Make again</button>}
             {ready && onCustomize && <button type="button" disabled={!!busy} onClick={customize} className={quiet} style={{ border: `1px solid ${line}` }}>{busy === 'open' && <Spinner />}Customize</button>}

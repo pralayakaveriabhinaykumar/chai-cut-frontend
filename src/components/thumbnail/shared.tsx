@@ -25,7 +25,8 @@ export const why = (e: unknown) => (e instanceof Error ? e.message : 'Something 
 /** The Thumbnail button's call: starts the clips without one, gives back the others. `text`: typed words, for a clip with no captions */
 export const makeThumbs = (ids: string[], again = false, text?: Rows, lang?: ThumbLang) => api<{ clips: ThumbState[] }>('/api/clips/thumbnails', { method: 'POST', body: JSON.stringify({ clip_ids: ids, again, text, lang }) }).then(d => d.clips)
 export const readThumbs = (ids: string[]) => api<{ clips: ThumbState[] }>(`/api/clips/thumbnails?ids=${ids.join(',')}`).then(d => d.clips)
-export const keepChoice = (clipId: string, c: ThumbChoice) => fetch(`/api/clips/${clipId}/thumbnail`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(c), keepalive: JSON.stringify(c).length < 60_000 })
+/** `set`: the covers the changes are for (made again meanwhile: they are not put on the new ones) */
+export const keepChoice = (clipId: string, c: ThumbChoice, set?: string) => fetch(`/api/clips/${clipId}/thumbnail`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...c, set }), keepalive: JSON.stringify(c).length < 60_000 })
 
 export const fileName = (title: string) => `${title.replace(/[\\/:*?"<>|\n]+/g, ' ').trim().slice(0, 80) || 'Clip'} - cover.jpg`
 /** Saves pictures: phones get their share sheet (Save to Photos), computers a download each */
@@ -50,12 +51,15 @@ export const hasCovers = (t: ThumbReady) => styleOrder(t.plan).length > 0
 export const noCovers = (t: ThumbReady) => (t.photos[0]?.scene && !t.people.some(p => !p.auto)
   ? 'No clean cut-out of anyone was found in this clip, so it has no covers.'
   : 'The covers could not be designed this time. Press Make again.')
+/** While covers are made again, and when none came */
+export const REMAKING = 'New covers are being made. These stay until the first one is ready.'
+export const NOT_REMADE = 'New covers couldn’t be made this time. Your covers are as they were.'
 export const isCustom = (c: Custom | undefined) => !!c && (c.items.length > 0 || Object.keys(c.o).length > 0)
 /** What the covers are drawn from, as text: a poll gives new links to the same files, which must not redraw them */
 export const drawnFrom = (id: string, t: ThumbReady, c: ThumbChoice, who: string | null | undefined = c.who) => {
   const path = (u: string | null | undefined) => u?.split('?')[0]
   const ps = photosOf(t, who)
-  return JSON.stringify([id, who ?? null, t.plan, path((ps[c.photo] ?? ps[0]).url), c.texts, c.sticker, c.photo, path(t.brand?.logo), t.brand?.name, t.brand?.colors,
+  return JSON.stringify([id, who ?? null, { ...t.plan, designs: t.plan.designs?.map(d => ({ ...d, back: { ...d.back, url: path(d.back.url) }, ...(d.paint ? { paint: { ...d.paint, url: path(d.paint.url) } } : {}) })) }, path((ps[c.photo] ?? ps[0]).url), c.texts, c.sticker, c.photo, path(t.brand?.logo), t.brand?.name, t.brand?.colors,
     Object.values(c.custom ?? {}).flatMap(x => x.items.map(i => [i.key && path(t.uploads[i.key]), i.sticker, i.text]))])
 }
 
