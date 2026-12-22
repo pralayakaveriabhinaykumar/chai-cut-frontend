@@ -104,3 +104,13 @@ export function volumeOf(level: number): number {
   const db = ((Math.min(100, level) - 100) / 99) * LEVEL_DB
   return Math.round(10 ** (db / 20) * 10000) / 10000
 }
+
+/** What the chat says after a change is sent about the edits made in the editor (spec 008 stage 7); null: nothing to say */
+export function handEditsNote(r: { kept?: boolean; notKept?: string[]; older?: boolean }): string | null {
+  const not = r.notKept ?? []
+  const list = not.length > 1 ? `${not.slice(0, -1).join(', ')} and ${not[not.length - 1]}` : not[0]
+  if (r.kept) return not.length ? `Your edits from the editor go with this change — except ${list}: make ${not.length > 1 ? 'those' : 'it'} again after it.` : 'Your edits from the editor go with this change.'
+  if (not.length) return `${list.charAt(0).toUpperCase()}${list.slice(1)} from the editor can't go with a change: make ${not.length > 1 ? 'those' : 'it'} again after it.`
+  if (r.older) return 'This version was made before edits from the editor could go with a change: the change starts from the edit as it was made.'
+  return null
+}

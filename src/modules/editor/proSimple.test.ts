@@ -96,3 +96,13 @@ test('a level slider (0–100) that sounds even: 100 = full volume, each step th
   // tiny volumes don't go below 1 (not "off" when they are on)
   assert.equal(levelOf(0.0001), 1)
 })
+
+test('after a change is sent, the chat says what happens to the edits made in the editor', async () => {
+  const { handEditsNote } = await import('./proSimple')
+  assert.equal(handEditsNote({ kept: false, notKept: [], older: false }), null)
+  assert.equal(handEditsNote({ kept: true, notKept: [], older: false }), 'Your edits from the editor go with this change.')
+  assert.equal(handEditsNote({ kept: true, notKept: ['the new song', 'the colours of the Side card'], older: false }),
+    'Your edits from the editor go with this change — except the new song and the colours of the Side card: make those again after it.')
+  assert.equal(handEditsNote({ kept: false, notKept: ['the new song'], older: false }), 'The new song from the editor can\'t go with a change: make it again after it.')
+  assert.match(handEditsNote({ kept: false, notKept: [], older: true }) ?? '', /made before/)
+})

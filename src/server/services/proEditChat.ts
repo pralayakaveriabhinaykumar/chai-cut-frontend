@@ -14,6 +14,7 @@ import { randomUUID } from 'node:crypto'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { proEditOn } from './proEdit'
 import { chatRootOf } from '@/modules/editor/proSimple'
+import { manualFromClip, type ClipState } from '@/modules/editor/proManual'
 
 const LANGUAGES: Record<string, string> = {
   te: 'Telugu', hi: 'Hindi', ta: 'Tamil', kn: 'Kannada', ml: 'Malayalam', bn: 'Bengali', mr: 'Marathi',
@@ -255,8 +256,46 @@ export async function proEditChatOf(userId: string, clipId: string): Promise<{ c
   return { chatId: chatRootOf(rows, hit.id as string), editId: hit.id as string }
 }
 
+/**
+ * What the creator changed by hand in a finished edit's clip (spec 008 stage 7), as the worker's `manual`: the clip now
+ * vs the clip as the worker made it (clip_ai_made), by the edit's elements.json numbers. `notKept`: what a change cannot
+ * carry (said to the creator). An edit from before the made copy was kept, with edits by hand: `older` (none carried).
+ */
+export async function handEditsOf(userId: string, edit: { id: string; result: unknown }): Promise<{ manual: ManualEdits; notKept: string[]; older: boolean }> {
+  const none = { manual: {}, notKept: [] as string[], older: false }
+  const clipId = (edit.result as { clip_id?: string } | null)?.clip_id
+  if (!clipId || !UUID.test(clipId)) return none
+  const [clip] = await sql`SELECT c.id, c.video_id FROM clips c JOIN videos v ON v.id = c.video_id WHERE c.id = ${clipId} AND v.user_id = ${userId}`
+  if (!clip) return none
+  const [overlays, segments, audio, [madeRow]] = await Promise.all([
+    sql`SELECT * FROM overlays WHERE clip_id = ${clipId} ORDER BY z_index`,
+    sql`SELECT s.id, s.start_ms, s.end_ms, s.video_offset_ms, COALESCE(json_agg(jsonb_build_object('source_video_id', b.source_video_id,
+          'source_offset_ms', b.source_offset_ms, 'graphic', to_jsonb(b)->'graphic') ORDER BY b.slot_index) FILTER (WHERE b.id IS NOT NULL), '[]') AS crop_boxes
+        FROM segments s LEFT JOIN crop_boxes b ON b.segment_id = s.id WHERE s.clip_id = ${clipId} GROUP BY s.id ORDER BY s.start_ms`,
+    sql`SELECT storage_path, start_ms, end_ms, volume, muted FROM audio_tracks WHERE clip_id = ${clipId} ORDER BY start_ms`,
+    sql`SELECT made FROM clip_ai_made WHERE clip_id = ${clipId}`,
+  ])
+  const now = { overlays, segments, audio } as unknown as ClipState
+  const made = madeRow?.made as { overlays?: unknown[]; segments?: unknown[]; audio_tracks?: unknown[] } | undefined
+  if (!made?.audio_tracks) {
+    // (made before the copy was kept: hand edits can't be told apart from what the edit made — said when there are any)
+    const touched = (overlays as unknown as { graphic?: { edited?: boolean } | null }[]).some(o => o.graphic?.edited)
+    return { ...none, older: touched }
+  }
+  const obj = await r2.send(new GetObjectCommand({ Bucket: R2_BUCKET, Key: `pro_edits/${edit.id}/elements.json` })).catch(() => null)
+  const text = await obj?.Body?.transformToString().catch(() => null)
+  if (!text) return none
+  // (B-roll swapped in the editor: a stock clip or an upload in this account's videos)
+  const ids = [...new Set((segments as unknown as { crop_boxes: { source_video_id: string | null }[] }[]).flatMap(s => s.crop_boxes.map(b => b.source_video_id)).filter((x): x is string => !!x))]
+  const keys = new Map<string, string>()
+  if (ids.length) for (const v of await sql`SELECT id, storage_path FROM videos WHERE user_id = ${userId} AND id = ANY(${ids}) AND storage_path IS NOT NULL`) keys.set(v.id as string, v.storage_path as string)
+  const r = manualFromClip(JSON.parse(text), { overlays: made.overlays ?? [], segments: made.segments ?? [], audio: made.audio_tracks ?? [] } as unknown as ClipState, now,
+    { mainVideoId: clip.video_id as string, userId, keyOf: id => keys.get(id) ?? null })
+  return { manual: cleanManual(r.manual), notKept: r.notKept, older: false }
+}
+
 /** The next message: a change to the chat's latest finished edit */
-export async function sendChange(userId: string, chatId: string, prompt: string): Promise<{ id: string }> {
+export async function sendChange(userId: string, chatId: string, prompt: string): Promise<{ id: string; kept: boolean; notKept: string[]; older: boolean }> {
   guard()
   const change = clean(prompt)
   if (!change) fail('Say what to change.', 400)
@@ -269,10 +308,15 @@ export async function sendChange(userId: string, chatId: string, prompt: string)
   const language = await languageOf(ids[0])
   const [v] = await sql`SELECT title FROM videos WHERE id = ${ids[0]}`
   const about = `${language}, one speaker talking to camera${ids.length > 1 ? ` (${ids.length} takes)` : ''}${v?.title ? `: ${v.title}` : ''}`
+  // (what the creator changed by hand in this version's clip goes with the change: kept, not lost — spec 008 stage 7)
+  const hand = await handEditsOf(userId, last! as unknown as { id: string; result: unknown })
+    .catch(e => { console.warn('[pro-edit] hand edits not read:', e instanceof Error ? e.message : e); return { manual: {} as ManualEdits, notKept: [] as string[], older: false } })
+  const kept = Object.keys(hand.manual).length > 0
   const [job] = await sql`INSERT INTO pro_edit_jobs (video_id, user_id, prompt, video_ids, parent_id)
     VALUES (${ids[0]}, ${userId}, ${change}, ${sql.json(ids as never)}, ${last!.id}) RETURNING id`
-  await queue({ pro_edit_job_id: job.id, video_id: ids[0], user_id: userId, language, about, style: change, parent_id: last!.id, ...(ids.length > 1 ? { video_ids: ids } : {}) })
-  return { id: job.id as string }
+  await queue({ pro_edit_job_id: job.id, video_id: ids[0], user_id: userId, language, about, style: change, parent_id: last!.id,
+    ...(kept ? { manual: hand.manual } : {}), ...(ids.length > 1 ? { video_ids: ids } : {}) })
+  return { id: job.id as string, kept, notKept: hand.notKept, older: hand.older }
 }
 
 // ── The edit screen: a finished edit changed by hand (captions, graphics' words, B-roll, music, end card) ──────────
@@ -288,9 +332,12 @@ export interface Elements {
 export interface ManualEdits {
   captions?: { from: number; to: number; text: string }[]
   graphics?: { n: number; off?: boolean; fields?: Record<string, string> }[]
-  /** own_key: the creator's own clip in that shot's place (an upload under pro_edit_clips/<user>/) */
+  /** own_key: the creator's own clip in that shot's place (an upload under pro_edit_clips/<user>/, or from the editor a
+   *  stock clip / upload in their videos, raw/<user>/) */
   broll?: { n: number; off: boolean; own_key?: string }[]
-  music?: { on?: boolean; volume_db?: number }
+  /** adjust_db / file_key / sounds: from the editor, carried through a chat change (spec 008 stage 7) */
+  music?: { on?: boolean; volume_db?: number; adjust_db?: number; file_key?: string }
+  sounds?: { on?: boolean; adjust_db?: number }
   end_card?: { off?: boolean; text?: string; subtitle?: string; cta?: string }
 }
 
@@ -332,7 +379,14 @@ function cleanManual(m: unknown): ManualEdits {
     ? [{ n: b.n as number, off: b.off as boolean, ...(typeof b?.own_key === 'string' && b.own_key.length < 300 ? { own_key: b.own_key } : {}) }] : [])
   if (o.music && typeof o.music === 'object') {
     const mu = o.music as Record<string, unknown>
-    out.music = { ...(typeof mu.on === 'boolean' ? { on: mu.on } : {}), ...(typeof mu.volume_db === 'number' && Number.isFinite(mu.volume_db) ? { volume_db: Math.max(-36, Math.min(-12, mu.volume_db)) } : {}) }
+    out.music = { ...(typeof mu.on === 'boolean' ? { on: mu.on } : {}), ...(typeof mu.volume_db === 'number' && Number.isFinite(mu.volume_db) ? { volume_db: Math.max(-36, Math.min(-12, mu.volume_db)) } : {}),
+      ...(typeof mu.adjust_db === 'number' && Number.isFinite(mu.adjust_db) ? { adjust_db: Math.max(-20, Math.min(20, Math.round(mu.adjust_db))) } : {}),
+      ...(typeof mu.file_key === 'string' && mu.file_key.length < 300 ? { file_key: mu.file_key } : {}) }
+  }
+  if (o.sounds && typeof o.sounds === 'object') {
+    const so = o.sounds as Record<string, unknown>
+    out.sounds = { ...(typeof so.on === 'boolean' ? { on: so.on } : {}),
+      ...(typeof so.adjust_db === 'number' && Number.isFinite(so.adjust_db) ? { adjust_db: Math.max(-20, Math.min(20, Math.round(so.adjust_db))) } : {}) }
   }
   if (o.end_card && typeof o.end_card === 'object') {
     const e = o.end_card as Record<string, unknown>
