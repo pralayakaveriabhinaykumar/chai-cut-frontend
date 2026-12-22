@@ -70,3 +70,14 @@ test('a block on the Simple timeline: its place in % of the video; a very short 
   assert.deepEqual(spanPct(-500, 2000, 100000), [0, 2])
   assert.deepEqual(spanPct(0, 1000, 0), [0, 0])
 })
+
+test('a Pro edit audio track is music (the song under it) or a sound effect (short, at a graphic), named from its file', async () => {
+  const { audioKind, soundName } = await import('./proSimple')
+  assert.equal(audioKind(107933), 'music')
+  assert.equal(audioKind(1500), 'sound')
+  assert.equal(audioKind(5000), 'music')                     // (5 s and up: a piece of music)
+  assert.equal(soundName('pro_edits/0ce/edit/67_page-turn.wav'), 'page turn')
+  assert.equal(soundName('pro_edits/0ce/edit/72_sweep-long.wav'), 'sweep long')
+  assert.equal(soundName('music/uploads/My Song.mp3'), 'My Song')
+  assert.equal(soundName(''), 'sound')
+})

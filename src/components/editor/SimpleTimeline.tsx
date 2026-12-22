@@ -7,13 +7,13 @@
 import { memo, useRef } from 'react'
 import { spanPct } from '@/modules/editor/proSimple'
 
-export type SimpleRowId = 'words' | 'graphics' | 'broll' | 'music'
+export type SimpleRowId = 'words' | 'graphics' | 'broll' | 'music' | 'sounds'
 export type SimpleBlock = { key: string; start: number; end: number; label?: string }
 export type SimpleRow = { id: SimpleRowId; label: string; blocks: SimpleBlock[] }
 
 const ROW_H = 30
 const LABEL_W = 76
-const COLOURS: Record<SimpleRowId, string> = { words: '200 255 0', graphics: '96 165 250', broll: '251 146 60', music: '192 132 252' }
+const COLOURS: Record<SimpleRowId, string> = { words: '200 255 0', graphics: '96 165 250', broll: '251 146 60', music: '192 132 252', sounds: '45 212 191' }
 const clock = (ms: number) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }
 
 export const SimpleTimeline = memo(function SimpleTimeline({ totalMs, nowMs, rows, picked, onSeek, onPick }: {

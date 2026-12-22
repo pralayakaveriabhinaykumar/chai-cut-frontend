@@ -78,7 +78,7 @@ import { BrandCaptionLooks } from '@/components/brand/BrandCaptionLooks'
 import { setBrandPalette, setBrandLock } from '@/components/editor/brandPalette'
 import { setBrandFonts, ensureBrandFont } from '@/components/editor/brandFonts'
 import { EditorTour, hasSeenEditorTour } from '@/components/editor/EditorTour'
-import { isProEditTitle, isSimplePro, sceneAt, sceneShape, SIMPLE_TOOLS, simpleHint, simpleLabel, type ToolId } from '@/modules/editor/proSimple'
+import { audioKind, soundName, isProEditTitle, isSimplePro, sceneAt, sceneShape, SIMPLE_TOOLS, simpleHint, simpleLabel, type ToolId } from '@/modules/editor/proSimple'
 import { captionLines as proCaptionLines, isCaptionGraphic, lineAt, setLineText, type CaptionLine } from '@/modules/editor/proWords'
 import { WordsPanel, type WordsFocus } from '@/components/editor/WordsPanel'
 import { brollAt, brollItems, partsAfterSwap, swapLength, type BrollItem } from '@/modules/editor/proBroll'
@@ -7903,7 +7903,15 @@ export function EditorShell({
       ...sceneGraphics.map(sg => ({ key: `s:${sg.videoId}`, start: sg.start_ms, end: sg.end_ms, label: graphicName(sg.graphic.spec) })),
     ] },
     { id: 'broll', label: 'B-roll', blocks: brollList.map(b => ({ key: b.ids[0], start: b.start_ms, end: b.end_ms, label: `B-roll ${b.n}` })) },
-    { id: 'music', label: 'Music', blocks: audioTracks.map(t => ({ key: t.id, start: t.start_ms, end: t.end_ms ?? Math.min(clipLengthMs, t.start_ms + (musicDurations[t.id] ?? clipLengthMs)), label: 'Music' })) },
+    ...(() => {
+      // (the song under the video, and the short sound effects at the graphics: rows of their own)
+      const tracks = audioTracks.map(t => ({ t, end: t.end_ms ?? Math.min(clipLengthMs, t.start_ms + (musicDurations[t.id] ?? clipLengthMs)) }))
+      const music = tracks.filter(x => audioKind(x.end - x.t.start_ms) === 'music'), sounds = tracks.filter(x => audioKind(x.end - x.t.start_ms) === 'sound')
+      return [
+        { id: 'music' as const, label: 'Music', blocks: music.map(x => ({ key: x.t.id, start: x.t.start_ms, end: x.end, label: 'Music' })) },
+        ...(sounds.length ? [{ id: 'sounds' as const, label: 'Sounds', blocks: sounds.map(x => ({ key: x.t.id, start: x.t.start_ms, end: x.end, label: soundName(x.t.storage_path) })) }] : []),
+      ]
+    })(),
   ]), [simple, wordLines, overlays, sceneGraphics, brollList, audioTracks, musicDurations, clipLengthMs])
   /** A block on the Simple timeline clicked: it opens in its panel, the playhead on it */
   function pickSimpleBlock(row: SimpleRowId, key: string, b: SimpleBlock) {
@@ -7917,7 +7925,7 @@ export function EditorShell({
       pickGraphic({ kind: key.startsWith('s:') ? 'scene' : 'overlay', id: key.slice(2), start_ms: b.start, end_ms: b.end })
     } else if (row === 'broll') {
       seekToMs(b.start + Math.min(500, (b.end - b.start) / 2)); setBrollPick(key); openSettings('media')
-    } else { seekToMs(b.start); openSettings('music') }
+    } else { seekToMs(b.start); openSettings('music') }   // (music and sounds: Stage 6's Music panel)
   }
 
   /** A section picked: its card in the Format panel shows its contents (opened on a double tap on the timeline) */

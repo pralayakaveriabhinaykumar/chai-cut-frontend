@@ -77,3 +77,15 @@ export function spanPct(startMs: number, endMs: number, totalMs: number, minPct 
   const left = Math.min((a / totalMs) * 100, 100 - w)
   return [r(Math.max(0, left)), r(w)]
 }
+
+/** A track under the video: music (the song, 5 s and longer) or a sound effect (a short whoosh / page turn at a graphic) */
+export function audioKind(lengthMs: number): 'music' | 'sound' {
+  return lengthMs >= 5000 ? 'music' : 'sound'
+}
+
+/** A sound's name from its file: "67_page-turn.wav" → "page turn" */
+export function soundName(path: string): string {
+  const file = String(path ?? '').split('/').pop() ?? ''
+  const name = file.replace(/\.[a-z0-9]+$/i, '').replace(/^\d+_/, '').replace(/[-_]+/g, ' ').trim()
+  return name || 'sound'
+}
