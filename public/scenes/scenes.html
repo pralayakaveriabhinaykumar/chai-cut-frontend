@@ -657,8 +657,8 @@ T.side_card = (d, dur) => {
   const r = band({ position: d.position || 'top', place: d.place })
   const c = el('div', 'card'); Object.assign(c.style, { width: px(940), padding: `${px(34)} ${px(42)}`, display: 'flex', flexDirection: 'column', gap: px(18) })
   // (user, 11 Dec 2026: the cards' words were too small to read on a phone — title 66, lines 50 at 1080 wide)
-  const ti = el('div', 'head', d.title || ''); ti.style.fontSize = px(66); ti.style.textAlign = 'left'
-  c.append(ti)
+  // (no heading: none drawn — an empty one left a gap above the lines)
+  if (d.title) { const ti = el('div', 'head', d.title); ti.style.fontSize = px(66); ti.style.textAlign = 'left'; c.append(ti) }
   const ls = (d.lines || []).slice(0, 3).map(x => {
     const it = typeof x === 'string' ? { text: x } : x
     const row = el('div'); Object.assign(row.style, { display: 'flex', alignItems: 'center', gap: px(16) })
