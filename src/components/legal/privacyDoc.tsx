@@ -6,7 +6,7 @@ import { EmailLink } from '@/components/ui/email-link'
 
 // Privacy Policy: its words, shared by its page (app/privacy) and the popup in the profile menu
 // (components/ui/account-menu.tsx) — one place to change them.
-const UPDATED = 'December 18, 2026'
+const UPDATED = 'December 22, 2026'
 const mail = <EmailLink />
 
 // The services named in "Sharing of Information" must stay in step with the code (src/lib, src/server/services).
@@ -24,7 +24,7 @@ export const privacyCards: LegalCard[] = [
   {
     icon: Share2,
     title: 'Sharing of Information',
-    body: <>Your videos and clips are private to your account and are only published if you download and post them yourself, or if you post them to a YouTube or Instagram account you have connected. We never sell your personal data to third parties. Information is only shared with trusted service providers who process it on our behalf to run Shortcut: Cloudflare (storing your videos and clips), our database host (account and project data), Sarvam AI (turning the speech in your videos into text), Google Gemini and Anthropic Claude (AI that reads your transcripts to pick moments and write captions), Resend (sending email codes), Pexels and Pixabay (the stock video search words you type), and Google Analytics (how the website is used, as described under Cookies &amp; Tracking). We may also share information when the law requires it or to protect the rights and safety of our users.</>,
+    body: <>Your videos and clips are private to your account and are only published if you download and post them yourself, or if you post them to a YouTube or Instagram account you have connected. We never sell your personal data to third parties. Information is only shared with trusted service providers who process it on our behalf to run Shortcut: Cloudflare (storing your videos and clips), our hosting providers (the servers that process your videos, and our database with your account and project data), Google Gemini, Google’s AI (it receives the sound of your videos, the text of what is said and, for some clips, still pictures from them, to write your captions, titles and hashtags and to pick the moments for your clips), Anthropic Claude (AI that reads the text of what is said for some editing features), Resend (sending email codes), Razorpay (payments for paid plans), Expo (delivering notifications in our mobile app), Pixabay, Coverr, Unsplash and Wikimedia Commons (only the search words for stock videos and photos), and Google Analytics (how the website is used, as described under Cookies &amp; Tracking). In our mobile app we ask for your permission before any part of a video is sent to AI. We may also share information when the law requires it or to protect the rights and safety of our users.</>,
   },
   {
     icon: Link2,
