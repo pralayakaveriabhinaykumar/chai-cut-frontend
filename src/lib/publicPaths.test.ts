@@ -45,3 +45,12 @@ test('sign-in pages are matched by their own path only', () => {
   assert.equal(isAuthPage('/loginx'), false)
   assert.equal(isAuthPage('/dashboard'), false)
 })
+
+test('a replaced sign-in goes back to the public page it was on, else to Login (never to another site)', async () => {
+  const { afterSignedOut, isPublicPage } = await import('./publicPaths')
+  assert.equal(afterSignedOut('/privacy'), '/privacy')
+  assert.equal(afterSignedOut('/terms?x=1#a'), '/terms')
+  assert.equal(afterSignedOut('/'), '/')
+  for (const bad of [null, undefined, '', '/dashboard', '/videos/1', 'https://evil.example/privacy', '//evil.example/privacy', '/\\evil', '/privacyx']) assert.equal(afterSignedOut(bad as string), '/login', String(bad))
+  assert.equal(isPublicPage('/privacy'), true); assert.equal(isPublicPage('/dashboard'), false); assert.equal(isPublicPage('/anything'), false)
+})

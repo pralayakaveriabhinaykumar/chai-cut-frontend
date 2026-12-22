@@ -3,7 +3,7 @@
 import { SessionProvider, useSession } from 'next-auth/react'
 import { useRouter, usePathname, useSelectedLayoutSegment } from 'next/navigation'
 import { useEffect } from 'react'
-import { needsSignIn } from '@/lib/publicPaths'
+import { isPublicPage, needsSignIn } from '@/lib/publicPaths'
 import { BrandKitDialogHost } from '@/components/brand/BrandKitDialog'
 import { GoogleAnalytics } from '@/components/analytics/GoogleAnalytics'
 import { LastSeenPing } from '@/components/LastSeenPing'
@@ -22,7 +22,8 @@ function SessionWatcher() {
   useEffect(() => {
     // The account signed in on another device: this one is signed out (a full page load, so the
     // route can clear the cookie)
-    if (replaced) { window.location.replace('/api/auth/signed-out'); return }
+    // (on a public page, e.g. the Privacy Policy, it stays there: only the old sign-in goes)
+    if (replaced) { window.location.replace(isPublicPage(pathname) ? `/api/auth/signed-out?to=${encodeURIComponent(pathname)}` : '/api/auth/signed-out'); return }
     // (only from the signed-in parts of the site: an address that isn't a page stays on Page not found)
     if (status === 'unauthenticated' && needsSignIn(pathname) && shown !== 'launch') {
       router.replace('/login')

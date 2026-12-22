@@ -20,3 +20,17 @@ export const isAuthPage = (pathname: string) => AUTH_PAGES.some(p => under(pathn
 
 /** Whether a signed-out visitor at this address should be sent to sign in */
 export const needsSignIn = (pathname: string) => SIGNED_IN_AREAS.some(a => under(pathname, a))
+
+/** A page anyone may open (the home page only as itself, the others with what is under them) */
+export const isPublicPage = (pathname: string) => PUBLIC_PATHS.some(p => (p === '/' ? pathname === '/' : under(pathname, p)))
+
+/**
+ * Where a browser goes once its sign-in was replaced (api/auth/signed-out): back to the public page it was on
+ * (user, 2026-12-22: the app's Privacy Policy link opened in a browser holding an old QA sign-in landed on Login
+ * instead of the policy), else Login. Only a path on this site, never another address.
+ */
+export function afterSignedOut(to: string | null | undefined): string {
+  if (!to || !to.startsWith('/') || to.startsWith('//') || to.includes('\\')) return '/login'
+  const path = to.split(/[?#]/)[0]
+  return isPublicPage(path) ? path : '/login'
+}
