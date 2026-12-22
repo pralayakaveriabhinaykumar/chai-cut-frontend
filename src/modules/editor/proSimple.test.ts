@@ -81,3 +81,18 @@ test('a Pro edit audio track is music (the song under it) or a sound effect (sho
   assert.equal(soundName('music/uploads/My Song.mp3'), 'My Song')
   assert.equal(soundName(''), 'sound')
 })
+
+test('a level slider (0–100) that sounds even: 100 = full volume, each step the same change in loudness, 0 = silent', async () => {
+  const { levelOf, volumeOf } = await import('./proSimple')
+  assert.equal(levelOf(1), 100)
+  assert.equal(levelOf(0), 0)
+  assert.equal(volumeOf(0), 0)
+  assert.equal(volumeOf(100), 1)
+  // the Pro edit's song under speech (0.038, about -28 dB) sits a little under half way — not at "4 %"
+  const l = levelOf(0.038)
+  assert.ok(l > 35 && l < 50, `level ${l}`)
+  // round trip
+  for (const v of [0.038, 0.2, 0.5]) assert.ok(Math.abs(volumeOf(levelOf(v)) - v) / v < 0.05, String(v))
+  // tiny volumes don't go below 1 (not "off" when they are on)
+  assert.equal(levelOf(0.0001), 1)
+})

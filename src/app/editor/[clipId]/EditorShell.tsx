@@ -83,6 +83,7 @@ import { captionLines as proCaptionLines, isCaptionGraphic, lineAt, setLineText,
 import { WordsPanel, type WordsFocus } from '@/components/editor/WordsPanel'
 import { brollAt, brollItems, partsAfterSwap, swapLength, type BrollItem } from '@/modules/editor/proBroll'
 import { SimpleBrollPanel } from '@/components/editor/SimpleBrollPanel'
+import { SimpleMusicPanel } from '@/components/editor/SimpleMusicPanel'
 import { SimpleTimeline, type SimpleBlock, type SimpleRow, type SimpleRowId } from '@/components/editor/SimpleTimeline'
 import { FrameAddMenu, addChoices, type AddChoice } from '@/components/editor/FrameAddMenu'
 import { createFrameMediaPool } from '@/modules/editor/frameMedia'
@@ -7913,6 +7914,29 @@ export function EditorShell({
       ]
     })(),
   ]), [simple, wordLines, overlays, sceneGraphics, brollList, audioTracks, musicDurations, clipLengthMs])
+  // Simple Pro mode's Music (spec 008 stage 6): the song under the video and the short sound effects
+  const simpleAudio = useMemo(() => {
+    if (!simple) return { song: null, sounds: [] as AudioTrack[] }
+    const own = audioTracks.filter(t => !isMainAudio(t) && !isVoiceTrack(t))
+    const len = (t: AudioTrack) => (t.end_ms ?? Math.min(clipLengthMs, t.start_ms + (musicDurations[t.id] ?? clipLengthMs))) - t.start_ms
+    return { song: own.find(t => audioKind(len(t)) === 'music') ?? null, sounds: own.filter(t => audioKind(len(t)) === 'sound') }
+  }, [simple, audioTracks, musicDurations, clipLengthMs])
+  function patchTracks(ids: string[], patch: (t: AudioTrack) => Partial<AudioTrack>) {
+    const ok = ids.filter(id => !blocked({ kind: 'music', id }))
+    if (ok.length) setAudioTracks(prev => prev.map(t => (ok.includes(t.id) ? { ...t, ...patch(t) } : t)))
+  }
+  /** A song from the library under the video: in the old song's place (its time, level, fades), else from the start */
+  async function useLibrarySong(item: SoundItem) {
+    const res = await fetch('/api/audio/library/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: item.id }) })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data.error ?? 'That song could not be added. Try again.')
+    const old = simpleAudio.song
+    if (!old) { addStoredMusic(data.storage_path, data.url ?? null, 0); return }
+    if (blocked({ kind: 'music', id: old.id })) throw new Error('The music is locked. Unlock it on the timeline first.')
+    const id = crypto.randomUUID()
+    setAudioTracks(prev => prev.flatMap(t => (t.id === old.id ? [{ ...t, id, storage_path: data.storage_path, offset_ms: 0, muted: false }] : [t])))
+    if (data.url) setMusicUrls(m => ({ ...m, [id]: data.url }))
+  }
   /** A block on the Simple timeline clicked: it opens in its panel, the playhead on it */
   function pickSimpleBlock(row: SimpleRowId, key: string, b: SimpleBlock) {
     pause()
@@ -9236,7 +9260,17 @@ export function EditorShell({
 
             {/* Background music. The file isn't uploaded yet (same as the phone editor):
                 TODO(backend): upload the track so the export can mix it in */}
-            {tool === 'music' && (
+            {tool === 'music' && simple && (
+              <SimpleMusicPanel onListen={pause}
+                song={simpleAudio.song ? { id: simpleAudio.song.id, name: musicName(simpleAudio.song).replace(/^\d+_/, ''), volume: simpleAudio.song.volume, muted: !!simpleAudio.song.muted } : null}
+                sounds={simpleAudio.sounds.map(t => ({ id: t.id, name: soundName(t.storage_path), start_ms: t.start_ms, volume: t.volume, muted: !!t.muted }))}
+                onSongLevel={v => { if (simpleAudio.song) patchTracks([simpleAudio.song.id], () => ({ volume: v })) }}
+                onSongOn={on => { if (simpleAudio.song) patchTracks([simpleAudio.song.id], () => ({ muted: !on })) }}
+                onSong={useLibrarySong}
+                onSoundsLevel={v => { const top = simpleAudio.sounds.reduce((m, t) => Math.max(m, t.volume), 0); patchTracks(simpleAudio.sounds.map(t => t.id), t => ({ volume: top > 0 ? Math.round((t.volume * v / top) * 10000) / 10000 : v })) }}
+                onSoundsOn={on => patchTracks(simpleAudio.sounds.map(t => t.id), () => ({ muted: !on }))} />
+            )}
+            {tool === 'music' && !simple && (
               <>
               {/* The clip's own sound, always first: turn it down or off before adding music */}
               <div className="mx-4 mt-4 p-3 flex flex-col gap-2.5 rounded-xl"
@@ -9437,7 +9471,9 @@ export function EditorShell({
               return <GraphicPanel graphic={o?.graphic ?? scene?.graphic ?? null} ownerId={o?.id ?? (scene ? `scene:${scene.videoId}` : null)}
                 simple={simple} onBack={simple ? () => { setActiveOverlayId(null); setSceneGraphicId(null); openSettings('effects') } : undefined}
                 onRemove={simple && o ? removePickedGraphic : undefined}
-                removeNote={scene ? `To take it out, ask in the chat (for example “remove the ${graphicName(scene.graphic.spec).toLowerCase()} screen at ${mmss(scene.start_ms)}”) — the edit is made again without it.` : undefined}
+                removeNote={scene ? (scene.graphic.spec?.template === 'endcard'
+                  ? 'The end card closes your video. To take it out, ask in the chat (for example “remove the end card”) — the edit is made again without it.'
+                  : `To take it out, ask in the chat (for example “remove the ${graphicName(scene.graphic.spec).toLowerCase()} screen at ${mmss(scene.start_ms)}”) — the edit is made again without it.`) : undefined}
                 where={o ? `${mmss(o.start_ms)} · ${o.graphic?.behind ? 'behind you' : 'on the video'}` : scene ? `${mmss(scene.start_ms)} · ${sceneShape(scene.graphic.spec) === 'split' ? 'split screen' : 'full screen'}` : undefined}
                 onChange={g => { if (o) { if (!blocked({ kind: 'photo', id: o.id })) updateOverlay(o.id, { graphic: g }) } else if (scene) setSceneGraphic(scene.videoId, g) }} />
             })()}

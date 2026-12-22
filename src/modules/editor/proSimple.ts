@@ -89,3 +89,18 @@ export function soundName(path: string): string {
   const name = file.replace(/\.[a-z0-9]+$/i, '').replace(/^\d+_/, '').replace(/[-_]+/g, ' ').trim()
   return name || 'sound'
 }
+
+/** The level sliders' range in loudness: 100 = full volume (0 dB) … 1 = -48 dB; 0 = silent */
+const LEVEL_DB = 48
+/** A volume (0–1) as a level 0–100 that sounds even step to step */
+export function levelOf(volume: number): number {
+  if (!(volume > 0)) return 0
+  const db = 20 * Math.log10(Math.min(1, volume))
+  return Math.max(1, Math.round(100 + (db / LEVEL_DB) * 99))
+}
+/** A level 0–100 as a volume (0–1) */
+export function volumeOf(level: number): number {
+  if (!(level > 0)) return 0
+  const db = ((Math.min(100, level) - 100) / 99) * LEVEL_DB
+  return Math.round(10 ** (db / 20) * 10000) / 10000
+}

@@ -132,6 +132,9 @@ export const GRAPHIC_NAMES: Record<string, string> = {
   app_pair: 'Two apps', app_row: 'Apps', product_card: 'Product card', type: 'Designed words', doodle: 'Doodle', quote: 'Quote',
   big_word: 'Big word', marker: 'Numbered point', prompt_box: 'Prompt box', viewfinder: 'REC frame', logo_pop: 'Logo', spotlight: 'Spotlight',
   headline_wall: 'Headlines', cover: 'Cover', diagram: 'Diagram', gauge: 'Gauge',
+  bars: 'Bar chart', before_after: 'Before and after', cards3d: 'Cards', code: 'Code', countdown: 'Countdown', endcard: 'End card',
+  fan: 'Card fan', headline: 'Headline', kinetic: 'Moving words', leak: 'Light leak', logos: 'Logos', mosaic: 'Mosaic', phone: 'Phone',
+  phone3d: 'Phone', showcase: 'Showcase', stat: 'Number', title3d: 'Title', versus: 'Versus',
 }
 export const graphicName = (spec: GraphicScene | null | undefined) => GRAPHIC_NAMES[String(spec?.template ?? '')] ?? 'Graphic'
 
