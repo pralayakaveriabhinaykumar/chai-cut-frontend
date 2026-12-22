@@ -67,3 +67,13 @@ export function sceneAt<S extends { videoId: string; parts: string[] }>(scenes: 
 export function sceneShape(spec: { [k: string]: unknown } | null | undefined): 'split' | 'full' {
   return spec?.placement === 'presenter' ? 'split' : 'full'
 }
+
+/** A block's place on the Simple timeline: [left %, width %] of the video — at least 0.6 % wide (clickable), inside it */
+export function spanPct(startMs: number, endMs: number, totalMs: number, minPct = 0.6): [number, number] {
+  if (!(totalMs > 0)) return [0, 0]
+  const r = (v: number) => Math.round(v * 100) / 100
+  const a = Math.max(0, Math.min(startMs, totalMs)), b = Math.max(a, Math.min(endMs, totalMs))
+  const w = Math.max(minPct, ((b - a) / totalMs) * 100)
+  const left = Math.min((a / totalMs) * 100, 100 - w)
+  return [r(Math.max(0, left)), r(w)]
+}

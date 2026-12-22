@@ -83,6 +83,7 @@ import { captionLines as proCaptionLines, isCaptionGraphic, lineAt, setLineText,
 import { WordsPanel, type WordsFocus } from '@/components/editor/WordsPanel'
 import { brollAt, brollItems, partsAfterSwap, swapLength, type BrollItem } from '@/modules/editor/proBroll'
 import { SimpleBrollPanel } from '@/components/editor/SimpleBrollPanel'
+import { SimpleTimeline, type SimpleBlock, type SimpleRow, type SimpleRowId } from '@/components/editor/SimpleTimeline'
 import { FrameAddMenu, addChoices, type AddChoice } from '@/components/editor/FrameAddMenu'
 import { createFrameMediaPool } from '@/modules/editor/frameMedia'
 import { FRAME_TEMPLATES, isMainHold, sameLayer, newHoldAt, MIN_ITEM_MS as MIN_FREEZE_MS, isMediaFrame, isFrameLayout, frameOf, mainAudioVolume, withoutMainSlot, mainSlotSound, frameLanes, frameSlotLabels, emptySlotStretches, slotOffers, laneInRowKey, newItemCorners, frameSlotCount, itemAt, isTextLane, textLaneLook, type TextLane } from '@/modules/editor/frames'
@@ -7894,6 +7895,30 @@ export function EditorShell({
   // (Simple Pro mode: the panel is named as its rail button is)
   const activeTool = simple && simpleLabel(tool) ? { ...toolDef, label: simpleLabel(tool)!, title: simpleLabel(tool)!, hint: simpleHint(tool) ?? toolDef.hint } : toolDef
   const wordLines = useMemo(() => (simple ? proCaptionLines(overlays) : []), [simple, overlays])
+  // Simple Pro mode's timeline: one row each for words, graphics, B-roll and music
+  const simpleRows = useMemo((): SimpleRow[] => (!simple ? [] : [
+    { id: 'words', label: 'Words', blocks: wordLines.map(l => ({ key: `${l.overlayId}:${l.phrase}`, start: l.startMs, end: l.endMs, label: l.text })) },
+    { id: 'graphics', label: 'Graphics', blocks: [
+      ...overlays.filter(o => o.graphic?.spec && !o.hidden && !isCaptionGraphic(o.graphic)).map(o => ({ key: `o:${o.id}`, start: o.start_ms, end: o.end_ms, label: graphicName(o.graphic!.spec) })),
+      ...sceneGraphics.map(sg => ({ key: `s:${sg.videoId}`, start: sg.start_ms, end: sg.end_ms, label: graphicName(sg.graphic.spec) })),
+    ] },
+    { id: 'broll', label: 'B-roll', blocks: brollList.map(b => ({ key: b.ids[0], start: b.start_ms, end: b.end_ms, label: `B-roll ${b.n}` })) },
+    { id: 'music', label: 'Music', blocks: audioTracks.map(t => ({ key: t.id, start: t.start_ms, end: t.end_ms ?? Math.min(clipLengthMs, t.start_ms + (musicDurations[t.id] ?? clipLengthMs)), label: 'Music' })) },
+  ]), [simple, wordLines, overlays, sceneGraphics, brollList, audioTracks, musicDurations, clipLengthMs])
+  /** A block on the Simple timeline clicked: it opens in its panel, the playhead on it */
+  function pickSimpleBlock(row: SimpleRowId, key: string, b: SimpleBlock) {
+    pause()
+    if (row === 'words') {
+      const l = wordLines.find(x => `${x.overlayId}:${x.phrase}` === key)
+      if (!l) return
+      seekToMs(l.fullMs); setActiveOverlayId(null); setSceneGraphicId(null)
+      setWordsFocus(f => ({ overlayId: l.overlayId, phrase: l.phrase, n: (f?.n ?? 0) + 1 })); openSettings('captions')
+    } else if (row === 'graphics') {
+      pickGraphic({ kind: key.startsWith('s:') ? 'scene' : 'overlay', id: key.slice(2), start_ms: b.start, end_ms: b.end })
+    } else if (row === 'broll') {
+      seekToMs(b.start + Math.min(500, (b.end - b.start) / 2)); setBrollPick(key); openSettings('media')
+    } else { seekToMs(b.start); openSettings('music') }
+  }
 
   /** A section picked: its card in the Format panel shows its contents (opened on a double tap on the timeline) */
   // A click anywhere outside the timeline's parts lets go of the picked part: on the page's empty
@@ -9795,7 +9820,7 @@ export function EditorShell({
           </button>
           <span className="ed-tl-sep" aria-hidden="true" />
           {/* What's selected — Trim and Delete act on exactly this (click video or music on the timeline) */}
-          {(() => {
+          {!simple && (() => {
             // Split cuts what's selected (media, or a frame's item) — or, with nothing selected or a
             // section picked, the main video's section under the playhead
             const media = !!selTarget && selTarget.kind !== 'section'
@@ -9927,14 +9952,15 @@ export function EditorShell({
             )
           })()}
         </div>
-        <span className="ed-tl-sep" aria-hidden="true" />
+        {/* (Simple Pro mode: no cutting tools — the fold, undo / redo and play only) */}
+        {!simple && <span className="ed-tl-sep" aria-hidden="true" />}
         <UndoRedo />
         <div className="flex-1" />
         {playControls}
         {/* Where the playhead is, and how long the clip is — the one clock (user, 2026-10-28: here, not under the video) */}
         <ClipClock lengthMs={clipLengthMs} />
         <div className="flex-1" />
-        <div className="ml-auto shrink-0 flex items-center gap-1">
+        {!simple && <div className="ml-auto shrink-0 flex items-center gap-1">
           <div className="relative">
             <button onClick={() => setConfirmResetAll(v => !v)} aria-expanded={confirmResetAll}
               aria-label="Reset all edits" data-hint="reset"
@@ -9984,13 +10010,18 @@ export function EditorShell({
           </div>
           <span className="ed-tl-sep" aria-hidden="true" />
           <ZoomSlider zoom={timelineZoom} onZoom={setTimelineZoom} />
-        </div>
+        </div>}
       </div>
 
       {/* Timeline (hidden with "Hide timeline") */}
       {/* (it doesn't scroll as a whole: the ruler and the main video stay, the tracks under them scroll) */}
       <div ref={timelineRef} data-tour="timeline" data-layout-panel="Editing panel" hidden={timelineHidden} className="shrink-0 flex flex-col overflow-hidden px-4 pt-3 pb-4"
         style={{ ...(timelineH != null ? { height: timelineH } : timelineBaseH != null ? { height: timelineBaseH + TIMELINE_PAD_Y } : { maxHeight: TIMELINE_MAX_H }), background: 'var(--ed-track)', borderTop: '1px solid rgb(var(--ed-fg) / 0.06)', borderRadius: '0 0 11px 11px' }}>
+        {simple ? (
+          <SimpleTimeline totalMs={clipLengthMs} nowMs={currentTimeMs} rows={simpleRows}
+            picked={activeOverlayId ? `graphics:o:${activeOverlayId}` : sceneGraphicId ? `graphics:s:${sceneGraphicId}` : brollPick && tool === 'media' ? `broll:${brollPick}` : null}
+            onSeek={ms => { pause(); seekToMs(ms) }} onPick={pickSimpleBlock} />
+        ) : (
         <StableTimeline
           onBaseHeight={setTimelineBaseH}
           selectedMusicId={pickedMusicId} onSelectMusic={id => pickMusicTrack(id, doubleTap(`m${id}`))}
@@ -10128,6 +10159,7 @@ export function EditorShell({
             seekToMs(at)
           }}
         />
+        )}
       </div>
       </div>
       </div>

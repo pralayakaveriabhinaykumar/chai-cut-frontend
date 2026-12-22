@@ -61,3 +61,12 @@ test('a graphic that shares the screen with the speaker is a split screen (the s
   assert.equal(sceneShape({}), 'full')
   assert.equal(sceneShape(null), 'full')
 })
+
+test('a block on the Simple timeline: its place in % of the video; a very short one stays clickable; never past the end', async () => {
+  const { spanPct } = await import('./proSimple')
+  assert.deepEqual(spanPct(25000, 50000, 100000), [25, 25])
+  assert.deepEqual(spanPct(1000, 1100, 100000), [1, 0.6])          // (0.1 s: at least 0.6 % wide)
+  assert.deepEqual(spanPct(99800, 100000, 100000), [99.4, 0.6])     // (kept inside at the end)
+  assert.deepEqual(spanPct(-500, 2000, 100000), [0, 2])
+  assert.deepEqual(spanPct(0, 1000, 0), [0, 0])
+})
