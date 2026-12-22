@@ -6,7 +6,7 @@ import { EmailLink } from '@/components/ui/email-link'
 
 // Terms and Conditions: its words, shared by its page (app/terms) and the popup in the profile menu
 // (components/ui/account-menu.tsx) — one place to change them.
-const UPDATED = 'December 18, 2026'
+const UPDATED = 'December 22, 2026'
 const mail = <EmailLink />
 
 /** `privacy`: the link to the Privacy Policy (a page link, or in the popup a switch to it) */
@@ -39,7 +39,7 @@ export const termsCards = (privacy: React.ReactNode): LegalCard[] => [
   {
     icon: Copyright,
     title: 'Intellectual Property',
-    body: <>You own the videos you upload and the clips you make with Shortcut, and you must only upload videos you own or have permission to use and edit. You allow us to store, process and change your content only as needed to provide the service, including sending it to the service providers listed in our {privacy}; this permission ends when you delete the content or your account. {COMPANY.legalName} retains all rights to Shortcut’s software, design, name and logo. Stock videos added from Pexels or Pixabay are covered by their own licences.</>,
+    body: <>You own the videos you upload and the clips you make with Shortcut, and you must only upload videos you own or have permission to use and edit. You allow us to store, process and change your content only as needed to provide the service, including sending it to the service providers listed in our {privacy}; this permission ends when you delete the content or your account. {COMPANY.legalName} retains all rights to Shortcut’s software, design, name and logo. Stock videos and photos added from Pixabay, Coverr, Unsplash or Wikimedia Commons are covered by their own licences.</>,
   },
   {
     icon: Ban,
