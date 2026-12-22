@@ -28,7 +28,7 @@ const LABELS: Partial<Record<ToolId, string>> = { captions: 'Words', effects: 'G
 const HINTS: Partial<Record<ToolId, string>> = {
   captions: 'Fix any caption: click a line to go there, type to change it. Its timing stays the same.',
   effects: 'The cards, titles and big words in your video. Click one to change its words and colours.',
-  media: 'Videos and photos over your video. Add one at the playhead, or swap one.',
+  media: 'The clips shown over you. Click one to swap it for another clip or take it out.',
   music: 'The music under your video: change it, make it quieter, or take it out.',
   graphic: 'Change its words and colours, or remove it. Drag it on the video to move it.',
 }

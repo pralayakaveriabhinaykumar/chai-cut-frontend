@@ -81,6 +81,8 @@ import { EditorTour, hasSeenEditorTour } from '@/components/editor/EditorTour'
 import { isProEditTitle, isSimplePro, sceneAt, sceneShape, SIMPLE_TOOLS, simpleHint, simpleLabel, type ToolId } from '@/modules/editor/proSimple'
 import { captionLines as proCaptionLines, isCaptionGraphic, lineAt, setLineText, type CaptionLine } from '@/modules/editor/proWords'
 import { WordsPanel, type WordsFocus } from '@/components/editor/WordsPanel'
+import { brollAt, brollItems, partsAfterSwap, swapLength, type BrollItem } from '@/modules/editor/proBroll'
+import { SimpleBrollPanel } from '@/components/editor/SimpleBrollPanel'
 import { FrameAddMenu, addChoices, type AddChoice } from '@/components/editor/FrameAddMenu'
 import { createFrameMediaPool } from '@/modules/editor/frameMedia'
 import { FRAME_TEMPLATES, isMainHold, sameLayer, newHoldAt, MIN_ITEM_MS as MIN_FREEZE_MS, isMediaFrame, isFrameLayout, frameOf, mainAudioVolume, withoutMainSlot, mainSlotSound, frameLanes, frameSlotLabels, emptySlotStretches, slotOffers, laneInRowKey, newItemCorners, frameSlotCount, itemAt, isTextLane, textLaneLook, type TextLane } from '@/modules/editor/frames'
@@ -890,11 +892,39 @@ export function EditorShell({
     setActiveOverlayId(null); setSceneGraphicId(null)
     openSettings('effects')
   }
-  /** Simple Pro mode: a click on the picture (not on a card or a caption) while a full-screen graphic shows picks it */
+  /** Simple Pro mode: a click on the picture (not on a card or a caption) picks what shows there — a split-screen /
+   *  full-screen graphic, else a B-roll */
   function pickSceneOnVideo() {
-    const sg = sceneAt(sceneGraphics, segments, usePlayerStore.getState().currentTimeMs)
-    if (!sg) return
-    setActiveOverlayId(null); setSceneGraphicId(sg.videoId); openSettings('graphic')
+    const t = usePlayerStore.getState().currentTimeMs
+    const sg = sceneAt(sceneGraphics, segments, t)
+    if (sg) { setActiveOverlayId(null); setSceneGraphicId(sg.videoId); openSettings('graphic'); return }
+    const b = brollAt(brollList, t)
+    if (b) { setBrollPick(b.ids[0]); openSettings('media') }
+  }
+  // Simple Pro mode's B-roll (spec 008 stage 5): the Pro edit's B-roll shots, one clip cut in parts as one
+  const [brollPick, setBrollPick] = useState<string | null>(null)
+  /** What to search stock for: the words said while it shows */
+  function brollSuggestion(item: BrollItem) {
+    return wordLines.filter(l => l.endMs > item.start_ms && l.startMs < item.end_ms).map(l => l.text).join(' ').split(/\s+/).slice(0, 6).join(' ')
+  }
+  function lockedBroll(item: BrollItem) { return item.ids.some(id => blocked({ kind: 'broll', id })) }
+  /** A B-roll taken out: all its parts — the speaker shows there again (the video under B-roll is the speaker) */
+  function removeBrollItem(item: BrollItem) {
+    if (lockedBroll(item)) return
+    for (const id of item.ids) removeBroll(id)
+    setBrollPick(null)
+  }
+  /** A B-roll playing another clip from its start, on through its parts; a shorter clip ends it early */
+  function swapBrollItem(item: BrollItem, videoId: string, clipMs: number | null) {
+    if (lockedBroll(item)) throw new Error('This part of the video is locked. Unlock it on the timeline first.')
+    const segs = useEditorStore.getState().segments
+    for (const p of partsAfterSwap(item, swapLength(item.end_ms - item.start_ms, clipMs))) {
+      const seg = segs.find(s => s.id === p.id)
+      if (!seg) continue
+      if (p.end_ms == null) { removeBroll(p.id); continue }
+      updateBoxSource(p.id, seg.crop_boxes[0].id, videoId, p.offset_ms)
+      if (p.end_ms < seg.end_ms) retimeShot(p.id, seg.start_ms, p.end_ms, false)
+    }
   }
   /** A graphic from the list (Effects: in this video) picked: the playhead goes there, it opens in the Graphic panel */
   function pickGraphic(item: { kind: 'overlay' | 'scene'; id: string; start_ms: number; end_ms: number }) {
@@ -903,6 +933,7 @@ export function EditorShell({
     else { setActiveOverlayId(null); setSceneGraphicId(item.id); openSettings('graphic') }
   }
   const shots = useMemo(() => segments.filter(s => isShot(s, mainVideoId)).sort((a, b) => a.start_ms - b.start_ms), [segments, mainVideoId])
+  const brollList = useMemo(() => (simple ? brollItems(shots).map(i => ({ ...i, url: videoUrls[i.videoId] })) : []), [simple, shots, videoUrls])
   const playParts = useMemo(() => flattenShots(segments, mainVideoId, false, belowRows, rawClip.start_ms), [segments, mainVideoId, belowRows, rawClip.start_ms])
   /** The gaps deleted parts left in the main row (timeline ms): no captions there */
   // (but where a part of the main video on a row plays there, its words are heard: the room the
@@ -6485,6 +6516,8 @@ export function EditorShell({
   }
   /** A video on top picked (on its lane, in a list): Hide / Mute / Lock, Trim and Delete act on it (its ends trim it on the timeline). The section under it is not picked. */
   function pickShot(id: string, _open = false) {
+    // (Simple Pro mode: a B-roll picked on the timeline opens in B-roll)
+    if (simple) { const it = brollList.find(i => i.ids.includes(id)); if (it) { setBrollPick(it.ids[0]); openSettings('media'); return } }
     setPickedSegId(id)
   }
 
@@ -9243,7 +9276,14 @@ export function EditorShell({
 
             {/* Media: Import · B-roll · Photos (the switch on its own row: the names don't fit beside the header's buttons)
                 (Memes hidden 2026-11-13 until KLIPY/GIPHY approve: was grid-cols-4 with 'memes' last) */}
-            {tool === 'media' && (() => {
+            {tool === 'media' && simple && (
+              <SimpleBrollPanel items={brollList} picked={brollPick} suggestFor={brollSuggestion}
+                onPick={i => { setBrollPick(i.ids[0]); pause(); seekToMs(i.start_ms + Math.min(500, (i.end_ms - i.start_ms) / 2)) }}
+                onBack={() => setBrollPick(null)} onRemove={removeBrollItem}
+                onSwapStock={async (i, r) => { const id = await importStock(r); swapBrollItem(i, id, Math.round((r.duration || 0) * 1000)) }}
+                onUseOwn={async (i, id) => { await loadVideoLibrary(); swapBrollItem(i, id, await videoLengthMs(id)) }} />
+            )}
+            {tool === 'media' && !simple && (() => {
               return (
                 <div className="flex flex-col h-full min-h-0">
                 <div role="tablist" aria-label="Media" className="shrink-0 grid grid-cols-3 gap-0.5 p-0.5 mx-3 mt-2 rounded-lg"
