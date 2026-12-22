@@ -13,9 +13,9 @@ import './howItWorks.css'
 const STAGE_W = 216, STAGE_H = 120
 const SCENES: Array<{ title: string; text: string; s: number }> = [
   { title: 'Reads what is said', text: 'Goes through the clip’s captions and picks the line that makes people stop scrolling.', s: 4.2 },
-  { title: 'Finds the best photo', text: 'Checks every moment near that line: sharp, eyes open, the right expression.', s: 4 },
-  { title: 'Cuts the person out', text: 'Removes the background, so the person fits any style.', s: 3.6 },
-  { title: 'Makes 20 covers', text: 'The 6 styles that suit your clip come first. AI never draws the letters, so every language comes out right.', s: 4.2 },
+  { title: 'Finds the best photos', text: 'Checks the whole clip for everyone in it: sharp, eyes open, the right expression.', s: 4 },
+  { title: 'Cuts the people out', text: 'Only clean cut-outs are used: a person without one is not put on a cover.', s: 3.6 },
+  { title: 'Paints your covers', text: 'Each from its own idea, with a world painted round the real people. AI never draws the letters, so every language comes out right.', s: 4.2 },
   { title: 'Make it yours', text: 'Move, resize or delete anything. Add text, photos, stickers, circles and arrows.', s: 4.6 },
 ]
 
@@ -70,8 +70,7 @@ export function Scene({ n }: { n: number }) {
           <span className="tnv-word" style={{ top: c.top }}>{c.word}</span>
         </span>
       ))}
-      <span className="tnv-note">The best for your clip first</span>
-      <span className="tnv-more">+15 more</span>
+      <span className="tnv-note">Made for this clip</span>
     </>)
     default: return (<>
       {([['✥ Move', 'tnv-chip-move'], ['T  Add text', 'tnv-chip-none'], ['☺ Sticker', 'tnv-chip-sticker'], ['◯ Circle', 'tnv-chip-circle']] as const).map(([t, a], i) => (

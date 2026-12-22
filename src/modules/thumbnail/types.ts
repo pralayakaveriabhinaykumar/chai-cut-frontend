@@ -38,10 +38,34 @@ export interface Design {
   emojis?: string[]
   people: Array<{ who: string | null; photo: number; side: 'left' | 'center' | 'right'; size: 'big' | 'medium' | 'small' }>
   outline: string | null; chip: 'none' | 'label' | 'strip'; sticker: boolean
+  /** Painted (user 2026-12-21): the whole picture is made, only the title is written by us. The fields above are not used then */
+  paint?: Painted
+}
+/**
+ * A painted cover (shortcut-b jobs/coverArt.ts): Google painted a world round the clip's real cut-outs, and left room for
+ * the title, which we write: it stays the user's to change
+ */
+export interface Painted {
+  /** The picture (signed by the server from the worker's key) */
+  url: string
+  /** The title: each row's words in their colours, the row's size and font (of the list) */
+  rows: Array<{ words: Array<{ t: string; c: string }>; size: 'big' | 'mid' | 'small'; font: string }>
+  /** What we draw behind it; none on a blank paper, tag or screen that is in the picture */
+  holder: 'none' | 'torn' | 'note' | 'tag' | 'bubble' | 'box' | 'banner'; holderColor: string
+  edge: string
+  /** Degrees */
+  tilt: number
+  /** Its middle and size, % of the cover */
+  zone: { cx: number; cy: number; w: number; h: number }
+  /** The colour of the paper in the picture it is written on (null: straight over the picture, or on its holder) */
+  surface: string | null
+  /** The people on it, by their ids */
+  who: string[]
+  idea: string
 }
 /** The first design's style id; the designs are 100, 101… (at most MAX_DESIGNS) */
 export const DESIGN_BASE = 100
-export const MAX_DESIGNS = 6
+export const MAX_DESIGNS = 12
 export const isDesign = (style: number) => style >= DESIGN_BASE && style < DESIGN_BASE + MAX_DESIGNS
 export const designOf = (plan: ThumbPlan, style: number): Design | undefined => (isDesign(style) ? plan.designs?.[style - DESIGN_BASE] : undefined)
 /**
@@ -87,11 +111,15 @@ export type ThumbPick = { status: 'making' | 'done' | 'failed'; photos?: ThumbPh
 export interface ThumbBrand { logo: string | null; ratio: number | null; name: string; colors: string[] }
 
 /** Every piece of text a cover can show; what was typed replaces the AI's */
-export const TEXT_FIELDS = {
+const PLAN_FIELDS = {
   top: 'First line', key: 'Big word', bottom: 'Last line', qTop: 'First line', qKey: 'Big word', qBottom: 'Last line',
   n: 'Number', nTop: 'Line under it', nBottom: 'Last line', topic: 'Top word', label: 'Small label', strip: 'Bottom strip', name: 'Name',
 } as const
-export type TextField = keyof typeof TEXT_FIELDS
+/** A row of a painted cover's own title: design 0's rows are t0r0, t0r1, t0r2 */
+export type TitleField = `t${number}r${number}`
+export type TextField = keyof typeof PLAN_FIELDS | TitleField
+export const titleField = (design: number, row: number): TitleField => `t${design}r${row}`
+export const TEXT_FIELDS = { ...PLAN_FIELDS, ...Object.fromEntries(Array.from({ length: MAX_DESIGNS }, (_, d) => ['First line', 'Second line', 'Third line'].map((l, r) => [titleField(d, r), l])).flat()) } as Record<TextField, string>
 export type Texts = Record<TextField, string>
 export interface ThumbChoice { style: number | null; photo: number; texts: Partial<Texts>; /** null: the AI's; 'none': no sticker, circle or arrow */ sticker: string | null; /** The user's own changes, for each style they changed */ custom?: Record<string, Custom>; /** Who is on the cover: a pick's key; none: the one talking */ who?: string | null }
 
@@ -128,7 +156,7 @@ export type ThumbState =
   | { clip_id: string; status: 'none' | 'queued' | 'running' | 'failed' | 'unavailable'; more?: undefined; lang?: LangInfo }
   /** No captions. credits: what making them costs (0: nothing); captions: being made now, or made and nobody spoke */
   | { clip_id: string; status: 'no_words'; more?: undefined; credits: number; captions: 'making' | 'silent' | 'failed' | null; lang?: LangInfo }
-  | { clip_id: string; status: 'done'; more: boolean; plan: ThumbPlan; photos: ThumbPhoto[]; choice: ThumbChoice | null; brand: ThumbBrand | null; changed: boolean; /** Links to the photos the user added, by key */ uploads: Record<string, string>; /** Everyone found who cut out cleanly, their face from their best cut-out (none: covers from before 2026-12-09) */ people: ThumbPerson[]; /** Others still being cut out: more of them may come */ finding: boolean; picks: Record<string, ThumbPick>; lang?: LangInfo }
+  | { clip_id: string; status: 'done'; more: boolean; /** Which set of covers this is: Make again gives another */ set: string; /** Being made again: these are the old ones, there till the first new one is ready */ remaking?: boolean; plan: ThumbPlan; photos: ThumbPhoto[]; choice: ThumbChoice | null; brand: ThumbBrand | null; changed: boolean; /** Links to the photos the user added, by key */ uploads: Record<string, string>; /** Everyone found who cut out cleanly, their face from their best cut-out (none: covers from before 2026-12-09) */ people: ThumbPerson[]; /** People whose cut-outs were kept: more covers can be painted with them */ paintable?: string[]; /** Others still being cut out: more of them may come */ finding: boolean; picks: Record<string, ThumbPick>; lang?: LangInfo }
 export type ThumbReady = Extract<ThumbState, { status: 'done' }>
 
 export const STICKERS = ['pill', 'bone', 'syringe', 'stethoscope', 'blood', 'heart', 'brain', 'tooth', 'lungs', 'money-bag', 'cash', 'coin', 'chart-up', 'chart-down',
@@ -144,6 +172,7 @@ export const styleName = (plan: ThumbPlan, style: number) => designOf(plan, styl
 export function fieldsOf(plan: ThumbPlan, style: number): TextField[] {
   const d = designOf(plan, style)
   if (!d) return MAIN
+  if (d.paint) return d.paint.rows.map((_, r) => titleField(style - DESIGN_BASE, r))
   const words: TextField[] = d.words === 'question' ? ['qTop', 'qKey', 'qBottom'] : d.words === 'number' ? ['n', 'nTop', 'nBottom'] : MAIN
   return [...(d.chip === 'label' ? ['label' as const] : []), ...words, ...(d.chip === 'strip' ? ['strip' as const] : [])]
 }
@@ -180,8 +209,9 @@ export function textsOf(plan: ThumbPlan, choice: ThumbChoice | null, brand: Thum
   const main: Rows = { top: t.top ?? plan.text.top, key: t.key ?? plan.text.key, bottom: t.bottom ?? plan.text.bottom }
   const q = plan.question ?? main
   const n = plan.number ?? (main.top ? { n: main.top, top: main.key, bottom: main.bottom } : { n: main.key, top: '', bottom: main.bottom })
+  const own = Object.fromEntries((plan.designs ?? []).slice(0, MAX_DESIGNS).flatMap((d, i) => (d.paint?.rows ?? []).map((r, k) => [titleField(i, k), t[titleField(i, k)] ?? r.words.map(w => w.t).join(' ')])))
   return {
-    ...main, qTop: t.qTop ?? q.top, qKey: t.qKey ?? q.key, qBottom: t.qBottom ?? q.bottom, n: t.n ?? n.n, nTop: t.nTop ?? n.top, nBottom: t.nBottom ?? n.bottom,
+    ...own, ...main, qTop: t.qTop ?? q.top, qKey: t.qKey ?? q.key, qBottom: t.qBottom ?? q.bottom, n: t.n ?? n.n, nTop: t.nTop ?? n.top, nBottom: t.nBottom ?? n.bottom,
     topic: t.topic ?? (plan.topic || main.key), label: t.label ?? plan.label, strip: t.strip ?? plan.strip, name: t.name ?? brand?.name ?? '',
   }
 }

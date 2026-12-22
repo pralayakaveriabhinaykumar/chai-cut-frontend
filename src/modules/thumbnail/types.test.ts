@@ -55,3 +55,19 @@ test('pictures off: covers made before are drawn without a picture background, e
   for (const kind of ['frame', 'blur'] as const) assert.equal(asDrawn({ ...d, back: { ...d.back, kind } }).back.kind, 'color')
   assert.equal(asDrawn({ ...d, back: { ...d.back, kind: 'rays' } }).back.kind, 'rays')
 })
+test('a painted cover: its title is its own, typed over row by row, and it is drawn as painted', async () => {
+  const { fieldsOf, designOf } = await import('./types'), { colorsOf, contrast, edgeOf, wordOn } = await import('./design')
+  const rows = [{ words: [{ t: 'LOAN APP', c: '#ffffff' }, { t: '❌', c: '#ff0000' }], size: 'big', font: 'Anton' }, { words: [{ t: 'as a person', c: '#ffd60a' }], size: 'mid', font: 'Poppins' }] as const
+  const d = { name: 'x', idea: '', words: 'main', place: 'top', font: 'heavy', text: '#ffffff', key: '#ffd60a', accent: '#e8121d', holder: 'none', people: [], outline: null, chip: 'none', sticker: false, back: { kind: 'color', colors: ['#111111', '#222222'], dark: 0 },
+    paint: { url: 'u', rows, holder: 'none', holderColor: '#e8121d', edge: '#000000', tilt: 4, zone: { cx: 50, cy: 20, w: 84, h: 20 }, surface: null, who: ['p0'], idea: '' } } as unknown as Design
+  const p = { ...plan, designs: [d, d] }
+  assert.deepEqual(fieldsOf(p, DESIGN_BASE + 1), ['t1r0', 't1r1'])
+  const c = cleanChoice({ style: DESIGN_BASE + 1, texts: { t1r0: 'NEW APP', t99r0: 'x' }, custom: { [DESIGN_BASE + 1]: { o: { t1r0: { r: 0 } }, items: [] } } }), t = textsOf(p, c, null)
+  assert.deepEqual(c.texts, { t1r0: 'NEW APP' }); assert.equal(c.custom![DESIGN_BASE + 1].o.t1r0.r, 0)
+  assert.deepEqual([t.t0r0, t.t1r0, t.t1r1], ['LOAN APP ❌', 'NEW APP', 'as a person'])
+  assert.ok(asDrawn(designOf(p, DESIGN_BASE)!).paint)
+  assert.deepEqual(colorsOf(d.paint!.rows[0], 'APP ❌ now').map(w => w.c), ['#ffffff', '#ff0000', '#ff0000'])
+  assert.ok(contrast('#ffffff', '#000000') > 20)
+  assert.equal(wordOn('#ff0055', '#ff0050'), '#ffffff'); assert.equal(wordOn('#ffffff', '#fff6e0'), '#0b0b0b'); assert.equal(wordOn('#ff0055', null), '#ff0055'); assert.equal(wordOn('#ffd60a', '#d3121c'), '#ffd60a')
+  assert.equal(edgeOf('#111111', '#000000', '#ffffff'), null); assert.equal(edgeOf('#111111', '#000000', null), '#ffffff'); assert.equal(edgeOf('#ffffff', '#ffe0e0', null), '#0b0b0b')
+})
