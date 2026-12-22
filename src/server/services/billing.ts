@@ -5,6 +5,7 @@ import { PLANS } from '@/lib/plans'
 import { carryTrialCredits, ensureCreditsSchema, grantPlanCredits } from '@/server/services/credits'
 import { TRIAL_DAYS } from '@/lib/credits'
 import { givenPlan, higherPlan } from '@/server/services/givenPlan'
+import { freeStartPlan } from '@/server/services/freeStart'
 import {
   PAID_PLAN_KEYS, type PaidPlanKey, type SubscriptionChange, razorpayMode,
   createRazorpayPlan, createRazorpaySubscription, cancelRazorpaySubscription, fetchRazorpaySubscription,
@@ -137,7 +138,8 @@ export async function endSubscription(c: Extract<SubscriptionChange, { kind: 'en
  */
 export async function effectivePlan(userId: string, storedPlan: string): Promise<string> {
   const [paid, given] = await Promise.all([paidUpPlan(userId, storedPlan), givenPlan(userId)])
-  return higherPlan(paid, given)
+  // (no plan: on QA a new account may have a free start, freeStart.ts)
+  return freeStartPlan(userId, higherPlan(paid, given))
 }
 
 /** The plan paid for: a paid plan needs a paid-up Razorpay subscription (users from before payments have none and are left alone) */
