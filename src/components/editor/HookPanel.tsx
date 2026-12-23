@@ -1,7 +1,9 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { CaptionsFirstDialog, type CaptionsFirstAsk } from './CaptionsFirstDialog'
 import { noEmoji } from '@/lib/shared/noEmoji'
+import { captionsCard, NO_SPEECH_MESSAGE } from '@/lib/shared/hookCaptions'
 import { hookTitleIn, type HookTitleScript } from '@/lib/shared/hookTitle'
 import { Spinner } from '@/components/ui/spinner'
 
@@ -48,7 +50,7 @@ const LOOK_NAMES: Record<string, string> = { funny_freeze: 'Freeze', funny_laugh
 const lookName = (look: string) => LOOK_NAMES[look]
   ?? look.replace(/^(heated|shocking|emotional|funny|advice|story|inspiring|suspense|hot_take|savage|mass|prank|reaction|challenge|banter)_/, '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase())
 
-interface HooksState { enabled: boolean; hooks: HookItem[]; prices: { make: number; redo: number } }
+interface HooksState { enabled: boolean; hooks: HookItem[]; prices: { make: number; redo: number }; captions?: 'ok' | 'none' | 'no_speech' }
 
 /** The looks a hook can be changed to, in words (the engine's moods) */
 const STYLES: Array<{ mood: string; name: string }> = [
@@ -65,6 +67,7 @@ const STYLES: Array<{ mood: string; name: string }> = [
 const styleName = (mood: string | null) => STYLES.find(s => s.mood === mood)?.name ?? 'Hook'
 
 const fg = (a: number) => `rgb(var(--ed-fg) / ${a})`
+
 const SFX_KEY = 'hook-sfx'
 
 // The panel closes when another tool opens. What it knew is kept per clip, so it opens on that at once (it showed
@@ -74,7 +77,8 @@ const lastState = new Map<string, HooksState>()
 const waitingFor = new Set<string>()
 const making = (h: HookItem | undefined) => !!h && (h.status === 'queued' || h.status === 'running')
 
-export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onReady, onUse, onRemove, beforeMake, titleScript = 'native', onTitleScript, captionsBusy = false, noCaptions = false }: {
+export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onReady, onUse, onRemove, beforeMake, titleScript = 'native', onTitleScript, captionsBusy = false, noCaptions = false,
+  freePlan = false, balance = null, captionPrice = null, hookAfterCaptions = false, captionsError = null, onCaptionsThenHook, startToken = 0, onStarted, captionsJustMade = false }: {
   clipId: string
   /** The clip's own length (the engine needs 15 s) */
   clipMs: number
@@ -95,8 +99,26 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
    *  no words and said "no speech"). With no captions at all the worker fills the words from the video's reference
    *  transcript (jobs/make_hook.ts, lib/hookWords.ts), so a clip without captions may still make a hook. */
   captionsBusy?: boolean
-  /** (17 Dec, user) the clip has no captions: a line says they help; Make hook still works */
+  /** (22 Dec, user) the clip has no captions: Make hook is locked until it has them (the hook is picked from what is
+   *  said; a hook made without them found no words and said "no speech"). The server refuses one too (services/hooks.ts) */
   noCaptions?: boolean
+  /** (22 Dec, user) Make hook on a clip with no captions: a pop-up, then one button gets the captions and makes the
+   *  hook. The plan (captions are on Starter and above), the balance, the captions' price (null: credits off) */
+  freePlan?: boolean
+  balance?: number | null
+  captionPrice?: number | null
+  /** "Get captions + make hook" was pressed: the captions are being made, the hook follows (EditorShell) */
+  hookAfterCaptions?: boolean
+  /** Those captions failed or found no speech: no hook was made */
+  captionsError?: string | null
+  onCaptionsThenHook?: () => void
+  /** Raised by the editor when those captions are ready: the hook is made now, once */
+  startToken?: number
+  /** Told at once when that hook is started, so the editor clears startToken: a panel opened again later (a new
+   *  one, with no memory of it) never starts a second hook and charges again */
+  onStarted?: () => void
+  /** Those captions were made here and the hook hasn't started yet: "Captions are ready." over Make hook */
+  captionsJustMade?: boolean
 }) {
   const [state, setState] = useState<HooksState | null>(() => lastState.get(clipId) ?? null)
   const [error, setError] = useState<string | null>(null)
@@ -165,10 +187,35 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
     }
   }
 
+  // (22 Dec, user) Make hook on a clip with no captions: a short pop-up, only then. One total (captions once for this
+  // clip + this hook); too few credits: the top-up; the Free plan has no captions: the plans
+  const [capAsk, setCapAsk] = useState<CaptionsFirstAsk | null>(null)
+  function captionsFirst(hookPrice: number) {
+    setCapAsk(captionsCard({ freePlan: !!freePlan, balance: balance ?? null, captionPrice: captionPrice ?? null, hookPrice }))
+  }
+  // (spec 012) captions made here just finished: ask again, so a clip read with nothing said shows "no speech" (the
+  // server knows it was read) instead of the card, which would charge for the same captions twice
+  const wasBusy = useRef(!!captionsBusy)
+  useEffect(() => {
+    if (wasBusy.current && !captionsBusy) void load()
+    wasBusy.current = !!captionsBusy
+  }, [captionsBusy, load])
+
+  // (22 Dec) the captions asked for by "Get captions + make hook" are ready: the hook starts by itself, once
+  const startedRef = useRef(0)
+  useEffect(() => {
+    if (!startToken || startedRef.current === startToken || !state || busy || making(state.hooks[0])) return
+    startedRef.current = startToken
+    onStarted?.()
+    void ask('')
+  }, [startToken, state, busy]) // eslint-disable-line react-hooks/exhaustive-deps
+
   if (!state) {
     return <div className="p-4 flex items-center gap-2 text-[12px]" style={{ color: fg(0.55) }}>{error ?? <><Spinner size={14} /> Loading…</>}</div>
   }
   const prices = state.prices
+  // (spec 012, R3) no words in the clip, and its speech was already read: no card, nothing to pay, just say why
+  const noSpeech = !!noCaptions && (state.captions === 'no_speech' || captionsError === NO_SPEECH_MESSAGE)
   const ready = state.hooks.filter(h => h.status === 'ready' && h.url)
   const current = ready.find(h => looksOf(h).some(l => l.video_id === inClipVideoId)) ?? null
   const shown = current ?? ready[0] ?? null
@@ -319,22 +366,33 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
         </div>
       )}
 
-      {!shown && !isMaking && (
-        <button type="button" disabled={busy || tooShort || captionsBusy} className={mainBtn} style={{ background: 'var(--accent)', color: '#0b0b0b' }}
-          onClick={() => void ask('')}>
+      {/* (22 Dec) the captions made for this clip's first hook: say so above its button */}
+      {!shown && !isMaking && !tooShort && !noCaptions && !captionsBusy && captionsJustMade && (
+        <p className="text-[12px] leading-snug font-semibold" style={{ color: fg(0.8) }}>Captions are ready.</p>
+      )}
+      {/* (22 Dec, user) a clip with no captions: Make hook opens a small card in its place (CaptionsFirstDialog) */}
+      {!shown && !isMaking && capAsk && noCaptions && !noSpeech && !captionsBusy && (
+        <CaptionsFirstDialog ask={capAsk} onGo={() => onCaptionsThenHook?.()} onClose={() => setCapAsk(null)} />
+      )}
+      {!shown && !isMaking && !(capAsk && noCaptions && !noSpeech && !captionsBusy) && (
+        <button type="button" disabled={busy || tooShort || captionsBusy || noSpeech} className={mainBtn} style={{ background: 'var(--accent)', color: '#0b0b0b' }}
+          onClick={() => (noCaptions ? captionsFirst(prices.make) : void ask(''))}>
           {busy && <Spinner size={14} />} Make hook <span style={{ opacity: 0.7 }}>· {prices.make} credits</span>
         </button>
       )}
       {/* (14 Dec, user: say plainly why Make hook waits) */}
       {!shown && !isMaking && !tooShort && captionsBusy && (
         <p className="text-[11px] leading-snug" style={{ color: fg(0.55) }}>
-          Captions are being made. You can make the hook as soon as they&apos;re ready.
+          {hookAfterCaptions
+            ? <>Step 1 of 2: making captions. Your hook starts by itself as soon as they&apos;re ready.</>
+            : <>Captions are being made. You can make the hook as soon as they&apos;re ready.</>}
         </p>
       )}
-      {!shown && !isMaking && !tooShort && !captionsBusy && noCaptions && (
-        <p className="text-[11px] leading-snug" style={{ color: fg(0.55) }}>
-          Hooks work best with captions. Get captions first, then make your hook.
-        </p>
+      {!shown && !isMaking && !tooShort && !captionsBusy && noSpeech && (
+        <p className="text-[11px] leading-snug" style={{ color: fg(0.55) }}>{NO_SPEECH_MESSAGE} Hooks are picked from what is said.</p>
+      )}
+      {!shown && !isMaking && !captionsBusy && captionsError && !noSpeech && (
+        <p className="text-[11px] leading-snug" style={{ color: '#f87171' }}>{captionsError} No hook was made, and no hook credits were taken.</p>
       )}
       {tooShort && !shown && <p className="text-[11px]" style={{ color: fg(0.5) }}>The clip needs to be at least 15 seconds long for a hook.</p>}
       {!isMaking && !tooShort && (

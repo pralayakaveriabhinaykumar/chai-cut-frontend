@@ -3,6 +3,7 @@
 import { EffectsPanel } from '@/components/editor/EffectsPanel'
 import { lookInUse, timedGraphic } from '@/lib/shared/graphicLibrary'
 import { graphicName, sceneGraphicsOf } from '@/lib/shared/graphics'
+import { afterCaptions } from '@/lib/shared/hookCaptions'
 import type { GraphicLayer } from '@chai-cut/shared'
 import { GraphicPanel } from '@/components/editor/GraphicPanel'
 import { Spinner } from '@/components/ui/spinner'
@@ -2099,6 +2100,37 @@ export function EditorShell({
     await handleSave()
     handleRetranscribe('unknown')
   }
+  // (22 Dec, user) "Get captions + make hook" (Hook panel, a clip with no captions): the captions first, then the hook
+  // by itself, with the Hook panel opened again for it. Kept here, not in the panel, so it still follows when another
+  // tool is open meanwhile; a page closed meanwhile forgets it (the captions finish, the hook waits for its button)
+  const [hookAfterCaptions, setHookAfterCaptions] = useState(false)
+  const [hookStartToken, setHookStartToken] = useState(0)
+  const [hookCaptionsError, setHookCaptionsError] = useState<string | null>(null)
+  // (those captions are ready and their hook hasn't started yet: the panel says "Captions are ready.")
+  const [hookCaptionsMade, setHookCaptionsMade] = useState(false)
+  const hookCaptionsSeenBusy = useRef(false)
+  const captionsBusyNow = transcribing || retranscribing
+  useEffect(() => {
+    if (!hookAfterCaptions) return
+    if (captionsBusyNow) { hookCaptionsSeenBusy.current = true; return }
+    if (!hookCaptionsSeenBusy.current) return
+    hookCaptionsSeenBusy.current = false
+    setHookAfterCaptions(false)
+    // (failed, or finished with no words: no hook, so none is charged)
+    // (spec 012, M2: words nearby but none inside the clip = no speech, never a hook the server then refuses)
+    const next = afterCaptions({ error: retranscribeError, hasWords: clipHasWords(words) })
+    if (!next.start) { setHookCaptionsError(next.message); return }
+    setHookCaptionsMade(true)
+    setHookStartToken(t => t + 1)
+    setTool('hook'); toggleOptions(true)
+  }, [hookAfterCaptions, captionsBusyNow, words, retranscribeError]) // eslint-disable-line react-hooks/exhaustive-deps
+  // (the clip has captions now, made here or anywhere else: an old "captions failed" line goes)
+  useEffect(() => { if (clipHasWords(words) && hookCaptionsError) setHookCaptionsError(null) }, [words, hookCaptionsError]) // eslint-disable-line react-hooks/exhaustive-deps
+  function captionsThenHook() {
+    if (captionsBusyNow || isFreePlan || hookAfterCaptions) return
+    setHookCaptionsError(null); hookCaptionsSeenBusy.current = false; setHookAfterCaptions(true)
+    setShowCaptions(true); setRetranscribeError(null); void makeCaptions()
+  }
   /** Captions on or off. Nothing is read until Get captions is pressed: it costs credits, so the price comes first */
   function turnCaptions(on: boolean) {
     setShowCaptions(on)
@@ -2207,7 +2239,7 @@ export function EditorShell({
           if (retranscribeRunRef.current !== run) return
           const res = await fetch(`/api/transcribe/words?video_id=${videoId}&since=${encodeURIComponent(queuedAt)}${jobId ? `&job=${jobId}` : ''}${wordsWindowQuery}`)
           if (res.ok) {
-            const { words: newWords, failed, place } = await res.json()
+            const { words: newWords, failed, place, done } = await res.json()
             // Waiting its turn (many people making captions at once): say where it is in line
             setRetranscribePlace(typeof place === 'number' ? place : null)
             if (newWords && newWords.length > 0) {
@@ -2221,6 +2253,8 @@ export function EditorShell({
               refreshCredits()
               return
             }
+            // (23 Dec, spec 012) it finished and found no words: the clip has no speech, so stop waiting
+            if (done) { stopTimer(); setRetranscribing(false); refreshCredits(); return }
           }
         }
         stopTimer(); setRetranscribing(false)
@@ -8990,7 +9024,11 @@ export function EditorShell({
                 onCreditsChanged={refreshCredits}
                 onReady={hooksReady} onUse={putHookFirst} onRemove={removeHook} beforeMake={saveBeforeHook}
                 titleScript={hookTitleScript} onTitleScript={changeHookTitleScript}
-                captionsBusy={transcribing || retranscribing} noCaptions={words.length === 0} />
+                captionsBusy={transcribing || retranscribing} noCaptions={!clipHasWords(words)}
+                freePlan={isFreePlan} balance={credits ? credits.balance : null} captionPrice={credits ? captionQuote().credits : null}
+                hookAfterCaptions={hookAfterCaptions} captionsError={hookCaptionsError}
+                onCaptionsThenHook={captionsThenHook} startToken={hookStartToken} captionsJustMade={hookCaptionsMade}
+                onStarted={() => { setHookStartToken(0); setHookCaptionsMade(false) }} />
             )}
 
             {tool === 'subjects' && (

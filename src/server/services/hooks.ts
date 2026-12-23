@@ -3,6 +3,7 @@ import { noEmoji } from '@/lib/shared/noEmoji'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import sql from '@/lib/db'
+import { clipWasRead, captionsState, CAPTIONS_FIRST_MESSAGE, NO_SPEECH_MESSAGE, type CaptionsState } from '@/lib/shared/hookCaptions'
 import { creditsMode, HOOK_CREDITS, HOOK_REDO_CREDITS } from '@/lib/credits'
 import { charge, ensureCreditsSchema, linkJob } from './credits'
 
@@ -117,6 +118,8 @@ export interface HooksState {
   /** The newest first */
   hooks: ClipHook[]
   prices: { make: number; redo: number }
+  /** (spec 012) Whether Make hook can start: 'none' = captions needed first, 'no_speech' = read, nothing said */
+  captions?: CaptionsState
 }
 
 function notReady(err: unknown): never {
@@ -129,11 +132,37 @@ function notReady(err: unknown): never {
 }
 
 async function ownClip(userId: string, clipId: string) {
-  const [clip] = await sql<{ id: string; user_id: string; start_ms: number; end_ms: number; title: string | null }[]>`
-    SELECT c.id, v.user_id, c.start_ms, c.end_ms, c.title FROM clips c JOIN videos v ON v.id = c.video_id WHERE c.id = ${clipId}`
+  const [clip] = await sql<{ id: string; user_id: string; video_id: string; start_ms: number; end_ms: number; title: string | null }[]>`
+    SELECT c.id, v.user_id, c.video_id, c.start_ms, c.end_ms, c.title FROM clips c JOIN videos v ON v.id = c.video_id WHERE c.id = ${clipId}`
   if (!clip) throw Object.assign(new Error('Clip not found'), { status: 404 })
   if (clip.user_id !== userId) throw Object.assign(new Error('Forbidden'), { status: 403 })
   return clip
+}
+
+/**
+ * (22 Dec, user) Captions first: a hook is picked from what is said, so a clip with no caption words in it gets none
+ * (the editor locks Make hook too). Before, one started before the words existed read nothing and said "no speech".
+ * (23 Dec, spec 012) A word counts when it STARTS inside the clip (the editor's rule, ../../lib/shared/hookCaptions).
+ * With none, 'no_speech' when the clip was already read (the whole video, or a finished captions job covering the
+ * whole clip): getting captions again would only charge for the same nothing; else 'none' (captions needed first).
+ */
+async function clipCaptions(clip: { video_id: string; start_ms: number; end_ms: number }): Promise<CaptionsState> {
+  const [row] = await sql<{ has_words: boolean; whole: boolean }[]>`
+    SELECT EXISTS (
+      SELECT 1 FROM transcript_words tw JOIN transcripts t ON t.id = tw.transcript_id
+      WHERE t.video_id = ${clip.video_id} AND tw.start_ms >= ${clip.start_ms} AND tw.start_ms < ${clip.end_ms}
+    ) AS has_words,
+    EXISTS (SELECT 1 FROM transcripts WHERE video_id = ${clip.video_id} AND whole_video = true) AS whole`
+  if (row?.has_words) return 'ok'
+  const jobs = row?.whole ? [] : await sql<{ start: string | null; end: string | null }[]>`
+    SELECT payload->>'clip_start_ms' AS start, payload->>'clip_end_ms' AS end FROM jobs
+    WHERE type = 'transcribe' AND status = 'done' AND payload->>'video_id' = ${clip.video_id}`
+  const read = clipWasRead({
+    whole: !!row?.whole,
+    jobs: jobs.map(j => ({ start: j.start == null ? null : Number(j.start), end: j.end == null ? null : Number(j.end) })),
+    start: clip.start_ms, end: clip.end_ms,
+  })
+  return captionsState({ hasWords: false, read })
 }
 
 function needOn() {
@@ -177,7 +206,7 @@ export async function getHooks(userId: string, clipId: string): Promise<HooksSta
       return hookRow(r, url, plan, choices, choice_index, listed.length ? listed : own, hookOutOfClip(plan, clip.start_ms, clip.end_ms),
         r.status === 'ready' ? hookTitleOf(title) : null)
     }))
-    return { enabled: true, hooks, prices }
+    return { enabled: true, hooks, prices, captions: await clipCaptions(clip) }
   } catch (e) {
     return notReady(e)
   }
@@ -258,6 +287,10 @@ export async function makeHook(userId: string, clipId: string, body: { pay?: unk
   const clip = await ownClip(userId, clipId)
   if (clip.end_ms - clip.start_ms < HOOK_MIN_CLIP_MS) {
     throw Object.assign(new Error('This clip is too short for a hook. It needs to be at least 15 seconds long.'), { status: 400, expose: true })
+  }
+  const captions = await clipCaptions(clip)
+  if (captions !== 'ok') {
+    throw Object.assign(new Error(captions === 'no_speech' ? NO_SPEECH_MESSAGE : CAPTIONS_FIRST_MESSAGE), { status: 409, expose: true })
   }
   try {
     if (!(await making(clipId))) {
