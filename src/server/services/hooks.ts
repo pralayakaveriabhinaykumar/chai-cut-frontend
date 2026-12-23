@@ -4,6 +4,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import sql from '@/lib/db'
 import { clipWasRead, captionsState, CAPTIONS_FIRST_MESSAGE, NO_SPEECH_MESSAGE, type CaptionsState } from '@/lib/shared/hookCaptions'
+import { isHookSoundFile, type HookSound } from '@/lib/shared/hookSounds'
 import { creditsMode, HOOK_CREDITS, HOOK_REDO_CREDITS } from '@/lib/credits'
 import { charge, ensureCreditsSchema, linkJob } from './credits'
 
@@ -83,6 +84,20 @@ export interface HookLook {
   duration_ms: number | null
   url: string
   transition: { kind: string; ms: number } | null
+  /** (spec 013) its sound effects as separate files, each with a playable link: the editor puts them on the timeline.
+   *  Absent: the effects are inside the video (a hook made before 23 Dec, or effects off) */
+  sounds?: Array<HookSound & { url: string }>
+}
+
+/** clip_hooks.looks[i].sounds → the effects with links; only this user's hook effect files */
+async function lookSounds(v: unknown, userId: string): Promise<Array<HookSound & { url: string }> | undefined> {
+  if (!Array.isArray(v) || !v.length) return undefined
+  const ok = v.filter((s): s is HookSound => !!s && typeof s === 'object' && Number.isInteger(s.slot) && typeof s.name === 'string'
+    && typeof s.at_ms === 'number' && typeof s.ms === 'number' && s.ms > 0 && typeof s.storage_path === 'string'
+    && isHookSoundFile(s.storage_path, userId))
+  if (ok.length !== v.length) return undefined // (one unreadable: the list isn't trusted; the hook plays without effects)
+  return Promise.all(ok.map(async s => ({ slot: s.slot, name: s.name, at_ms: s.at_ms, ms: s.ms, storage_path: s.storage_path,
+    lufs: typeof s.lufs === 'number' ? s.lufs : null, url: await signGet(s.storage_path) })))
 }
 
 /** The moods there is a moment for: this hook's own moment and the other moments the engine found */
@@ -196,11 +211,13 @@ export async function getHooks(userId: string, clipId: string): Promise<HooksSta
         ? [{ look: r.style ?? r.mood ?? 'hook', video_id: r.hook_video_id, duration_ms: r.duration_ms, url, transition: r.transition }]
         : []
       const listed = r.status === 'ready' && Array.isArray(looks)
-        ? (await Promise.all((looks as Array<Partial<HookLook>>).map(async l => {
+        ? (await Promise.all((looks as Array<Partial<HookLook> & { sounds?: unknown }>).map(async (l): Promise<HookLook | null> => {
           if (!l?.video_id) return null
-          if (l.video_id === r.hook_video_id) return own[0] ?? null
+          const sounds = await lookSounds(l.sounds, userId)
+          if (l.video_id === r.hook_video_id) return own[0] ? { ...own[0], ...(sounds ? { sounds } : {}) } : null
           const p = paths.get(l.video_id)
-          return p ? { look: String(l.look ?? 'hook'), video_id: l.video_id, duration_ms: l.duration_ms ?? null, url: await signGet(p), transition: l.transition ?? null } : null
+          return p ? { look: String(l.look ?? 'hook'), video_id: l.video_id, duration_ms: l.duration_ms ?? null, url: await signGet(p), transition: l.transition ?? null,
+            ...(sounds ? { sounds } : {}) } : null
         }))).filter((l): l is HookLook => !!l)
         : []
       return hookRow(r, url, plan, choices, choice_index, listed.length ? listed : own, hookOutOfClip(plan, clip.start_ms, clip.end_ms),

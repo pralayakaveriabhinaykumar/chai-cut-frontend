@@ -110,6 +110,7 @@ import { stateFromRows, type SegmentRow } from '@/modules/editor/loadRows'
 import { applyGroupShots, applyFormatSpans } from '@/modules/editor/groupShots'
 import { LAYOUT_SLOT_COUNT } from '@chai-cut/shared'
 import { fitsOn, freeTrackIn, settleTracks, savedLanes, type TrackItem, type TrackRef } from '@/modules/editor/tracks'
+import { hookSoundPieces, useSoundFor, ownSoundFor, missingHookSounds, savedHookSounds, withHookSounds, hookSoundRows, type HookSoundTag } from '@/lib/shared/hookSounds'
 import { viewChanges } from '@/modules/editor/views'
 import { subjectBoxAt, seenShare, followChanges, autoDirectChanges, type SubjectPoint } from '@/modules/editor/subjects'
 import { buildKeyframes } from '@/modules/editor/views'
@@ -835,6 +836,8 @@ export function EditorShell({
     return () => { live = false }
   }, [savedClip.id])
   const hookVideoIdsRef = useRef<Set<string>>(new Set())
+  /** (spec 013) each hook look's own sound effects, by its video id */
+  const hookSoundsRef = useRef<Record<string, NonNullable<HookItem['sounds']>>>({})
   // (the inserted videos' players, made further down: hooksReady gets the hook at the start ready with them)
   const brollSourceRef = useRef<{ prepare(seg: SegmentLocal): void } | null>(null)
   // (the hook ids arrive after the clip's parts: "is a hook at the start" is asked again when they do)
@@ -844,6 +847,8 @@ export function EditorShell({
     // (each look of a hook is a video of its own: any of them can be the one at the start)
     const vids = hooks.flatMap(h => (h.looks?.length ? h.looks : [{ video_id: h.hook_video_id!, url: h.url!, duration_ms: h.duration_ms }]))
     hookVideoIdsRef.current = new Set(vids.map(v => v.video_id))
+    // (spec 013) each look's own sound effects, for "Back to the hook's own sounds"
+    hookSoundsRef.current = Object.fromEntries(hooks.flatMap(h => (h.looks ?? []).filter(l => l.sounds?.length).map(l => [l.video_id, l.sounds!])))
     setHookIdsKey([...hookVideoIdsRef.current].sort().join(','))
     // Each load signs a new link: a hook already playable keeps the one it has (a new src reloads the
     // video, and one playing in the preview stalled on it)
@@ -1106,6 +1111,13 @@ export function EditorShell({
   // picked for, by its id — kept in the clip's note (the save reads the ref, so it is always the latest)
   const [aiBrolls, setAiBrollsState] = useState<Record<string, AiBrollInfo>>(() => cleanAiBrolls((savedClip as unknown as { layers?: { aiBrolls?: unknown } | null }).layers?.aiBrolls))
   const aiBrollsRef = useRef(aiBrolls)
+  // (spec 013) The hook's sound effects in the clip: ordinary sounds on the timeline, each tagged as the hook's (sound
+  // id → which hook, which effect, the engine's own file), kept in the clip's note like the AI B-rolls
+  const [hookSoundTags, setHookSoundTagsState] = useState<Record<string, HookSoundTag>>(() => savedHookSounds((savedClip as unknown as { layers?: unknown }).layers))
+  const hookSoundTagsRef = useRef(hookSoundTags)
+  const setHookSoundTags = (f: (prev: Record<string, HookSoundTag>) => Record<string, HookSoundTag>) => {
+    hookSoundTagsRef.current = f(hookSoundTagsRef.current); setHookSoundTagsState(hookSoundTagsRef.current)
+  }
   const setAiBrolls = (next: Record<string, AiBrollInfo>) => { aiBrollsRef.current = next; setAiBrollsState(next) }
   // The export's problem (user, 2026-11-12): what failed (title), why in plain words (detail: friendlyError —
   // never the server's raw text) and what Try again does
@@ -1896,11 +1908,12 @@ export function EditorShell({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           segments: saved.rows,
-          layers: withAiBrolls(withExportMark(withGroupsSaved(withCaptionParts(withLanes(saved.layers, [...overlays, ...textOverlays, ...audioTracks], belowRowsRef.current), useCaptionStore.getState().captionParts),
+          layers: withHookSounds(withAiBrolls(withExportMark(withGroupsSaved(withCaptionParts(withLanes(saved.layers, [...overlays, ...textOverlays, ...audioTracks], belowRowsRef.current), useCaptionStore.getState().captionParts),
             cleanGroups(useGroupStore.getState().groups, id => editor.segments.some(s => s.id === id) || [...overlays, ...textOverlays, ...audioTracks].some(x => x.id === id))),
             editedSinceExportRef.current),
             // (only those still in the clip: a B-roll part or a photo)
             aiBrollsRef.current, id => segments.some(s => s.id === id && isShot(s, mainVideoId)) || overlays.some(o => o.id === id)),
+            hookSoundTagsRef.current, audioTracks),
           captionStyle, textOverlays, audioTracks, transitions, filters,
           // A photo on a higher track is drawn over one on a lower track (the export orders photos by z_index)
           overlays: overlays.map(o => (o.type === 'image' && o.track != null ? { ...o, z_index: o.track + 1 } : o)),
@@ -4751,6 +4764,13 @@ export function EditorShell({
   const hookInClip = (segs = useEditorStore.getState().segments) =>
     segs.find(x => x.start_ms <= 1 && isInsert(x, mainVideoId) && hookVideoIdsRef.current.has(x.crop_boxes[0]?.source_video_id ?? '')) ?? null
   const hookInClipVideoId = useMemo(() => hookInClip(storeSegments)?.crop_boxes[0]?.source_video_id ?? null, [storeSegments, hooksOn, hookIdsKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  /** (spec 013) The Hook panel's list of the hook in the clip's sound effects; changed: one was changed or removed */
+  const hookSounds = useMemo(() => {
+    const rows = hookSoundRows(audioTracks, hookSoundTags, hookInClipVideoId)
+    const own = hookInClipVideoId ? hookSoundsRef.current[hookInClipVideoId] ?? [] : []
+    const missing = hookInClipVideoId ? missingHookSounds(own, hookInClipVideoId, audioTracks, hookSoundTags).length : 0
+    return { rows, changed: rows.some(r => r.changed) || missing > 0 }
+  }, [audioTracks, hookSoundTags, hookInClipVideoId, hookIdsKey])
   /** A hook put first, once the one it replaces has gone (the clip's length is read again after) */
   const pendingHookRef = useRef<HookItem | null>(null)
   function putHookFirst(h: HookItem) {
@@ -4770,6 +4790,8 @@ export function EditorShell({
     }
     // (in the script picked in the Hook panel: Native or Hybrid; by default the captions' own, 14 Dec)
     if (id && h.title?.text) addHookTitle(hookTitleIn(h.title, hookTitleScript), h.duration_ms)
+    // (spec 013) its sound effects, each an ordinary sound at its spot (a hook made before 23 Dec has them inside it)
+    if (id) addHookSounds(h.hook_video_id, h.sounds ?? [])
     seekAfterInsertRef.current = 0
     // (21 Dec) its first picture got ready now that it IS at the start: hooksReady asked before the hook was put in
     // (no hook at the start then, so nothing was readied) and the big preview stayed black until a refresh
@@ -4824,6 +4846,51 @@ export function EditorShell({
   function removeHook() {
     const was = hookInClip()
     if (was) removeInsert(was.id)
+  }
+  /** (spec 013) The hook's effects (or those of them given) put on the clip as sounds, tagged as the hook's */
+  function addHookSounds(hookVideoId: string, sounds: NonNullable<HookItem['sounds']>) {
+    const pieces = hookSoundPieces(sounds, { clipId: clip.id, hookVideoId, startMs: 0, newId: () => crypto.randomUUID() })
+    if (!pieces.length) return
+    const urls = new Map(sounds.map(s => [s.storage_path, s.url]))
+    setAudioTracks(prev => [...prev, ...pieces.map(p => p.track)])
+    setMusicUrls(m => ({ ...m, ...Object.fromEntries(pieces.map(p => [p.track.id, urls.get(p.track.storage_path) ?? ''])) }))
+    setHookSoundTags(prev => ({ ...prev, ...Object.fromEntries(pieces.map(p => [p.track.id, p.tag])) }))
+  }
+  /** Change: a library sound in its place (the same spot, the effect's level, at most the effect's length) */
+  async function changeHookSound(id: string, item: SoundItem) {
+    const tag = hookSoundTagsRef.current[id]
+    const t = useMediaStore.getState().audioTracks.find(x => x.id === id)
+    if (!tag || !t) return
+    if (blocked({ kind: 'music', id })) throw new Error('This sound is locked. Unlock it on the timeline first.')
+    const res = await fetch('/api/audio/library/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: item.id }) })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data.error ?? 'That sound could not be added. Try again.')
+    // (a new id, as a changed song: its player and length are read again)
+    const nid = crypto.randomUUID()
+    const next = { ...useSoundFor(t, tag, { storage_path: data.storage_path, ms: Math.round(item.seconds * 1000) }), id: nid }
+    setAudioTracks(prev => prev.map(x => (x.id === id ? next : x)))
+    if (data.url) setMusicUrls(m => ({ ...m, [nid]: data.url }))
+    // (the old one's tag is kept: an undo brings that sound back as the hook's; the save keeps only those in the clip)
+    setHookSoundTags(prev => ({ ...prev, [nid]: tag }))
+  }
+  function removeHookSound(id: string) {
+    if (blocked({ kind: 'music', id })) { notifyLocked('This sound is locked. Unlock it on the timeline first.'); return }
+    setAudioTracks(prev => prev.filter(x => x.id !== id))   // (its tag stays for an undo)
+  }
+  /** Back to the hook's own sounds: each changed one gets the engine's file again, the removed ones come back */
+  function ownHookSounds() {
+    const vid = hookInClipVideoId
+    if (!vid) return
+    const tags = hookSoundTagsRef.current
+    const own = hookSoundsRef.current[vid] ?? []
+    const urls = new Map(own.map(s => [s.storage_path, s.url]))
+    const mine = useMediaStore.getState().audioTracks.filter(t => tags[t.id]?.hook === vid && t.storage_path !== tags[t.id].own && !blocked({ kind: 'music', id: t.id }))
+    const fresh = new Map(mine.map(t => [t.id, crypto.randomUUID()]))
+    setAudioTracks(prev => prev.map(t => (fresh.has(t.id) ? { ...ownSoundFor(t, tags[t.id]), id: fresh.get(t.id)! } : t)))
+    setMusicUrls(m => ({ ...m, ...Object.fromEntries(mine.map(t => [fresh.get(t.id)!, urls.get(tags[t.id].own) ?? ''])) }))
+    setHookSoundTags(prev => ({ ...prev, ...Object.fromEntries([...fresh].map(([was, now]) => [now, prev[was]])) }))
+    // (read again: the changed ones now have new ids and tags)
+    addHookSounds(vid, missingHookSounds(own, vid, useMediaStore.getState().audioTracks, hookSoundTagsRef.current) as NonNullable<HookItem['sounds']>)
   }
   function removeInsert(segId: string) {
     const editor = useEditorStore.getState(), media = useMediaStore.getState()
@@ -9028,7 +9095,9 @@ export function EditorShell({
                 freePlan={isFreePlan} balance={credits ? credits.balance : null} captionPrice={credits ? captionQuote().credits : null}
                 hookAfterCaptions={hookAfterCaptions} captionsError={hookCaptionsError}
                 onCaptionsThenHook={captionsThenHook} startToken={hookStartToken} captionsJustMade={hookCaptionsMade}
-                onStarted={() => { setHookStartToken(0); setHookCaptionsMade(false) }} />
+                onStarted={() => { setHookStartToken(0); setHookCaptionsMade(false) }}
+                sounds={hookSounds.rows} soundsChanged={hookSounds.changed}
+                onChangeSound={changeHookSound} onRemoveSound={removeHookSound} onOwnSounds={ownHookSounds} onListen={pause} />
             )}
 
             {tool === 'subjects' && (

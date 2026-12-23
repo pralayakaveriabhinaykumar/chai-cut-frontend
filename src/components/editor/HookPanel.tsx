@@ -6,6 +6,9 @@ import { noEmoji } from '@/lib/shared/noEmoji'
 import { captionsCard, NO_SPEECH_MESSAGE } from '@/lib/shared/hookCaptions'
 import { hookTitleIn, type HookTitleScript } from '@/lib/shared/hookTitle'
 import { Spinner } from '@/components/ui/spinner'
+import { SoundLibrary } from './SoundLibrary'
+import type { SoundItem } from '@/modules/editor/soundCatalog'
+import type { HookSound } from '@/lib/shared/hookSounds'
 
 // ── The Hook tool (hook plan 7.1–7.3, desktop editor only) ────────────────────────────────────────────
 // "Make hook" asks the server (server/services/hooks.ts) to find the clip's best few seconds; the worker
@@ -36,15 +39,23 @@ export interface HookItem {
   stale?: boolean
   /** Its title (14 Dec): put over the hook as an ordinary text the user can edit or delete. Never an emoji */
   title?: { text: string; roman: string | null } | null
+  /** (spec 013) the look's sound effects as separate files: put on the timeline as sounds when the hook goes in */
+  sounds?: HookLookSound[]
 }
 
-export interface HookLook { look: string; video_id: string; duration_ms: number | null; url: string; transition: { kind: string; ms: number } | null }
+/** One of a look's sound effects, with a playable link */
+export type HookLookSound = HookSound & { url: string }
+
+export interface HookLook { look: string; video_id: string; duration_ms: number | null; url: string; transition: { kind: string; ms: number } | null; sounds?: HookLookSound[] }
+
+/** (spec 013) The hook in the clip's sound effects, as the editor lists them for the panel */
+export interface HookSoundRow { id: string; label: string; changed: boolean }
 
 /** A hook's looks (one, the hook itself, for a hook made before looks) */
 const looksOf = (h: HookItem): HookLook[] => h.looks?.length ? h.looks
   : h.hook_video_id && h.url ? [{ look: h.style ?? h.mood ?? 'hook', video_id: h.hook_video_id, duration_ms: h.duration_ms, url: h.url, transition: h.transition }] : []
 /** The hook as one of its looks (what the editor puts first) */
-const withLook = (h: HookItem, l: HookLook): HookItem => ({ ...h, hook_video_id: l.video_id, url: l.url, duration_ms: l.duration_ms, transition: l.transition })
+const withLook = (h: HookItem, l: HookLook): HookItem => ({ ...h, hook_video_id: l.video_id, url: l.url, duration_ms: l.duration_ms, transition: l.transition, sounds: l.sounds })
 /** A look's name, in words (the engine's look names: hook_style.py LOOKS) */
 const LOOK_NAMES: Record<string, string> = { funny_freeze: 'Freeze', funny_laugh: 'Laugh' }
 const lookName = (look: string) => LOOK_NAMES[look]
@@ -78,7 +89,8 @@ const waitingFor = new Set<string>()
 const making = (h: HookItem | undefined) => !!h && (h.status === 'queued' || h.status === 'running')
 
 export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onReady, onUse, onRemove, beforeMake, titleScript = 'native', onTitleScript, captionsBusy = false, noCaptions = false,
-  freePlan = false, balance = null, captionPrice = null, hookAfterCaptions = false, captionsError = null, onCaptionsThenHook, startToken = 0, onStarted, captionsJustMade = false }: {
+  freePlan = false, balance = null, captionPrice = null, hookAfterCaptions = false, captionsError = null, onCaptionsThenHook, startToken = 0, onStarted, captionsJustMade = false,
+  sounds = [], soundsChanged = false, onChangeSound, onRemoveSound, onOwnSounds, onListen }: {
   clipId: string
   /** The clip's own length (the engine needs 15 s) */
   clipMs: number
@@ -119,6 +131,16 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
   onStarted?: () => void
   /** Those captions were made here and the hook hasn't started yet: "Captions are ready." over Make hook */
   captionsJustMade?: boolean
+  /** (spec 013, user 23 Dec: "the same way we should show the sound effects in there so that user will change as he
+   *  likes") the hook in the clip's sound effects (ordinary sounds on the timeline): each changed for a library sound
+   *  at the same spot, or removed; soundsChanged: one was changed or removed, so "Back to the hook's own" is offered */
+  sounds?: HookSoundRow[]
+  soundsChanged?: boolean
+  onChangeSound?: (id: string, item: SoundItem) => Promise<void>
+  onRemoveSound?: (id: string) => void
+  onOwnSounds?: () => void
+  /** A library sound starts playing here: the editor's playback stops */
+  onListen?: () => void
 }) {
   const [state, setState] = useState<HooksState | null>(() => lastState.get(clipId) ?? null)
   const [error, setError] = useState<string | null>(null)
@@ -320,6 +342,11 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
             </div>
           )}
 
+          {current && !shown.stale && (sounds.length > 0 || soundsChanged) && onChangeSound && (
+            <HookSoundsList sounds={sounds} changed={soundsChanged} onChange={onChangeSound} onRemove={id => onRemoveSound?.(id)}
+              onOwn={() => onOwnSounds?.()} onListen={onListen} />
+          )}
+
           {!shown.stale && <div className="flex gap-2">
             <button type="button" disabled={busy || shown.choices_left < 1} className={quietBtn} style={{ color: fg(0.85), border: `1px solid ${fg(0.14)}` }}
               title={shown.choices_left < 1 ? 'There are no other strong moments in this clip' : undefined}
@@ -411,6 +438,56 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
         </div>
       )}
       {error && <p className="text-[12px]" role="alert" style={{ color: '#f87171' }}>{error}</p>}
+    </div>
+  )
+}
+
+/**
+ * (spec 013) The hook's sound effects in the clip: each is an ordinary sound on the timeline too. Change = a sound from
+ * the library in its place (same spot, the effect's level, cut to the effect's length); Remove; and, once one was
+ * changed or removed, Back to the hook's own sounds.
+ */
+function HookSoundsList({ sounds, changed, onChange, onRemove, onOwn, onListen }: {
+  sounds: HookSoundRow[]
+  changed: boolean
+  onChange: (id: string, item: SoundItem) => Promise<void>
+  onRemove: (id: string) => void
+  onOwn: () => void
+  onListen?: () => void
+}) {
+  const [picking, setPicking] = useState<string | null>(null)
+  const row = picking ? sounds.find(s => s.id === picking) ?? null : null
+  if (row) return (
+    <div className="flex flex-col gap-1.5 min-h-0" data-hook-sound-picker>
+      <button type="button" onClick={() => setPicking(null)} className="self-start text-[12px] font-medium hover:underline" style={{ color: fg(0.7) }}>
+        ← Back to the hook
+      </button>
+      <p className="text-[11px] leading-snug" style={{ color: fg(0.55) }}>
+        Pick a sound for &ldquo;{row.label}&rdquo;. It plays at the same spot and the same level.
+      </p>
+      <div className="-mx-4">
+        <SoundLibrary only="sfx" useLabel="Use this sound" onListen={onListen}
+          onAdd={async item => { await onChange(row.id, item); setPicking(null) }} />
+      </div>
+    </div>
+  )
+  return (
+    <div className="flex flex-col gap-1.5" data-hook-sounds>
+      <span className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: fg(0.45) }}>Sound effects in this hook</span>
+      {sounds.length === 0 && <p className="text-[11px] leading-snug" style={{ color: fg(0.55) }}>You removed this hook&apos;s sound effects.</p>}
+      {sounds.map(s => (
+        <div key={s.id} className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg" style={{ border: `1px solid ${fg(0.12)}` }} data-hook-sound={s.id}>
+          <span className="min-w-0 flex-1 truncate text-[12px] font-semibold" style={{ color: fg(0.85) }}>{s.label}</span>
+          {s.changed && <span className="text-[11px]" style={{ color: fg(0.5) }}>changed</span>}
+          <button type="button" onClick={() => setPicking(s.id)} className="text-[12px] font-semibold underline-offset-2 hover:underline" style={{ color: fg(0.85) }}>Change</button>
+          <button type="button" onClick={() => onRemove(s.id)} className="text-[12px] font-semibold underline-offset-2 hover:underline" style={{ color: fg(0.6) }}>Remove</button>
+        </div>
+      ))}
+      {changed && (
+        <button type="button" onClick={onOwn} className="self-start text-[12px] font-semibold underline-offset-2 hover:underline" style={{ color: fg(0.7) }}>
+          Back to the hook&apos;s own sounds
+        </button>
+      )}
     </div>
   )
 }

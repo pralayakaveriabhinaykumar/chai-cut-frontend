@@ -158,7 +158,7 @@ export default async function EditorPage({
   const audioTracks = audioTracksRaw as unknown as AudioTrack[]
   // Stored songs play from storage (they survive a reload); old name-only entries have none
   const { musicUrls } = await import('@/server/services/music')
-  const initialMusicUrls = await musicUrls(audioTracks)
+  const initialMusicUrls = await musicUrls(audioTracks, user.id)
   const transitions = transitionsRaw as unknown as Transition[]
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
