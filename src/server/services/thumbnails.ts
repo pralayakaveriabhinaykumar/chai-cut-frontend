@@ -4,7 +4,7 @@ import sql from '@/lib/db'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import { brandPalette, showHandle, type BrandKitData } from '@/lib/shared/brandKit'
 import { captionCredits, creditsMode } from '@/lib/credits'
-import { cleanChoice, designsDue, FRAME_STRIP, LANGS, MAX_DESIGNS, uploadPrefix, WHO, whoKey, type LangInfo, type PersonFrames, type ThumbBrand, type ThumbLang, type ThumbChoice, type ThumbPhoto, type ThumbPlan, type ThumbState } from '@/modules/thumbnail/types'
+import { cleanChoice, coverSet, designsDue, LANGS, uploadPrefix, type LangInfo, type ThumbBrand, type ThumbLang, type ThumbChoice, type ThumbPhoto, type ThumbPlan, type ThumbState } from '@/modules/thumbnail/types'
 
 // ── Thumbnails of clips (clip board, editor Post tool) ────────────────────────
 // The worker writes the words and cuts out the photos (shortcut-b jobs/thumbnail.ts → clip_thumbnails); the
@@ -86,11 +86,8 @@ function shownRow(r: Row): Row & { remaking?: boolean } {
   if (!prev && r.status !== 'done' && r.plan?.designs?.length && r.photos?.length) return { ...r, status: 'done', more: making, remaking: making }
   return r
 }
-/** A set of covers by its folder in storage (each Make thumbnail has its own) */
-const setOf = (photos: Stored[] | null | undefined) => photos?.[0]?.key.split('/').at(-2) ?? ''
 
 /** The cut-outs the painted covers were made from, kept by the worker for more covers with chosen people */
-const artOf = (p: ThumbPlan | null) => (p as (ThumbPlan & { art?: { cuts?: Array<{ person: string }> } }) | null)?.art?.cuts ?? []
 /** The designs' frames, and the painted covers, as links (the worker saves their keys); the worker's own notes stay here */
 const signedPlan = async (stored: ThumbPlan): Promise<ThumbPlan> => {
   const { art: _, prev: __, ...p } = stored as ThumbPlan & { art?: unknown; prev?: unknown }
@@ -126,7 +123,8 @@ async function statesOf(userId: string, clips: Clip[]): Promise<ThumbState[]> {
   }
   // (a cover made from the clip's title, before captions were asked for: as if there were none)
   rows = rows.filter(r => r.status !== 'done' || r.plan?.from !== 'title').map(shownRow)
-  const done = rows.filter(r => r.status === 'done' && r.plan && r.photos?.length)
+  // (ready: a photo, or covers that are pictures of their own — the real-moment covers come before any photo, spec 014)
+  const done = rows.filter(r => r.status === 'done' && r.plan && (r.photos?.length || r.plan.designs?.some(d => (d as { paint?: unknown }).paint)))
   const brands = done.length ? await brandsOf(userId, clips.filter(c => done.some(r => r.clip_id === c.id)).map(c => c.kit)) : new Map()
   const langs = await langsOf(clips)
   return Promise.all(clips.map(async (c): Promise<ThumbState> => {
@@ -136,11 +134,10 @@ async function statesOf(userId: string, clips: Clip[]): Promise<ThumbState[]> {
     // (being made till its designs come: the covers are the designs, the 20 pre-built styles are gone)
     if (designsDue(r.plan!, r.more && !r.stopped)) return { clip_id: c.id, status: 'running', lang }
     return {
-      clip_id: c.id, status: 'done', more: r.more && !r.stopped, set: setOf(r.photos), ...(r.remaking ? { remaking: true } : {}), plan: await signedPlan(r.plan!), choice: r.choice, brand: brands.get(c.kit) ?? null, lang,
+      clip_id: c.id, status: 'done', more: r.more && !r.stopped, set: coverSet(r.photos, r.plan?.designs as never), ...(r.remaking ? { remaking: true } : {}), plan: await signedPlan(r.plan!), choice: r.choice, brand: brands.get(c.kit) ?? null, lang,
       photos: await signed(r.photos!),
       // (only those who cut out cleanly, and the one talking; more may come while the others are tried)
-      people: await Promise.all(offered(r.people).map(async p => ({ id: p.id, face: await sign(p.face_key), auto: p.auto, share: typeof p.share === 'number' ? p.share : null, ...(FRAME_STRIP && p.strip ? { frames: true } : {}) }))),
-      ...(artOf(r.plan).length ? { paintable: [...new Set(artOf(r.plan).map(c => c.person))] } : {}),
+      people: await Promise.all(offered(r.people).map(async p => ({ id: p.id, face: await sign(p.face_key), auto: p.auto, share: typeof p.share === 'number' ? p.share : null }))),
       finding: r.more && !r.stopped && !r.remaking && (r.people ?? []).some(p => !p.auto && p.cut === null),
       picks: Object.fromEntries(await Promise.all(Object.entries(r.picks ?? {}).map(async ([k, p]) => [k, {
         // (a cut not heard from in a few minutes stopped: it can be asked for again)
@@ -238,80 +235,15 @@ export async function setThumbnailLang(userId: string, clipId: string, raw: unkn
 }
 
 /** New people cut out for covers, a day (each a few seconds of the worker, no AI) */
-const PICKS_PER_DAY = 150
-/**
- * The people the user picked for the cover (People tab): cut out from the frames the last Make thumbnail kept, unless
- * they already were. One pick at a time per clip and key; no AI, no credits
- */
-export async function pickPeople(userId: string, clipId: string, raw: unknown): Promise<ThumbState> {
-  const [clip] = await ownClips(userId, clipIdsOf([clipId]))
-  const ids = (Array.isArray(raw) ? raw : []).filter((x): x is string => typeof x === 'string' && /^p\d$/.test(x))
-  const [row] = await sql<Row[]>`SELECT * FROM clip_thumbnails WHERE clip_id = ${clipId}`
-  if (row && (row.status !== 'done' || keptIn(row))) throw err('New covers are being made. Pick people when they are ready.', 409)
-  const known = new Set(offered(row?.people).map(p => p.id))
-  if (!row || row.status !== 'done' || !ids.length || !ids.every(id => known.has(id))) throw err('Pick people from this clip’s cover.', 400)
-  const who = [...new Set(ids)].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1))).join('+')
-  if (!WHO.test(who)) throw err('Pick up to 8 people.', 400)
-  const now = row.picks?.[who]
-  const stale = now?.status === 'making' && (!now.at || Date.now() - Date.parse(now.at) > 4 * 60_000)
-  if (!now || now.status === 'failed' || stale) {
-    const [{ n }] = await sql<{ n: number }[]>`
-      SELECT count(*)::int AS n FROM jobs WHERE type = 'thumbnail_person' AND payload->>'user_id' = ${userId} AND created_at > now() - interval '24 hours'`
-    if (n >= PICKS_PER_DAY) throw err('That’s a lot of people for one day. Try again tomorrow.', 429)
-    await sql.begin(async tx => {
-      await tx`UPDATE clip_thumbnails SET picks = coalesce(picks, '{}') || ${tx.json({ [who]: { status: 'making', at: new Date().toISOString() } } as never)} WHERE clip_id = ${clipId}`
-      await tx`INSERT INTO jobs (type, payload, status) VALUES ('thumbnail_person', ${tx.json({ clip_id: clipId, who, user_id: userId })}, 'queued')`
-    })
-  }
-  return (await statesOf(userId, [clip]))[0]
-}
-
-/**
- * More covers painted with the people the user chose (People tab; user 2026-12-21: painted covers have their people in
- * the picture), after the ones there: the worker paints two from the cut-outs it kept. Counts as a thumbnail of the day
- */
-export async function paintPeople(userId: string, clipId: string, raw: unknown): Promise<ThumbState> {
-  const [clip] = await ownClips(userId, clipIdsOf([clipId]))
-  const ids = [...new Set((Array.isArray(raw) ? raw : []).filter((x): x is string => typeof x === 'string' && /^p\d$/.test(x)))]
-  const [now] = await statesOf(userId, [clip])
-  if (now.status !== 'done' || !ids.length || !ids.every(id => now.paintable?.includes(id))) throw err('Pick people from this clip’s cover.', 400)
-  if (now.more) throw err('Covers are still being made. Try again when they are done.', 409)
-  // (the titles being rewritten: the new covers would be in the old language)
-  if (now.lang?.pending) throw err('The titles are being changed to another language. Try again in a moment.', 409)
-  if (ids.length > 5) throw err('Pick up to 5 people.', 400)
-  if ((now.plan.designs?.length ?? 0) >= MAX_DESIGNS) throw err(`This clip has ${MAX_DESIGNS} covers already. Press Make again for new ones.`, 400)
-  const [{ n }] = await sql<{ n: number }[]>`
-    SELECT count(*)::int AS n FROM jobs WHERE type = 'thumbnail' AND payload->>'user_id' = ${userId} AND created_at > now() - interval '24 hours'
-      AND coalesce(payload->>'titles', '') <> 'true'`
-  if (n >= PER_DAY) throw err(`You can make ${PER_DAY} new thumbnails a day. Try again tomorrow.`, 429)
-  await sql.begin(async tx => {
-    // (pressed twice, or in two tabs: one job)
-    const [row] = await tx`UPDATE clip_thumbnails SET more = true, updated_at = now() WHERE clip_id = ${clipId} AND status = 'done' AND (NOT more OR updated_at < now() - ${STUCK}::interval)
-      AND NOT EXISTS (SELECT 1 FROM jobs WHERE type = 'thumbnail' AND payload->>'clip_id' = ${clipId} AND status = 'queued') RETURNING clip_id`
-    if (row) await tx`INSERT INTO jobs (type, payload, status) VALUES ('thumbnail', ${tx.json({ clip_id: clipId, video_id: clip.video_id, user_id: userId, people: whoKey(ids) })}, 'queued')`
-  })
-  return (await statesOf(userId, [clip]))[0]
-}
-
-/** A person's frames as the tools saw them (People tab, for testing; FRAME_STRIP): asked for one person at a time, not
- *  with every cover (a few hundred faces each) */
-export async function personFrames(userId: string, clipId: string, who: unknown): Promise<PersonFrames> {
-  await ownClips(userId, clipIdsOf([clipId]))
-  const [row] = await sql<Pick<Row, 'people'>[]>`SELECT coalesce(nullif(plan->'prev'->'people', 'null'::jsonb), people) AS people FROM clip_thumbnails WHERE clip_id = ${clipId}`
-  const strip = FRAME_STRIP && typeof who === 'string' ? offered(row?.people).find(p => p.id === who)?.strip : undefined
-  if (!strip) throw err('No frames for this person. Press Make again to see them.', 404)
-  return { sheet: await sign(strip.key), tile: strip.tile, cols: strip.cols, items: strip.items }
-}
-
 /** Keeps what was chosen and typed for a clip's cover */
 export async function saveThumbnail(userId: string, clipId: string, body: unknown): Promise<{ ok: true }> {
   await ownClips(userId, clipIdsOf([clipId]))
   const choice = cleanChoice(body, clipId), set = (body as { set?: unknown } | null)?.set
   await sql.begin(async tx => {
-    const [row] = await tx<{ now: Stored[] | null; prev: Stored[] | null; kept: boolean }[]>`
-      SELECT photos AS now, plan->'prev'->'photos' AS prev, coalesce(plan ? 'prev', false) AS kept FROM clip_thumbnails WHERE clip_id = ${clipId} AND plan IS NOT NULL FOR UPDATE`
+    const [row] = await tx<{ now: Stored[] | null; prev: Stored[] | null; designs: never; prevDesigns: never; kept: boolean }[]>`
+      SELECT photos AS now, plan->'prev'->'photos' AS prev, plan->'designs' AS designs, plan->'prev'->'plan'->'designs' AS "prevDesigns", coalesce(plan ? 'prev', false) AS kept FROM clip_thumbnails WHERE clip_id = ${clipId} AND plan IS NOT NULL FOR UPDATE`
     // (changes to the old covers that come after the new ones are there: nothing to put them on)
-    if (!row || (typeof set === 'string' && set !== setOf(row.kept ? row.prev : row.now))) return
+    if (!row || (typeof set === 'string' && set !== coverSet(row.kept ? row.prev : row.now, row.kept ? row.prevDesigns : row.designs))) return
     if (row.kept) await tx`UPDATE clip_thumbnails SET plan = jsonb_set(plan, '{prev,choice}', ${tx.json(choice as never)}) WHERE clip_id = ${clipId}`
     else await tx`UPDATE clip_thumbnails SET choice = ${tx.json(choice as never)} WHERE clip_id = ${clipId}`
   })

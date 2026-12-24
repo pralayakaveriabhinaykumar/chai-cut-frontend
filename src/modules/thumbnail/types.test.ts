@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { rowsList, wrapRow } from './pen'
-import { asDrawn, cleanChoice, COVER_PICTURES, DESIGN_BASE, STICKERS, styleOrder, textsOf, type Design, type ThumbPlan } from './types'
+import { cleanChoice, DESIGN_BASE, STICKERS, styleOrder, textsOf, type Design, type ThumbPlan } from './types'
 
 const plan: ThumbPlan = { tone: 'warning', text: { top: 'Never stop', key: 'medicines', bottom: 'early' }, question: null, number: null, topic: '', label: '', strip: '', stickers: ['pill'] }
 test('no designs, no covers: the 20 pre-built styles are gone', () => {
@@ -37,23 +37,16 @@ test('a line set in a font of the list keeps it; a font not on it is dropped', (
   assert.equal(o.key.font, 'Ramabhadra'); assert.equal(o.top.font, 'Bebas Neue'); assert.equal(o.bottom.font, undefined)
 })
 
-test('the covers are the AI designs; a design id is kept as a choice, with its changes', async () => {
+test('drawn designs made before are not shown (2026-12-24); a design id is kept as a choice, with its changes', async () => {
   const { fieldsOf, styleName } = await import('./types')
   const d = { name: 'Stage reveal', idea: '', words: 'question', place: 'bottom', font: 'heavy', text: '#ffffff', key: '#ffd60a', accent: '#e8121d', holder: 'banner',
     back: { kind: 'blur', colors: ['#000000', '#111111'], dark: 0 }, people: [], outline: null, chip: 'label', sticker: false } as const
   const plan = { tone: 'warning', text: { top: 'a', key: 'b', bottom: 'c' }, question: null, number: null, topic: '', label: '', strip: '', stickers: [], designs: [d, d] } as unknown as ThumbPlan
-  assert.deepEqual(styleOrder(plan), [DESIGN_BASE, DESIGN_BASE + 1])
+  assert.deepEqual(styleOrder(plan), [])
   assert.equal(styleName(plan, DESIGN_BASE + 1), 'Stage reveal'); assert.deepEqual(fieldsOf(plan, DESIGN_BASE), ['label', 'qTop', 'qKey', 'qBottom'])
   const c = cleanChoice({ style: DESIGN_BASE + 1, custom: { [DESIGN_BASE + 1]: { o: { holder: { dx: 10 } }, items: [] } } })
   assert.equal(c.style, DESIGN_BASE + 1); assert.equal(c.custom?.[DESIGN_BASE + 1]?.o.holder.dx, 10)
   assert.equal(cleanChoice({ style: 150 }).style, null)
-})
-test('pictures off: covers made before are drawn without a picture background, emojis or sticker', { skip: COVER_PICTURES && 'pictures on covers are on' }, () => {
-  const d = { name: 'x', idea: '', words: 'main', place: 'bottom', font: 'heavy', text: '#ffffff', key: '#ffd60a', accent: '#e8121d', holder: 'none', people: [], outline: null, chip: 'none',
-    emojis: ['laugh'], sticker: true, back: { kind: 'photo', url: 'https://x/y.jpg', colors: ['#111111', '#222222'], dark: .3 } } as Design
-  assert.deepEqual(asDrawn(d).back, { kind: 'color', colors: ['#111111', '#222222'], dark: .3 }); assert.deepEqual(asDrawn(d).emojis, []); assert.equal(asDrawn(d).sticker, false)
-  for (const kind of ['frame', 'blur'] as const) assert.equal(asDrawn({ ...d, back: { ...d.back, kind } }).back.kind, 'color')
-  assert.equal(asDrawn({ ...d, back: { ...d.back, kind: 'rays' } }).back.kind, 'rays')
 })
 test('a painted cover: its title is its own, typed over row by row, and it is drawn as painted', async () => {
   const { fieldsOf, designOf } = await import('./types'), { colorsOf, contrast, edgeOf, wordOn } = await import('./design')
@@ -65,9 +58,18 @@ test('a painted cover: its title is its own, typed over row by row, and it is dr
   const c = cleanChoice({ style: DESIGN_BASE + 1, texts: { t1r0: 'NEW APP', t99r0: 'x' }, custom: { [DESIGN_BASE + 1]: { o: { t1r0: { r: 0 } }, items: [] } } }), t = textsOf(p, c, null)
   assert.deepEqual(c.texts, { t1r0: 'NEW APP' }); assert.equal(c.custom![DESIGN_BASE + 1].o.t1r0.r, 0)
   assert.deepEqual([t.t0r0, t.t1r0, t.t1r1], ['LOAN APP ❌', 'NEW APP', 'as a person'])
-  assert.ok(asDrawn(designOf(p, DESIGN_BASE)!).paint)
+  assert.ok(designOf(p, DESIGN_BASE)!.paint); assert.deepEqual(styleOrder(p), [DESIGN_BASE, DESIGN_BASE + 1])
   assert.deepEqual(colorsOf(d.paint!.rows[0], 'APP ❌ now').map(w => w.c), ['#ffffff', '#ff0000', '#ff0000'])
   assert.ok(contrast('#ffffff', '#000000') > 20)
   assert.equal(wordOn('#ff0055', '#ff0050'), '#ffffff'); assert.equal(wordOn('#ffffff', '#fff6e0'), '#0b0b0b'); assert.equal(wordOn('#ff0055', null), '#ff0055'); assert.equal(wordOn('#ffd60a', '#d3121c'), '#ffd60a')
   assert.equal(edgeOf('#111111', '#000000', '#ffffff'), null); assert.equal(edgeOf('#111111', '#000000', null), '#ffffff'); assert.equal(edgeOf('#ffffff', '#ffe0e0', null), '#0b0b0b')
+})
+
+test('a set of covers is known by its folder, from its first cover when no photo is there yet (spec 014)', async () => {
+  const { coverSet } = await import('./types')
+  const real = { paint: { key: 'thumbs/c1/job7/real-solo-ab.jpg' } }
+  assert.equal(coverSet([], [real]), 'job7')
+  assert.equal(coverSet([{ key: 'thumbs/c1/job7/p0.webp' }], [real]), 'job7')
+  assert.equal(coverSet(null, []), '')
+  assert.equal(coverSet([{ key: 'thumbs/c1/job8/p0.webp' }], undefined), 'job8')
 })

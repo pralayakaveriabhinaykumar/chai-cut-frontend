@@ -43,14 +43,12 @@ export async function saveFiles(files: File[]) {
   }
 }
 
-/** The cover a clip is saved with: the style picked, else the first that suits it */
-export const styleOf = (t: ThumbReady, c: ThumbChoice) => c.style ?? styleOrder(t.plan)[0]
-/** Whether a clip made has covers: the AI's designs (the 20 pre-built styles are gone, 2026-12-19) */
+/** The cover a clip is saved with: the one picked, else the first (one picked among covers no longer shown: the first) */
+export const styleOf = (t: ThumbReady, c: ThumbChoice) => { const o = styleOrder(t.plan); return c.style !== null && o.includes(c.style) ? c.style : o[0] }
+/** Whether a clip made has covers: real moments of it with its title (2026-12-24) */
 export const hasCovers = (t: ThumbReady) => styleOrder(t.plan).length > 0
-/** Why a clip made has no covers: nobody in it cut out cleanly (covers are made only from clean cut-outs), or the AI gave none */
-export const noCovers = (t: ThumbReady) => (t.photos[0]?.scene && !t.people.some(p => !p.auto)
-  ? 'No clean cut-out of anyone was found in this clip, so it has no covers.'
-  : 'The covers could not be designed this time. Press Make again.')
+/** Why a clip made has no covers: no frame of it made a cover that reads on a phone */
+export const noCovers = (_t: ThumbReady) => 'No moment of this clip made a clear cover this time. Press Make again.'
 /** While covers are made again, and when none came */
 export const REMAKING = 'New covers are being made. These stay until the first one is ready.'
 export const NOT_REMADE = 'New covers couldn’t be made this time. Your covers are as they were.'
