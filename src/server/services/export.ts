@@ -77,10 +77,7 @@ async function startRender(
   const plan = await getUserPlanConfig(userId)
   // user_id: the worker's fair limits (exports one person runs at once); priority: the top plan's
   // exports go to the front of the line
-  // (the cover the creator chose to start the video with: laid over its first frames — spec 014 stage F)
-  const { firstFrameFor } = await import('./thumbnails')
-  const coverKey = await firstFrameFor(clipId).catch(() => null)
-  const payload = { clip_id: clipId, video_storage_path: storagePath, quality, watermark: plan.watermark, user_id: userId, ...(coverKey ? { cover_key: coverKey } : {}),
+  const payload = { clip_id: clipId, video_storage_path: storagePath, quality, watermark: plan.watermark, user_id: userId,
     ...(plan.priorityExports ? { priority: true } : {}) }
   if (retranscribe && plan.autoCaption) {
     try {

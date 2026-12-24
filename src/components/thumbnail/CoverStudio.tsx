@@ -59,14 +59,7 @@ export function useCoverStudio({ clip, on, startOpen, before, makeWords }: {
   /** Clicks on something on the cover, counted: the same one clicked again opens its tab again (CoverPanel) */
   const [taps, setTaps] = useState(0)
   const tap = useCallback((id: string | null) => { setSel(id); if (id) setTaps(n => n + 1) }, [])
-  const [busy, setBusy] = useState<'make' | 'photo' | 'save' | 'first' | null>(null)
-  // The cover the video starts with (spec 014 stage F): its picture when one is chosen
-  const [firstFrame, setFirstFrame] = useState<string | null>(null)
-  useEffect(() => {
-    let on = true
-    api<{ url: string | null }>(`/api/clips/${clip.id}/thumbnail/first-frame`).then(r => { if (on) setFirstFrame(r.url) }).catch(() => {})
-    return () => { on = false }
-  }, [clip.id])
+  const [busy, setBusy] = useState<'make' | 'photo' | 'save' | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [past, setPast] = useState<ThumbChoice[]>([])
   /** A language asked for after the covers were made, until its titles come (or don't) */
@@ -288,17 +281,6 @@ export function useCoverStudio({ clip, on, startOpen, before, makeWords }: {
     setBusy('save'); setError(null)
     try { await saveFiles([new File([await coverFile(cover, style, custom)], fileName(clip.title), { type: 'image/jpeg' })]) } catch (e) { setError(why(e)) } finally { setBusy(null) }
   }
-  /** Start the video with the selected cover (the finished one, title and all), or not */
-  async function startWith(on: boolean) {
-    if (on && !cover) return
-    setBusy('first'); setError(null)
-    try {
-      const r = on
-        ? await api<{ url: string | null }>(`/api/clips/${clip.id}/thumbnail/first-frame`, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: await coverFile(cover!, style, custom) })
-        : await api<{ url: string | null }>(`/api/clips/${clip.id}/thumbnail/first-frame`, { method: 'DELETE' })
-      setFirstFrame(r.url)
-    } catch (e) { setError(why(e)) } finally { setBusy(null) }
-  }
   /** The style as it came, its changes and additions gone (Undo brings them back) */
   function original() {
     const { [style]: _, ...rest } = choice.custom ?? {}
@@ -306,7 +288,7 @@ export function useCoverStudio({ clip, on, startOpen, before, makeWords }: {
   }
   return {
     state, ready, choice, style, custom, cover, coverFor, whos, mixed, pickPeople, paintPeople, painting: !!painting, pending, shown, setShown, open: shown && !!ready && hasCovers(ready), els, setEls, sel, setSel, taps, tap, busy, error, change, setCustom, edit, remove, add, undo, redo, canUndo: past.length > 0, canRedo: next.length > 0,
-    start, captionsFirst, addPhotos, download, original, retry: load, title: clip.title, wanted: asking ?? wanted, setLang, firstFrame, startWith,
+    start, captionsFirst, addPhotos, download, original, retry: load, title: clip.title, wanted: asking ?? wanted, setLang,
   }
 }
 export type CoverStudio = ReturnType<typeof useCoverStudio>
@@ -816,24 +798,6 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
           className="ml-auto h-8 pl-2.5 pr-3 inline-flex items-center gap-1.5 rounded-lg text-[12px] font-bold text-black bg-[#c8ff00] hover:bg-[#d4ff3d] disabled:opacity-50">
           {s.busy === 'save' ? <Spinner /> : <Icon d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 20h14" />}Download
         </button>
-      </div>
-      {/* The cover as the video's first moment (spec 014 stage F): Instagram shows it on the profile, YouTube offers it */}
-      <div className="flex items-center gap-2 text-[11.5px]" data-first-frame>
-        {s.firstFrame ? (
-          <>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={s.firstFrame} alt="" className="w-6 h-[42px] rounded object-cover shrink-0" style={{ border: `1px solid ${fg(0.15)}` }} />
-            <span className="flex-1 min-w-0" style={{ color: fg(0.75) }}>Your next export starts with this cover</span>
-            <button type="button" disabled={!cover || !!s.busy} onClick={() => void s.startWith(true)} className="underline disabled:opacity-50" style={{ color: fg(0.8) }} data-first-frame-use>Use this one</button>
-            <button type="button" disabled={!!s.busy} onClick={() => void s.startWith(false)} className="underline disabled:opacity-50" style={{ color: fg(0.6) }} data-first-frame-remove>Remove</button>
-          </>
-        ) : (
-          <button type="button" disabled={!cover || !!s.busy || !order.length} onClick={() => void s.startWith(true)} data-first-frame-set
-            title="The cover shows for a moment at the start of your exported video: Instagram uses it as the cover, YouTube offers it as the thumbnail"
-            className="h-7 px-2.5 inline-flex items-center gap-1.5 rounded-lg font-semibold disabled:opacity-50" style={{ border: `1px solid ${fg(0.15)}`, color: fg(0.85) }}>
-            {s.busy === 'first' ? <Spinner /> : <Icon d="M8 5v14l11-7z" />}Start my video with this cover
-          </button>
-        )}
       </div>
       <div role="tablist" className="grid grid-cols-4 p-1 rounded-lg" style={{ background: fg(0.06) }}>
         {TABS.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className="h-7 rounded-md text-[11.5px] font-semibold min-w-0 truncate" style={tab === id ? { background: fg(0.14), color: 'var(--ed-text)' } : { color: fg(0.6) }}>{label}</button>)}
