@@ -66,10 +66,30 @@ export interface Painted {
   idea: string
   /** A soft dark band behind the title (real-moment covers from 2026-12-24: their picture has none of its own) */
   shade?: boolean
+  /** More words in places of their own (a checklist's things, phase 2): drawn left-aligned, each row typed over as a line
+   *  after the title's */
+  blocks?: Array<{ zone: { cx: number; cy: number; w: number; h: number }; rows: Painted['rows'] }>
+  /** Its layout in the rule book (L1–L12) */
+  layout?: string
+  /** Phase 3 (redone 25 Dec): one big icon (our 3D emoji, public/thumbnail/stickers; size % of the width) set as a sticker
+   *  beside the title's real words, off the faces (`faces`, [x, y, w, h] % of the cover); an accent on the title's key words
+   *  (a highlighter swipe behind them, a brush stroke under them); a VS badge between two people. The icon and the badge are
+   *  things the user can move, size or delete */
+  icon?: { name: string; size: number }
+  faces?: number[][]
+  accent?: 'marker' | 'underline'
+  vs?: { x: number; y: number; size: number }
+  /** L4 (phase 4): the person cut out, drawn again over the big word so it runs behind their head (signed by the server;
+   *  its place in % of the cover) */
+  front?: { url: string; x: number; y: number; w: number; h: number }
 }
+/** A painted cover's rows: the title's, then each block's (their fields go on from the title's) */
+export const allRows = (p: Painted): Painted['rows'] => [...p.rows, ...(p.blocks ?? []).flatMap(b => b.rows)]
+/** Lines a cover may have: the title's three and the blocks' (a title and 5 things), with room */
+export const MAX_ROWS = 10
 /** The first design's style id; the designs are 100, 101… (at most MAX_DESIGNS) */
 export const DESIGN_BASE = 100
-export const MAX_DESIGNS = 24
+export const MAX_DESIGNS = 32
 export const isDesign = (style: number) => style >= DESIGN_BASE && style < DESIGN_BASE + MAX_DESIGNS
 export const designOf = (plan: ThumbPlan, style: number): Design | undefined => (isDesign(style) ? plan.designs?.[style - DESIGN_BASE] : undefined)
 /**
@@ -115,7 +135,7 @@ const PLAN_FIELDS = {
 export type TitleField = `t${number}r${number}`
 export type TextField = keyof typeof PLAN_FIELDS | TitleField
 export const titleField = (design: number, row: number): TitleField => `t${design}r${row}`
-export const TEXT_FIELDS = { ...PLAN_FIELDS, ...Object.fromEntries(Array.from({ length: MAX_DESIGNS }, (_, d) => ['First line', 'Second line', 'Third line'].map((l, r) => [titleField(d, r), l])).flat()) } as Record<TextField, string>
+export const TEXT_FIELDS = { ...PLAN_FIELDS, ...Object.fromEntries(Array.from({ length: MAX_DESIGNS }, (_, d) => Array.from({ length: MAX_ROWS }, (_, r) => [titleField(d, r), ['First line', 'Second line', 'Third line'][r] ?? `Line ${r + 1}`])).flat()) } as Record<TextField, string>
 export type Texts = Record<TextField, string>
 export interface ThumbChoice { style: number | null; photo: number; texts: Partial<Texts>; /** null: the AI's; 'none': no sticker, circle or arrow */ sticker: string | null; /** The user's own changes, for each style they changed */ custom?: Record<string, Custom>; /** Who is on the cover: a pick's key; none: the one talking */ who?: string | null }
 
@@ -168,7 +188,7 @@ export const styleName = (plan: ThumbPlan, style: number) => designOf(plan, styl
 export function fieldsOf(plan: ThumbPlan, style: number): TextField[] {
   const d = designOf(plan, style)
   if (!d) return MAIN
-  if (d.paint) return d.paint.rows.map((_, r) => titleField(style - DESIGN_BASE, r))
+  if (d.paint) return allRows(d.paint).slice(0, MAX_ROWS).map((_, r) => titleField(style - DESIGN_BASE, r))
   const words: TextField[] = d.words === 'question' ? ['qTop', 'qKey', 'qBottom'] : d.words === 'number' ? ['n', 'nTop', 'nBottom'] : MAIN
   return [...(d.chip === 'label' ? ['label' as const] : []), ...words, ...(d.chip === 'strip' ? ['strip' as const] : [])]
 }
@@ -198,7 +218,7 @@ export function textsOf(plan: ThumbPlan, choice: ThumbChoice | null, brand: Thum
   const main: Rows = { top: t.top ?? plan.text.top, key: t.key ?? plan.text.key, bottom: t.bottom ?? plan.text.bottom }
   const q = plan.question ?? main
   const n = plan.number ?? (main.top ? { n: main.top, top: main.key, bottom: main.bottom } : { n: main.key, top: '', bottom: main.bottom })
-  const own = Object.fromEntries((plan.designs ?? []).slice(0, MAX_DESIGNS).flatMap((d, i) => (d.paint?.rows ?? []).map((r, k) => [titleField(i, k), t[titleField(i, k)] ?? r.words.map(w => w.t).join(' ')])))
+  const own = Object.fromEntries((plan.designs ?? []).slice(0, MAX_DESIGNS).flatMap((d, i) => (d.paint ? allRows(d.paint) : []).slice(0, MAX_ROWS).map((r, k) => [titleField(i, k), t[titleField(i, k)] ?? r.words.map(w => w.t).join(' ')])))
   return {
     ...own, ...main, qTop: t.qTop ?? q.top, qKey: t.qKey ?? q.key, qBottom: t.qBottom ?? q.bottom, n: t.n ?? n.n, nTop: t.nTop ?? n.top, nBottom: t.nBottom ?? n.bottom,
     topic: t.topic ?? (plan.topic || main.key), label: t.label ?? plan.label, strip: t.strip ?? plan.strip, name: t.name ?? brand?.name ?? '',
