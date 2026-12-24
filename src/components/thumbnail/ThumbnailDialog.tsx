@@ -7,7 +7,7 @@ import { usePolling } from '@/lib/usePolling'
 import { coverFile, freeLayers, loadCover } from '@/modules/thumbnail/draw'
 import type { Cover } from '@/modules/thumbnail/pen'
 import { fieldsOf, MAX_TEXT, styleName, styleOrder, TEXT_FIELDS, textsOf, type TextField, type ThumbChoice, type ThumbState } from '@/modules/thumbnail/types'
-import { api, Card, drawnFrom, NOT_REMADE, REMAKING, EMPTY, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, hasCovers, noCovers, ThumbnailIcon, why, type ThumbClip } from './shared'
+import { api, comingText, Card, drawnFrom, NOT_REMADE, REMAKING, EMPTY, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, hasCovers, noCovers, ThumbnailIcon, why, type ThumbClip } from './shared'
 
 export { ThumbnailIcon, type ThumbClip } from './shared'
 
@@ -227,7 +227,7 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo, onCustomi
                 ))}
               </div>
               {ready.remaking && <p role="status" className="-mt-3 flex items-center gap-2 text-[12px] text-white/70"><Spinner />{REMAKING}</p>}
-              {order.length > 0 && ready.more && !ready.remaking && <p role="status" className="-mt-3 flex items-center gap-2 text-[12px] text-white/60"><Spinner />Finishing…</p>}
+              {order.length > 0 && ready.more && !ready.remaking && <p role="status" className="-mt-3 flex items-center gap-2 text-[12px] text-white/60"><Spinner />{comingText(ready, order.length)}</p>}
               {!order.length && <p role="status" className="text-sm text-white/75 leading-relaxed">{ready.more ? 'Making covers for this clip…' : noCovers(ready)}</p>}
 
               <div className="grid gap-5">

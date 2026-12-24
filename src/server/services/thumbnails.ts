@@ -94,7 +94,8 @@ const signedPlan = async (stored: ThumbPlan): Promise<ThumbPlan> => {
   return !p.designs?.length ? p : {
     ...p, designs: await Promise.all(p.designs.map(async d => {
       const { key, ...back } = d.back as typeof d.back & { key?: unknown }
-      const { key: file, ...paint } = (d.paint ?? {}) as NonNullable<typeof d.paint> & { key?: unknown }
+      // (its small copy is the worker's, for the AI: not sent)
+      const { key: file, small: _s, ...paint } = (d.paint ?? {}) as NonNullable<typeof d.paint> & { key?: unknown; small?: unknown }
       return { ...d, back: { ...back, ...(typeof key === 'string' ? { url: await sign(key) } : {}) }, ...(typeof file === 'string' ? { paint: { ...paint, url: await sign(file) } } : {}) }
     })),
   }

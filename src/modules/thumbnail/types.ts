@@ -20,8 +20,10 @@ export interface ThumbPlan {
   from?: 'ai' | 'typed' | 'title'
   /** The language chosen for the words (none: before 2026-12-10) */
   lang?: ThumbLang
-  /** Covers the AI art director designed (shortcut-b lib/thumbDesign.ts), shown first (user, 2026-12-13); none: covers from before, or none made */
+  /** The covers: real moments of the clip (shortcut-b lib/frameCover.ts); none: none made yet */
   designs?: Design[]
+  /** How many covers the run is making (user 2026-12-24: "8 of 20" while they come) */
+  coming?: number
 }
 /**
  * A cover the AI designed: each choice is one the design engine draws (design.ts). Shown as style DESIGN_BASE + its
@@ -62,10 +64,12 @@ export interface Painted {
   /** The people on it, by their ids */
   who: string[]
   idea: string
+  /** A soft dark band behind the title (real-moment covers from 2026-12-24: their picture has none of its own) */
+  shade?: boolean
 }
 /** The first design's style id; the designs are 100, 101… (at most MAX_DESIGNS) */
 export const DESIGN_BASE = 100
-export const MAX_DESIGNS = 12
+export const MAX_DESIGNS = 24
 export const isDesign = (style: number) => style >= DESIGN_BASE && style < DESIGN_BASE + MAX_DESIGNS
 export const designOf = (plan: ThumbPlan, style: number): Design | undefined => (isDesign(style) ? plan.designs?.[style - DESIGN_BASE] : undefined)
 /**

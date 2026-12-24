@@ -78,7 +78,17 @@ function drawPainted(p: Pen, L: DesignLook, P: Painted, at: number) {
   })
   const turn = P.tilt * Math.PI / 180, mid = { x: zone.x + zone.w / 2, y: zone.y + zone.h / 2 }
   if (held) holder(p, P, grow(around(R), 44, 34), mid, turn)
-  else if (!P.surface) {
+  else if (P.shade) {
+    // (a real-moment cover: a soft dark band across behind the title, so white words read on any picture; near the top
+    // a fade down from the top edge, a band showed as a grey stripe on a pale wall)
+    const b = around(R), top = b.y <= .2 * H, y0 = top ? 0 : b.y - .1 * H, y1 = b.y + b.h + .1 * H
+    p.deco(q => {
+      const g = q.createLinearGradient(0, y0, 0, y1)
+      if (top) { g.addColorStop(0, 'rgba(0,0,0,.62)'); g.addColorStop(.7, 'rgba(0,0,0,.35)'); g.addColorStop(1, 'rgba(0,0,0,0)') }
+      else { g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(.3, 'rgba(0,0,0,.42)'); g.addColorStop(.7, 'rgba(0,0,0,.42)'); g.addColorStop(1, 'rgba(0,0,0,0)') }
+      q.fillStyle = g; q.fillRect(0, y0, W, y1 - y0)
+    })
+  } else if (!P.surface) {
     // (straight over the picture: a soft dark patch behind it)
     const b = around(R), rad = Math.max(b.w, b.h) * .72
     p.deco(q => { q.translate(b.x + b.w / 2, b.y + b.h / 2); q.scale(1, Math.min(1, (b.h + 240) / (b.w + 60))); q.fillStyle = p.rad(0, 0, rad, [[0, 'rgba(0,0,0,.42)'], [.6, 'rgba(0,0,0,.28)'], [1, 'rgba(0,0,0,0)']]); q.fillRect(-rad, -rad, 2 * rad, 2 * rad) })
