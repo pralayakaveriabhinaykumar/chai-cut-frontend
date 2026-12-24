@@ -38,10 +38,66 @@ export function colorsOf(row: Painted['rows'][number], text: string): Array<{ t:
 function drawPainted(p: Pen, L: DesignLook, P: Painted, at: number) {
   p.fill(L.d.back.colors[0])
   if (L.frame) p.deco(c => frameOn(c, L.frame!))
-  const zone: Box = { x: (P.zone.cx - P.zone.w / 2) / 100 * W, y: (P.zone.cy - P.zone.h / 2) / 100 * H, w: P.zone.w / 100 * W, h: P.zone.h / 100 * H }
+  const title = drawWords(p, P, P.rows, P.zone, at, 0, true)
+  // (L4: the person again, over the big word: it runs behind their head; then the line in front of them)
+  if (P.front && L.front) {
+    const f = P.front, box: Box = { x: f.x / 100 * W, y: f.y / 100 * H, w: f.w / 100 * W, h: f.h / 100 * H }
+    p.el('person', 'person', box, c => c.drawImage(L.front!, box.x, box.y, box.w, box.h))
+  }
+  // (more words in places of their own: the checklist's things, left-aligned, each row its own field after the title's)
+  let k = P.rows.length
+  for (const b of P.blocks ?? []) {
+    drawWords(p, { ...P, holder: 'none', surface: null, tilt: 0, shade: false }, b.rows, b.zone, at, k, false)
+    k += b.rows.length
+  }
+  // (phase 3: the extras, each a thing the user can move, size or delete)
+  if (P.icon && title) iconBeside(p, P, P.icon, title)
+  if (P.vs) {
+    const s = P.vs.size / 100 * W, x = P.vs.x / 100 * W, y = P.vs.y / 100 * H
+    p.el('vs', 'shape', { x: x - s / 2, y: y - s / 2, w: s, h: s }, c => {
+      p.shadow('rgba(0,0,0,.55)', 26, 8); c.fillStyle = '#ffd60a'; c.beginPath(); c.arc(x, y, s / 2, 0, 7); c.fill(); p.shadow('transparent', 0)
+      c.lineWidth = Math.max(6, s * .05); c.strokeStyle = '#0b0b0b'; c.stroke()
+      c.font = fontOf('VS', 'heavy', s * .42); c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = '#0b0b0b'; c.fillText('VS', x, y + s * .03)
+    })
+  }
+}
+
+/**
+ * A cover's one icon, a sticker with a white edge, beside the title's real words (rule book 8, redone 25 Dec): at the end of
+ * its lines, else on a corner just above or below them, else a corner of the safe area — never on a face (40 px round it), the VS badge, a banner, outside the margins and the safe
+ * band, on the Shorts buttons, or over more than a quarter of the words. None when there is no such place
+ */
+function iconBeside(p: Pen, P: Painted, icon: NonNullable<Painted['icon']>, b: Box) {
+  const s = icon.size / 100 * W, m = .06 * W, top = .125 * H, bottom = .85 * H
+  const faces = (P.faces ?? []).map(([x, y, w, h]): Box => ({ x: x / 100 * W - 40, y: y / 100 * H - 40, w: w / 100 * W + 80, h: h / 100 * H + 80 }))
+  // (nor on the VS badge, nor on a banner, which runs the whole width at the title's height)
+  if (P.vs) { const v = P.vs.size / 100 * W; faces.push({ x: P.vs.x / 100 * W - v / 2 - 30, y: P.vs.y / 100 * H - v / 2 - 30, w: v + 60, h: v + 60 }) }
+  if (P.holder === 'banner') faces.push({ x: -100, y: b.y - 44, w: W + 200, h: b.h + 88 })
+  const meet = (a: Box, o: Box) => Math.max(0, Math.min(a.x + a.w, o.x + o.w) - Math.max(a.x, o.x)) * Math.max(0, Math.min(a.y + a.h, o.y + o.h) - Math.max(a.y, o.y))
+  const spots: Array<[number, number, number]> = [
+    [b.x + b.w + s * .45, b.y + s * .4, 8], [b.x - s * .45, b.y + s * .4, -8],
+    [b.x + b.w - s * .2, b.y - s * .42, 8], [b.x + s * .2, b.y - s * .42, -8],
+    [b.x + b.w - s * .2, b.y + b.h + s * .42, 8], [b.x + s * .2, b.y + b.h + s * .42, -8],
+    // (else a corner of the safe area, the lower left first, as the guide places them)
+    [m + s / 2 + 10, bottom - s / 2 - 10, -8], [m + s / 2 + 10, top + s / 2 + 10, -8], [W - m - s / 2 - 10, top + s / 2 + 10, 8],
+  ]
+  for (const [x, y, turn] of spots) {
+    const box: Box = { x: x - s / 2, y: y - s / 2, w: s, h: s }
+    if (box.x < m || box.x + box.w > W - m || box.y < top || box.y + box.h > bottom) continue
+    if (box.x + box.w > .88 * W && box.y + box.h > .55 * H && box.y < .88 * H) continue
+    if (faces.some(f => meet(box, f) > 0) || meet(box, b) > .25 * s * s) continue
+    p.sticker(icon.name, x, y, s, turn * Math.PI / 180, { white: true }, 'icon')
+    return
+  }
+}
+
+/** One block of a painted cover's words in its zone: as big as they fit, on their holder or paper, or shaded over the
+ *  picture (`main`: the title; the others are plain, left-aligned); field ids from `offset`. The title's box when drawn */
+function drawWords(p: Pen, P: Painted, prows: Painted['rows'], z: Painted['zone'], at: number, offset: number, main: boolean): Box | undefined {
+  const zone: Box = { x: (z.cx - z.w / 2) / 100 * W, y: (z.cy - z.h / 2) / 100 * H, w: z.w / 100 * W, h: z.h / 100 * H }
   const held = !P.surface && P.holder !== 'none', paper = P.surface ?? (held ? P.holderColor : null), room = held ? grow(zone, -44, -34) : zone
-  const c = p.c, rows = P.rows.flatMap((row, k) => {
-    const id: TitleField = titleField(at, k), ch = p.changeOf(id), typed = (p.o.texts[id] ?? '').trim(), words = colorsOf(row, typed)
+  const c = p.c, rows = prows.flatMap((row, kk) => {
+    const k = offset + kk, id: TitleField = titleField(at, k), ch = p.changeOf(id), typed = (p.o.texts[id] ?? '').trim(), words = colorsOf(row, typed)
     let n = 0
     return ([...typed].length > 26 ? wrapRow(typed) : typed ? [typed] : []).map(line => {
       const fam = listFont(ch?.font)?.name ?? (ch?.font ? undefined : listFont(row.font)?.name), face = (listFont(ch?.font) ? 'heavy' : ch?.font as Face | undefined) ?? 'heavy'
@@ -53,7 +109,17 @@ function drawPainted(p: Pen, L: DesignLook, P: Painted, at: number) {
       return { id, t, face, fam, list, a, d, gap, wide, w: wide.reduce((s, v) => s + v, 0) + gap * (list.length - 1), size: SIZE[row.size] }
     })
   })
-  if (!rows.length) return
+  if (!rows.length) return undefined
+  // (the title's key words, for its accent: the biggest rows, else the rows with a word in another colour than the first's)
+  const accent = main && !P.surface && P.holder === 'none' ? P.accent : undefined
+  let keys: number[] = []
+  if (accent) {
+    const top = Math.max(...rows.map(r => r.size)), c0 = rows[0].list[0]?.c
+    keys = rows.map((_, i) => i).filter(i => rows[i].size === top)
+    if (keys.length === rows.length) keys = rows.map((_, i) => i).filter(i => rows[i].list.some(q => !q.sign && q.c !== c0))
+    if (keys.length === rows.length) keys = []
+  }
+  const keyColor = (i: number) => { const c0 = rows[0].list[0]?.c; return (rows[i].list.find(q => !q.sign && q.c !== c0) ?? rows[i].list[0])?.c ?? '#ffd60a' }
   // (the letters as big as the place lets them be, by what they really fill: fonts leave very different space round theirs)
   const space = .17
   let lines: Array<{ px: number; ink: number }> = [], tall = 0
@@ -65,10 +131,12 @@ function drawPainted(p: Pen, L: DesignLook, P: Painted, at: number) {
   const between = space * Math.max(...lines.map(l => l.ink))
   let y = room.y + (room.h - tall) / 2
   const R = rows.map((r, i): Line => {
-    const { px, ink } = lines[i], k = px / 100, w = r.w * k, x = room.x + (room.w - w) / 2
+    const { px, ink } = lines[i], k = px / 100, w = r.w * k, x = main ? room.x + (room.w - w) / 2 : room.x
     let dx = 0
+    // (behind a highlighter swipe the words take a colour that reads on it)
+    const on = accent === 'marker' && keys.includes(i) ? keyColor(i) : paper
     const parts = r.list.map((q, j): Part => {
-      const part: Part = { t: q.t, x: dx, w: r.wide[j] * k, color: wordOn(q.c, paper), edge: edgeOf(wordOn(q.c, paper), P.edge, paper), sign: q.sign }
+      const part: Part = { t: q.t, x: dx, w: r.wide[j] * k, color: wordOn(q.c, on), edge: edgeOf(wordOn(q.c, on), P.edge, on), sign: q.sign }
       dx += part.w + r.gap * k
       return part
     })
@@ -88,16 +156,23 @@ function drawPainted(p: Pen, L: DesignLook, P: Painted, at: number) {
       else { g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(.3, 'rgba(0,0,0,.42)'); g.addColorStop(.7, 'rgba(0,0,0,.42)'); g.addColorStop(1, 'rgba(0,0,0,0)') }
       q.fillStyle = g; q.fillRect(0, y0, W, y1 - y0)
     })
-  } else if (!P.surface) {
+  } else if (!P.surface && main) {
     // (straight over the picture: a soft dark patch behind it)
     const b = around(R), rad = Math.max(b.w, b.h) * .72
     p.deco(q => { q.translate(b.x + b.w / 2, b.y + b.h / 2); q.scale(1, Math.min(1, (b.h + 240) / (b.w + 60))); q.fillStyle = p.rad(0, 0, rad, [[0, 'rgba(0,0,0,.42)'], [.6, 'rgba(0,0,0,.28)'], [1, 'rgba(0,0,0,0)']]); q.fillRect(-rad, -rad, 2 * rad, 2 * rad) })
+  }
+  // The accent on the key words, under them: a highlighter swipe, slanted a little, or a brush stroke
+  for (const i of keys) {
+    const l = R[i], ink = l.y1 - l.y0, col = keyColor(i)
+    if (accent === 'marker') p.deco(q => { q.save(); q.translate(l.x + l.w / 2, (l.y0 + l.y1) / 2); q.rotate(-.025); q.fillStyle = col; q.beginPath(); roundRect(q, -l.w / 2 - 22, -ink / 2 - 14, l.w + 44, ink + 28, 14); q.fill(); q.restore() })
+    else p.deco(q => { q.save(); q.strokeStyle = col; q.lineCap = 'round'; q.lineWidth = Math.max(10, ink * .16); q.beginPath(); q.moveTo(l.x - 6, l.y1 + ink * .14); q.quadraticCurveTo(l.x + l.w / 2, l.y1 + ink * .26, l.x + l.w + 10, l.y1 + ink * .08); q.stroke(); q.restore() })
   }
   // The title leans as one: each row round its own middle, that middle moved round the title's
   for (const id of new Set(R.map(r => r.id))) {
     const mine = R.filter(r => r.id === id), b = around(mine), [dx, dy] = swing(b, mid, turn)
     p.text(mine.map(r => ({ ...r, x: r.x + dx, y0: r.y0 + dy, y: r.y + dy, y1: r.y1 + dy })), { color: '#ffffff', turn, shadow: paper ? undefined : ['rgba(0,0,0,.45)', 16, 6] })
   }
+  return around(R)
 }
 /** How far a box's middle goes when everything turns round `mid` */
 const swing = (b: Box, mid: { x: number; y: number }, turn: number): [number, number] => {

@@ -26,7 +26,7 @@ export interface Cover {
   designs?: Map<number, DesignLook>
 }
 /** A design and its pictures: its people (each with where and how big), the first one's blurred place, its frame */
-export interface DesignLook { d: Design; people: Array<{ photo: ThumbPhoto; img: HTMLImageElement; side: Design['people'][number]['side']; size: Design['people'][number]['size'] }>; bg: HTMLImageElement | null; frame: HTMLImageElement | null }
+export interface DesignLook { d: Design; people: Array<{ photo: ThumbPhoto; img: HTMLImageElement; side: Design['people'][number]['side']; size: Design['people'][number]['size'] }>; bg: HTMLImageElement | null; frame: HTMLImageElement | null; /** L4: the person drawn again over the big word */ front?: HTMLImageElement | null }
 export interface Tone { b?: number; c?: number; s?: number; sepia?: number }
 /** A line of words laid out; `id`: the field it is from (a long one is more than one line) */
 /** A word of a line with a look of its own (a painted cover's title): where it starts in the line, its colour and edge; `sign`: a cross or tick we draw */

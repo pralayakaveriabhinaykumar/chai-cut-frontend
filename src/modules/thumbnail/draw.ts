@@ -29,7 +29,7 @@ export const stickerUrl = (name: string) => `/thumbnail/stickers/${name}.webp`
 async function designLooks(t: ThumbReady): Promise<Map<number, DesignLook>> {
   const looks = await Promise.all((t.plan.designs ?? []).slice(0, MAX_DESIGNS).map(async (d: Design, i): Promise<[number, DesignLook] | null> =>
     // (its picture asked for once more when it does not come: a title on a plain colour is no cover)
-    (d.paint ? [DESIGN_BASE + i, { d, people: [], bg: null, frame: await picture(d.paint.url) ?? await picture(d.paint.url) }] : null)))
+    (d.paint ? [DESIGN_BASE + i, { d, people: [], bg: null, frame: await picture(d.paint.url) ?? await picture(d.paint.url), front: d.paint.front ? await picture(d.paint.front.url) : null }] : null)))
   return new Map(looks.filter(l => l !== null))
 }
 
@@ -45,7 +45,8 @@ export async function loadCover(t: ThumbReady, choice: ThumbChoice | null, who: 
   const sticker = choice?.sticker === 'none' ? null : choice?.sticker ?? null
   const items = Object.values(choice?.custom ?? {}).flatMap(c => c.items)
   // (and the emojis the AI put on its designs)
-  const names = [...new Set([...(sticker ? [sticker] : []), ...items.flatMap(i => i.sticker ?? [])])]
+  // (and the icons the covers carry, phase 3)
+  const names = [...new Set([...(sticker ? [sticker] : []), ...items.flatMap(i => i.sticker ?? []), ...(t.plan.designs ?? []).flatMap(d => d.paint?.icon ? [d.paint.icon.name] : [])])]
   const keys = [...new Set(items.flatMap(i => i.key ?? []))]
   // (fonts of the list a line was set in)
   const families = Object.values(choice?.custom ?? {}).flatMap(c => Object.values(c.o).flatMap(v => v.font ?? []))

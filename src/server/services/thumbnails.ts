@@ -95,8 +95,10 @@ const signedPlan = async (stored: ThumbPlan): Promise<ThumbPlan> => {
     ...p, designs: await Promise.all(p.designs.map(async d => {
       const { key, ...back } = d.back as typeof d.back & { key?: unknown }
       // (its small copy is the worker's, for the AI: not sent)
-      const { key: file, small: _s, ...paint } = (d.paint ?? {}) as NonNullable<typeof d.paint> & { key?: unknown; small?: unknown }
-      return { ...d, back: { ...back, ...(typeof key === 'string' ? { url: await sign(key) } : {}) }, ...(typeof file === 'string' ? { paint: { ...paint, url: await sign(file) } } : {}) }
+      const { key: file, small: _s, front, ...paint } = (d.paint ?? {}) as NonNullable<typeof d.paint> & { key?: unknown; small?: unknown; front?: { key?: unknown; x: number; y: number; w: number; h: number } }
+      // (an L4's person, drawn again over the big word: its picture signed too)
+      const signedFront = front && typeof front.key === 'string' ? { url: await sign(front.key), x: front.x, y: front.y, w: front.w, h: front.h } : undefined
+      return { ...d, back: { ...back, ...(typeof key === 'string' ? { url: await sign(key) } : {}) }, ...(typeof file === 'string' ? { paint: { ...paint, url: await sign(file), ...(signedFront ? { front: signedFront } : {}) } } : {}) }
     })),
   }
 }
