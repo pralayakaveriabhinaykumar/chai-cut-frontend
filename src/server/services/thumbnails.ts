@@ -126,7 +126,8 @@ async function statesOf(userId: string, clips: Clip[]): Promise<ThumbState[]> {
   }
   // (a cover made from the clip's title, before captions were asked for: as if there were none)
   rows = rows.filter(r => r.status !== 'done' || r.plan?.from !== 'title').map(shownRow)
-  const done = rows.filter(r => r.status === 'done' && r.plan && r.photos?.length)
+  // (ready: a photo, or covers that are pictures of their own — the real-moment covers come before any photo, spec 014)
+  const done = rows.filter(r => r.status === 'done' && r.plan && (r.photos?.length || r.plan.designs?.some(d => (d as { paint?: unknown }).paint)))
   const brands = done.length ? await brandsOf(userId, clips.filter(c => done.some(r => r.clip_id === c.id)).map(c => c.kit)) : new Map()
   const langs = await langsOf(clips)
   return Promise.all(clips.map(async (c): Promise<ThumbState> => {
