@@ -49,7 +49,7 @@ export type HookLookSound = HookSound & { url: string }
 export interface HookLook { look: string; video_id: string; duration_ms: number | null; url: string; transition: { kind: string; ms: number } | null; sounds?: HookLookSound[] }
 
 /** (spec 013) The hook in the clip's sound effects, as the editor lists them for the panel */
-export interface HookSoundRow { id: string; label: string; changed: boolean }
+export interface HookSoundRow { id: string; label: string; changed: boolean; was?: string }
 
 /** A hook's looks (one, the hook itself, for a hook made before looks) */
 const looksOf = (h: HookItem): HookLook[] => h.looks?.length ? h.looks
@@ -478,7 +478,7 @@ function HookSoundsList({ sounds, changed, onChange, onRemove, onOwn, onListen }
       {sounds.map(s => (
         <div key={s.id} className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg" style={{ border: `1px solid ${fg(0.12)}` }} data-hook-sound={s.id}>
           <span className="min-w-0 flex-1 truncate text-[12px] font-semibold" style={{ color: fg(0.85) }}>{s.label}</span>
-          {s.changed && <span className="text-[11px]" style={{ color: fg(0.5) }}>changed</span>}
+          {s.changed && <span className="shrink-0 text-[11px]" style={{ color: fg(0.5) }}>{s.was ? `was ${s.was}` : 'changed'}</span>}
           <button type="button" onClick={() => setPicking(s.id)} className="text-[12px] font-semibold underline-offset-2 hover:underline" style={{ color: fg(0.85) }}>Change</button>
           <button type="button" onClick={() => onRemove(s.id)} className="text-[12px] font-semibold underline-offset-2 hover:underline" style={{ color: fg(0.6) }}>Remove</button>
         </div>

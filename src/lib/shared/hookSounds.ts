@@ -108,13 +108,28 @@ export function keptHookSounds(tags: Record<string, HookSoundTag>, tracks: Audio
   return Object.fromEntries(Object.entries(tags).filter(([id]) => ids.has(id)))
 }
 
-/** What the Hook panel lists: this hook's sound pieces in the clip, in time order; changed = not the engine's own now */
+/** A library sound's name from its file ("audio/<user>/<key>--Awkward-Cricket.mp3", as importSound saves it): the
+ *  dashes back to spaces; a file with no name kept in it → "Library sound" */
+export function librarySoundName(path: string): string {
+  const file = String(path ?? '').split('/').pop() ?? ''
+  const i = file.indexOf('--')
+  const name = i > 0 ? file.slice(i + 2).replace(/\.[a-z0-9]+$/i, '').replace(/-+/g, ' ').trim() : ''
+  return name || 'Library sound'
+}
+
+/** What the Hook panel lists: this hook's sound pieces in the clip, in time order; changed = not the engine's own now:
+ *  then the label is the new sound's name and was = the effect it replaced (user, 24 Dec: not "Riser · changed") */
 export function hookSoundRows(tracks: AudioTrack[], tags: Record<string, HookSoundTag>, hookVideoId: string | null):
-  Array<{ id: string; label: string; changed: boolean; start_ms: number }> {
+  Array<{ id: string; label: string; changed: boolean; was?: string; start_ms: number }> {
   if (!hookVideoId) return []
   return tracks.filter(t => tags[t.id]?.hook === hookVideoId)
     .sort((a, b) => a.start_ms - b.start_ms)
-    .map(t => ({ id: t.id, label: hookSoundLabel(tags[t.id].name), changed: t.storage_path !== tags[t.id].own, start_ms: t.start_ms }))
+    .map(t => {
+      const own = hookSoundLabel(tags[t.id].name)
+      return t.storage_path !== tags[t.id].own
+        ? { id: t.id, label: librarySoundName(t.storage_path), changed: true, was: own, start_ms: t.start_ms }
+        : { id: t.id, label: own, changed: false, start_ms: t.start_ms }
+    })
 }
 
 /** Saving: the clip's rows with the tags of the hook's pieces still in it (clips.layers.hookSounds); none → as it was */

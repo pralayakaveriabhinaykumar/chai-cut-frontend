@@ -3,7 +3,7 @@
 // Run: npx tsx --test src/lib/shared/hookSounds.test.ts
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { hookSoundLabel, hookSoundPieces, useSoundFor, ownSoundFor, missingHookSounds, savedHookSounds, keptHookSounds, withHookSounds, hookSoundRows, isHookSoundFile, soundsOfHookGoingIn, LIBRARY_LUFS, type HookSound } from './hookSounds'
+import { hookSoundLabel, hookSoundPieces, useSoundFor, ownSoundFor, missingHookSounds, savedHookSounds, keptHookSounds, withHookSounds, hookSoundRows, librarySoundName, isHookSoundFile, soundsOfHookGoingIn, LIBRARY_LUFS, type HookSound } from './hookSounds'
 
 // a Shocking hook (8.4 s): a riser and a boom on the same moment, as the engine hands them over
 const shocking: HookSound[] = [
@@ -128,8 +128,20 @@ test('the Hook panel\'s list: the hook in the clip\'s sounds, in time order, eac
   const moved = { ...pieces[1].track, start_ms: 100, end_ms: 2500 }
   const song = { ...pieces[0].track, id: 'song', storage_path: 'audio/u1/song.mp3' }
   const rows = hookSoundRows([changed, moved, song], tags, 'v9')
-  assert.deepEqual(rows.map(r => [r.id, r.label, r.changed]), [[moved.id, 'Boom', false], [changed.id, 'Riser', true]])
+  assert.deepEqual(rows.map(r => [r.id, r.label, r.changed, r.was]), [[moved.id, 'Boom', false, undefined], [changed.id, 'Library sound', true, 'Riser']])
   assert.deepEqual(hookSoundRows([changed, moved], tags, 'OTHER'), [])          // (another hook's sounds aren't listed)
+})
+
+test('a changed row shows the new sound\'s name (kept in its file name) and what it replaced (user, 24 Dec)', () => {
+  const pieces = hookSoundPieces(shocking, { clipId: 'c1', hookVideoId: 'v9', startMs: 0, newId: ids })
+  const tags = Object.fromEntries(pieces.map(p => [p.track.id, p.tag]))
+  const cricket = useSoundFor(pieces[0].track, pieces[0].tag, { storage_path: 'audio/u1/1a2b3c4d-1a2b-1a2b-1a2b-1a2b3c4d5e6f--Awkward-Cricket.mp3', ms: 800 })
+  const [row] = hookSoundRows([cricket], tags, 'v9')
+  assert.deepEqual([row.label, row.changed, row.was], ['Awkward Cricket', true, 'Riser'])
+  // (names with their own dashes or dots keep them as spaces; an empty name falls back)
+  assert.equal(librarySoundName('audio/u1/k--Crowd-Ooh-v2.0.mp3'), 'Crowd Ooh v2.0')
+  assert.equal(librarySoundName('audio/u1/k--.mp3'), 'Library sound')
+  assert.equal(librarySoundName('audio/u1/old-song.mp3'), 'Library sound')
 })
 
 test('saving: the tags go beside the clip\'s rows; none left → the rows as they were', () => {
