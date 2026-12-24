@@ -124,3 +124,13 @@ export function withHookSounds<L extends object>(layers: L | null, tags: Record<
   if (!Object.keys(kept).length) return layers
   return { ...(layers ?? { v: 1 as const, rows: [], cut: [], parts: [] }), hookSounds: kept } as L & { hookSounds: Record<string, HookSoundTag> }
 }
+
+/**
+ * The effects of the hook being put in the clip (24 Dec, QA): its own list (a picked look's), else that of its look
+ * (the server lists them on the looks only, and after Make hook, Put in clip, Try another or a style change the
+ * editor puts the hook in from the hook itself), else none (a hook made before 23 Dec has them inside it)
+ */
+export function soundsOfHookGoingIn<S>(h: { hook_video_id?: string | null; sounds?: S[]; looks?: Array<{ video_id: string; sounds?: S[] }> }): S[] {
+  if (!h.hook_video_id) return []
+  return h.sounds ?? h.looks?.find(l => l.video_id === h.hook_video_id)?.sounds ?? []
+}

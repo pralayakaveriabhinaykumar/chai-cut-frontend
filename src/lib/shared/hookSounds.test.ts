@@ -3,7 +3,7 @@
 // Run: npx tsx --test src/lib/shared/hookSounds.test.ts
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { hookSoundLabel, hookSoundPieces, useSoundFor, ownSoundFor, missingHookSounds, savedHookSounds, keptHookSounds, withHookSounds, hookSoundRows, isHookSoundFile, LIBRARY_LUFS, type HookSound } from './hookSounds'
+import { hookSoundLabel, hookSoundPieces, useSoundFor, ownSoundFor, missingHookSounds, savedHookSounds, keptHookSounds, withHookSounds, hookSoundRows, isHookSoundFile, soundsOfHookGoingIn, LIBRARY_LUFS, type HookSound } from './hookSounds'
 
 // a Shocking hook (8.4 s): a riser and a boom on the same moment, as the engine hands them over
 const shocking: HookSound[] = [
@@ -140,4 +140,15 @@ test('saving: the tags go beside the clip\'s rows; none left → the rows as the
   assert.deepEqual([out.rows, Object.keys(out.hookSounds)], [['a'], [pieces[0].track.id]])
   assert.equal(withHookSounds(rows, tags, []), rows)
   assert.deepEqual(savedHookSounds(withHookSounds(null, tags, [pieces[1].track])), { [pieces[1].track.id]: pieces[1].tag })   // (read back the same)
+})
+
+// (24 Dec, QA clip be3a83a0) a new hook went in with none of its 2 effects: the server lists them on its looks only,
+// and the editor puts the hook in from the hook itself (after Make hook, Put in clip, Try another, a style change)
+test('the hook going in brings its look\'s effects when the hook itself has no list', () => {
+  const look = { video_id: 'v9', sounds: shocking }
+  assert.deepEqual(soundsOfHookGoingIn({ hook_video_id: 'v9', looks: [{ video_id: 'v8', sounds: [shocking[1]] }, look] }), shocking)
+  assert.deepEqual(soundsOfHookGoingIn({ hook_video_id: 'v9', sounds: [shocking[0]], looks: [look] }), [shocking[0]])  // (a picked look's own list wins)
+  assert.deepEqual(soundsOfHookGoingIn({ hook_video_id: 'v9', looks: [{ video_id: 'v8', sounds: shocking }] }), [])     // (another look's are not its)
+  assert.deepEqual(soundsOfHookGoingIn({ hook_video_id: 'v9' }), [])                                                    // (a hook made before 23 Dec: inside it)
+  assert.deepEqual(soundsOfHookGoingIn({ hook_video_id: null, looks: [look] }), [])
 })

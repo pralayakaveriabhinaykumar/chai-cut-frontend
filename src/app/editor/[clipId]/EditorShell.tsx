@@ -110,7 +110,7 @@ import { stateFromRows, type SegmentRow } from '@/modules/editor/loadRows'
 import { applyGroupShots, applyFormatSpans } from '@/modules/editor/groupShots'
 import { LAYOUT_SLOT_COUNT } from '@chai-cut/shared'
 import { fitsOn, freeTrackIn, settleTracks, savedLanes, type TrackItem, type TrackRef } from '@/modules/editor/tracks'
-import { hookSoundPieces, useSoundFor, ownSoundFor, missingHookSounds, savedHookSounds, withHookSounds, hookSoundRows, type HookSoundTag } from '@/lib/shared/hookSounds'
+import { hookSoundPieces, useSoundFor, ownSoundFor, missingHookSounds, savedHookSounds, withHookSounds, hookSoundRows, soundsOfHookGoingIn, type HookSoundTag } from '@/lib/shared/hookSounds'
 import { viewChanges } from '@/modules/editor/views'
 import { subjectBoxAt, seenShare, followChanges, autoDirectChanges, type SubjectPoint } from '@/modules/editor/subjects'
 import { buildKeyframes } from '@/modules/editor/views'
@@ -4790,8 +4790,9 @@ export function EditorShell({
     }
     // (in the script picked in the Hook panel: Native or Hybrid; by default the captions' own, 14 Dec)
     if (id && h.title?.text) addHookTitle(hookTitleIn(h.title, hookTitleScript), h.duration_ms)
-    // (spec 013) its sound effects, each an ordinary sound at its spot (a hook made before 23 Dec has them inside it)
-    if (id) addHookSounds(h.hook_video_id, h.sounds ?? [])
+    // (spec 013) its sound effects, each an ordinary sound at its spot (a hook made before 23 Dec has them inside it);
+    // (24 Dec) the hook itself has no list when it comes straight from Make hook: its look's
+    if (id) addHookSounds(h.hook_video_id, soundsOfHookGoingIn(h))
     seekAfterInsertRef.current = 0
     // (21 Dec) its first picture got ready now that it IS at the start: hooksReady asked before the hook was put in
     // (no hook at the start then, so nothing was readied) and the big preview stayed black until a refresh
