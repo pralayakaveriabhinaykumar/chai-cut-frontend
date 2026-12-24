@@ -1,4 +1,4 @@
-import { GetObjectCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3'
+import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import sql from '@/lib/db'
 import { r2, R2_BUCKET } from '@/lib/r2'
@@ -126,7 +126,8 @@ async function statesOf(userId: string, clips: Clip[]): Promise<ThumbState[]> {
   }
   // (a cover made from the clip's title, before captions were asked for: as if there were none)
   rows = rows.filter(r => r.status !== 'done' || r.plan?.from !== 'title').map(shownRow)
-  const done = rows.filter(r => r.status === 'done' && r.plan && r.photos?.length)
+  // (ready: a photo, or covers that are pictures of their own — the real-moment covers come before any photo, spec 014)
+  const done = rows.filter(r => r.status === 'done' && r.plan && (r.photos?.length || r.plan.designs?.some(d => (d as { paint?: unknown }).paint)))
   const brands = done.length ? await brandsOf(userId, clips.filter(c => done.some(r => r.clip_id === c.id)).map(c => c.kit)) : new Map()
   const langs = await langsOf(clips)
   return Promise.all(clips.map(async (c): Promise<ThumbState> => {
@@ -356,6 +357,39 @@ export async function addThumbnailPhoto(userId: string, clipId: string, type: st
   return { key, url: await sign(key) }
 }
 
+// ── The cover the video starts with (spec 014 stage F, 24 Dec 2026) ──────────
+// "Start my video with this cover": the finished cover (drawn in the browser, title and all) is kept as one file per clip,
+// out of the folders "Make again" clears; the export lays it over the video's first frames (worker lib/coverFrame.ts):
+// Instagram's default cover, and a frame YouTube offers as the Shorts thumbnail.
+export const firstFrameKey = (clipId: string) => `clips/${clipId}/cover-first-frame.jpg`
+const exists = (key: string) => r2.send(new HeadObjectCommand({ Bucket: R2_BUCKET, Key: key })).then(() => true, () => false)
+
+/** The cover this clip's video starts with, if one was chosen */
+export async function getFirstFrame(userId: string, clipId: string): Promise<{ url: string | null }> {
+  await ownClips(userId, clipIdsOf([clipId]))
+  const key = firstFrameKey(clipId)
+  return { url: (await exists(key)) ? await sign(key) : null }
+}
+/** Start the video with this cover (a JPG, the finished cover), or not (no body) */
+export async function setFirstFrame(userId: string, clipId: string, type: string, body: ArrayBuffer | null): Promise<{ url: string | null }> {
+  await ownClips(userId, clipIdsOf([clipId]))
+  const key = firstFrameKey(clipId)
+  if (!body || !body.byteLength) {
+    await r2.send(new DeleteObjectCommand({ Bucket: R2_BUCKET, Key: key })).catch(() => {})
+    return { url: null }
+  }
+  const b = new Uint8Array(body)
+  if (type !== 'image/jpeg' || b[0] !== 0xff || b[1] !== 0xd8) throw err('The cover could not be kept. Try again.', 400)
+  if (b.length > MAX_UPLOAD) throw err('This cover is too big.', 413)
+  await r2.send(new PutObjectCommand({ Bucket: R2_BUCKET, Key: key, Body: b, ContentType: type }))
+  return { url: await sign(key) }
+}
+/** For the export: the cover's file when the clip has one */
+export async function firstFrameFor(clipId: string): Promise<string | null> {
+  const key = firstFrameKey(clipId)
+  return (await exists(key)) ? key : null
+}
+
 /** The stored files of these clips' thumbnails, to delete with them (read before the rows go) */
 export async function thumbnailKeys(clipIds: string[]): Promise<string[]> {
   if (!clipIds.length) return []
@@ -363,7 +397,7 @@ export async function thumbnailKeys(clipIds: string[]): Promise<string[]> {
     const rows = await sql<{ clip_id: string }[]>`SELECT clip_id FROM clip_thumbnails WHERE clip_id = ANY(${clipIds})`
     // Everything under each clip's folders: the photos, the people's faces and frames, the picks, the photos added
     const keys: string[] = []
-    for (let i = 0; i < rows.length; i += 10) keys.push(...(await Promise.all(rows.slice(i, i + 10).map(r => Promise.all([listKeys(`thumbs/${r.clip_id}/`), uploadsOf(r.clip_id)]).then(x => x.flat()).catch(() => []) ))).flat())
+    for (let i = 0; i < rows.length; i += 10) keys.push(...(await Promise.all(rows.slice(i, i + 10).map(r => Promise.all([listKeys(`thumbs/${r.clip_id}/`), uploadsOf(r.clip_id)]).then(x => [...x.flat(), firstFrameKey(r.clip_id)]).catch(() => []) ))).flat())
     return keys
   } catch (e) {
     if (!noTable(e)) console.error('[thumbnails] files not listed:', e)
