@@ -73,3 +73,14 @@ test('a set of covers is known by its folder, from its first cover when no photo
   assert.equal(coverSet(null, []), '')
   assert.equal(coverSet([{ key: 'thumbs/c1/job8/p0.webp' }], undefined), 'job8')
 })
+
+test('20 covers a press: up to 24 are shown, each a choice with its own title fields', async () => {
+  const { MAX_DESIGNS, fieldsOf } = await import('./types')
+  assert.equal(MAX_DESIGNS, 24)
+  const d = { name: 'Close-up', paint: { url: 'u', rows: [{ words: [{ t: 'A', c: '#ffffff' }], size: 'big', font: 'Anton' }], holder: 'none', holderColor: '#d3121c', edge: '#000000', tilt: 0, zone: { cx: 50, cy: 20, w: 88, h: 20 }, surface: null, who: ['p0'], idea: '', shade: true } } as unknown as Design
+  const p = { ...plan, designs: Array.from({ length: 22 }, () => d), coming: 22 }
+  assert.equal(styleOrder(p).length, 22)
+  assert.deepEqual(fieldsOf(p, DESIGN_BASE + 21), ['t21r0'])
+  const c = cleanChoice({ style: DESIGN_BASE + 21, texts: { t21r0: 'mine' } })
+  assert.equal(c.style, DESIGN_BASE + 21); assert.equal(c.texts.t21r0, 'mine')
+})

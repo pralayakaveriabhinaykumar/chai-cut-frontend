@@ -49,6 +49,8 @@ export const styleOf = (t: ThumbReady, c: ThumbChoice) => { const o = styleOrder
 export const hasCovers = (t: ThumbReady) => styleOrder(t.plan).length > 0
 /** Why a clip made has no covers: no frame of it made a cover that reads on a phone */
 export const noCovers = (_t: ThumbReady) => 'No moment of this clip made a clear cover this time. Press Make again.'
+/** While covers come one group after another: how many are there of those being made (user 2026-12-24: "8 of 20") */
+export const comingText = (t: ThumbReady, shown: number) => (t.plan.coming && t.plan.coming > shown ? `${shown} of ${t.plan.coming} covers, more coming…` : 'Finishing…')
 /** While covers are made again, and when none came */
 export const REMAKING = 'New covers are being made. These stay until the first one is ready.'
 export const NOT_REMADE = 'New covers couldn’t be made this time. Your covers are as they were.'

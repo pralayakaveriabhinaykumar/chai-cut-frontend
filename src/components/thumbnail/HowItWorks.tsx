@@ -14,8 +14,8 @@ const STAGE_W = 216, STAGE_H = 120
 // (2026-12-24: covers are real moments of the clip with its title; `pic`: the picture Scene draws)
 const SCENES: Array<{ title: string; text: string; s: number; pic: number }> = [
   { title: 'Reads what is said', text: 'Goes through the clip’s captions and picks the line that makes people stop scrolling.', s: 4.2, pic: 0 },
-  { title: 'Finds the best moments', text: 'Checks the whole clip for everyone in it: sharp, eyes open, the right expression.', s: 4, pic: 1 },
-  { title: 'Makes your covers', text: 'Real moments of the clip, framed round the faces, with the title where it reads on a phone. Every language comes out right.', s: 4.2, pic: 3 },
+  { title: 'Finds the best moments', text: 'Checks the whole clip for everyone in it: sharp, eyes open, a real reaction, never a face caught mid-word.', s: 4.2, pic: 1 },
+  { title: 'Makes your covers', text: 'Up to 20 from real moments of the clip: close-ups, wide shots, two people, before and after. Each has its own title, placed where it reads on a phone.', s: 4.6, pic: 3 },
   { title: 'Make it yours', text: 'Move, resize or delete anything. Add text, photos, circles and arrows.', s: 4.6, pic: 4 },
 ]
 
