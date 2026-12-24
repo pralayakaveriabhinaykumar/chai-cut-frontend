@@ -4,16 +4,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Spinner } from '@/components/ui/spinner'
 import { usePolling } from '@/lib/usePolling'
-import { coverFile, freeLayers, loadCover, stickerUrl } from '@/modules/thumbnail/draw'
+import { coverFile, freeLayers, loadCover } from '@/modules/thumbnail/draw'
 import type { Cover } from '@/modules/thumbnail/pen'
-import { COVER_PICTURES, designOf, fieldsOf, MAX_TEXT, photosOf, STICKERS, styleName, styleOrder, TEXT_FIELDS, textsOf, type TextField, type ThumbChoice, type ThumbState } from '@/modules/thumbnail/types'
+import { fieldsOf, MAX_TEXT, styleName, styleOrder, TEXT_FIELDS, textsOf, type TextField, type ThumbChoice, type ThumbState } from '@/modules/thumbnail/types'
 import { api, Card, drawnFrom, NOT_REMADE, REMAKING, EMPTY, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, hasCovers, noCovers, ThumbnailIcon, why, type ThumbClip } from './shared'
 
 export { ThumbnailIcon, type ThumbClip } from './shared'
 
 // ── A clip's thumbnail: 6 covers to swipe, the other 14 under "More styles" ────
 // Opening it makes the clips' thumbnails (the saved ones come back as they are, with no new AI call). The covers
-// are drawn here, in the browser: changing the words, photo, sticker or style costs nothing. Moving things about and
+// are drawn here, in the browser: changing the words or the cover costs nothing. Moving things about and
 // adding text and photos: the editor's Thumbnail tool (CoverStudio.tsx), which Customize opens.
 
 const line = 'rgba(255,255,255,0.14)'
@@ -125,8 +125,6 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo, onCustomi
   const all = more
   const texts = ready ? textsOf(ready.plan, choice, ready.brand) : null
   const fields = ready && picked ? fieldsOf(ready.plan, picked) : []
-  // (painted: its people are in the picture, no photo or sticker to choose)
-  const painted = !!ready && !!designOf(ready.plan, picked)?.paint
   const pickedRef = useRef(picked)
   pickedRef.current = picked
   // A tap picks the cover; a tap on the picked one goes to its words
@@ -205,7 +203,7 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo, onCustomi
             <div role="status" className="min-h-[300px] flex flex-col items-center justify-center gap-3 text-center">
               <Spinner />
               <p className="text-sm font-semibold">Making your covers</p>
-              <p className="text-[13px] text-white/60">Cutting out the people, then painting the covers: a few minutes. You can close this and come back.</p>
+              <p className="text-[13px] text-white/60">Finding the clip’s best moments and writing its title: a minute or two. You can close this and come back.</p>
             </div>
           )}
           {note && note !== 'busy' && (
@@ -229,10 +227,10 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo, onCustomi
                 ))}
               </div>
               {ready.remaking && <p role="status" className="-mt-3 flex items-center gap-2 text-[12px] text-white/70"><Spinner />{REMAKING}</p>}
-              {order.length > 0 && ready.more && !ready.remaking && painted && <p role="status" className="-mt-3 flex items-center gap-2 text-[12px] text-white/60"><Spinner />More covers are being painted…</p>}
-              {!order.length && <p role="status" className="text-sm text-white/75 leading-relaxed">{ready.more ? 'Designing covers for this clip…' : noCovers(ready)}</p>}
+              {order.length > 0 && ready.more && !ready.remaking && <p role="status" className="-mt-3 flex items-center gap-2 text-[12px] text-white/60"><Spinner />Finishing…</p>}
+              {!order.length && <p role="status" className="text-sm text-white/75 leading-relaxed">{ready.more ? 'Making covers for this clip…' : noCovers(ready)}</p>}
 
-              <div className="grid gap-5 lg:grid-cols-[1.2fr_1fr]">
+              <div className="grid gap-5">
                 <div ref={words} className="flex flex-col gap-2.5">
                   <h3 className="text-[13px] font-semibold">Words on the cover</h3>
                   {fields.map((f: TextField) => (
@@ -243,35 +241,6 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo, onCustomi
                     </label>
                   ))}
                 </div>
-                {!painted && <div className="min-w-0 flex flex-col gap-4">
-                  <div className="flex flex-col gap-2">
-                    <h3 className="text-[13px] font-semibold flex items-center gap-2">Photo{ready.more && <span className="flex items-center gap-1.5 font-normal text-[12px] text-white/50"><Spinner />more coming</span>}</h3>
-                    <div className="flex gap-2">
-                      {photosOf(ready, choice.who).map((p, i) => (
-                        <button key={p.url.split('?')[0]} type="button" aria-label={`Photo ${i + 1}`} aria-pressed={i === choice.photo} onClick={() => change({ photo: i })}
-                          className="w-16 h-20 rounded-lg overflow-hidden bg-white/10" style={{ boxShadow: i === choice.photo ? '0 0 0 2px #c8ff00' : `0 0 0 1px ${line}` }}>
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img src={p.url} crossOrigin="anonymous" alt="" className="w-full h-full object-cover object-top" />
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="flex flex-col gap-2 min-w-0">
-                    <h3 className="text-[13px] font-semibold">Sticker, circle and arrow</h3>
-                    <div className="flex gap-1.5 overflow-x-auto pb-2">
-                      {['none', ...new Set([...ready.plan.stickers, ...STICKERS])].map(s => {
-                        const on = s === (choice.sticker ?? (COVER_PICTURES ? ready.plan.stickers[0] : null) ?? 'none')
-                        return (
-                          <button key={s} type="button" aria-pressed={on} aria-label={s === 'none' ? 'No sticker' : s.replace('-', ' ')} onClick={() => change({ sticker: s })}
-                            className="shrink-0 w-11 h-11 flex items-center justify-center rounded-lg text-[11px] font-semibold text-white/70 hover:bg-white/10" style={{ boxShadow: on ? 'inset 0 0 0 2px #c8ff00' : `inset 0 0 0 1px ${line}` }}>
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            {s === 'none' ? 'None' : <img src={stickerUrl(s)} alt="" loading="lazy" width={30} height={30} />}
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
-                </div>}
               </div>
             </>
           )}

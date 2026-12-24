@@ -7,16 +7,16 @@ import './howItWorks.css'
 // ── How the thumbnail maker works, as a loop (user, 2026-12-09) ───────────────
 // Shown in the editor's Thumbnail tool before the first Make thumbnail (and again from "How it works"). Drawn like
 // Make my clips' progress loops (clips/MmcProgress.tsx): the timeline tools' 216 × 120 stage, an illustrated picture,
-// no real person's face or words, in English (user, 2026-12-09). Five scenes, one after another; a dot picks one.
+// no real person's face or words, in English (user, 2026-12-09). Four scenes, one after another; a dot picks one.
 // Nothing in it is live: it costs nothing. Reduced motion: each scene still, picked by its dot.
 
 const STAGE_W = 216, STAGE_H = 120
-const SCENES: Array<{ title: string; text: string; s: number }> = [
-  { title: 'Reads what is said', text: 'Goes through the clip’s captions and picks the line that makes people stop scrolling.', s: 4.2 },
-  { title: 'Finds the best photos', text: 'Checks the whole clip for everyone in it: sharp, eyes open, the right expression.', s: 4 },
-  { title: 'Cuts the people out', text: 'Only clean cut-outs are used: a person without one is not put on a cover.', s: 3.6 },
-  { title: 'Paints your covers', text: 'Each from its own idea, with a world painted round the real people. AI never draws the letters, so every language comes out right.', s: 4.2 },
-  { title: 'Make it yours', text: 'Move, resize or delete anything. Add text, photos, stickers, circles and arrows.', s: 4.6 },
+// (2026-12-24: covers are real moments of the clip with its title; `pic`: the picture Scene draws)
+const SCENES: Array<{ title: string; text: string; s: number; pic: number }> = [
+  { title: 'Reads what is said', text: 'Goes through the clip’s captions and picks the line that makes people stop scrolling.', s: 4.2, pic: 0 },
+  { title: 'Finds the best moments', text: 'Checks the whole clip for everyone in it: sharp, eyes open, the right expression.', s: 4, pic: 1 },
+  { title: 'Makes your covers', text: 'Real moments of the clip, framed round the faces, with the title where it reads on a phone. Every language comes out right.', s: 4.2, pic: 3 },
+  { title: 'Make it yours', text: 'Move, resize or delete anything. Add text, photos, circles and arrows.', s: 4.6, pic: 4 },
 ]
 
 /** A person on a sky, no face */
@@ -73,15 +73,13 @@ export function Scene({ n }: { n: number }) {
       <span className="tnv-note">Made for this clip</span>
     </>)
     default: return (<>
-      {([['✥ Move', 'tnv-chip-move'], ['T  Add text', 'tnv-chip-none'], ['☺ Sticker', 'tnv-chip-sticker'], ['◯ Circle', 'tnv-chip-circle']] as const).map(([t, a], i) => (
+      {([['✥ Move', 'tnv-chip-move'], ['T  Add text', 'tnv-chip-none'], ['▣ Photo', 'tnv-chip-sticker'], ['◯ Circle', 'tnv-chip-circle']] as const).map(([t, a], i) => (
         <span key={t} className="tnv-chip" style={{ top: 18 + i * 22, ['--chip' as string]: a }}>{t}</span>
       ))}
       <span className="tnv-phone">
         <span className="tnv-head" style={{ background: '#27272a' }} /><span className="tnv-body" style={{ background: '#27272a' }} />
         <span className="tnv-big"><em>ONE HABIT</em><i /></span>
         <span className="tnv-small">CHANGED MY LIFE</span>
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img className="tnv-sticker" src="/thumbnail/stickers/rocket.webp" alt="" style={{ position: 'absolute' }} />
         <svg className="tnv-ring" viewBox="0 0 26 26" aria-hidden="true" style={{ position: 'absolute' }}><circle cx="13" cy="13" r="11" /></svg>
       </span>
       <svg className="tnv-cursor" viewBox="0 0 24 24" aria-hidden="true" style={{ position: 'absolute' }}><path d="M4 2l16 9-7 2-3 7z" fill="#fff" stroke="#000" strokeWidth="1.5" strokeLinejoin="round" /></svg>
@@ -119,7 +117,7 @@ export function HowItWorks() {
       <div ref={box} className="relative w-full overflow-hidden rounded-[9px]" style={{ aspectRatio: `${STAGE_W} / ${STAGE_H}`, background: '#0b0b0d' }}>
         <div className="absolute left-0 top-0" style={{ width: STAGE_W, height: STAGE_H, transform: `scale(${k})`, transformOrigin: '0 0' }}>
           <div key={n} className="th-stage tnv tnv-in" data-still={still || undefined} style={{ ['--th-d' as string]: `${s.s}s` }} role="img" aria-label={s.title}>
-            <div className="th-loop"><Scene n={n} /></div>
+            <div className="th-loop"><Scene n={s.pic} /></div>
           </div>
         </div>
       </div>

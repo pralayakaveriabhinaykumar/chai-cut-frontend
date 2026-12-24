@@ -97,15 +97,7 @@ export interface ThumbPhoto {
   bust?: boolean
 }
 /** Someone found in the clip, to put on the cover (People tab) */
-export interface ThumbPerson { id: string; face: string; auto: boolean; /** How much of the clip they are in, 0–1 (null: covers made before 2026-12-09) */ share: number | null; /** Their frames as the tools saw them can be shown (FRAME_STRIP) */ frames?: boolean }
-/**
- * A person's faces through the clip as the tools saw them (People tab, for testing on QA; user 2026-12-18): one picture of
- * the faces, `cols` across, each `tile` big; per face [1/100 s from the clip's start or -1, score 0–100, marks (FRAME_MARK),
- * why it is weak (FRAME_WHY)]
- */
-export interface PersonFrames { sheet: string; tile: number; cols: number; items: number[][] }
-export const FRAME_MARK = { tried: 1, cut: 2, kept: 4, exact: 8 } as const
-export const FRAME_WHY: Array<[number, string]> = [[1, 'eyes shut'], [2, 'turned away'], [4, 'blurry'], [8, 'small'], [16, 'at the edge'], [32, 'someone close']]
+export interface ThumbPerson { id: string; face: string; auto: boolean; /** How much of the clip they are in, 0–1 (null: covers made before 2026-12-09) */ share: number | null }
 /** People cut out for the cover: by their ids joined, "p1" or "p0+p2" */
 export type ThumbPick = { status: 'making' | 'done' | 'failed'; photos?: ThumbPhoto[] }
 export interface ThumbBrand { logo: string | null; ratio: number | null; name: string; colors: string[] }
@@ -156,7 +148,7 @@ export type ThumbState =
   | { clip_id: string; status: 'none' | 'queued' | 'running' | 'failed' | 'unavailable'; more?: undefined; lang?: LangInfo }
   /** No captions. credits: what making them costs (0: nothing); captions: being made now, or made and nobody spoke */
   | { clip_id: string; status: 'no_words'; more?: undefined; credits: number; captions: 'making' | 'silent' | 'failed' | null; lang?: LangInfo }
-  | { clip_id: string; status: 'done'; more: boolean; /** Which set of covers this is: Make again gives another */ set: string; /** Being made again: these are the old ones, there till the first new one is ready */ remaking?: boolean; plan: ThumbPlan; photos: ThumbPhoto[]; choice: ThumbChoice | null; brand: ThumbBrand | null; changed: boolean; /** Links to the photos the user added, by key */ uploads: Record<string, string>; /** Everyone found who cut out cleanly, their face from their best cut-out (none: covers from before 2026-12-09) */ people: ThumbPerson[]; /** People whose cut-outs were kept: more covers can be painted with them */ paintable?: string[]; /** Others still being cut out: more of them may come */ finding: boolean; picks: Record<string, ThumbPick>; lang?: LangInfo }
+  | { clip_id: string; status: 'done'; more: boolean; /** Which set of covers this is: Make again gives another */ set: string; /** Being made again: these are the old ones, there till the first new one is ready */ remaking?: boolean; plan: ThumbPlan; photos: ThumbPhoto[]; choice: ThumbChoice | null; brand: ThumbBrand | null; changed: boolean; /** Links to the photos the user added, by key */ uploads: Record<string, string>; /** Everyone found who cut out cleanly, their face from their best cut-out (none: covers from before 2026-12-09) */ people: ThumbPerson[]; /** Others still being cut out: more of them may come */ finding: boolean; picks: Record<string, ThumbPick>; lang?: LangInfo }
 export type ThumbReady = Extract<ThumbState, { status: 'done' }>
 
 export const STICKERS = ['pill', 'bone', 'syringe', 'stethoscope', 'blood', 'heart', 'brain', 'tooth', 'lungs', 'money-bag', 'cash', 'coin', 'chart-up', 'chart-down',
@@ -177,28 +169,21 @@ export function fieldsOf(plan: ThumbPlan, style: number): TextField[] {
   return [...(d.chip === 'label' ? ['label' as const] : []), ...words, ...(d.chip === 'strip' ? ['strip' as const] : [])]
 }
 
-/**
- * Pictures on covers: the picture backgrounds (a stock photo, a frame of the clip, the person's place blurred), emojis and
- * the object sticker. Off (user 2026-12-19: "remove all background images and the object sticker too", to be reworked
- * properly): covers made before are drawn without them too (asDrawn), and no sticker is put on by itself (draw.ts).
- * The backend has the same switch (lib/thumbDesign.ts PICTURES)
- */
-export const COVER_PICTURES = false
-/** A design as drawn: with pictures off, a picture background is drawn as its two colours, with no emojis or sticker */
-export const asDrawn = (d: Design): Design => (COVER_PICTURES ? d : {
-  ...d, emojis: [], sticker: false,
-  back: d.back.kind === 'blur' || d.back.kind === 'frame' || d.back.kind === 'photo' ? { kind: 'color', colors: d.back.colors, dark: d.back.dark } : d.back,
-})
-/** Each person's frames under the People tab (user 2026-12-18: every account, for testing on QA). SET false BEFORE LIVE */
-export const FRAME_STRIP = true
 /** Designs are still to come for this cover: it shows as being made till then (services/thumbnails.ts) */
+/**
+ * Which set of covers this is (Make again gives another): the folder of its files, from its first photo, else from its first
+ * picture cover — the real-moment covers come before any photo (spec 014), and a set known only by a photo then changed
+ * when the first photo came, which threw away what had been changed on them
+ */
+export const coverSet = (photos: Array<{ key: string }> | null | undefined, designs: Array<{ paint?: { key?: string } }> | null | undefined): string =>
+  (photos?.[0]?.key ?? designs?.find(d => d.paint?.key)?.paint?.key)?.split('/').at(-2) ?? ''
 export const designsDue = (plan: ThumbPlan, more: boolean) => more && !plan.designs?.length
 /**
- * The covers: the AI's designs, made from the clip's clean cut-outs and its words. The 20 pre-built styles are gone
- * (user 2026-12-19: "fully remove static styles"; covers are to be built from the cut-outs and the words). None: no
- * clean cut-out of anyone in the clip, or the AI gave none (Make again)
+ * The covers: real moments of the clip with its title (user 2026-12-24: everything else went; the drawn and painted
+ * designs are on the branch bokka-thumbnails). Covers of another kind made before are not shown. None: no frame of the
+ * clip passed the phone test (Make again)
  */
-export const styleOrder = (plan: ThumbPlan): number[] => (plan.designs ?? []).slice(0, MAX_DESIGNS).map((_, i) => DESIGN_BASE + i)
+export const styleOrder = (plan: ThumbPlan): number[] => (plan.designs ?? []).slice(0, MAX_DESIGNS).flatMap((d, i) => (d.paint ? [DESIGN_BASE + i] : []))
 
 /**
  * The words on the cover: typed, else the AI's. A style whose own words are missing (no question, no number in

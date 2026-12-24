@@ -3,17 +3,17 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Spinner } from '@/components/ui/spinner'
 import { usePolling } from '@/lib/usePolling'
-import { coverFile, drawCover, freeLayers, loadCover, stickerUrl } from '@/modules/thumbnail/draw'
+import { coverFile, drawCover, freeLayers, loadCover } from '@/modules/thumbnail/draw'
 import { FONT_LIST, type FontKind } from '@/modules/thumbnail/fontList'
 import { listFont, loadFamilies, previewFonts, scriptOf } from '@/modules/thumbnail/fonts'
 import { H, W, type Cover, type El } from '@/modules/thumbnail/pen'
-import { designOf, fieldsOf, FRAME_MARK, FRAME_STRIP, FRAME_WHY, isDesign, LANGS, MAX_ITEMS, MAX_TEXT, mixedWhos, photosOf, readyWhos, STICKERS, styleName, styleOrder, TEXT_FIELDS, textsOf, whoKey, type Change, type CoverItem, type Custom, type Rows, type PersonFrames, type TextField, type ThumbChoice, type ThumbLang, type ThumbPerson, type ThumbReady, type ThumbState } from '@/modules/thumbnail/types'
+import { designOf, fieldsOf, LANGS, MAX_ITEMS, MAX_TEXT, mixedWhos, readyWhos, styleName, styleOrder, TEXT_FIELDS, textsOf, type Change, type CoverItem, type Custom, type Rows, type TextField, type ThumbChoice, type ThumbLang, type ThumbState } from '@/modules/thumbnail/types'
 import { HowItWorks } from './HowItWorks'
 import { NOT_REMADE, REMAKING, api, BTN, Card, drawnFrom, EMPTY, fg, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, hasCovers, noCovers, ThumbnailIcon, why, type ThumbClip } from './shared'
 
 // ── The editor's Thumbnail tool (user, 2026-12-08) ────────────────────────────
 // The covers and every control are in the sidebar (CoverPanel); the picked cover shows in the Preview column, its
-// fourth view "Thumbnail" (CoverStage, user 2026-12-09: the video stays in the middle), where everything on it can be dragged, sized, turned, recoloured and deleted, and text, photos, stickers, circles and
+// fourth view "Thumbnail" (CoverStage, user 2026-12-09: the video stays in the middle), where everything on it can be dragged, sized, turned, recoloured and deleted, and text, photos, circles and
 // arrows added. Nothing here uses the AI but Make thumbnail and Make again.
 
 const NONE: Custom = { o: {}, items: [] }
@@ -179,26 +179,6 @@ export function useCoverStudio({ clip, on, startOpen, before, makeWords }: {
   }
   const undo = () => step(past, setPast, setNext), redo = () => step(next, setNext, setPast)
 
-  // People picked in the People tab: cut out by the worker (a few seconds), then on the cover
-  const [pending, setPending] = useState<string | null>(null)
-  async function pickPeople(ids: string[]) {
-    const who = whoKey(ids)
-    setError(null)
-    const p = ready?.picks?.[who]
-    if (p?.status === 'done') { change({ who, photo: 0 }); return }
-    // (the one talking alone: the covers' own photos)
-    if (ids.length === 1 && ready?.people.find(x => x.id === ids[0])?.auto) { change({ who: null, photo: 0 }); return }
-    setPending(who)
-    try { setState(await api<ThumbState>(`/api/clips/${clip.id}/thumbnail/people`, { method: 'POST', body: JSON.stringify({ people: ids }) })) } catch (e) { setPending(null); setError(why(e)) }
-  }
-  useEffect(() => {
-    const p = pending && ready?.picks?.[pending]
-    if (!p || p.status === 'making') return
-    if (p.status === 'done') change({ who: pending, photo: 0 })
-    else setError('These people could not be cut out of the clip. Try other people.')
-    setPending(null)
-  }, [pending, ready]) // eslint-disable-line react-hooks/exhaustive-deps
-
   // Made again: the old covers stay, with their changes, until the first new one is there (user 2026-12-22)
   const shownSet = useRef<{ set: string; remaking: boolean } | null>(null)
   useEffect(() => {
@@ -211,22 +191,6 @@ export function useCoverStudio({ clip, on, startOpen, before, makeWords }: {
       setMine(null); setPast([]); setNext([]); setSel(null)
     } else if (was.remaking && !ready.remaking) setError(NOT_REMADE)
   }, [ready])
-
-  /** More painted covers with these people, after the ones there (user 2026-12-21); `had`: how many there were */
-  const [painting, setPainting] = useState<{ had: number } | null>(null)
-  async function paintPeople(ids: string[]) {
-    setError(null)
-    const had = ready?.plan.designs?.length ?? 0
-    try {
-      setState(await api<ThumbState>(`/api/clips/${clip.id}/thumbnail/people`, { method: 'POST', body: JSON.stringify({ people: ids, paint: true }) }))
-      setPainting({ had })
-    } catch (e) { setError(why(e)) }
-  }
-  useEffect(() => {
-    if (!painting || !ready || ready.more) return
-    if ((ready.plan.designs?.length ?? 0) <= painting.had) setError('No good cover came out with these people this time. Try again, or pick other people.')
-    setPainting(null)
-  }, [painting, ready])
 
   async function start(opts: { again?: boolean; text?: Rows; lang?: ThumbLang } = {}) {
     setBusy('make'); setError(null)
@@ -287,7 +251,7 @@ export function useCoverStudio({ clip, on, startOpen, before, makeWords }: {
     change({ custom: rest }); setSel(null)
   }
   return {
-    state, ready, choice, style, custom, cover, coverFor, whos, mixed, pickPeople, paintPeople, painting: !!painting, pending, shown, setShown, open: shown && !!ready && hasCovers(ready), els, setEls, sel, setSel, taps, tap, busy, error, change, setCustom, edit, remove, add, undo, redo, canUndo: past.length > 0, canRedo: next.length > 0,
+    state, ready, choice, style, custom, cover, coverFor, whos, mixed, shown, setShown, open: shown && !!ready && hasCovers(ready), els, setEls, sel, setSel, taps, tap, busy, error, change, setCustom, edit, remove, add, undo, redo, canUndo: past.length > 0, canRedo: next.length > 0,
     start, captionsFirst, addPhotos, download, original, retry: load, title: clip.title, wanted: asking ?? wanted, setLang,
   }
 }
@@ -676,16 +640,14 @@ function LineStyle({ s, el, onOrder }: { s: CoverStudio; el: El; onOrder: (front
 }
 
 // ── The sidebar ───────────────────────────────────────────────────────────────
-type Tab = 'styles' | 'title' | 'people' | 'add'
-// (user, 2026-12-09: Words is Title, People to choose who is on the cover; no Photo tab: who is on it is People's, and
-// stickers are in Add)
-const TABS: Array<[Tab, string]> = [['styles', 'Styles'], ['title', 'Title'], ['people', 'People'], ['add', 'Add']]
+type Tab = 'styles' | 'title' | 'add'
+// (user, 2026-12-09: Words is Title; 2026-12-24: no People tab, the covers are real moments of the clip)
+const TABS: Array<[Tab, string]> = [['styles', 'Styles'], ['title', 'Title'], ['add', 'Add']]
 /**
  * The tab a thing picked on the cover opens, its options there and nowhere else (user, 2026-12-10): any text (the
- * title's lines and text boxes added) Title, the person People, the rest (stickers, photos, circles, arrows, logo,
- * panels) Add. Styles shows only the covers
+ * title's lines and text boxes added) Title, the rest (photos, circles, arrows, logo, panels) Add. Styles shows only the covers
  */
-const tabOf = (e: El): Tab => (e.kind === 'text' || e.item?.type === 'text' ? 'title' : e.id === 'person' ? 'people' : 'add')
+const tabOf = (e: El): Tab => (e.kind === 'text' || e.item?.type === 'text' ? 'title' : 'add')
 
 export function CoverPanel({ s }: { s: CoverStudio }) {
   const { ready, state, choice, style, custom, cover } = s
@@ -694,9 +656,6 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
   /** The language to make the covers in (before the first Make thumbnail) */
   const [picked1, setFirst] = useState<ThumbLang | null>(null)
   const first = picked1 ?? state?.lang?.now ?? 'english'
-  // Who is on the covers: the one talking (their best photos first) until someone else is chosen; Mixed (the first
-  // ones each someone else) only when picked (user, 2026-12-10: the best first, not all mixed; was the default 2026-12-09)
-  const [mix, setMix] = useState(false)
   const file = useRef<HTMLInputElement>(null)
   const { change, setSel } = s
   const { setShown } = s
@@ -726,13 +685,13 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
     return (
       <div className="p-4 min-h-full flex flex-col">
         {working ? (
-          <div role="status" className="flex flex-col items-center gap-3 py-8 text-center"><Spinner /><p className="text-[13px] font-semibold">Making your covers</p><p className="text-[12px]" style={{ color: fg(0.6) }}>Cutting out the people, then painting the covers: a few minutes. You can go on editing, or close this and come back.</p></div>
+          <div role="status" className="flex flex-col items-center gap-3 py-8 text-center"><Spinner /><p className="text-[13px] font-semibold">Making your covers</p><p className="text-[12px]" style={{ color: fg(0.6) }}>Finding the clip’s best moments and writing its title: a minute or two. You can go on editing, or close this and come back.</p></div>
         ) : state.status === 'no_words' ? <NoWords state={state} onCaptions={s.captionsFirst} onType={t => s.start({ text: t })} />
           : state.status === 'unavailable' ? <p className="text-[13px]" style={{ color: fg(0.7) }}>Thumbnails are being set up. Try again in a few minutes.</p> : (
           <div className="flex flex-col gap-3 min-h-full">
             {state.status === 'failed'
               ? <p role="alert" className="text-xs leading-relaxed" style={{ color: fg(0.75) }}>The thumbnail could not be made this time. Nothing was used.</p>
-              : <p className="text-xs leading-relaxed" style={{ color: fg(0.6) }}>Covers designed for this clip from <b style={{ color: 'var(--ed-text)' }}>clean cut-outs</b> of the people in it and what is said in it.</p>}
+              : <p className="text-xs leading-relaxed" style={{ color: fg(0.6) }}>Covers made from <b style={{ color: 'var(--ed-text)' }}>real moments</b> of this clip, with a title from what is said in it.</p>}
             <HowItWorks />
             {/* (kept in sight at the foot of the sidebar however short the window: user, 2026-12-09) */}
             <div className="sticky bottom-0 -mx-4 -mb-4 px-4 pt-3 pb-4 mt-auto flex flex-col gap-2" style={{ background: 'linear-gradient(transparent, var(--ed-panel) 14px)' }}>
@@ -755,23 +714,11 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
   }
 
   const who = choice.who ?? null
-  // (the covers: the AI's designs from the clean cut-outs and the words; the 20 pre-built styles are gone, 2026-12-19)
+  // (the covers: real moments of the clip with its title, each with a title of its own; 2026-12-24)
   const order = styleOrder(ready.plan), texts = textsOf(ready.plan, choice, ready.brand), fields = fieldsOf(ready.plan, style)
-  // (painted covers: their people are in the picture, and each has a title of its own)
-  const painted = !!order.length && !!ready.plan.designs?.every(d => d.paint), own = !!designOf(ready.plan, style)?.paint
-  const firstN = order.length, designing = ready.more && !order.length
+  const own = !!designOf(ready.plan, style)?.paint, designing = ready.more && !order.length
   const changed = Object.values(choice.custom ?? {}).some(isCustom) || Object.keys(choice.texts).length > 0
   const add = 'flex flex-col items-center justify-center gap-1 h-16 rounded-lg text-[12px] font-semibold transition-colors hover:bg-[rgb(var(--ed-fg)/0.08)]', edge = { border: `1px solid ${fg(0.14)}` }
-  const stickers = (on: string | null, onPick: (x: string) => void, list: readonly string[]) => (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(40px,1fr))] gap-1.5">
-      {list.map(x => (
-        <button key={x} type="button" aria-pressed={on === x} aria-label={x === 'none' ? 'No sticker' : x.replace('-', ' ')} onClick={() => onPick(x)} className="aspect-square flex items-center justify-center rounded-lg text-[10px] font-semibold hover:bg-[rgb(var(--ed-fg)/0.08)]" style={{ boxShadow: on === x ? 'inset 0 0 0 2px #c8ff00' : `inset 0 0 0 1px ${fg(0.12)}`, color: fg(0.7) }}>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          {x === 'none' ? 'None' : <img src={stickerUrl(x)} alt="" loading="lazy" width={28} height={28} />}
-        </button>
-      ))}
-    </div>
-  )
   return (
     <div ref={panel} className="p-3 flex flex-col gap-3"
       // (a photo dropped here goes on the cover, not on the clip's timeline)
@@ -799,7 +746,7 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
           {s.busy === 'save' ? <Spinner /> : <Icon d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 20h14" />}Download
         </button>
       </div>
-      <div role="tablist" className="grid grid-cols-4 p-1 rounded-lg" style={{ background: fg(0.06) }}>
+      <div role="tablist" className="grid grid-cols-3 p-1 rounded-lg" style={{ background: fg(0.06) }}>
         {TABS.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className="h-7 rounded-md text-[11.5px] font-semibold min-w-0 truncate" style={tab === id ? { background: fg(0.14), color: 'var(--ed-text)' } : { color: fg(0.6) }}>{label}</button>)}
       </div>
       </div>
@@ -807,22 +754,14 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
 
       {tab === 'styles' && (
         <>
-          {!painted && ready.people.length > 1 && s.whos.length > 1 && <WhoMenu s={s} mix={mix} onMix={() => setMix(true)} onWho={k => { setMix(false); s.change({ who: k, photo: 0 }) }} />}
           {/* As many covers a row as the sidebar's width holds: 1, 2 or 3 (user, 2026-12-10), each a share of the 6 first */}
-          {designing && <p role="status" className="text-[12px] flex items-center gap-2" style={{ color: fg(0.65) }}><Spinner />Designing covers for this clip…</p>}
+          {designing && <p role="status" className="text-[12px] flex items-center gap-2" style={{ color: fg(0.65) }}><Spinner />Making covers for this clip…</p>}
           <div className="grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-3 p-0.5">
-            {/* Mixed: the first ones show different people and groups in turn, the one picked first; the rest (and every
-                one once a combination is chosen) the one picked */}
-            {order.map((id, i) => {
-              // (a design has the people the AI put on it: not mixed)
-              const ws = [who, ...s.mixed.filter(w => w !== who)], w = mix && i < firstN && !isDesign(id) ? ws[i % ws.length] : who
-              const name = !painted && ready.people.length > 1 ? `${styleName(ready.plan, id)}${w === who ? '' : ` · ${w?.includes('+') ? 'group' : 'another person'}`}` : styleName(ready.plan, id)
-              // (marked whether or not the preview shows it: it is the one Download saves)
-              return <Card key={`${id}-${w}`} cover={s.coverFor(w)} style={id} width={280} name={name} custom={choice.custom?.[id]} on={id === style && w === who} first={id === style && w === who} onPick={x => pick(x, w === who ? undefined : w)} />
-            })}
+            {/* (marked whether or not the preview shows it: it is the one Download saves) */}
+            {order.map(id => <Card key={id} cover={s.coverFor(who)} style={id} width={280} name={styleName(ready.plan, id)} custom={choice.custom?.[id]} on={id === style} first={id === style} onPick={x => pick(x)} />)}
           </div>
           {ready.remaking && <p role="status" className="text-[12px] leading-relaxed flex items-start gap-2" style={{ color: fg(0.75) }}><Spinner />{REMAKING}</p>}
-          {painted && ready.more && !ready.remaking && <p role="status" className="text-[12px] flex items-center gap-2" style={{ color: fg(0.65) }}><Spinner />{s.painting ? 'Painting covers with the people you picked…' : 'More covers are being painted…'}</p>}
+          {!!order.length && ready.more && !ready.remaking && <p role="status" className="text-[12px] flex items-center gap-2" style={{ color: fg(0.65) }}><Spinner />Finishing…</p>}
           {!order.length && !ready.more && <p role="status" className="p-3 rounded-lg text-[12px] leading-relaxed" style={{ ...edge, color: fg(0.75) }}>{noCovers(ready)}</p>}
           {ready.changed && <p className="text-[12px]" style={{ color: fg(0.6) }}>The clip was trimmed since. Make again for new words and photos.</p>}
           {sure ? (
@@ -861,9 +800,6 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
         </div>
       )}
 
-      {tab === 'people' && picked && pickedTab === 'people' && <PickedBar s={s} el={picked} onOrder={toFront} />}
-      {tab === 'people' && painted ? <PaintWith key={`${style}`} s={s} on={designOf(ready.plan, style)?.paint?.who ?? []} /> : tab === 'people' && <People s={s} onChosen={() => setMix(false)} />}
-
       {tab === 'add' && (
         <>
           {picked && pickedTab === 'add' && <PickedBar s={s} el={picked} onOrder={toFront} />}
@@ -879,8 +815,6 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
               {hidden.map(e => <button key={e.id} type="button" onClick={() => { s.edit(e.id, { hide: undefined }); s.setSel(e.id) }} className={`${BTN} h-7 px-2`} style={edge}>{nameOf(e)}</button>)}
             </div>
           )}
-          <p className="text-[12px] font-semibold mt-1">Stickers</p>
-          {stickers(null, x => s.add({ type: 'sticker', sticker: x, size: 240 }), STICKERS)}
         </>
       )}
       {alert}
@@ -1003,246 +937,3 @@ function LangMenu({ s }: { s: CoverStudio }) {
   )
 }
 
-/** The people of a combination (null: the one speaking) */
-const idsOf = (ready: ThumbReady, k: string | null) => (k ? k.split('+') : ready.people.filter(p => p.auto).map(p => p.id))
-
-function Faces({ ready, ids }: { ready: ThumbReady; ids: string[] }) {
-  return (
-    <span className="flex shrink-0">
-      {ids.map((id, i) => (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img key={id} src={ready.people.find(p => p.id === id)?.face} alt="" className="w-6 h-6 rounded-full object-cover" style={{ marginLeft: i ? -8 : 0, boxShadow: '0 0 0 1.5px var(--ed-panel, #101012)' }} />
-      ))}
-    </span>
-  )
-}
-
-/**
- * Styles' "Who's on the covers": Mixed, or one of the combinations already cut out (People), by size: every cover then
- * shows them (user, 2026-12-09)
- */
-function WhoMenu({ s, mix, onMix, onWho }: { s: CoverStudio; mix: boolean; onMix: () => void; onWho: (k: string | null) => void }) {
-  const ready = s.ready!
-  const [open, setOpen] = useState(false)
-  const box = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!open) return
-    const out = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false) } }
-    document.addEventListener('pointerdown', out)
-    document.addEventListener('keydown', esc, true)
-    return () => { document.removeEventListener('pointerdown', out); document.removeEventListener('keydown', esc, true) }
-  }, [open])
-  const everyone = ready.people.length, now = s.choice.who ?? null
-  const sizeOf = (k: string | null) => idsOf(ready, k).length
-  const label = (k: string | null) => {
-    const n = sizeOf(k)
-    return n === 1 ? (k === null || ready.people.find(p => p.id === k)?.auto ? 'Speaking' : 'Single') : n === everyone ? `All ${n}` : n === 2 ? 'Duo' : n === 3 ? 'Trio' : `Group of ${n}`
-  }
-  const SECTIONS: Array<[string, (n: number) => boolean]> = [['Single', n => n === 1], ['Duo', n => n === 2 && n < everyone], ['Trio', n => n === 3 && n < everyone], ['Group', n => n > 3 && n < everyone], ['All', n => n === everyone]]
-  const row = 'w-full h-9 px-2 flex items-center gap-2 rounded-md text-[12.5px] font-semibold text-left hover:bg-[rgb(var(--ed-fg)/0.08)]'
-  const tick = (on: boolean) => <span className="ml-auto w-4 text-center" style={{ color: '#c8ff00' }}>{on ? '✓' : ''}</span>
-  return (
-    <div ref={box} className="relative">
-      <button type="button" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(o => !o)}
-        className="w-full h-10 px-2.5 flex items-center gap-2 rounded-lg text-[12.5px] font-semibold" style={{ border: `1px solid ${fg(0.14)}`, background: fg(0.04) }}>
-        <span style={{ color: fg(0.6) }}>On the covers</span>
-        {mix ? <span className="ml-1">Mixed</span> : <><Faces ready={ready} ids={idsOf(ready, now)} /><span>{label(now)}</span></>}
-        <span className="ml-auto text-[10px]" style={{ color: fg(0.6) }}>{open ? '▲' : '▼'}</span>
-      </button>
-      {open && (
-        <div role="listbox" className="absolute left-0 right-0 top-11 z-30 p-1 rounded-lg max-h-[360px] overflow-y-auto" style={{ background: 'var(--ed-panel, #101012)', border: `1px solid ${fg(0.16)}`, boxShadow: '0 12px 28px rgba(0,0,0,0.55)' }}>
-          <button type="button" role="option" aria-selected={mix} className={row} onClick={() => { onMix(); setOpen(false) }}>
-            <span>Mixed</span><span className="text-[11px] font-normal" style={{ color: fg(0.55) }}>different people on each</span>{tick(mix)}
-          </button>
-          {SECTIONS.map(([name, fits]) => {
-            // (the one speaking once: their own photos, not a cut-out of them alone)
-            const ks = s.whos.filter(k => fits(sizeOf(k)) && !(k && !k.includes('+') && ready.people.find(p => p.id === k)?.auto))
-            if (!ks.length) return null
-            return (
-              <div key={name} className="pt-1">
-                <p className="px-2 pt-1 pb-0.5 text-[10.5px] font-bold uppercase tracking-wide" style={{ color: fg(0.45) }}>{name}</p>
-                {ks.map(k => (
-                  <button key={k ?? 'auto'} type="button" role="option" aria-selected={!mix && now === k} className={row} onClick={() => { onWho(k); setOpen(false) }}>
-                    <Faces ready={ready} ids={idsOf(ready, k)} /><span>{label(k)}</span>{tick(!mix && now === k)}
-                  </button>
-                ))}
-              </div>
-            )
-          })}
-        </div>
-      )}
-    </div>
-  )
-}
-
-/**
- * Painted covers' People: everyone with a clean cut-out; the ones picked get covers of their own, painted after the
- * others (user 2026-12-21). `on`: who is on the cover shown
- */
-function PaintWith({ s, on }: { s: CoverStudio; on: string[] }) {
-  const ready = s.ready!, can = ready.people.filter(p => ready.paintable?.includes(p.id))
-  const [picked, setPicked] = useState<string[]>(() => on.filter(id => can.some(p => p.id === id)))
-  const n = picked.length
-  if (!can.length) return <p className="text-[12px] leading-relaxed" style={{ color: fg(0.6) }}>Press Make again on the Styles tab to choose who is on the covers.</p>
-  const one = ready.people.find(p => p.id === picked[picked.length - 1]) ?? can[0]
-  return (
-    <div className="flex flex-col gap-3">
-      <p className="text-[13px] font-bold">{can.length === 1 ? '1 person to put on covers' : `${can.length} people to put on covers`}</p>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(84px,1fr))] gap-2">
-        {can.map(p => {
-          const sel = picked.includes(p.id)
-          return (
-            <button key={p.id} type="button" aria-pressed={sel} aria-label={p.auto ? 'The person speaking' : 'A person in the clip'} onClick={() => setPicked(x => (sel ? x.filter(y => y !== p.id) : [...x, p.id]))}
-              className="relative block w-full aspect-square rounded-xl overflow-hidden" style={{ boxShadow: sel ? '0 0 0 3px #c8ff00' : `0 0 0 1px ${fg(0.14)}` }}>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={p.face} alt="" className="w-full h-full object-cover" />
-              {p.auto && <span className="absolute left-1 bottom-1 px-1.5 py-0.5 rounded-md text-[9.5px] font-bold" style={{ background: 'rgba(0,0,0,0.7)', color: '#fff' }}>Speaking</span>}
-              {sel && <span className="absolute right-1 top-1 w-5 h-5 rounded-full grid place-items-center text-[11px] font-black" style={{ background: '#c8ff00', color: '#000' }}>✓</span>}
-            </button>
-          )
-        })}
-      </div>
-      <button type="button" disabled={!n || n > 5 || ready.more} onClick={() => void s.paintPeople(picked)}
-        className="w-full h-10 rounded-lg text-[13px] font-bold text-black bg-[#c8ff00] hover:bg-[#d4ff3d] disabled:opacity-50 inline-flex items-center justify-center gap-2">
-        {ready.more && <Spinner />}{ready.more ? 'Painting covers…' : !n ? 'Pick someone' : n > 5 ? 'Up to 5 people' : n === 1 ? 'Paint covers with this person' : `Paint covers with these ${n}`}
-      </button>
-      <p className="text-[11.5px] leading-snug" style={{ color: fg(0.6) }}>Up to 2 new covers, after the ones you have. It takes a few minutes.</p>
-      {FRAME_STRIP && <FramesOf key={one.id} clipId={ready.clip_id} person={one} />}
-    </div>
-  )
-}
-
-/** Who is on the cover: everyone found in the clip, any of them, alone or combined (user, 2026-12-09) */
-function People({ s, onChosen }: { s: CoverStudio; onChosen: () => void }) {
-  const ready = s.ready!
-  const now = s.choice.who ? s.choice.who.split('+') : ready.people.filter(p => p.auto).map(p => p.id)
-  const [picked, setPicked] = useState<string[]>(now)
-  // (whose frames show under the people: the last one tapped)
-  const [focus, setFocus] = useState<string | null>(null)
-  const nowKey = now.join('+')
-  useEffect(() => { setPicked(nowKey.split('+').filter(Boolean)) }, [nowKey])
-  if (!ready.people.length) return <p className="text-[12px] leading-relaxed" style={{ color: fg(0.6) }}>These covers were made before people could be picked. Press Make again on the Styles tab to choose who is on the cover.</p>
-  const key = whoKey(picked), same = key === whoKey(now), making = !!s.pending
-  const everyone = ready.people.length, n = picked.length
-  const edge = { border: `1px solid ${fg(0.14)}` }
-  return (
-    <div className="flex flex-col gap-3">
-      <div className="flex items-baseline gap-2">
-        <p className="text-[13px] font-bold">{everyone === 1 ? '1 person in this clip' : `${everyone} people in this clip`}</p>
-        {everyone > 1 && (
-          <button type="button" className="ml-auto text-[11.5px] font-semibold underline-offset-2 hover:underline" style={{ color: fg(0.7) }}
-            onClick={() => setPicked(n === everyone ? [] : ready.people.map(p => p.id))}>{n === everyone ? 'Clear' : 'Select all'}</button>
-        )}
-      </div>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(84px,1fr))] gap-2">
-        {ready.people.map(p => {
-          const on = picked.includes(p.id)
-          return (
-            <button key={p.id} type="button" aria-pressed={on} onClick={() => { setPicked(x => (on ? x.filter(y => y !== p.id) : [...x, p.id])); setFocus(p.id) }} className="flex flex-col gap-1 text-left">
-              <span className="relative block w-full aspect-square rounded-xl overflow-hidden" style={{ boxShadow: on ? '0 0 0 3px #c8ff00' : `0 0 0 1px ${fg(0.14)}` }}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={p.face} alt={p.auto ? 'The person speaking' : 'A person in the clip'} className="w-full h-full object-cover" />
-                {p.auto && <span className="absolute left-1 bottom-1 px-1.5 py-0.5 rounded-md text-[9.5px] font-bold" style={{ background: 'rgba(0,0,0,0.7)', color: '#fff' }}>Speaking</span>}
-                {on && <span className="absolute right-1 top-1 w-5 h-5 rounded-full grid place-items-center text-[11px] font-black" style={{ background: '#c8ff00', color: '#000' }}>✓</span>}
-              </span>
-            </button>
-          )
-        })}
-        {/* (the others are still being cut out: each comes in once it cut out cleanly) */}
-        {ready.finding && (
-          <span className="flex flex-col items-center justify-center gap-1.5 w-full aspect-square rounded-xl text-[10.5px] font-semibold text-center" style={{ border: `1px dashed ${fg(0.2)}`, color: fg(0.55) }}>
-            <Spinner />Finding more
-          </span>
-        )}
-      </div>
-      <button type="button" disabled={!n || same || making} onClick={() => { onChosen(); void s.pickPeople(picked) }}
-        className="w-full h-10 rounded-lg text-[13px] font-bold text-black bg-[#c8ff00] hover:bg-[#d4ff3d] disabled:opacity-50 inline-flex items-center justify-center gap-2">
-        {making && <Spinner />}{making ? (n > 1 ? `Combining ${n} people…` : 'Cutting them out…') : same ? 'On the cover now' : !n ? 'Pick someone' : n === 1 ? 'Put this person on the cover' : n === everyone ? `Combine all ${n}` : `Combine ${n} people`}
-      </button>
-      {s.whos.some(k => k?.includes('+')) && (
-        <div className="flex flex-col gap-1.5">
-          <div className="flex flex-wrap gap-1.5">
-            {/* (the one speaking and the groups made: each person alone is one tap in the grid above) */}
-            {[null, ...s.whos.filter(k => k?.includes('+'))].map(k => {
-              const ids = k ? k.split('+') : ready.people.filter(p => p.auto).map(p => p.id), on = (s.choice.who ?? null) === k
-              return (
-                <button key={k ?? 'auto'} type="button" onClick={() => { onChosen(); s.change({ who: k, photo: 0 }) }} title={k?.includes('+') ? `Group of ${ids.length}` : k ? 'This person' : 'The one speaking'}
-                  className={`${BTN} h-8 pl-1 pr-2.5 text-[11.5px]`} style={{ ...edge, boxShadow: on ? 'inset 0 0 0 1.5px #c8ff00' : undefined }}>
-                  {/* (their faces, a little overlapped) */}
-                  <span className="flex">{ids.map((id, i) => <img key={id} src={ready.people.find(p => p.id === id)?.face} alt="" className="w-6 h-6 rounded-full object-cover" style={{ marginLeft: i ? -8 : 0, boxShadow: `0 0 0 1.5px var(--ed-panel, #101012)` }} />)}</span>
-                  {k?.includes('+') ? `Group of ${ids.length}` : k ? '' : 'Speaking'}
-                </button>
-              )
-            })}
-          </div>
-        </div>
-      )}
-      {FRAME_STRIP && (() => {
-        const one = ready.people.find(p => p.id === focus) ?? ready.people.find(p => p.id === picked[picked.length - 1]) ?? ready.people.find(p => p.auto)
-        return one ? <FramesOf key={one.id} clipId={ready.clip_id} person={one} /> : null
-      })()}
-    </div>
-  )
-}
-
-const clock = (cs: number) => (cs < 0 ? '?' : `${Math.floor(cs / 6000)}:${((cs % 6000) / 100).toFixed(2).padStart(5, '0')}`)
-const TILE = 58
-
-/** A person's faces through the whole clip as the tools saw them (testing on QA, FRAME_STRIP; user 2026-12-18): which
- *  frames were tried, cut out and kept for the covers, which were moved to the exact best frame, and why others are weak */
-function FramesOf({ clipId, person }: { clipId: string; person: ThumbPerson }) {
-  const [got, setGot] = useState<PersonFrames | null>(null)
-  const [error, setError] = useState('')
-  const [only, setOnly] = useState(false)
-  useEffect(() => {
-    if (!person.frames) return
-    let live = true
-    api<PersonFrames>(`/api/clips/${clipId}/thumbnail/people?who=${person.id}`).then(d => { if (live) setGot(d) }).catch(e => { if (live) setError(why(e)) })
-    return () => { live = false }
-  }, [clipId, person.id, person.frames])
-  const head = <p className="text-[12.5px] font-bold">{person.auto ? 'The speaker' : 'This person'} through the whole clip</p>
-  if (!person.frames) return <div className="flex flex-col gap-1">{head}<p className="text-[11.5px]" style={{ color: fg(0.6) }}>Press Make again to see every frame the tools looked at for them.</p></div>
-  if (error) return <div className="flex flex-col gap-1">{head}<p className="text-[11.5px]" style={{ color: '#ff7a6b' }}>{error}</p></div>
-  if (!got) return <div className="flex items-center gap-2 text-[11.5px]" style={{ color: fg(0.6) }}><Spinner />Loading their frames…</div>
-  const used = got.items.filter(i => i[2]).length
-  const shown = got.items.map((it, k) => [it, k] as const).filter(([it]) => !only || it[2])
-  const ring = (m: number) => (m & FRAME_MARK.kept ? '#c8ff00' : m & FRAME_MARK.cut ? '#ffffff' : m & FRAME_MARK.tried ? '#4da3ff' : 'transparent')
-  const dot = (c: string) => <span className="inline-block w-2.5 h-2.5 rounded-sm" style={{ boxShadow: `inset 0 0 0 2px ${c}` }} />
-  return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-baseline gap-2">
-        {head}
-        <span className="text-[11px]" style={{ color: fg(0.55) }}>{got.items.length} frames</span>
-      </div>
-      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[10.5px]" style={{ color: fg(0.7) }}>
-        <span className="inline-flex items-center gap-1">{dot('#c8ff00')}On the cover</span>
-        <span className="inline-flex items-center gap-1">{dot('#ffffff')}Cut out</span>
-        <span className="inline-flex items-center gap-1">{dot('#4da3ff')}Best moment, tried</span>
-        <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full" style={{ background: '#c8ff00' }} />Exact best frame</span>
-        <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: fg(0.25) }} />Faded: weak (hover for why)</span>
-      </div>
-      <div className="flex gap-1.5">
-        {([[false, `All ${got.items.length}`], [true, `Used ${used}`]] as const).map(([v, name]) => (
-          <button key={String(v)} type="button" onClick={() => setOnly(v)} className={`${BTN} h-7 px-2.5 text-[11px]`}
-            style={{ border: `1px solid ${fg(0.14)}`, boxShadow: only === v ? 'inset 0 0 0 1.5px #c8ff00' : undefined }}>{name}</button>
-        ))}
-      </div>
-      <div className="grid gap-1 max-h-[420px] overflow-y-auto pr-1" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${TILE}px, 1fr))` }}>
-        {shown.map(([[t, score, mark, weak], k]) => {
-          const reasons = FRAME_WHY.filter(([b]) => weak & b).map(([, w]) => w)
-          const marks = [mark & FRAME_MARK.kept && 'on the cover', mark & FRAME_MARK.cut && 'cut out', mark & FRAME_MARK.tried && 'tried', mark & FRAME_MARK.exact && 'exact best frame'].filter(Boolean)
-          const r = Math.floor(k / got.cols), c = k % got.cols
-          return (
-            <div key={k} title={`${clock(t)} · score ${score}${marks.length ? ` · ${marks.join(', ')}` : ''}${reasons.length ? ` · ${reasons.join(', ')}` : ''}`}
-              className="relative rounded-md overflow-hidden" style={{ width: TILE, height: TILE, boxShadow: `inset 0 0 0 2px ${ring(mark)}`, opacity: weak && !mark ? 0.4 : 1 }}>
-              <span className="absolute inset-[2px] rounded-[4px]" style={{ backgroundImage: `url(${got.sheet})`, backgroundSize: `${got.cols * (TILE - 4)}px auto`, backgroundPosition: `-${c * (TILE - 4)}px -${r * (TILE - 4)}px` }} />
-              {mark & FRAME_MARK.exact ? <span className="absolute left-1 top-1 w-2 h-2 rounded-full" style={{ background: '#c8ff00' }} /> : null}
-              <span className="absolute left-0 right-0 bottom-0 text-center text-[9px] font-semibold leading-[13px]" style={{ background: 'rgba(0,0,0,0.6)', color: '#fff' }}>{clock(t)}</span>
-            </div>
-          )
-        })}
-      </div>
-    </div>
-  )
-}

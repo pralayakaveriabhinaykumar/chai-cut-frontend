@@ -1,7 +1,7 @@
 import { loadFamilies, loadFonts } from './fonts'
 import { drawDesign } from './design'
 import { H, Pen, W, type Cover, type DesignLook, type El } from './pen'
-import { asDrawn, COVER_PICTURES, DESIGN_BASE, MAX_DESIGNS, photosOf, textsOf, type Custom, type Design, type ThumbChoice, type ThumbReady } from './types'
+import { DESIGN_BASE, MAX_DESIGNS, photosOf, textsOf, type Custom, type Design, type ThumbChoice, type ThumbReady } from './types'
 
 export { freeLayers } from './pen'
 
@@ -25,27 +25,12 @@ function picture(url: string | null | undefined): Promise<HTMLImageElement | nul
 }
 export const stickerUrl = (name: string) => `/thumbnail/stickers/${name}.webp`
 
-/**
- * The AI's designs' pictures. Someone picked for the cover (`who`) is on every design, in its first person's place;
- * else each design's own people, the one talking in the photo the user chose, if they chose one
- */
-async function designLooks(t: ThumbReady, choice: ThumbChoice | null, who: string | null | undefined): Promise<Map<number, DesignLook>> {
-  const looks = await Promise.all((t.plan.designs ?? []).slice(0, MAX_DESIGNS).map(asDrawn).map(async (d: Design, i): Promise<[number, DesignLook]> => {
-    // (painted: the people are in the picture)
+/** The covers' pictures: each real-moment cover's frame (drawn designs went 2026-12-24; others are left out) */
+async function designLooks(t: ThumbReady): Promise<Map<number, DesignLook>> {
+  const looks = await Promise.all((t.plan.designs ?? []).slice(0, MAX_DESIGNS).map(async (d: Design, i): Promise<[number, DesignLook] | null> =>
     // (its picture asked for once more when it does not come: a title on a plain colour is no cover)
-    if (d.paint) return [DESIGN_BASE + i, { d, people: [], bg: null, frame: await picture(d.paint.url) ?? await picture(d.paint.url) }]
-    const crew = who ? [{ ...(d.people[0] ?? { side: 'center' as const, size: 'big' as const }), who, photo: who === (choice?.who ?? null) ? choice?.photo ?? 0 : 0 }] : d.people
-    const people = (await Promise.all(crew.map(async m => {
-      // (a pick not cut out: left off, never the one talking twice)
-      if (m.who && t.picks?.[m.who]?.status !== 'done') return []
-      const ps = photosOf(t, m.who), photo = ps[Math.min(m.who === null && choice?.photo ? choice.photo : m.photo, ps.length - 1)]
-      const img = photo ? await picture(photo.url) : null
-      return photo && img ? [{ photo, img, side: m.side, size: m.size }] : []
-    }))).flat()
-    const [bg, frame] = await Promise.all([picture(people[0]?.photo.bg ?? t.photos[0]?.bg), picture(d.back.kind === 'frame' || d.back.kind === 'photo' ? d.back.url : null)])
-    return [DESIGN_BASE + i, { d, people, bg, frame }]
-  }))
-  return new Map(looks)
+    (d.paint ? [DESIGN_BASE + i, { d, people: [], bg: null, frame: await picture(d.paint.url) ?? await picture(d.paint.url) }] : null)))
+  return new Map(looks.filter(l => l !== null))
 }
 
 /**
@@ -56,18 +41,18 @@ export async function loadCover(t: ThumbReady, choice: ThumbChoice | null, who: 
   // (the people on it: `who` for a card of someone else, else the cover's own)
   const theirs = photosOf(t, who), photo = theirs[who === (choice?.who ?? null) ? Math.min(choice?.photo ?? 0, theirs.length - 1) : 0] ?? null
   const texts = textsOf(t.plan, choice, t.brand)
-  // (pictures off: only a sticker the user picked, none put on by itself)
-  const sticker = choice?.sticker === 'none' ? null : choice?.sticker ?? (COVER_PICTURES ? t.plan.stickers[0] : null) ?? null
+  // (only a sticker picked before 2026-12-24, none put on by itself)
+  const sticker = choice?.sticker === 'none' ? null : choice?.sticker ?? null
   const items = Object.values(choice?.custom ?? {}).flatMap(c => c.items)
   // (and the emojis the AI put on its designs)
-  const names = [...new Set([...(sticker ? [sticker] : []), ...items.flatMap(i => i.sticker ?? []), ...(t.plan.designs ?? []).flatMap(d => asDrawn(d).emojis ?? [])])]
+  const names = [...new Set([...(sticker ? [sticker] : []), ...items.flatMap(i => i.sticker ?? [])])]
   const keys = [...new Set(items.flatMap(i => i.key ?? []))]
   // (fonts of the list a line was set in)
   const families = Object.values(choice?.custom ?? {}).flatMap(c => Object.values(c.o).flatMap(v => v.font ?? []))
     .concat((t.plan.designs ?? []).flatMap(d => d.paint?.rows.map(r => r.font) ?? []))
   const [person, bg, logo, stickers, photos, designs] = await Promise.all([
     picture(photo?.url), picture(photo?.bg), picture(null), Promise.all(names.map(n => picture(stickerUrl(n)))),
-    Promise.all(keys.map(k => picture(t.uploads[k]))), designLooks(t, choice, who), loadFonts([...Object.values(texts), ...items.map(i => i.text ?? '')]), loadFamilies(families, Object.values(texts)),
+    Promise.all(keys.map(k => picture(t.uploads[k]))), designLooks(t), loadFonts([...Object.values(texts), ...items.map(i => i.text ?? '')]), loadFamilies(families, Object.values(texts)),
   ])
   const missing = [...designs.values()].filter(l => l.d.paint && !l.frame).length
   if (missing && missing === designs.size) throw new Error('The covers could not be loaded. Check your connection and try again.')
