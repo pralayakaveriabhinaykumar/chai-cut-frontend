@@ -1,10 +1,10 @@
-import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3'
+import { GetObjectCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import sql from '@/lib/db'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import { brandPalette, showHandle, type BrandKitData } from '@/lib/shared/brandKit'
 import { captionCredits, creditsMode } from '@/lib/credits'
-import { cleanChoice, designsDue, FRAME_STRIP, LANGS, MAX_DESIGNS, uploadPrefix, WHO, whoKey, type LangInfo, type PersonFrames, type ThumbBrand, type ThumbLang, type ThumbChoice, type ThumbPhoto, type ThumbPlan, type ThumbState } from '@/modules/thumbnail/types'
+import { cleanChoice, coverSet, designsDue, FRAME_STRIP, LANGS, MAX_DESIGNS, uploadPrefix, WHO, whoKey, type LangInfo, type PersonFrames, type ThumbBrand, type ThumbLang, type ThumbChoice, type ThumbPhoto, type ThumbPlan, type ThumbState } from '@/modules/thumbnail/types'
 
 // ── Thumbnails of clips (clip board, editor Post tool) ────────────────────────
 // The worker writes the words and cuts out the photos (shortcut-b jobs/thumbnail.ts → clip_thumbnails); the
@@ -86,8 +86,6 @@ function shownRow(r: Row): Row & { remaking?: boolean } {
   if (!prev && r.status !== 'done' && r.plan?.designs?.length && r.photos?.length) return { ...r, status: 'done', more: making, remaking: making }
   return r
 }
-/** A set of covers by its folder in storage (each Make thumbnail has its own) */
-const setOf = (photos: Stored[] | null | undefined) => photos?.[0]?.key.split('/').at(-2) ?? ''
 
 /** The cut-outs the painted covers were made from, kept by the worker for more covers with chosen people */
 const artOf = (p: ThumbPlan | null) => (p as (ThumbPlan & { art?: { cuts?: Array<{ person: string }> } }) | null)?.art?.cuts ?? []
@@ -137,7 +135,7 @@ async function statesOf(userId: string, clips: Clip[]): Promise<ThumbState[]> {
     // (being made till its designs come: the covers are the designs, the 20 pre-built styles are gone)
     if (designsDue(r.plan!, r.more && !r.stopped)) return { clip_id: c.id, status: 'running', lang }
     return {
-      clip_id: c.id, status: 'done', more: r.more && !r.stopped, set: setOf(r.photos), ...(r.remaking ? { remaking: true } : {}), plan: await signedPlan(r.plan!), choice: r.choice, brand: brands.get(c.kit) ?? null, lang,
+      clip_id: c.id, status: 'done', more: r.more && !r.stopped, set: coverSet(r.photos, r.plan?.designs as never), ...(r.remaking ? { remaking: true } : {}), plan: await signedPlan(r.plan!), choice: r.choice, brand: brands.get(c.kit) ?? null, lang,
       photos: await signed(r.photos!),
       // (only those who cut out cleanly, and the one talking; more may come while the others are tried)
       people: await Promise.all(offered(r.people).map(async p => ({ id: p.id, face: await sign(p.face_key), auto: p.auto, share: typeof p.share === 'number' ? p.share : null, ...(FRAME_STRIP && p.strip ? { frames: true } : {}) }))),
@@ -309,10 +307,10 @@ export async function saveThumbnail(userId: string, clipId: string, body: unknow
   await ownClips(userId, clipIdsOf([clipId]))
   const choice = cleanChoice(body, clipId), set = (body as { set?: unknown } | null)?.set
   await sql.begin(async tx => {
-    const [row] = await tx<{ now: Stored[] | null; prev: Stored[] | null; kept: boolean }[]>`
-      SELECT photos AS now, plan->'prev'->'photos' AS prev, coalesce(plan ? 'prev', false) AS kept FROM clip_thumbnails WHERE clip_id = ${clipId} AND plan IS NOT NULL FOR UPDATE`
+    const [row] = await tx<{ now: Stored[] | null; prev: Stored[] | null; designs: never; prevDesigns: never; kept: boolean }[]>`
+      SELECT photos AS now, plan->'prev'->'photos' AS prev, plan->'designs' AS designs, plan->'prev'->'plan'->'designs' AS "prevDesigns", coalesce(plan ? 'prev', false) AS kept FROM clip_thumbnails WHERE clip_id = ${clipId} AND plan IS NOT NULL FOR UPDATE`
     // (changes to the old covers that come after the new ones are there: nothing to put them on)
-    if (!row || (typeof set === 'string' && set !== setOf(row.kept ? row.prev : row.now))) return
+    if (!row || (typeof set === 'string' && set !== coverSet(row.kept ? row.prev : row.now, row.kept ? row.prevDesigns : row.designs))) return
     if (row.kept) await tx`UPDATE clip_thumbnails SET plan = jsonb_set(plan, '{prev,choice}', ${tx.json(choice as never)}) WHERE clip_id = ${clipId}`
     else await tx`UPDATE clip_thumbnails SET choice = ${tx.json(choice as never)} WHERE clip_id = ${clipId}`
   })
@@ -357,39 +355,6 @@ export async function addThumbnailPhoto(userId: string, clipId: string, type: st
   return { key, url: await sign(key) }
 }
 
-// ── The cover the video starts with (spec 014 stage F, 24 Dec 2026) ──────────
-// "Start my video with this cover": the finished cover (drawn in the browser, title and all) is kept as one file per clip,
-// out of the folders "Make again" clears; the export lays it over the video's first frames (worker lib/coverFrame.ts):
-// Instagram's default cover, and a frame YouTube offers as the Shorts thumbnail.
-export const firstFrameKey = (clipId: string) => `clips/${clipId}/cover-first-frame.jpg`
-const exists = (key: string) => r2.send(new HeadObjectCommand({ Bucket: R2_BUCKET, Key: key })).then(() => true, () => false)
-
-/** The cover this clip's video starts with, if one was chosen */
-export async function getFirstFrame(userId: string, clipId: string): Promise<{ url: string | null }> {
-  await ownClips(userId, clipIdsOf([clipId]))
-  const key = firstFrameKey(clipId)
-  return { url: (await exists(key)) ? await sign(key) : null }
-}
-/** Start the video with this cover (a JPG, the finished cover), or not (no body) */
-export async function setFirstFrame(userId: string, clipId: string, type: string, body: ArrayBuffer | null): Promise<{ url: string | null }> {
-  await ownClips(userId, clipIdsOf([clipId]))
-  const key = firstFrameKey(clipId)
-  if (!body || !body.byteLength) {
-    await r2.send(new DeleteObjectCommand({ Bucket: R2_BUCKET, Key: key })).catch(() => {})
-    return { url: null }
-  }
-  const b = new Uint8Array(body)
-  if (type !== 'image/jpeg' || b[0] !== 0xff || b[1] !== 0xd8) throw err('The cover could not be kept. Try again.', 400)
-  if (b.length > MAX_UPLOAD) throw err('This cover is too big.', 413)
-  await r2.send(new PutObjectCommand({ Bucket: R2_BUCKET, Key: key, Body: b, ContentType: type }))
-  return { url: await sign(key) }
-}
-/** For the export: the cover's file when the clip has one */
-export async function firstFrameFor(clipId: string): Promise<string | null> {
-  const key = firstFrameKey(clipId)
-  return (await exists(key)) ? key : null
-}
-
 /** The stored files of these clips' thumbnails, to delete with them (read before the rows go) */
 export async function thumbnailKeys(clipIds: string[]): Promise<string[]> {
   if (!clipIds.length) return []
@@ -397,7 +362,7 @@ export async function thumbnailKeys(clipIds: string[]): Promise<string[]> {
     const rows = await sql<{ clip_id: string }[]>`SELECT clip_id FROM clip_thumbnails WHERE clip_id = ANY(${clipIds})`
     // Everything under each clip's folders: the photos, the people's faces and frames, the picks, the photos added
     const keys: string[] = []
-    for (let i = 0; i < rows.length; i += 10) keys.push(...(await Promise.all(rows.slice(i, i + 10).map(r => Promise.all([listKeys(`thumbs/${r.clip_id}/`), uploadsOf(r.clip_id)]).then(x => [...x.flat(), firstFrameKey(r.clip_id)]).catch(() => []) ))).flat())
+    for (let i = 0; i < rows.length; i += 10) keys.push(...(await Promise.all(rows.slice(i, i + 10).map(r => Promise.all([listKeys(`thumbs/${r.clip_id}/`), uploadsOf(r.clip_id)]).then(x => x.flat()).catch(() => []) ))).flat())
     return keys
   } catch (e) {
     if (!noTable(e)) console.error('[thumbnails] files not listed:', e)

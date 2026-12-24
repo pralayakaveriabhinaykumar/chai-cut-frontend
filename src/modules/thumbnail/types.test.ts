@@ -71,3 +71,12 @@ test('a painted cover: its title is its own, typed over row by row, and it is dr
   assert.equal(wordOn('#ff0055', '#ff0050'), '#ffffff'); assert.equal(wordOn('#ffffff', '#fff6e0'), '#0b0b0b'); assert.equal(wordOn('#ff0055', null), '#ff0055'); assert.equal(wordOn('#ffd60a', '#d3121c'), '#ffd60a')
   assert.equal(edgeOf('#111111', '#000000', '#ffffff'), null); assert.equal(edgeOf('#111111', '#000000', null), '#ffffff'); assert.equal(edgeOf('#ffffff', '#ffe0e0', null), '#0b0b0b')
 })
+
+test('a set of covers is known by its folder, from its first cover when no photo is there yet (spec 014)', async () => {
+  const { coverSet } = await import('./types')
+  const real = { paint: { key: 'thumbs/c1/job7/real-solo-ab.jpg' } }
+  assert.equal(coverSet([], [real]), 'job7')
+  assert.equal(coverSet([{ key: 'thumbs/c1/job7/p0.webp' }], [real]), 'job7')
+  assert.equal(coverSet(null, []), '')
+  assert.equal(coverSet([{ key: 'thumbs/c1/job8/p0.webp' }], undefined), 'job8')
+})

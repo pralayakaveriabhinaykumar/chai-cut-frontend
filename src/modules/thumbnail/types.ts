@@ -192,6 +192,13 @@ export const asDrawn = (d: Design): Design => (COVER_PICTURES ? d : {
 /** Each person's frames under the People tab (user 2026-12-18: every account, for testing on QA). SET false BEFORE LIVE */
 export const FRAME_STRIP = true
 /** Designs are still to come for this cover: it shows as being made till then (services/thumbnails.ts) */
+/**
+ * Which set of covers this is (Make again gives another): the folder of its files, from its first photo, else from its first
+ * picture cover — the real-moment covers come before any photo (spec 014), and a set known only by a photo then changed
+ * when the first photo came, which threw away what had been changed on them
+ */
+export const coverSet = (photos: Array<{ key: string }> | null | undefined, designs: Array<{ paint?: { key?: string } }> | null | undefined): string =>
+  (photos?.[0]?.key ?? designs?.find(d => d.paint?.key)?.paint?.key)?.split('/').at(-2) ?? ''
 export const designsDue = (plan: ThumbPlan, more: boolean) => more && !plan.designs?.length
 /**
  * The covers: the AI's designs, made from the clip's clean cut-outs and its words. The 20 pre-built styles are gone
