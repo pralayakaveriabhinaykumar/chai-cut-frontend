@@ -4,6 +4,7 @@ import sql from '@/lib/db'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import { brandPalette, showHandle, type BrandKitData } from '@/lib/shared/brandKit'
 import { captionCredits, creditsMode } from '@/lib/credits'
+import { choiceEvents, cleanStyle, logCoverEvents, type CoverEvent } from './coverEvents'
 import { cleanChoice, coverSet, designsDue, LANGS, uploadPrefix, type LangInfo, type ThumbBrand, type ThumbLang, type ThumbChoice, type ThumbPhoto, type ThumbPlan, type ThumbState } from '@/modules/thumbnail/types'
 
 // ── Thumbnails of clips (clip board, editor Post tool) ────────────────────────
@@ -242,14 +243,28 @@ export async function setThumbnailLang(userId: string, clipId: string, raw: unkn
 export async function saveThumbnail(userId: string, clipId: string, body: unknown): Promise<{ ok: true }> {
   await ownClips(userId, clipIdsOf([clipId]))
   const choice = cleanChoice(body, clipId), set = (body as { set?: unknown } | null)?.set
+  let events: Array<{ style: number; event: CoverEvent }> = []
   await sql.begin(async tx => {
-    const [row] = await tx<{ now: Stored[] | null; prev: Stored[] | null; designs: never; prevDesigns: never; kept: boolean }[]>`
-      SELECT photos AS now, plan->'prev'->'photos' AS prev, plan->'designs' AS designs, plan->'prev'->'plan'->'designs' AS "prevDesigns", coalesce(plan ? 'prev', false) AS kept FROM clip_thumbnails WHERE clip_id = ${clipId} AND plan IS NOT NULL FOR UPDATE`
+    const [row] = await tx<{ now: Stored[] | null; prev: Stored[] | null; designs: never; prevDesigns: never; kept: boolean; was: ThumbChoice | null }[]>`
+      SELECT photos AS now, plan->'prev'->'photos' AS prev, plan->'designs' AS designs, plan->'prev'->'plan'->'designs' AS "prevDesigns", coalesce(plan ? 'prev', false) AS kept, choice AS was FROM clip_thumbnails WHERE clip_id = ${clipId} AND plan IS NOT NULL FOR UPDATE`
     // (changes to the old covers that come after the new ones are there: nothing to put them on)
     if (!row || (typeof set === 'string' && set !== coverSet(row.kept ? row.prev : row.now, row.kept ? row.prevDesigns : row.designs))) return
     if (row.kept) await tx`UPDATE clip_thumbnails SET plan = jsonb_set(plan, '{prev,choice}', ${tx.json(choice as never)}) WHERE clip_id = ${clipId}`
-    else await tx`UPDATE clip_thumbnails SET choice = ${tx.json(choice as never)} WHERE clip_id = ${clipId}`
+    else {
+      await tx`UPDATE clip_thumbnails SET choice = ${tx.json(choice as never)} WHERE clip_id = ${clipId}`
+      // (a cover picked, or changed for the first time: into the covers' log, phase 5; not the old set kept while remaking)
+      events = choiceEvents(row.was, choice)
+    }
   })
+  logCoverEvents(clipId, events)
+  return { ok: true }
+}
+
+/** A cover downloaded (its style): into the covers' log (phase 5) */
+export async function coverDownloaded(userId: string, clipId: string, rawStyle: unknown): Promise<{ ok: true }> {
+  await ownClips(userId, clipIdsOf([clipId]))
+  const style = cleanStyle(rawStyle)
+  if (style != null) logCoverEvents(clipId, [{ style, event: 'downloaded' }])
   return { ok: true }
 }
 

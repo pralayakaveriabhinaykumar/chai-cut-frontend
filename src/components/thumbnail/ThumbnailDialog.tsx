@@ -7,7 +7,7 @@ import { usePolling } from '@/lib/usePolling'
 import { coverFile, freeLayers, loadCover } from '@/modules/thumbnail/draw'
 import type { Cover } from '@/modules/thumbnail/pen'
 import { fieldsOf, MAX_TEXT, styleName, styleOrder, TEXT_FIELDS, textsOf, type TextField, type ThumbChoice, type ThumbState } from '@/modules/thumbnail/types'
-import { api, comingText, Card, drawnFrom, NOT_REMADE, REMAKING, EMPTY, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, hasCovers, noCovers, ThumbnailIcon, why, type ThumbClip } from './shared'
+import { api, comingText, Card, drawnFrom, NOT_REMADE, REMAKING, EMPTY, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, hasCovers, noCovers, ThumbnailIcon, toldDownloaded, why, type ThumbClip } from './shared'
 
 export { ThumbnailIcon, type ThumbClip } from './shared'
 
@@ -156,20 +156,23 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo, onCustomi
     setBusy('save'); setError(null)
     try {
       await saveFiles([new File([await coverFile(cover, picked, choice.custom?.[picked])], fileName(clip.title), { type: 'image/jpeg' })])
+      toldDownloaded(clip.id, picked)
       if (withVideo) onVideo?.(clip.id)
     } catch (e) { setError((e as Error).message) } finally { setBusy(null) }
   }
   async function saveAll() {
     setBusy('all'); setError(null)
     try {
-      const files: File[] = []
+      const files: File[] = [], told: Array<[string, number]> = []
       for (const c of clips) {
         const t = states[c.id]
         if (t?.status !== 'done' || !hasCovers(t)) continue
         const ch = choices[c.id] ?? t.choice ?? EMPTY
         files.push(new File([await coverFile(await loadCover(t, ch), styleOf(t, ch), ch.custom?.[styleOf(t, ch)])], fileName(c.title), { type: 'image/jpeg' }))
+        told.push([c.id, styleOf(t, ch)])
       }
       await saveFiles(files)
+      for (const [id, st] of told) toldDownloaded(id, st)
     } catch (e) { setError((e as Error).message) } finally { setBusy(null) }
   }
   const doneCount = ids.filter(id => { const t = states[id]; return t?.status === 'done' && hasCovers(t) }).length

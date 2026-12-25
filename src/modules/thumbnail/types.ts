@@ -64,8 +64,9 @@ export interface Painted {
   /** The people on it, by their ids */
   who: string[]
   idea: string
-  /** A soft dark band behind the title (real-moment covers from 2026-12-24: their picture has none of its own) */
-  shade?: boolean
+  /** A soft dark band behind the title (real-moment covers from 2026-12-24: their picture has none of its own); a number:
+   *  its strength (phase 5: 2, nearly a black band, where the words didn't stand out from a light picture) */
+  shade?: boolean | number
   /** More words in places of their own (a checklist's things, phase 2): drawn left-aligned, each row typed over as a line
    *  after the title's */
   blocks?: Array<{ zone: { cx: number; cy: number; w: number; h: number }; rows: Painted['rows'] }>
@@ -79,6 +80,12 @@ export interface Painted {
   faces?: number[][]
   accent?: 'marker' | 'underline'
   vs?: { x: number; y: number; size: number }
+  /** User 25 Dec: a reaction emoji (a sticker) beside the face, by its look; a hand-drawn ring round the object the title is
+   *  about ([x, y, w, h] % of the cover); a curved arrow from the title to that object or to the person (`to`: its box, %).
+   *  Each is placed off the faces and the words, or left out; each a thing the user can move, size or delete */
+  react?: { name: string; size: number }
+  ring?: number[]
+  arrow?: { to: number[]; at: 'thing' | 'face' }
   /** L4 (phase 4): the person cut out, drawn again over the big word so it runs behind their head (signed by the server;
    *  its place in % of the cover) */
   front?: { url: string; x: number; y: number; w: number; h: number }
