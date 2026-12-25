@@ -9,7 +9,7 @@ import { listFont, loadFamilies, previewFonts, scriptOf } from '@/modules/thumbn
 import { H, W, type Cover, type El } from '@/modules/thumbnail/pen'
 import { designOf, fieldsOf, LANGS, MAX_ITEMS, MAX_TEXT, mixedWhos, readyWhos, styleName, styleOrder, TEXT_FIELDS, textsOf, type Change, type CoverItem, type Custom, type Rows, type TextField, type ThumbChoice, type ThumbLang, type ThumbState } from '@/modules/thumbnail/types'
 import { HowItWorks } from './HowItWorks'
-import { comingText, NOT_REMADE, REMAKING, api, BTN, Card, drawnFrom, EMPTY, fg, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, hasCovers, noCovers, ThumbnailIcon, why, type ThumbClip } from './shared'
+import { comingText, NOT_REMADE, REMAKING, api, BTN, Card, drawnFrom, EMPTY, fg, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, hasCovers, noCovers, ThumbnailIcon, toldDownloaded, why, type ThumbClip } from './shared'
 
 // ── The editor's Thumbnail tool (user, 2026-12-08) ────────────────────────────
 // The covers and every control are in the sidebar (CoverPanel); the picked cover shows in the Preview column, its
@@ -243,7 +243,7 @@ export function useCoverStudio({ clip, on, startOpen, before, makeWords }: {
   async function download() {
     if (!cover) return
     setBusy('save'); setError(null)
-    try { await saveFiles([new File([await coverFile(cover, style, custom)], fileName(clip.title), { type: 'image/jpeg' })]) } catch (e) { setError(why(e)) } finally { setBusy(null) }
+    try { await saveFiles([new File([await coverFile(cover, style, custom)], fileName(clip.title), { type: 'image/jpeg' })]); toldDownloaded(clip.id, style) } catch (e) { setError(why(e)) } finally { setBusy(null) }
   }
   /** The style as it came, its changes and additions gone (Undo brings them back) */
   function original() {

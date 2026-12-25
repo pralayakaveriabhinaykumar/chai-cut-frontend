@@ -22,6 +22,11 @@ export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   return data
 }
 export const why = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong. Please try again.')
+/** A cover downloaded: told to the covers' log (phase 5), never in the way of the download */
+export function toldDownloaded(clipId: string, style: number | null | undefined) {
+  if (style == null) return
+  void fetch(`/api/clips/${clipId}/thumbnail/downloaded`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ style }) }).catch(() => {})
+}
 /** The Thumbnail button's call: starts the clips without one, gives back the others. `text`: typed words, for a clip with no captions */
 export const makeThumbs = (ids: string[], again = false, text?: Rows, lang?: ThumbLang) => api<{ clips: ThumbState[] }>('/api/clips/thumbnails', { method: 'POST', body: JSON.stringify({ clip_ids: ids, again, text, lang }) }).then(d => d.clips)
 export const readThumbs = (ids: string[]) => api<{ clips: ThumbState[] }>(`/api/clips/thumbnails?ids=${ids.join(',')}`).then(d => d.clips)

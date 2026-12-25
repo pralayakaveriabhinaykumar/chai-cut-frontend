@@ -50,8 +50,8 @@ function drawPainted(p: Pen, L: DesignLook, P: Painted, at: number) {
     drawWords(p, { ...P, holder: 'none', surface: null, tilt: 0, shade: false }, b.rows, b.zone, at, k, false)
     k += b.rows.length
   }
-  // (phase 3: the extras, each a thing the user can move, size or delete)
-  if (P.icon && title) iconBeside(p, P, P.icon, title)
+  // (phase 3, user 25 Dec: the extras, each a thing the user can move, size or delete)
+  if (title) extras(p, P, title)
   if (P.vs) {
     const s = P.vs.size / 100 * W, x = P.vs.x / 100 * W, y = P.vs.y / 100 * H
     p.el('vs', 'shape', { x: x - s / 2, y: y - s / 2, w: s, h: s }, c => {
@@ -67,9 +67,9 @@ function drawPainted(p: Pen, L: DesignLook, P: Painted, at: number) {
  * its lines, else on a corner just above or below them, else a corner of the safe area — never on a face (40 px round it), the VS badge, a banner, outside the margins and the safe
  * band, on the Shorts buttons, or over more than a quarter of the words. None when there is no such place
  */
-function iconBeside(p: Pen, P: Painted, icon: NonNullable<Painted['icon']>, b: Box) {
+function iconBeside(p: Pen, P: Painted, icon: NonNullable<Painted['icon']>, b: Box, others: Box[] = []) {
   const s = icon.size / 100 * W, m = .06 * W, top = .125 * H, bottom = .85 * H
-  const faces = (P.faces ?? []).map(([x, y, w, h]): Box => ({ x: x / 100 * W - 40, y: y / 100 * H - 40, w: w / 100 * W + 80, h: h / 100 * H + 80 }))
+  const faces = [...(P.faces ?? []).map(([x, y, w, h]): Box => ({ x: x / 100 * W - 40, y: y / 100 * H - 40, w: w / 100 * W + 80, h: h / 100 * H + 80 })), ...others]
   // (nor on the VS badge, nor on a banner, which runs the whole width at the title's height)
   if (P.vs) { const v = P.vs.size / 100 * W; faces.push({ x: P.vs.x / 100 * W - v / 2 - 30, y: P.vs.y / 100 * H - v / 2 - 30, w: v + 60, h: v + 60 }) }
   if (P.holder === 'banner') faces.push({ x: -100, y: b.y - 44, w: W + 200, h: b.h + 88 })
@@ -85,10 +85,74 @@ function iconBeside(p: Pen, P: Painted, icon: NonNullable<Painted['icon']>, b: B
     const box: Box = { x: x - s / 2, y: y - s / 2, w: s, h: s }
     if (box.x < m || box.x + box.w > W - m || box.y < top || box.y + box.h > bottom) continue
     if (box.x + box.w > .88 * W && box.y + box.h > .55 * H && box.y < .88 * H) continue
-    if (faces.some(f => meet(box, f) > 0) || meet(box, b) > .25 * s * s) continue
+    if (faces.some(f => meet(box, f) > 0) || meet(box, b) > .06 * s * s) continue
     p.sticker(icon.name, x, y, s, turn * Math.PI / 180, { white: true }, 'icon')
     return
   }
+}
+
+const RED = '#ff1c1c'
+/** A box [x, y, w, h] % of the cover, in the cover's pixels */
+const pct = ([x, y, w, h]: number[]): Box => ({ x: x / 100 * W, y: y / 100 * H, w: w / 100 * W, h: h / 100 * H })
+const meets = (a: Box, o: Box) => Math.max(0, Math.min(a.x + a.w, o.x + o.w) - Math.max(a.x, o.x)) * Math.max(0, Math.min(a.y + a.h, o.y + o.h) - Math.max(a.y, o.y))
+/** Inside the margins and the safe band, off the Shorts buttons */
+const inSafe = (b: Box) => b.x >= .06 * W && b.x + b.w <= .94 * W && b.y >= .125 * H && b.y + b.h <= .85 * H && !(b.x + b.w > .88 * W && b.y + b.h > .55 * H && b.y < .88 * H)
+
+/**
+ * A cover's pictures (user 25 Dec), in this order, each left out when it has no place: a hand-drawn ring round the object
+ * the title is about (not over the words, nor over much of a face); a curved arrow from the title's edge to just outside
+ * that ring or the person's face, crossing no face and no words; a reaction emoji beside the main face at eye height or
+ * just above it; the topic icon beside the words (iconBeside), off all of these
+ */
+function extras(p: Pen, P: Painted, title: Box) {
+  const faces = (P.faces ?? []).map(pct), taken: Box[] = []
+  const vs = P.vs ? { x: P.vs.x / 100 * W, y: P.vs.y / 100 * H, s: P.vs.size / 100 * W } : null
+  if (vs) taken.push({ x: vs.x - vs.s / 2 - 20, y: vs.y - vs.s / 2 - 20, w: vs.s + 40, h: vs.s + 40 })
+  let ring: { x: number; y: number; rx: number; ry: number } | null = null
+  if (P.ring) {
+    const b = pct(P.ring), r = { x: b.x + b.w / 2, y: b.y + b.h / 2, rx: b.w / 2 + 28, ry: b.h / 2 + 28 }, box: Box = { x: r.x - r.rx - 10, y: r.y - r.ry - 10, w: 2 * r.rx + 20, h: 2 * r.ry + 20 }
+    if (meets(box, title) < .04 * box.w * box.h && faces.every(f => meets(box, f) < .15 * f.w * f.h) && !taken.some(t => meets(box, t) > 0)) {
+      ring = r; p.ring(r.x, r.y, r.rx, r.ry, RED, 16, { rot: -.08 }); taken.push(box)
+    }
+  }
+  // (the tip stops outside the ring, or outside the face's box, corners too)
+  const target: { x: number; y: number; rx: number; ry: number; box?: boolean } | null = P.arrow?.at === 'thing' ? (ring ? { x: ring.x, y: ring.y, rx: ring.rx + 22, ry: ring.ry + 22 } : null)
+    : P.arrow ? (() => { const f = pct(P.arrow!.to); return { x: f.x + f.w / 2, y: f.y + f.h / 2, rx: f.w / 2 + 44, ry: f.h / 2 + 44, box: true } })() : null
+  if (target) {
+    const cx = title.x + title.w / 2, cy = title.y + title.h / 2, g = 26, top = target.y - target.ry
+    // (from the title's edge, so it ties the words to what it points at; else from the empty space beside it)
+    const fromTitle: Array<[number, number]> = [[cx, title.y - g], [cx, title.y + title.h + g], [title.x - g, cy], [title.x + title.w + g, cy],
+      [title.x + title.w * .2, title.y - g], [title.x + title.w * .8, title.y - g], [title.x + title.w * .2, title.y + title.h + g], [title.x + title.w * .8, title.y + title.h + g]]
+    const beside: Array<[number, number]> = [[.15 * W, top - .05 * H], [.85 * W, top - .05 * H], [.13 * W, target.y], [.87 * W, target.y], [.15 * W, top + .02 * H], [.85 * W, top + .02 * H]]
+    const keepOff = faces.map(f => grow(f, 12, 12))
+    let best: { x0: number; y0: number; x1: number; y1: number; bend: number; len: number; boxes: Box[]; score: number } | null = null
+    for (const [x0, y0, own] of [...fromTitle.map(q => [...q, 1] as const), ...beside.map(q => [...q, 0] as const)]) {
+      const dx = x0 - target.x, dy = y0 - target.y, d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d
+      const r = target.box ? Math.min(target.rx / (Math.abs(ux) || 1e-9), target.ry / (Math.abs(uy) || 1e-9)) : 1 / Math.sqrt((ux / target.rx) ** 2 + (uy / target.ry) ** 2), x1 = target.x + ux * r, y1 = target.y + uy * r, len = Math.hypot(x0 - x1, y0 - y1)
+      if (len < 140 || len > 650 || r >= d) continue
+      for (const sign of [1, -1]) {
+        const bend = sign * len * .22, mx = (x0 + x1) / 2 - (y1 - y0) / len * bend, my = (y0 + y1) / 2 + (x1 - x0) / len * bend
+        const pts = Array.from({ length: 13 }, (_, i) => { const t = i / 12, u = 1 - t; return [u * u * x0 + 2 * u * t * mx + t * t * x1, u * u * y0 + 2 * u * t * my + t * t * y1] })
+        const boxes = pts.map(([x, y]): Box => ({ x: x - 26, y: y - 26, w: 52, h: 52 }))
+        if (boxes.some(b => !inSafe(b) || keepOff.some(f => meets(b, f) > 0) || taken.some(t => meets(b, t) > 0)) || boxes.slice(own ? 1 : 0).some(b => meets(b, grow(title, 10, 10)) > 0)) continue
+        // (about 300 px long, the title's own start first)
+        const score = Math.abs(len - 300) - (own ? 80 : 0)
+        if (!best || score < best.score) best = { x0, y0, x1, y1, bend, len, boxes, score }
+      }
+    }
+    if (best) { p.arrow(best.x0, best.y0, best.x1, best.y1, best.bend, RED, Math.max(24, Math.min(32, best.len * .12))); taken.push(...best.boxes) }
+  }
+  if (P.react && faces.length) {
+    const f = faces.reduce((a, b) => (b.w * b.h > a.w * a.h ? b : a)), s = P.react.size / 100 * W, g = s / 2 + 24
+    const spots: Array<[number, number, number]> = [[f.x + f.w + g, f.y + f.h * .3, 10], [f.x - g, f.y + f.h * .3, -10], [f.x + f.w + g * .4, f.y - g, 10], [f.x - g * .4, f.y - g, -10]]
+    for (const [x, y, turn] of spots) {
+      const box: Box = { x: x - s / 2, y: y - s / 2, w: s, h: s }
+      if (!inSafe(box) || faces.some(o => meets(box, grow(o, 14, 14)) > 0) || meets(box, title) > 0 || taken.some(t => meets(box, t) > 0)) continue
+      p.sticker(P.react.name, x, y, s, turn * Math.PI / 180, { white: true }, 'react'); taken.push(grow(box, 20, 20))
+      break
+    }
+  }
+  if (P.icon) iconBeside(p, P, P.icon, title, taken)
 }
 
 /** One block of a painted cover's words in its zone: as big as they fit, on their holder or paper, or shaded over the
@@ -149,11 +213,13 @@ function drawWords(p: Pen, P: Painted, prows: Painted['rows'], z: Painted['zone'
   else if (P.shade) {
     // (a real-moment cover: a soft dark band across behind the title, so white words read on any picture; near the top
     // a fade down from the top edge, a band showed as a grey stripe on a pale wall)
+    // (a number: its strength, the worker's phone test asked for a darker one behind words on a light picture; phase 5)
     const b = around(R), top = b.y <= .2 * H, y0 = top ? 0 : b.y - .1 * H, y1 = b.y + b.h + .1 * H
+    const k = typeof P.shade === 'number' ? Math.min(2, Math.max(0, P.shade)) : 1, a = (v: number) => `rgba(0,0,0,${Math.min(.92, v * k).toFixed(3)})`
     p.deco(q => {
       const g = q.createLinearGradient(0, y0, 0, y1)
-      if (top) { g.addColorStop(0, 'rgba(0,0,0,.62)'); g.addColorStop(.7, 'rgba(0,0,0,.35)'); g.addColorStop(1, 'rgba(0,0,0,0)') }
-      else { g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(.3, 'rgba(0,0,0,.42)'); g.addColorStop(.7, 'rgba(0,0,0,.42)'); g.addColorStop(1, 'rgba(0,0,0,0)') }
+      if (top) { g.addColorStop(0, a(.62)); g.addColorStop(.7, a(.35)); g.addColorStop(1, 'rgba(0,0,0,0)') }
+      else { g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(.3, a(.42)); g.addColorStop(.7, a(.42)); g.addColorStop(1, 'rgba(0,0,0,0)') }
       q.fillStyle = g; q.fillRect(0, y0, W, y1 - y0)
     })
   } else if (!P.surface && main) {

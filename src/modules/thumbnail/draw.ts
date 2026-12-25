@@ -46,7 +46,7 @@ export async function loadCover(t: ThumbReady, choice: ThumbChoice | null, who: 
   const items = Object.values(choice?.custom ?? {}).flatMap(c => c.items)
   // (and the emojis the AI put on its designs)
   // (and the icons the covers carry, phase 3)
-  const names = [...new Set([...(sticker ? [sticker] : []), ...items.flatMap(i => i.sticker ?? []), ...(t.plan.designs ?? []).flatMap(d => d.paint?.icon ? [d.paint.icon.name] : [])])]
+  const names = [...new Set([...(sticker ? [sticker] : []), ...items.flatMap(i => i.sticker ?? []), ...(t.plan.designs ?? []).flatMap(d => [d.paint?.icon?.name, d.paint?.react?.name].filter((n): n is string => !!n))])]
   const keys = [...new Set(items.flatMap(i => i.key ?? []))]
   // (fonts of the list a line was set in)
   const families = Object.values(choice?.custom ?? {}).flatMap(c => Object.values(c.o).flatMap(v => v.font ?? []))
