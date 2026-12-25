@@ -92,6 +92,9 @@ function iconBeside(p: Pen, P: Painted, icon: NonNullable<Painted['icon']>, b: B
 }
 
 const RED = '#ff1c1c'
+/** Our emojis on a cover — the topic icon, the reaction beside a face, the meme's laugh: OFF (user 25 Dec: they make a cover
+ *  look cheap), also on covers made before. A sticker the user adds from the Add tab is theirs, and still drawn */
+const EMOJIS = false
 /** A box [x, y, w, h] % of the cover, in the cover's pixels */
 const pct = ([x, y, w, h]: number[]): Box => ({ x: x / 100 * W, y: y / 100 * H, w: w / 100 * W, h: h / 100 * H })
 const meets = (a: Box, o: Box) => Math.max(0, Math.min(a.x + a.w, o.x + o.w) - Math.max(a.x, o.x)) * Math.max(0, Math.min(a.y + a.h, o.y + o.h) - Math.max(a.y, o.y))
@@ -142,7 +145,7 @@ function extras(p: Pen, P: Painted, title: Box) {
     }
     if (best) { p.arrow(best.x0, best.y0, best.x1, best.y1, best.bend, RED, Math.max(24, Math.min(32, best.len * .12))); taken.push(...best.boxes) }
   }
-  if (P.react && faces.length) {
+  if (EMOJIS && P.react && faces.length) {
     const f = faces.reduce((a, b) => (b.w * b.h > a.w * a.h ? b : a)), s = P.react.size / 100 * W, g = s / 2 + 24
     const spots: Array<[number, number, number]> = [[f.x + f.w + g, f.y + f.h * .3, 10], [f.x - g, f.y + f.h * .3, -10], [f.x + f.w + g * .4, f.y - g, 10], [f.x - g * .4, f.y - g, -10]]
     for (const [x, y, turn] of spots) {
@@ -152,7 +155,7 @@ function extras(p: Pen, P: Painted, title: Box) {
       break
     }
   }
-  if (P.icon) iconBeside(p, P, P.icon, title, taken)
+  if (EMOJIS && P.icon) iconBeside(p, P, P.icon, title, taken)
 }
 
 /** One block of a painted cover's words in its zone: as big as they fit, on their holder or paper, or shaded over the
