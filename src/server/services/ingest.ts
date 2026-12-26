@@ -240,7 +240,11 @@ export async function completeUpload(userId: string, storagePath: string, durati
   const [existing] = await sql`SELECT id FROM videos WHERE storage_path = ${storagePath} AND user_id = ${userId} LIMIT 1`
   // Sound first (spec 015, soundFirst.ts): a row made when the sound arrived is finished below like a new one
   const early = existing && await soundFirstPending(existing.id as string) ? existing.id as string : null
-  if (existing && !early) return { video_id: existing.id as string }
+  if (existing && !early) {
+    // (spec 015, CLIPS_BEFORE_UPLOAD=on: a repeat finish also lets waiting Make my clips runs go on; off: nothing)
+    await (await import('./clipsEarly')).resumeParkedClips(existing.id as string)
+    return { video_id: existing.id as string }
+  }
   let size = 0
   try {
     const head = await r2.send(new HeadObjectCommand({ Bucket: R2_BUCKET, Key: storagePath }))
@@ -295,6 +299,9 @@ export async function completeUpload(userId: string, storagePath: string, durati
   // (captions switched on in the editor, Make my clips, Best moments, Ask AI)
   const payload = { video_id: video.id, storage_path: storagePath, transcribe_full: false, ...(early ? { audio_key: soundKeyFor(storagePath) } : {}) }
   if (!early || await uploadJobNeeded(early)) await sql`INSERT INTO jobs (type, payload, status) VALUES ('transcribe', ${sql.json(payload)}, 'queued')`
+  // (spec 015, CLIPS_BEFORE_UPLOAD=on: Make my clips runs that started on the words and wait for this file go on; off: nothing).
+  // After finishEarlyRow above: only a 'ready' row lets them go on
+  await (await import('./clipsEarly')).resumeParkedClips(video.id as string)
   // The balance after this upload's reading was paid for, for the header at once (user, 2026-11-18). Only
   // ever extra: the upload is done whatever this does
   const { creditsNow } = await import('./credits')

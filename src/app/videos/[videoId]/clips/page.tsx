@@ -45,6 +45,10 @@ export default async function AutoClipsPage({ params }: { params: Promise<{ vide
     ORDER BY j.created_at DESC, (to_jsonb(c)->>'ai_score')::int DESC NULLS LAST, c.start_ms
   ` : []
   const ids = clipRows.map(c => c.id as string)
+  // Spec 015 (CLIPS_BEFORE_UPLOAD on; off: nothing read, nothing passed): moments found while the video uploads, and the upload for Export
+  const clipsEarly = await import('@/server/services/clipsEarly')
+  const early = job?.status === 'running' ? await clipsEarly.earlyMoments(job.id as string) : null
+  const upload = clipsEarly.clipsEarlyOn() ? { storageKey: (video.storage_path as string | null) ?? null, fileIn: clipsEarly.fileIn(video) } : undefined
 
   const [videoUrl, words, segRows, styles, overlays, pictures] = await Promise.all([
     playKey
@@ -128,6 +132,8 @@ export default async function AutoClipsPage({ params }: { params: Promise<{ vide
       stockUrls={stockUrls}
       job={job ? { status: job.status, error: job.error ?? null } : null}
       clips={clips}
+      early={early?.waiting ? { moments: early.moments } : null}
+      upload={upload}
     />
   )
 }

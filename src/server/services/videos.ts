@@ -694,7 +694,8 @@ export async function createAutoClips(userId: string, videoId: string, clipCount
     SELECT id, status, storage_path, duration_ms FROM videos WHERE id = ${videoId} AND user_id = ${userId}
   `
   if (!video) throw Object.assign(new Error('Not found'), { status: 404 })
-  if (video.status !== 'ready' || !video.storage_path) {
+  // (spec 015, CLIPS_BEFORE_UPLOAD=on: or its transcript is complete while the file is still going up — services/clipsEarly.ts)
+  if ((video.status !== 'ready' || !video.storage_path) && !(await (await import('./clipsEarly')).mayStartEarly(videoId, video))) {
     throw Object.assign(new Error('This video is still processing. Try again once it is ready.'), { status: 409 })
   }
   // A low-quality video: the owner's answer (kept for the next run and the editor's Auto format) and its
@@ -881,9 +882,12 @@ export async function getAutoClips(userId: string, videoId: string) {
       ? await getSignedUrl(r2, new GetObjectCommand({ Bucket: R2_BUCKET, Key: r.output_storage_path }), { expiresIn: 43200 }).catch(() => null)
       : null,
   })))
+  // (spec 015, CLIPS_BEFORE_UPLOAD=on: the moments a run found while it waits for the upload; off: not in the answer)
+  const early = job.status === 'running' ? await (await import('./clipsEarly')).earlyMoments(job.id as string) : null
   return {
     // found_count: the good moments a run found before it stopped to ask about making fewer clips ('confirm')
     job: { id: job.id, status: job.status, progress: job.progress, error: job.error, clip_count: job.clip_count, found_count: Number(job.found_count) || 0, stage },
     clips,
+    ...(early ? { early } : {}),
   }
 }
