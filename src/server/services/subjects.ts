@@ -414,9 +414,10 @@ const STOPPED = 'Stopped by the user'
  * jobs/subedit_job.ts) reads the clip far more closely — faces 12× a second, lips against the sound,
  * voices, bodies, hands, the crowd, text and where the eye goes — then plans and writes the edit.
  * Measured on QA's worker (2026-12-26): 29–31 s for a 30 s clip, 106–134 s for 2 min, 264–344 s for
- * 5 min. Waiting for the worker (other jobs ahead) is shown on its own, never guessed into this.
+ * 5 min. A real run on QA (2026-12-27, a 49 s clip while the worker was busy) took 101 s, so the estimate
+ * allows for a shared worker. Waiting for the worker (other jobs ahead) is shown on its own, never guessed into this.
  */
-const estimateMs = (clipMs: number) => Math.round(8000 + 1.05 * clipMs)
+const estimateMs = (clipMs: number) => Math.round(10000 + 1.8 * clipMs)
 
 /** The latest Sub-edit of the clip, and how long one takes */
 export async function subEditStatus(userId: string, clipId: string): Promise<SubEditState> {
