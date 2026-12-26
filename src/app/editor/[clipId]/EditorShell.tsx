@@ -138,6 +138,8 @@ import { AccountBanner } from '@/components/notices/AccountBanner'
 import { toast, dismissToast, showOnScreen, watchActivity } from '@/components/notices/store'
 import { TransitionsPanel, TRANSITION_DEFAULT_MS, TRANSITION_KINDS, playedTransitionMs, type TransitionJoin } from '@/components/editor/TransitionsPanel'
 import { transcriptWindowQuery } from '@/modules/editor/transcriptWindow'
+import { liveInterval } from '@/lib/useLiveUpdates'
+import { uploadFetch } from '@/lib/directUpload'
 import { AiBrollPanel, type AiBrollSuggestion, type AiBrollInClip } from '@/components/editor/AiBrollPanel'
 import { cleanAiBrolls, withAiBrolls, aiBrollCredits, brollView, isAiAlt, isAiPicture, hasAiLabel, withAiLabel, type AiBrollInfo } from '@/lib/aiBrolls'
 
@@ -1261,7 +1263,7 @@ export function EditorShell({
   async function uploadMusicFile(f: File): Promise<{ storage_path: string; url: string }> {
     const form = new FormData()
     form.append('file', f)
-    const res = await fetch('/api/audio/upload', { method: 'POST', body: form })
+    const res = await uploadFetch('/api/audio/upload', { method: 'POST', body: form })
     const data = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error(data.error ?? 'The song could not be uploaded')
     return data
@@ -1771,7 +1773,7 @@ export function EditorShell({
     const startedAt = renderStuckSince ?? Date.now()
     if (!renderStuckSince) setRenderStuckSince(startedAt)
     const tick = setInterval(() => setRenderElapsed(Math.floor((Date.now() - startedAt) / 1000)), 1000)
-    const poll = setInterval(async () => {
+    const poll = liveInterval(async () => {
       const res = await fetch(`/api/clips/${clip.id}/status`)
       if (!res.ok) return
       const data = await res.json()
@@ -1788,9 +1790,9 @@ export function EditorShell({
         // (a failed export gives its credits back: the card says how many — none when it was free or stopped)
         fetch(`/api/notices/refund?clip=${clip.id}`).then(r => (r.ok ? r.json() : null)).then(d => setExportRefund(d?.credits ?? 0)).catch(() => {})
       }
-      if (data.status !== 'rendering') clearInterval(poll)
+      if (data.status !== 'rendering') poll.stop()
     }, 3000)
-    return () => { clearInterval(poll); clearInterval(tick) }
+    return () => { poll.stop(); clearInterval(tick) }
   }, [clip.id, clipStatus])
 
   // ── Auto-save: trigger 2.5 s after any meaningful edit ───────────────────────
@@ -6143,7 +6145,7 @@ export function EditorShell({
   async function uploadPhotoFile(file: File): Promise<{ storage_path: string; preview_url: string }> {
     const form = new FormData()
     form.append('file', file)
-    const res = await fetch('/api/overlays/upload', { method: 'POST', body: form })
+    const res = await uploadFetch('/api/overlays/upload', { method: 'POST', body: form })
     const data = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error(data.error ?? 'Could not upload the photo')
     return data

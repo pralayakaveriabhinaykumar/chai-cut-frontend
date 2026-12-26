@@ -41,6 +41,8 @@ import { isShot } from '@/modules/editor/shots'
 import { pictureOrWhole } from '@/modules/editor/pictureBox'
 import { setFramePicture } from '@/modules/editor/framePicture'
 import { transcriptWindowQuery } from '@/modules/editor/transcriptWindow'
+import { liveInterval } from '@/lib/useLiveUpdates'
+import { uploadFetch } from '@/lib/directUpload'
 import { askConfirm } from '@/components/notices/store'
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -113,7 +115,7 @@ export function EditorShellMobile({
     setMusicUploads(u => ({ ...u, [id]: 'uploading' }))
     const form = new FormData()
     form.append('file', f)
-    fetch('/api/audio/upload', { method: 'POST', body: form })
+    uploadFetch('/api/audio/upload', { method: 'POST', body: form })
       .then(async r => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error ?? 'The song could not be uploaded'); return d as { storage_path: string } })
       .then(({ storage_path }) => {
         setAudioTracks(prev => prev.map(t => t.id === id ? { ...t, storage_path } : t))
@@ -144,7 +146,7 @@ export function EditorShellMobile({
     setMusicUploads(u => ({ ...u, [id]: 'uploading' }))
     const form = new FormData()
     form.append('file', f)
-    fetch('/api/audio/upload', { method: 'POST', body: form })
+    uploadFetch('/api/audio/upload', { method: 'POST', body: form })
       .then(async r => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error ?? 'The recording could not be uploaded'); return d as { storage_path: string } })
       .then(({ storage_path }) => {
         setAudioTracks(prev => prev.map(t => t.id === id || (t.voice && t.storage_path === f.name) ? { ...t, storage_path } : t))
@@ -400,7 +402,7 @@ export function EditorShellMobile({
     const startedAt = renderStuckSince ?? Date.now()
     if (!renderStuckSince) setRenderStuckSince(startedAt)
     const tick = setInterval(() => setRenderElapsed(Math.floor((Date.now() - startedAt) / 1000)), 1000)
-    const poll = setInterval(async () => {
+    const poll = liveInterval(async () => {
       const res = await fetch(`/api/clips/${clip.id}/status`)
       if (!res.ok) return
       const data = await res.json()
@@ -413,9 +415,9 @@ export function EditorShellMobile({
           .then(d => { if (d?.words?.length) setWords(d.words) }).catch(() => {})
       }
       if (data.status === 'failed') setExportError('Render failed — try again')
-      if (data.status !== 'rendering') clearInterval(poll)
+      if (data.status !== 'rendering') poll.stop()
     }, 3000)
-    return () => { clearInterval(poll); clearInterval(tick) }
+    return () => { poll.stop(); clearInterval(tick) }
   }, [clip.id, clipStatus])
 
   // ── Auto-save ─────────────────────────────────────────────────────────────────

@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
+import { liveSource, startLivePaced, type LiveSource } from './useLiveUpdates'
 
 /**
  * The progress checks' shared rhythm: runs `check` every FAST_MS for the first minute (short jobs
@@ -18,9 +19,10 @@ export const POLL_FAST_FOR_MS = 60_000
 /** The page as the rhythm sees it (the browser's document; a stand-in in tests) */
 type Page = Pick<Document, 'hidden' | 'addEventListener' | 'removeEventListener'>
 
-/** Starts the rhythm; returns its stop */
-export function startPolling(check: () => unknown, page: Page = document, now: () => number = Date.now): () => void {
+/** Starts the rhythm; returns its stop. With a live stream (NEXT_PUBLIC_LIVE_UPDATES=on), paced by it (lib/useLiveUpdates.ts) */
+export function startPolling(check: () => unknown, page: Page = document, now: () => number = Date.now, live?: LiveSource): () => void {
   const started = now()
+  if (live) return startLivePaced({ run: check, delay: () => (now() - started < POLL_FAST_FOR_MS ? POLL_FAST_MS : POLL_SLOW_MS), live, page })
   let timer: ReturnType<typeof setTimeout> | null = null
   let running = false
   let stopped = false
@@ -59,5 +61,5 @@ export function startPolling(check: () => unknown, page: Page = document, now: (
 export function usePolling(check: () => unknown, active: boolean) {
   const latest = useRef(check)
   latest.current = check
-  useEffect(() => (active ? startPolling(() => latest.current()) : undefined), [active])
+  useEffect(() => (active ? startPolling(() => latest.current(), document, Date.now, liveSource()) : undefined), [active])
 }

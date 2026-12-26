@@ -16,6 +16,7 @@ import { PostText } from '@/components/clips/PostText'
 import { FilterChip } from '@/components/ui/filter-chip'
 import { EarlyMoments, type EarlyMomentView } from '@/components/clips/EarlyMoments'
 import { useEarlyExport } from '@/modules/clips/useEarlyExport'
+import { liveInterval } from '@/lib/useLiveUpdates'
 
 export interface GalleryClip {
   id: string; title: string | null; start_ms: number; end_ms: number; status: string
@@ -113,7 +114,7 @@ export function ClipsGallery({ video, videoUrl, videoKey = null, needsProxy, sto
   // While the AI is still making clips, or clips are exporting, check every 3 s
   useEffect(() => {
     if (!running && !exporting) return
-    const t = setInterval(async () => {
+    const t = liveInterval(async () => {
       const res = await fetch(`/api/videos/${video.id}/auto-clips`).catch(() => null)
       if (!res?.ok) return
       const data = await res.json() as { job: { status: string } | null; clips: Array<{ id: string; status: string; output_url: string | null }> }
@@ -123,7 +124,7 @@ export function ClipsGallery({ video, videoUrl, videoKey = null, needsProxy, sto
         return u ? { ...c, status: u.status, output_url: u.output_url } : c
       }))
     }, 3000)
-    return () => clearInterval(t)
+    return () => t.stop()
   }, [running, exporting, video.id, job?.status, router, early?.moments.length])
 
   // Download: AI's clips are edits, not files yet, so the first Download exports the clip and the
