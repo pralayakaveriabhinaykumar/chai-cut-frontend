@@ -97,6 +97,7 @@ import { startHistory, undo, redo, useHistory, editableSnapshot, sameEditable, t
 import { useGroupStore, cleanGroups, joinGroup, splitGroups, groupOf, type Groups } from '@/modules/editor/groups'
 import { usePlayerStore, liveTime, useLiveTimeMs } from '@/modules/player/store'
 import { trackPresentedFrame } from '@/modules/player/presentedFrame'
+import { useCopyPieces } from '@/modules/editor/useCopyPieces'
 import { useVideoSync } from '@/modules/player/useSync'
 import { useCaptionStore } from '@/modules/captions/store'
 import { hookTitleIn, hookTitleLines, type HookTitleScript } from '@/lib/shared/hookTitle'
@@ -5817,6 +5818,9 @@ export function EditorShell({
     if (!(clip as unknown as { needs_proxy?: boolean }).needs_proxy || !mainVideoId) return
     fetch(`/api/videos/${mainVideoId}/proxy`, { method: 'POST' }).catch(() => {})
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Spec 015: the editing copy in pieces (NEXT_PUBLIC_COPY_MODE=range only; unset = nothing happens)
+  useCopyPieces({ videoRef, videoId: mainVideoId, clipStartMs: rawClip.start_ms, clipEndMs: rawClip.end_ms, durationMs: videoDurationMs })
 
   // Borrowed reaction slots look ahead through the parts to start each one on time
   const trackBorrowed = borrowed.track

@@ -21,6 +21,8 @@ import { r2, R2_BUCKET } from '@/lib/r2'
 import { GetObjectCommand } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import type { TranscriptWord, CaptionStyle, TextOverlay, AudioTrack, Transition, Overlay } from '@chai-cut/shared'
+import { copyRangeOn } from '@/server/services/copyPieces'
+import { copyMode } from '@/modules/editor/copyPieces'
 
 export const dynamic = 'force-dynamic'
 
@@ -84,6 +86,10 @@ export default async function EditorPage({
       : Promise.resolve(undefined),
   ])
 
+  // Spec 015 COPY_MODE=range (both switches): the editor plays the original and asks for copies in pieces
+  // (useCopyPieces), not one whole-video copy. Unset = today
+  const copyRange = copyRangeOn() && copyMode(process.env.NEXT_PUBLIC_COPY_MODE) === 'range'
+
   // Fire all independent queries in parallel — one round-trip after the clip fetch
   const [
     signedUrl,
@@ -98,7 +104,7 @@ export default async function EditorPage({
     // The editor plays the video's editing copy when it has one (the worker's jobs/proxy.ts:
     // keyframes every half second, so dragging through it is quick); the export uses the original
     clip.storage_path
-      ? getSignedUrl(r2, new GetObjectCommand({ Bucket: R2_BUCKET, Key: clip.proxy_path || clip.storage_path }), { expiresIn: 43200 })
+      ? getSignedUrl(r2, new GetObjectCommand({ Bucket: R2_BUCKET, Key: (copyRange ? null : clip.proxy_path) || clip.storage_path }), { expiresIn: 43200 })
       : Promise.resolve(''),
     // Prefer newest transcript that has words; fall back to newest empty if none
     sql`
@@ -273,7 +279,7 @@ export default async function EditorPage({
     clip: {
       ...clip, output_url: outputUrl, captions_pending: !!pendingJob,
       // No editing copy yet (a video from before they were made): the editor asks for one
-      needs_proxy: !clip.proxy_path && clip.video_status === 'ready' && !!clip.storage_path,
+      needs_proxy: !copyRange && !clip.proxy_path && clip.video_status === 'ready' && !!clip.storage_path,
     } as unknown as Parameters<typeof EditorShell>[0]['clip'],
     videoUrl: signedUrl,
     words,
