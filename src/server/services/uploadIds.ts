@@ -22,8 +22,9 @@ const realDeps: Deps = {
   warn: m => console.warn(m),
 }
 
-export async function saveUploadId(videoId: string, uploadId: string | null, source: 'upload' | 'link', deps: Deps = realDeps): Promise<void> {
-  if (!uploadId) return
+export async function saveUploadId(videoId: string, uploadId: string | null, source: 'upload' | 'link', deps: Deps = realDeps, env: Record<string, string | undefined> = process.env): Promise<void> {
+  // (UPLOAD_LOG_TAGS=on only, like the worker: off = no log line and no write to videos)
+  if (!uploadId || env.UPLOAD_LOG_TAGS !== 'on') return
   deps.log(`${uploadTag(uploadId)} video ${videoId} made from this ${source}`)
   try {
     await deps.write(videoId, uploadId)
