@@ -410,12 +410,13 @@ export interface SubEditState {
 const STOPPED = 'Stopped by the user'
 
 /**
- * About how long the worker takes on a clip this long: fetching the editing copy, reading its
- * faces 4× a second with their lips, following everyone and writing the framing. Measured on QA's
- * worker (2026-10-12): 8–11 s for a 32 s clip, 21 s for a 2 min one. Waiting for the worker (other
- * jobs ahead) is shown on its own, never guessed into this.
+ * About how long the worker takes on a clip this long. Sub-edit v2 (the iPhone app's engine, backend
+ * jobs/subedit_job.ts) reads the clip far more closely — faces 12× a second, lips against the sound,
+ * voices, bodies, hands, the crowd, text and where the eye goes — then plans and writes the edit.
+ * Measured on QA's worker (2026-12-26): 29–31 s for a 30 s clip, 106–134 s for 2 min, 264–344 s for
+ * 5 min. Waiting for the worker (other jobs ahead) is shown on its own, never guessed into this.
  */
-const estimateMs = (clipMs: number) => Math.round(6000 + 0.14 * clipMs)
+const estimateMs = (clipMs: number) => Math.round(8000 + 1.05 * clipMs)
 
 /** The latest Sub-edit of the clip, and how long one takes */
 export async function subEditStatus(userId: string, clipId: string): Promise<SubEditState> {
