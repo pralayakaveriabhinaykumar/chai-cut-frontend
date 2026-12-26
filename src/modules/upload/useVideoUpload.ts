@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CreditsInfo } from '@/lib/useCredits'
+import { startSoundFirst, type SoundFirstRun } from './soundFirst'
 
 // Uploads a video straight from the browser to R2 as a multipart upload: the file goes up in
 // 16 MB parts, PARALLEL_PARTS at once (one at a time left most of the connection idle — each part
@@ -141,6 +142,8 @@ export function useVideoUpload(onDone: (videoId: string, credits?: CreditsInfo) 
   /** Set once the file is in R2: a failure after that only needs the last step again */
   const uploadedKeyRef = useRef<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
+  /** Spec 015 sound first (NEXT_PUBLIC_DEVICE_TASKS sound; unset = null, nothing runs) */
+  const soundRef = useRef<SoundFirstRun | null>(null)
   const xhrs = useRef(new Set<XMLHttpRequest>())
   // (known only once the page's list is in: `start` is made on the first render and would keep the answer it had then)
   const voiceRef = useRef(voice)
@@ -156,7 +159,7 @@ export function useVideoUpload(onDone: (videoId: string, credits?: CreditsInfo) 
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
   }, [busy])
-  useEffect(() => () => { stopAll(); abortMultipart(mpRef.current) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { stopAll(); abortMultipart(mpRef.current); soundRef.current?.cancel() }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   /** The file's length, read once: sent when the upload starts, so the plan's hours are checked before it runs */
   const durationRef = useRef<number | undefined>(undefined)
@@ -443,8 +446,10 @@ export function useVideoUpload(onDone: (videoId: string, credits?: CreditsInfo) 
         if (!mpRef.current) {
           await askReadingPrice(file)
           mpRef.current = await create(file)
+          if (!asset) soundRef.current = startSoundFirst(file, mpRef.current.key, { durationMs: durationRef.current, title: file.name.replace(/\.[^.]+$/, '') })
         }
         const mp = mpRef.current
+        await soundRef.current?.headStart()
         await uploadParts(file, mp)
         await complete(mp)
         key = mp.key
@@ -453,7 +458,7 @@ export function useVideoUpload(onDone: (videoId: string, credits?: CreditsInfo) 
       }
       const { videoId, credits } = await finish(file, key)
       setState(IDLE)
-      fileRef.current = null; uploadedKeyRef.current = null
+      fileRef.current = null; uploadedKeyRef.current = null; soundRef.current = null
       onDoneRef.current(videoId, credits)
     } catch (e) {
       if (fileRef.current !== file) return   // cancelled, or another upload started
@@ -480,6 +485,7 @@ export function useVideoUpload(onDone: (videoId: string, credits?: CreditsInfo) 
     priceAnswerRef.current?.(false)
     stopAll()
     abortMultipart(mpRef.current)
+    soundRef.current?.cancel(); soundRef.current = null
     fileRef.current = file
     mpRef.current = null
     uploadedKeyRef.current = null
@@ -502,6 +508,7 @@ export function useVideoUpload(onDone: (videoId: string, credits?: CreditsInfo) 
     // The parts of an unfinished upload go with it
     abortMultipart(mpRef.current)
     mpRef.current = null
+    soundRef.current?.cancel(); soundRef.current = null
     // A file that finished uploading but never became a video (the last step failed) is removed
     // here; the server refuses if it already belongs to a video
     const orphan = uploadedKeyRef.current

@@ -5,6 +5,7 @@ import {
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import sql from '@/lib/db'
+import { finishEarlyRow, soundFirstPending, soundKeyFor, uploadJobNeeded } from './soundFirst'
 import { ACCEPTED_VIDEO_EXTENSIONS, UPLOAD_VIDEO_EXTENSIONS, UPLOAD_FORMATS_TEXT, needsConversion, VOICE_EXTENSIONS, isVoiceFile, notAVideoMessage } from '@chai-cut/shared'
 
 const err = (message: string, status: number) => Object.assign(new Error(message), { status })
@@ -237,7 +238,9 @@ export async function completeUpload(userId: string, storagePath: string, durati
   // Already turned into a video (e.g. the reply was lost and the browser asked again): answer
   // with that video instead of making a second one that shares its file
   const [existing] = await sql`SELECT id FROM videos WHERE storage_path = ${storagePath} AND user_id = ${userId} LIMIT 1`
-  if (existing) return { video_id: existing.id as string }
+  // Sound first (spec 015, soundFirst.ts): a row made when the sound arrived is finished below like a new one
+  const early = existing && await soundFirstPending(existing.id as string) ? existing.id as string : null
+  if (existing && !early) return { video_id: existing.id as string }
   let size = 0
   try {
     const head = await r2.send(new HeadObjectCommand({ Bucket: R2_BUCKET, Key: storagePath }))
@@ -268,7 +271,7 @@ export async function completeUpload(userId: string, storagePath: string, durati
   // A format the worker turns into an MP4 first (AVI, WMV, MTS…): not opened until that's done — the worker's
   // upload job marks it ready (the dashboard shows "Preparing your video" meanwhile)
   const converted = !asset && needsConversion(storagePath)
-  const [video] = await sql`
+  const [video] = early ? await finishEarlyRow(early, { status: converted ? 'uploaded' : 'ready', durationMs: durationMs ?? null, title: title?.trim().slice(0, 120) || null, size }) : await sql`
     INSERT INTO videos (user_id, source_type, storage_path, status, duration_ms, title, role, file_size)
     VALUES (${userId}, 'upload', ${storagePath}, ${converted ? 'uploaded' : 'ready'}, ${durationMs ?? null}, ${title?.trim().slice(0, 120) || null},
       ${asset ? 'asset' : 'project'}, ${size})
@@ -290,8 +293,8 @@ export async function completeUpload(userId: string, storagePath: string, durati
   // Every upload gets a worker job: it fills in the length when the browser couldn't read it
   // (e.g. MKV or iPhone HEVC files). No captions here: they're made when someone asks for them
   // (captions switched on in the editor, Make my clips, Best moments, Ask AI)
-  const payload = { video_id: video.id, storage_path: storagePath, transcribe_full: false }
-  await sql`INSERT INTO jobs (type, payload, status) VALUES ('transcribe', ${sql.json(payload)}, 'queued')`
+  const payload = { video_id: video.id, storage_path: storagePath, transcribe_full: false, ...(early ? { audio_key: soundKeyFor(storagePath) } : {}) }
+  if (!early || await uploadJobNeeded(early)) await sql`INSERT INTO jobs (type, payload, status) VALUES ('transcribe', ${sql.json(payload)}, 'queued')`
   // The balance after this upload's reading was paid for, for the header at once (user, 2026-11-18). Only
   // ever extra: the upload is done whatever this does
   const { creditsNow } = await import('./credits')
