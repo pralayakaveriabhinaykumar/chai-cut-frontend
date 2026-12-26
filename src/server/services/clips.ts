@@ -102,6 +102,18 @@ interface SaveClipInput {
    * doesn't know about layers: what's saved stays (and no longer matches the rows, so it's ignored).
    */
   layers?: unknown
+  /**
+   * Sub-edit's choices for the clip (the editor's Sub-edit panel: modules/editor/subedit.ts), kept in clips.subedit
+   * beside its reading, so the next plan — here or on the worker — keeps them. Left out: what's saved stays.
+   */
+  subedit?: { options?: unknown } | null
+}
+
+/** Sub-edit's choices as sent, if they can be kept: an object of a sensible size (the planner reads it as it is) */
+function subEditChoices(v: unknown): Record<string, unknown> | null {
+  const o = v && typeof v === 'object' ? (v as { options?: unknown }).options : null
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return null
+  return JSON.stringify(o).length <= 100_000 ? o as Record<string, unknown> : null
 }
 
 /**
@@ -171,6 +183,8 @@ export async function saveClip(userId: string, clipId: string, input: SaveClipIn
   const hasInsertField = await hasColumn('segments', 'video_offset_ms')
   // A part played faster or slower (speed, smooth slow-mo, pitch), once the backend has added them
   const hasSpeedField = await hasColumn('segments', 'speed')
+  // What a part is to Sub-edit (who it shows, a cutaway and why), once the worker has added the field
+  const hasSubEditField = await hasColumn('segments', 'subedit')
   const speedOfRow = (seg: (typeof segments)[number]) => {
     const v = Number((seg as { speed?: unknown }).speed)
     return isFinite(v) && v >= SPEED_MIN && v <= SPEED_MAX ? Math.round(v * 100) / 100 : 1
@@ -186,6 +200,7 @@ export async function saveClip(userId: string, clipId: string, input: SaveClipIn
     ...(hasControls ? { hidden: !!seg.hidden, muted: !!seg.muted, locked: !!seg.locked } : {}),
     ...(hasInsertField ? { video_offset_ms: holdOf(seg) } : {}),
     ...(hasSpeedField ? { speed: speedOfRow(seg), smooth: !!seg.smooth && speedOfRow(seg) < 1, pitch: !!seg.pitch && speedOfRow(seg) !== 1 } : {}),
+    ...(hasSubEditField ? { subedit: seg.subedit && typeof seg.subedit === 'object' ? sql.json(seg.subedit as never) : null } : {}),
   }))
   // A video on a row mirrored / turned (user, 2026-11-12), once the worker has added the fields
   const hasBoxLook = await hasColumn('crop_boxes', 'turn')
@@ -297,6 +312,9 @@ export async function saveClip(userId: string, clipId: string, input: SaveClipIn
   }
   const brandJson = brandOn && JSON.stringify(brandOn).length > 400_000 ? { ...brandOn, before: null } : brandOn
   const savesBrand = brandJson !== undefined && await hasColumn('clips', 'brand')
+  // Sub-edit's choices (only sent once the clip has been Sub-edited), once the worker has added the field
+  const subEditOptions = subEditChoices(body.subedit)
+  const savesSubEdit = !!subEditOptions && await hasColumn('clips', 'subedit')
 
   // Transitions the database can't take yet (before the backend widens its check): saved as a
   // Dissolve, and the editor is told how many, so it can say so
@@ -317,6 +335,7 @@ export async function saveClip(userId: string, clipId: string, input: SaveClipIn
           hidden = EXCLUDED.hidden, muted = EXCLUDED.muted, locked = EXCLUDED.locked
           ${hasInsertField ? tx`, video_offset_ms = EXCLUDED.video_offset_ms` : tx``}
           ${hasSpeedField ? tx`, speed = EXCLUDED.speed, smooth = EXCLUDED.smooth, pitch = EXCLUDED.pitch` : tx``}
+          ${hasSubEditField ? tx`, subedit = EXCLUDED.subedit` : tx``}
         WHERE segments.clip_id = ${clipId}
       ` : tx`
         INSERT INTO segments ${tx(segRows)}
@@ -324,6 +343,7 @@ export async function saveClip(userId: string, clipId: string, input: SaveClipIn
           layout = EXCLUDED.layout, sort_order = EXCLUDED.sort_order, frame = EXCLUDED.frame
           ${hasInsertField ? tx`, video_offset_ms = EXCLUDED.video_offset_ms` : tx``}
           ${hasSpeedField ? tx`, speed = EXCLUDED.speed, smooth = EXCLUDED.smooth, pitch = EXCLUDED.pitch` : tx``}
+          ${hasSubEditField ? tx`, subedit = EXCLUDED.subedit` : tx``}
         WHERE segments.clip_id = ${clipId}
       `)
       // Formats removed in the editor (cascades to their crop boxes and keyframes)
@@ -414,6 +434,8 @@ export async function saveClip(userId: string, clipId: string, input: SaveClipIn
     if (trims) q.push(tx`UPDATE clips SET trim_ranges = ${trims.length ? sql.json(trims as never) : null} WHERE id = ${clipId}`)
     if (savesLayers) q.push(tx`UPDATE clips SET layers = ${body.layers ? sql.json(body.layers as never) : null} WHERE id = ${clipId}`)
     if (savesBrand) q.push(tx`UPDATE clips SET brand = ${brandJson ? sql.json(brandJson as never) : null} WHERE id = ${clipId}`)
+    // (beside the reading's place and the reader, which only the worker writes)
+    if (savesSubEdit) q.push(tx`UPDATE clips SET subedit = COALESCE(subedit, '{}'::jsonb) || jsonb_build_object('options', ${sql.json(subEditOptions as never)}::jsonb) WHERE id = ${clipId}`)
     // The credits of the B-roll's Commons photos in the post caption, as the clip now shows them (a Swap
     // to or from a photo changes them); a clip that never had any is left alone. Old B-roll: frame photos;
     // full-screen AI B-roll (2026-12-14): its photos still in the clip and shown (lib/aiBrolls.ts)

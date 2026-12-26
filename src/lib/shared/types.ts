@@ -293,6 +293,8 @@ export interface Segment {
   smooth?: boolean | null
   /** The sound's pitch changes with the speed (higher when faster); off: the voice stays natural */
   pitch?: boolean | null
+  /** A part Sub-edit planned: what it is to it (who it shows, a cutaway and why — modules/editor/subedit.ts SubEditMark) */
+  subedit?: object | null
 }
 
 export interface CropBox {

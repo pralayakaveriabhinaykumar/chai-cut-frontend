@@ -461,14 +461,24 @@ function plainError(e: string | null): string {
   return 'Sub-edit didn\u2019t work this time. Try again.'
 }
 
-/** Start a Sub-edit (or report the one already running) */
-export async function startSubEdit(userId: string, clipId: string, body: { pay?: unknown } = {}): Promise<SubEditState> {
+/** The footage kinds Sub-edit plans for (Raj's SubEditOptions.style) */
+const STYLES = new Set(['auto', 'film', 'podcast'])
+
+/**
+ * Start a Sub-edit (or report the one already running). From the editor's Sub-edit panel: `read_only` (the worker
+ * reads the clip and keeps the reading; the editor plans and saves the parts itself, so the open editor never saves
+ * older parts over new ones), and `style`, the footage chosen before the first run (kept with the clip's choices).
+ */
+export async function startSubEdit(userId: string, clipId: string, body: { pay?: unknown; read_only?: unknown; style?: unknown } = {}): Promise<SubEditState> {
   const clip = await ownClip(userId, clipId)
   const now = await subEditStatus(userId, clipId)
   if (now.status === 'queued' || now.status === 'processing') return now
   const price = await subjectsPrice(userId, clip, Number(clip.start_ms), Number(clip.end_ms), body.pay)
+  if (typeof body.style === 'string' && STYLES.has(body.style) && await hasColumn('clips', 'subedit')) {
+    await sql`UPDATE clips SET subedit = jsonb_set(COALESCE(subedit, '{}'::jsonb), '{options}', COALESCE(subedit->'options', '{}'::jsonb) || jsonb_build_object('style', ${body.style}::text)) WHERE id = ${clipId}`
+  }
   try {
-    await sql.begin(tx => queueSubjectsJob(tx, userId, clipId, { start_ms: Number(clip.start_ms), end_ms: Number(clip.end_ms), auto: true }, price))
+    await sql.begin(tx => queueSubjectsJob(tx, userId, clipId, { start_ms: Number(clip.start_ms), end_ms: Number(clip.end_ms), auto: true, ...(body.read_only === true ? { read_only: true } : {}) }, price))
   } catch (e) {
     // An older database that doesn't allow this kind of job yet
     if ((e as { code?: string })?.code === '23514') {
@@ -477,4 +487,37 @@ export async function startSubEdit(userId: string, clipId: string, body: { pay?:
     throw e
   }
   return subEditStatus(userId, clipId)
+}
+
+// ── Sub-edit's reading, for the editor's Sub-edit panel ──────────────────────
+// The worker keeps each Sub-edit's reading of the clip (its "cast": who is where, frame by frame, who talks) in
+// storage, and where it is in clips.subedit with the person's choices. The editor plans again from it in the browser
+// (modules/editor/subedit.ts), so a choice there takes a moment, not another reading.
+
+export interface SubEditReading {
+  /** clips.subedit: the choices, where the reading is, the reader that made it (null: never Sub-edited) */
+  saved: { options?: Record<string, unknown>; cast?: string; reader?: number; plannedAt?: string } | null
+  /** The reading itself (null: none kept, or it can't be read) */
+  cast: unknown | null
+}
+
+/** The clip's Sub-edit choices and its reading */
+export async function subEditReading(userId: string, clipId: string): Promise<SubEditReading> {
+  await ownClip(userId, clipId)
+  if (!(await hasColumn('clips', 'subedit'))) return { saved: null, cast: null }
+  const [row] = await sql<{ subedit: SubEditReading['saved'] }[]>`SELECT subedit FROM clips WHERE id = ${clipId}`
+  const saved = row?.subedit ?? null
+  // (only this clip's own reading: the worker writes it at subedit/<clip id>/)
+  const key = typeof saved?.cast === 'string' && saved.cast.startsWith(`subedit/${clipId}/`) ? saved.cast : null
+  if (!key) return { saved, cast: null }
+  try {
+    const { GetObjectCommand } = await import('@aws-sdk/client-s3')
+    const { r2, R2_BUCKET } = await import('@/lib/r2')
+    const got = await r2.send(new GetObjectCommand({ Bucket: R2_BUCKET, Key: key }))
+    const text = await got.Body?.transformToString('utf-8')
+    return { saved, cast: text ? JSON.parse(text) : null }
+  } catch (e) {
+    console.warn('[subedit] reading not loaded:', e instanceof Error ? e.message : e)
+    return { saved, cast: null }
+  }
 }

@@ -112,6 +112,8 @@ import { textLook, frameTextLook, lookOnText, lookOnFrameText, writeCopiedLook, 
 import { edgeDragPath } from '@/modules/editor/edgeDrag'
 import { getBoxPositionAtLerp, type BoxPosition } from '@/lib/interpolation'
 import { SubjectsPanel, type SubjectItem, type AnglesView } from '@/components/editor/SubjectsPanel'
+import { SubEditPanel } from '@/components/editor/SubEditPanel'
+import { useSubEditStore, withDefaults as subEditChoices } from '@/modules/editor/subedit'
 import { HookPanel, type HookItem } from '@/components/editor/HookPanel'
 import { angleRows, angleAt, placePeople, type Angle, type AngleRow } from '@/modules/editor/angles'
 import { briefView, withWide, WIDEN_MIN_MS } from '@/modules/editor/briefWiden'
@@ -129,7 +131,7 @@ import { transcriptWindowQuery } from '@/modules/editor/transcriptWindow'
 import { AiBrollPanel, type AiBrollSuggestion, type AiBrollInClip } from '@/components/editor/AiBrollPanel'
 import { cleanAiBrolls, withAiBrolls, aiBrollCredits, brollView, type AiBrollInfo } from '@/lib/aiBrolls'
 
-type Tool = 'format' | 'subjects' | 'hook' | 'frames' | 'captions' | 'transitions' | 'text' | 'templates' | 'media' | 'brolls' | 'music' | 'cleanup' | 'post' | 'thumbnail' | 'brand' | 'graphic' | 'effects'
+type Tool = 'format' | 'subedit' | 'subjects' | 'hook' | 'frames' | 'captions' | 'transitions' | 'text' | 'templates' | 'media' | 'brolls' | 'music' | 'cleanup' | 'post' | 'thumbnail' | 'brand' | 'graphic' | 'effects'
 /** Media: the user's imported media, or Library (stock footage) */
 type MediaFilter = 'all' | 'video' | 'audio' | 'image'
 /** 'retrying': no answer (the connection); 'refused': the server answered with a failure — both tried again */
@@ -257,6 +259,13 @@ const TOOLS: { id: Tool; label: string; title: string; hint: React.ReactNode; ic
     id: 'frames', label: 'Frames', title: 'Frames',
     hint: 'Combine videos, photos and a text letterbox in one reel. Pick a frame for the selected format.',
     icon: <><rect x="6" y="2.5" width="12" height="19" rx="2.5" stroke="currentColor" strokeWidth="1.8" fill="none" /><path d="M6 9.5h12M6 14.5h12" stroke="currentColor" strokeWidth="1.8" fill="none" /></>,
+  },
+  // Sub-edit (the iPhone app's engine, 2026-12-27): finds everyone and frames the whole clip by itself; Subjects
+  // under it, for marking people by hand (user: a tool of its own beside Subjects, and the editor opens on it)
+  {
+    id: 'subedit', label: 'Sub-edit', title: 'Sub-edit',
+    hint: 'Finds everyone in the clip and who is talking, and frames it for you: one person full screen, two in a split with the talker on top, three in a trio. Change any choice and it plans again at once.',
+    icon: <><path d="M12 3l1.7 4.3L18 9l-4.3 1.7L12 15l-1.7-4.3L6 9l4.3-1.7z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" fill="none" /><rect x="3.5" y="16.5" width="7" height="4.5" rx="1.2" stroke="currentColor" strokeWidth="1.6" fill="none" /><rect x="13.5" y="16.5" width="7" height="4.5" rx="1.2" stroke="currentColor" strokeWidth="1.6" fill="none" /></>,
   },
   {
     id: 'subjects', label: 'Subjects', title: 'Subjects',
@@ -547,11 +556,14 @@ export function EditorShell({
     setBrandOn(initialBrand ?? null)
     // Its groups on the timeline (groups.ts), saved beside the rows
     useGroupStore.setState({ groups: cleanGroups((savedClip as unknown as { layers?: { groups?: unknown } | null }).layers?.groups) })
+    // Sub-edit's choices for this clip (clips.subedit, kept by the worker and by this editor's saves): none, never Sub-edited
+    const subEditSaved = (savedClip as unknown as { subedit?: { options?: Record<string, unknown> } | null }).subedit
+    useSubEditStore.setState({ options: subEditSaved?.options ? subEditChoices(subEditSaved.options) : null })
     loadedStateRef.current = editableSnapshot()
 
     // Undo/redo records from here on: the loaded clip is the starting point
     const stopHistory = startHistory()
-    return () => { stopHistory(); useEditorStore.getState().reset() }
+    return () => { stopHistory(); useEditorStore.getState().reset(); useSubEditStore.setState({ options: null }) }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Local UI state (not shared across components) ─────────────────────────────
@@ -578,7 +590,7 @@ export function EditorShell({
     try { window.localStorage.setItem('shortcut:pro-editor', on ? 'on' : 'off') } catch { /* private mode */ }
     if (on && PRO_HIDE.includes(tool)) setTool('effects')
   }
-  const [tool, setTool] = useState<Tool>(openTool ?? (isProEdit ? 'effects' : 'subjects'))
+  const [tool, setTool] = useState<Tool>(openTool ?? (isProEdit ? 'effects' : 'subedit'))
   // The Transition tiles' two pictures of this clip (a quarter and two thirds in), read in the background soon
   // after the editor opens — not when the tool opens, which showed blank tiles for a moment (user, 2026-10-31).
   // (a second and a half in, so the preview's own video loads first; at once if Transitions opens before that)
@@ -1421,6 +1433,8 @@ export function EditorShell({
   const [groupPick, setGroupPick] = useState<string[]>([])
   // Groups made of them (as Resolve's Link Clips): picked and moved as one from then on (groups.ts)
   const groups = useGroupStore(st => st.groups)
+  // Sub-edit's choices: a change is saved like any edit (with the parts they planned)
+  const subEditOptions = useSubEditStore(st => st.options)
   const setPickedSegId = (id: string | null) => {
     setPickedSegIdState(id); setPickedMusicId(null)
     if (id) { setActiveOverlayId(null); setActiveTextOverlayId(null); setLastPick('section') }
@@ -1701,7 +1715,7 @@ export function EditorShell({
     autoSaveTimerRef.current = setTimeout(() => latestHandleSaveRef.current(), 2500)
     return () => { if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current) }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [segments, keyframes, trims, clipRange, captionStyle, textOverlays, audioTracks, transitions, filters, overlays, brandOn, groups])
+  }, [segments, keyframes, trims, clipRange, captionStyle, textOverlays, audioTracks, transitions, filters, overlays, brandOn, groups, subEditOptions])
 
   // The social media preview: Off each time the editor opens (part of its usual layout)
   const [platform, setPlatform] = useState<Platform>('off')
@@ -1832,6 +1846,8 @@ export function EditorShell({
           removeFillers: removeFillersRef.current,
           originalSound: originalSoundRef.current,
           brand: sentBrand,
+          // (Sub-edit's choices, once the clip has been Sub-edited: kept with its reading, so the next plan keeps them)
+          ...(useSubEditStore.getState().options ? { subedit: { options: useSubEditStore.getState().options } } : {}),
         }),
       })
       if (!res.ok) {
@@ -8839,6 +8855,11 @@ export function EditorShell({
                 captionsBusy={transcribing || retranscribing} noCaptions={words.length === 0} />
             )}
 
+            {tool === 'subedit' && (
+              <SubEditPanel clipId={clip.id} videoUrl={videoUrl} mainVideoId={mainVideoId}
+                savedRange={[savedClip.start_ms, savedClip.end_ms]} srcMs={trim.toSource(currentTimeMs)} pause={pause} />
+            )}
+
             {tool === 'subjects' && (
               <SubjectsPanel
                 angles={anglesView} onOpenAngle={openAngle} onMarkFace={markAngleFace} savingFace={savingFace} onClickMark={markByClick}
@@ -10663,7 +10684,7 @@ const RAIL_TOOLS_ALL = TOOLS.filter(t => t.id !== 'format' && t.id !== 'graphic'
 /** (Hook only while hooks are switched on) */
 const HIDE_HOOK: Tool[] = ['hook']
 /** The Pro editor's rail: a pro edit's project needs its graphics, captions, words, media, music and transitions only */
-const PRO_HIDE: Tool[] = ['frames', 'subjects', 'hook', 'templates', 'brolls', 'cleanup', 'thumbnail', 'brand']
+const PRO_HIDE: Tool[] = ['frames', 'subedit', 'subjects', 'hook', 'templates', 'brolls', 'cleanup', 'thumbnail', 'brand']
 
 function ToolRail({ tool, open, onPick, hide }: { tool: Tool; open: boolean; onPick: (t: Tool) => void; hide?: Tool[] }) {
   const RAIL_TOOLS = hide ? RAIL_TOOLS_ALL.filter(t => !hide.includes(t.id)) : RAIL_TOOLS_ALL
