@@ -85,7 +85,8 @@ if (check) {
   const wrong = []
   for (const [target, text] of files) {
     const at = join(OUT, target)
-    if (!existsSync(at) || readFileSync(at, 'utf8') !== text) wrong.push(target)
+    // (line endings aside: git may write the files with Windows line endings)
+    if (!existsSync(at) || readFileSync(at, 'utf8').replace(/\r\n/g, '\n') !== text.replace(/\r\n/g, '\n')) wrong.push(target)
   }
   wrong.push(...extra.map((f) => `${f} (not in mobileR)`))
   if (wrong.length) fail(`src/lib/subedit differs from mobileR @ ${commit} in: ${wrong.join(', ')}\nRun the copy again (without --check).`)
