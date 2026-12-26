@@ -920,6 +920,7 @@ export function LandingPage() {
             <Link href="/refunds">Refunds &amp; Cancellation</Link>
             <Link href="/pricing">Pricing</Link>
             <Link href="/support">Support</Link>
+            <Link href="/credits">Credits</Link>
           </div>
           <Link href="/delete-account" className="footer-delete">Delete account</Link>
         </FooterReveal>

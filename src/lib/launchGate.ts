@@ -21,7 +21,7 @@ export const PREVIEW_COOKIE = 'sc_launch_preview'
 export const PREVIEW_DAYS = 30
 
 const OPEN_WHILE_GATED = [
-  '/pricing', '/refunds', '/privacy', '/terms', '/support', '/delete-account', '/restore-account',
+  '/pricing', '/refunds', '/privacy', '/terms', '/support', '/credits', '/delete-account', '/restore-account',
   LAUNCH_PAGE,
 ]
 
