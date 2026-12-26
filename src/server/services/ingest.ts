@@ -6,6 +6,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import sql from '@/lib/db'
 import { finishEarlyRow, soundFirstPending, soundKeyFor, uploadJobNeeded } from './soundFirst'
+import { uploadEvent } from './jobEvents'
 import { ACCEPTED_VIDEO_EXTENSIONS, UPLOAD_VIDEO_EXTENSIONS, UPLOAD_FORMATS_TEXT, needsConversion, VOICE_EXTENSIONS, isVoiceFile, notAVideoMessage } from '@chai-cut/shared'
 
 const err = (message: string, status: number) => Object.assign(new Error(message), { status })
@@ -190,6 +191,7 @@ export async function signUploadRequest(userId: string, r: SignUploadRequest): P
       ? new CreateMultipartUploadCommand({ Bucket: R2_BUCKET, Key: key, ContentType: contentType })
       : new PutObjectCommand({ Bucket: R2_BUCKET, Key: key, ContentType: contentType })
     const url = await getSignedUrl(r2, command, { expiresIn: UPLOAD_URL_TTL_S })
+    uploadEvent('start', { key, bytes: r.file.size, asset: r.asset === true }) // spec 015 timing (JOB_EVENTS; never throws)
     return { url, key, headers: { 'Content-Type': contentType } }
   }
 
@@ -306,5 +308,6 @@ export async function completeUpload(userId: string, storagePath: string, durati
   // ever extra: the upload is done whatever this does
   const { creditsNow } = await import('./credits')
   const credits = asset ? undefined : await creditsNow(userId).catch(() => undefined)
+  uploadEvent('end', { videoId: video.id, key: storagePath, bytes: size, asset }) // spec 015 timing (JOB_EVENTS; never throws)
   return { video_id: video.id, ...(credits !== undefined ? { credits } : {}) }
 }
