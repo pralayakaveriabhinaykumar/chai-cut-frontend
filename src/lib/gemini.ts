@@ -25,6 +25,8 @@ import { createSign } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { aiRouterOn, routeFor, runLadder, type Rung } from './ai/router'
+import { aiLimiter, aiClassNow, estimateTokens, markBusy, type AiClass } from './ai/limiter'
 
 /** videoMetadata.fps: looks a second at a video (Gemini's own: one, which sees four pictures of a 4 s hook) */
 export type GeminiPart = { text: string } | { inlineData: { mimeType: string; data: string }; videoMetadata?: { fps: number } }
@@ -62,6 +64,10 @@ export interface AskOptions {
   onUsage?: (u: GeminiUsage) => void
   /** Told when a request was sent and no answer came (out of time, dropped): it may be billed, nobody knows for what */
   onLost?: () => void
+  /** AI_ROUTER=on only (lib/ai/router.ts): the task's route; missing = 'default' */
+  task?: string
+  /** AI_ROUTER=on only (lib/ai/limiter.ts): a person waiting goes first; missing = withAiClass's, else AI_DEFAULT_CLASS */
+  aiClass?: AiClass
 }
 
 /**
@@ -258,6 +264,7 @@ const limits = (opts: AskOptions) => { const t = AbortSignal.timeout(opts.timeou
 export async function askGemini(input: string | GeminiPart[], opts: AskOptions = {}): Promise<string> {
   const order = geminiOrder()
   if (!order.length) throw new Error('AI is not configured: set GOOGLE_CLOUD_PROJECT (Vertex AI) or GEMINI_API_KEY')
+  if (aiRouterOn()) return askRouted(input, opts, order)   // (spec 015 T090: unset = everything below, as before)
   if (order[0] === 'key' && order.length > 1) {
     if (Date.now() >= keyRestUntil) {
       try {
@@ -278,6 +285,46 @@ export async function askGemini(input: string | GeminiPart[], opts: AskOptions =
   }
   if (order[0] === 'key') return askKey(input, opts)
   return askGenerate(input, opts, order[0])
+}
+
+/**
+ * AI_ROUTER=on (spec 015 T090/T091): the same destinations as today's order, as rungs of the task's ladder, each
+ * request first taking its share of the shared limiter; a busy rung steps to the next (key → Vertex → Priority).
+ */
+async function askRouted(input: string | GeminiPart[], opts: AskOptions, order: Array<'key' | 'vertex' | 'gemini-api'>): Promise<string> {
+  const route = routeFor(opts.task)
+  const o = route.model && !opts.model ? { ...opts, model: route.model } : opts
+  const model = o.model ?? GEMINI_MODEL
+  const available: Rung[] = []
+  for (const side of order) {
+    if (side === 'key') { if (order.length === 1 || Date.now() >= keyRestUntil) available.push('key') }
+    else if (side === 'vertex') available.push(...(vertexPriorityOn() && !noPriority.has(model) ? ['vertex', 'vertex-priority'] as const : ['vertex'] as const))
+    else available.push('gemini-api')
+  }
+  const cls = o.aiClass ?? aiClassNow()
+  const tokens = estimateTokens(input)
+  const num = (v: string | undefined, d: number) => (v && Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : d)
+  const delay = num(process.env.AI_ROUTER_DELAY_MS, -1)
+  return runLadder({
+    route, available,
+    rounds: num(process.env.AI_ROUTER_ROUNDS, TRIES),
+    delayMs: round => (delay >= 0 ? delay : retryDelayMs(round)),
+    onExhausted: markBusy,
+    send: async rung => {
+      await aiLimiter().take(rung, rung === 'key' ? o.keyModel ?? KEY_MODEL : model, tokens, cls)
+      return rung === 'key' ? askKey(input, o) : askGenerate(input, o, rung === 'gemini-api' ? 'gemini-api' : 'vertex', { priority: rung === 'vertex-priority' })
+    },
+    canStep: (e, rung) => {
+      if ((e as { name?: unknown } | null)?.name === 'AbortError') return false
+      const status = e instanceof GeminiError ? e.status : 0
+      if (rung === 'key' && available.length > 1) {   // (as today: any key failure goes on to Vertex; a busy or refused key rests)
+        if ([401, 402, 403].includes(status) || status === 429 || status >= 500) keyRestUntil = Date.now() + (isCreditsEmpty(status, e instanceof Error ? e.message : '') ? KEY_REST_MS : KEY_PAUSE_MS)
+        return true
+      }
+      if (rung === 'vertex-priority' && status === 400) { noPriority.add(model); return true }
+      return status === 429 || status >= 500 || isNetworkDrop(e)
+    },
+  })
 }
 
 /** The Gemini API key, Interactions API (GEMINI_FIRST=key) */
@@ -334,7 +381,7 @@ async function askKey(input: string | GeminiPart[], opts: AskOptions): Promise<s
 const KEY_TRIES = 2
 
 /** Vertex AI, or the Gemini API key's older generateContent path */
-async function askGenerate(input: string | GeminiPart[], opts: AskOptions, provider: 'vertex' | 'gemini-api'): Promise<string> {
+async function askGenerate(input: string | GeminiPart[], opts: AskOptions, provider: 'vertex' | 'gemini-api', once?: { priority: boolean }): Promise<string> {
   const model = opts.model ?? GEMINI_MODEL
 
   const generationConfig: Record<string, unknown> = {}
@@ -367,7 +414,8 @@ async function askGenerate(input: string | GeminiPart[], opts: AskOptions, provi
 
   // Vertex answers 429 when shared capacity is briefly busy: the next try goes as Priority PayGo
   // (see vertexPriorityOn), else wait and try again
-  let priority = false
+  let priority = once?.priority ?? false
+  const TRIES = once ? 1 : MAX_TRIES   // (the router's rungs: one try each, the ladder steps and waits)
   for (let attempt = 1; ; attempt++) {
     let res: Response
     try {
@@ -440,6 +488,7 @@ const noPriority = new Set<string>()
 
 /** Tries per request: about a minute of waiting in all before giving up */
 const TRIES = 6
+const MAX_TRIES = TRIES
 /** Requests one process has in flight at most (AI_MAX_CONCURRENT, default 8) */
 const MAX_IN_FLIGHT = Math.max(1, Number(process.env.AI_MAX_CONCURRENT) || 8)
 let inFlight = 0
