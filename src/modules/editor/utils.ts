@@ -135,6 +135,8 @@ function toLocal(s: SegmentRow): SegmentLocal {
     ...(s.speed != null && Number(s.speed) > 0 && Math.abs(Number(s.speed) - 1) > 0.001 ? { speed: Number(s.speed) } : {}),
     ...(s.smooth ? { smooth: true } : {}),
     ...(s.pitch ? { pitch: true } : {}),
+    // (what the part is to Sub-edit: kept, so the next save keeps it — modules/editor/subedit.ts)
+    ...(s.subedit ? { subedit: s.subedit } : {}),
     crop_boxes: s.crop_boxes.map(b => ({
       id: b.id,
       slot_index: b.slot_index,
