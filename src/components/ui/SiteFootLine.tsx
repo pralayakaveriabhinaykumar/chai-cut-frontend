@@ -16,6 +16,8 @@ export function SiteFootLine({ label = 'Legal and help' }: { label?: string }) {
         <Link href="/privacy">Privacy</Link>
         <Link href="/refunds" className="sf-refunds">Refunds</Link>
         <Link href="/support">Support</Link>
+        {/* (the open-source models Sub-edit uses: app/credits — wide screens only, as Refunds) */}
+        <Link href="/credits" className="sf-refunds">Credits</Link>
       </nav>
     </>
   )
