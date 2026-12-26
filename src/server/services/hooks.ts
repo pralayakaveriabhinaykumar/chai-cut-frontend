@@ -355,6 +355,7 @@ let sfxColumn: Promise<unknown> | null = null
 const ensureSfxColumn = () => (sfxColumn ??= sql`ALTER TABLE clip_hooks ADD COLUMN IF NOT EXISTS sfx_off boolean NOT NULL DEFAULT false`.catch(e => { sfxColumn = null; throw e }))
 
 async function queueHook(userId: string, clipId: string, h: NewHook): Promise<void> {
+  await (await import('./spendLimits')).checkBeforePaidJob(userId, 'make_hook')   // (spec 015: SPEND_LIMITS / SPEND_GUARD; off = nothing)
   const mode = creditsMode()
   await ensureSfxColumn()
   if (mode !== 'off') await ensureCreditsSchema()

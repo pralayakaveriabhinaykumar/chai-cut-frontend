@@ -18,6 +18,7 @@ export async function queueRender(userId: string, clipId: string, quality: Rende
   // (spec 015, CLIPS_BEFORE_UPLOAD=on: clips made before the upload ended can't export until the file is in; off: never)
   const early = await import('./clipsEarly')
   if (early.exportWaitsForUpload({ status: row.video_status, storage_path: row.storage_path })) throw Object.assign(new Error(early.STILL_UPLOADING), { status: 409, expose: true })
+  await (await import('./spendLimits')).checkBeforePaidJob(userId, 'export')   // (spec 015: SPEND_LIMITS / SPEND_GUARD; off = nothing)
 
   // Credits: per started clip minute, up to 5 minutes (checked only when credits are on, so the site
   // behaves as before until then). Taken before anything changes, given back if the export cannot

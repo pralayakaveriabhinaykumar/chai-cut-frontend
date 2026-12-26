@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CreditsInfo } from '@/lib/useCredits'
 import { startSoundFirst, type SoundFirstRun } from './soundFirst'
 import { earlyUploadOn, earlyResume, earlyStarted, earlyProgress, earlyDone, earlyCancelled } from './earlyUpload'
+import { newUploadId, uploadIdHeaders } from '@/lib/uploadId'
 
 // Uploads a video straight from the browser to R2 as a multipart upload: the file goes up in
 // 16 MB parts, PARALLEL_PARTS at once (one at a time left most of the connection idle — each part
@@ -139,6 +140,8 @@ interface Multipart { key: string; uploadId: string; etags: (string | null)[] }
 export function useVideoUpload(onDone: (videoId: string, credits?: CreditsInfo) => void, { asset = false, voice = false }: { asset?: boolean; /** A sound file may be sent too (a voiceover: the Pro edit chat) */ voice?: boolean } = {}) {
   const [state, setState] = useState<UploadState>(IDLE)
   const fileRef = useRef<File | null>(null)
+  /** This upload's id (spec 015 T044): made at pick, sent as x-upload-id on each ingest request */
+  const uploadIdRef = useRef<string | null>(null)
   const mpRef = useRef<Multipart | null>(null)
   /** Set once the file is in R2: a failure after that only needs the last step again */
   const uploadedKeyRef = useRef<string | null>(null)
@@ -180,7 +183,7 @@ export function useVideoUpload(onDone: (videoId: string, credits?: CreditsInfo) 
     durationRef.current = await readDurationMs(file)
     if (asset || !durationRef.current || pricePaidForRef.current === file) return
     const res = await fetch('/api/ingest/reading-price', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ duration_ms: durationRef.current, file_size: file.size }),
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...uploadIdHeaders(uploadIdRef.current) }, body: JSON.stringify({ duration_ms: durationRef.current, file_size: file.size }),
     }).catch(() => null)
     const p = await res?.json().catch(() => null) as { on?: boolean; credits?: number; overMs?: number; balance?: number } | null
     if (!p?.on || !p.credits) return
@@ -204,7 +207,7 @@ export function useVideoUpload(onDone: (videoId: string, credits?: CreditsInfo) 
     try {
       res = await fetch('/api/ingest/sign', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...uploadIdHeaders(uploadIdRef.current) },
         body: JSON.stringify({ ...body, file: f ? { name: f.name, size: f.size, type: f.type, ...(durationRef.current ? { duration_ms: durationRef.current } : {}) } : undefined, ...(asset ? { asset: true } : {}), ...(voiceRef.current ? { voice: true } : {}) }),
         signal: timed(SIGN_TIMEOUT_MS),
       })
@@ -430,7 +433,7 @@ export function useVideoUpload(onDone: (videoId: string, credits?: CreditsInfo) 
     const durationMs = durationRef.current ?? await readDurationMs(file)
     const res = await fetch('/api/ingest/complete', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...uploadIdHeaders(uploadIdRef.current) },
       body: JSON.stringify({ storage_path: key, title: file.name.replace(/\.[^.]+$/, ''), ...(durationMs ? { duration_ms: durationMs } : {}), ...(asset ? { asset: true } : {}) }),
     })
     const data = await res.json().catch(() => ({}))
@@ -494,6 +497,7 @@ export function useVideoUpload(onDone: (videoId: string, credits?: CreditsInfo) 
     abortMultipart(mpRef.current)
     soundRef.current?.cancel(); soundRef.current = null
     fileRef.current = file
+    uploadIdRef.current = newUploadId()
     mpRef.current = null
     uploadedKeyRef.current = null
     setState({ ...IDLE, phase: 'uploading', fileName: file.name, total: file.size })

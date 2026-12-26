@@ -228,6 +228,7 @@ export async function startChat(userId: string, takeIds: string[], prompt: strin
   const about = `${language}, one speaker talking to camera${takes.length > 1 ? ` (${takes.length} takes)` : ''}${takes[0].title ? `: ${takes[0].title}` : ''}`
   const ids = takes.map(t => t.id)
   const reference = await checkedReference(userId, referenceIn)
+  await (await import('./spendLimits')).checkBeforePaidJob(userId, 'pro_edit')   // (spec 015: SPEND_LIMITS / SPEND_GUARD; off = nothing)
   const [job] = await sql`INSERT INTO pro_edit_jobs (video_id, user_id, prompt, video_ids)
     VALUES (${ids[0]}, ${userId}, ${style || null}, ${sql.json(ids as never)}) RETURNING id`
   const contact = cleanContact(contactIn)
@@ -310,6 +311,7 @@ async function thread(userId: string, chatId: string, q = sql) {
 /** A new version of the chat's edit, and its job. One at a time: of two sent at once (two tabs) the second is told to wait, or it
  *  would be made from the version without the first */
 async function addVersion(userId: string, chatId: string, busy: string, v: { ids: string[]; prompt: string; parent: string }, payload: Record<string, unknown>): Promise<string> {
+  await (await import('./spendLimits')).checkBeforePaidJob(userId, 'pro_edit')   // (spec 015: SPEND_LIMITS / SPEND_GUARD; off = nothing)
   return sql.begin(async t => {
     const tx = t as unknown as typeof sql
     await tx`SELECT id FROM pro_edit_jobs WHERE id = ${chatId} AND user_id = ${userId} FOR UPDATE`

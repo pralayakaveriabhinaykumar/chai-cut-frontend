@@ -9,6 +9,7 @@
     "start": "next start -p ${PORT:-3000}",
     "lint": "next lint",
     "type-check": "tsc --noEmit",
+    "check:migrations": "npx tsx scripts/check-migrations.ts",
     "test:clip-finder": "npx tsx --test src/server/services/clipFinder.test.ts",
     "test:auto-format": "npx tsx --test src/modules/editor/autoFormat.test.ts",
     "test:subedit": "node scripts/check-no-planner.mjs && npx tsx --test src/server/subedit/__tests__/*.test.ts src/server/services/subeditPlan.test.ts src/server/services/checkNoPlanner.test.ts src/modules/editor/subedit.test.ts src/components/editor/SubEditPanel.test.tsx",

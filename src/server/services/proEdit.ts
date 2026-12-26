@@ -104,6 +104,7 @@ export async function startProEdit(userId: string, videoId: string, prompt?: str
   const style = (prompt ?? '').replace(/\s+/g, ' ').trim().slice(0, PROMPT_MAX)
   const about = `${language}, one speaker talking to camera${extra.length ? ` (${extra.length + 1} takes)` : ''}${video.title ? `: ${video.title}` : ''}`
 
+  await (await import('./spendLimits')).checkBeforePaidJob(userId, 'pro_edit')   // (spec 015: SPEND_LIMITS / SPEND_GUARD; off = nothing)
   const [job] = await sql`INSERT INTO pro_edit_jobs (video_id, user_id) VALUES (${videoId}, ${userId}) RETURNING id`
   const payload: Record<string, unknown> = { pro_edit_job_id: job.id, video_id: videoId, user_id: userId, language, about }
   if (style) payload.style = style

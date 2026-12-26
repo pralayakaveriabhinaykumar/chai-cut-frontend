@@ -751,6 +751,7 @@ export async function createAutoClips(userId: string, videoId: string, clipCount
     SELECT id FROM ai_edit_jobs WHERE video_id = ${videoId} AND status IN ('queued', 'running') LIMIT 1
   `
   if (running) throw Object.assign(new Error('AI is already making clips for this video. Wait for it to finish.'), { status: 409 })
+  await (await import('./spendLimits')).checkBeforePaidJob(userId, 'make_clips')   // (spec 015: SPEND_LIMITS / SPEND_GUARD; off = nothing)
 
   const { charge, linkJob, release } = await import('./credits')
   const hold = price > 0 ? await charge(userId, { amount: price, refType: 'search', refId: videoId }) : null
