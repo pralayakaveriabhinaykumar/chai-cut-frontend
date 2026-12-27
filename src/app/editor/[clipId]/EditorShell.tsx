@@ -138,7 +138,7 @@ import { toast, dismissToast, showOnScreen, watchActivity } from '@/components/n
 import { TransitionsPanel, TRANSITION_DEFAULT_MS, TRANSITION_KINDS, playedTransitionMs, type TransitionJoin } from '@/components/editor/TransitionsPanel'
 import { transcriptWindowQuery } from '@/modules/editor/transcriptWindow'
 import { AiBrollPanel, type AiBrollSuggestion, type AiBrollInClip } from '@/components/editor/AiBrollPanel'
-import { cleanAiBrolls, withAiBrolls, aiBrollCredits, brollView, type AiBrollInfo } from '@/lib/aiBrolls'
+import { cleanAiBrolls, withAiBrolls, aiBrollCredits, brollView, isAiAlt, type AiBrollInfo } from '@/lib/aiBrolls'
 
 type Tool = ToolId
 /** Media: the user's imported media, or Library (stock footage) */
@@ -6772,6 +6772,8 @@ export function EditorShell({
   }
   /** What is being added (`s<index>`) or swapped (an id) */
   const [aiBusy, setAiBusy] = useState<string | null>(null)
+  /** What the busy shot is doing, in words (Make again takes about a minute) */
+  const [aiBusyLabel, setAiBusyLabel] = useState<string | null>(null)
   // The AI B-rolls still in the clip, where they show now (moved or trimmed since, perhaps)
   const aiInClip = useMemo<AiBrollInClip[]>(() => Object.entries(aiBrolls).flatMap(([id, info]) => {
     const shot = shots.find(s => s.id === id)
@@ -6828,7 +6830,8 @@ export function EditorShell({
       }])
       return id
     }
-    const videoId = await importStock(c)
+    // (an AI picture made for the clip is already the user's own video: "ai:<its id>")
+    const videoId = isAiAlt(c) ? c.ref.slice(3) : await importStock(c)
     return placeBroll(videoId, start, end, 'broll', freeTrack(start, end), 0, brollView(c.width, c.height, focusX))
   }
 
@@ -6868,7 +6871,7 @@ export function EditorShell({
     try {
       const info: AiBrollInfo = { ...b.info, kind: c.kind === 'photo' ? 'photo' : 'video', at: alt }
       if (c.kind !== 'photo' && shot) {
-        const videoId = await importStock(c)
+        const videoId = isAiAlt(c) ? c.ref.slice(3) : await importStock(c)
         const box = useEditorStore.getState().segments.find(s => s.id === b.id)?.crop_boxes[0]
         if (box) updateBoxSource(b.id, box.id, videoId, 0)
         setAiBrolls({ ...aiBrollsRef.current, [b.id]: info })
@@ -6886,6 +6889,7 @@ export function EditorShell({
         setAiBrolls({ ...rest, [id]: info })
       }
       syncCredits()
+      logAiBroll('swap', b, { to: c.ref })
     } catch (e) {
       notifyLocked(e instanceof Error ? e.message : c.kind === 'photo' ? 'Could not add that photo' : 'Could not add that video')
     } finally {
@@ -6893,7 +6897,116 @@ export function EditorShell({
     }
   }
 
-  function removeAiBroll(b: AiBrollInClip) {
+  /** One swap, Make again, removal, own photo or stock search, with why: what teaches the B-roll planner (never blocks the edit) */
+  function logAiBroll(action: 'swap' | 'remake' | 'remove' | 'own' | 'find_stock', b: AiBrollInClip, extra: { to?: string; reason?: string | null; note?: string } = {}) {
+    const i = b.info
+    void fetch(`/api/clips/${clip.id}/ai-brolls/feedback`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action, reason: extra.reason ?? undefined, note: extra.note || undefined,
+        shot: { said: i.said, idea: i.idea, source: i.source, shot_kind: i.shot_kind, prompt: i.prompt, from: i.alts[i.at]?.ref, to: extra.to, start_ms: b.start_ms },
+      }),
+    }).catch(() => { /* a lost note never matters to the edit */ })
+  }
+
+  /** Find stock: our free libraries searched for this moment; what is found joins the shot's options (Swap) */
+  async function findStockForAiBroll(b: AiBrollInClip) {
+    if (aiBusy) return
+    setAiBusy(b.id); setAiBusyLabel('Searching stock…')
+    try {
+      const res = await fetch(`/api/clips/${clip.id}/ai-brolls/stock`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ queries: b.info.queries, subject: b.info.subject, photo: b.info.photo, indian: true }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error ?? 'Could not search stock right now')
+      const found = (Array.isArray(data.alts) ? data.alts : []) as AiBrollInfo['alts']
+      const now = aiBrollsRef.current[b.id]
+      if (!now) return
+      const have = new Set(now.alts.map(a => a.ref))
+      const alts = [...now.alts, ...found.filter(a => !have.has(a.ref))].slice(0, 24)
+      if (alts.length === now.alts.length) notifyLocked('No other stock found for this moment')
+      setAiBrolls({ ...aiBrollsRef.current, [b.id]: { ...now, alts } })
+      logAiBroll('find_stock', b)
+    } catch (e) {
+      notifyLocked(e instanceof Error ? e.message : 'Could not search stock right now')
+    } finally {
+      setAiBusy(null); setAiBusyLabel(null)
+    }
+  }
+
+  /** Make again: a new AI picture for this moment (with the creator's note), made by the worker, then swapped in */
+  async function remakeAiBroll(b: AiBrollInClip, note: string) {
+    if (aiBusy) return
+    const i = b.info
+    setAiBusy(b.id); setAiBusyLabel('Making a new picture… about a minute')
+    let made: AiBrollInfo['alts'][number] | null = null
+    try {
+      const res = await fetch(`/api/clips/${clip.id}/ai-brolls/remake`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          part_id: b.id, note,
+          shot: { said: i.said, idea: i.idea, feeling: i.feeling, subject: i.subject, shot_kind: i.shot_kind, prompt: i.prompt, length_ms: b.end_ms - b.start_ms },
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error ?? 'Could not make a new picture right now')
+      logAiBroll('remake', b, { note })
+      // (the worker takes about a minute; asked every 4 s for up to 5 minutes)
+      for (let k = 0; k < 75; k++) {
+        await new Promise(r => setTimeout(r, 4000))
+        const st = await fetch(`/api/clips/${clip.id}/ai-brolls/remake?id=${data.id}`).then(r => r.json()).catch(() => null)
+        if (st?.status === 'failed') throw new Error(st.message ?? 'Could not make a new picture right now')
+        if (st?.status === 'done' && st.video_id) {
+          made = { ref: `ai:${st.video_id}`, provider: 'ai', title: String(st.prompt ?? i.idea ?? '').slice(0, 300), thumb: '', preview: '', url: '', width: 1080, height: 1920, duration: (b.end_ms - b.start_ms) / 1000 }
+          break
+        }
+      }
+      if (!made) throw new Error('The new picture is taking too long. Try Make again later.')
+    } catch (e) {
+      notifyLocked(e instanceof Error ? e.message : 'Could not make a new picture right now')
+    } finally {
+      setAiBusy(null); setAiBusyLabel(null)
+    }
+    if (!made) return
+    // the new picture joins the shot's options and is swapped in
+    const now = aiBrollsRef.current[b.id]
+    if (!now) return
+    const info: AiBrollInfo = { ...now, alts: [...now.alts, made].slice(-24), source: 'ai picture', prompt: made.title }
+    setAiBrolls({ ...aiBrollsRef.current, [b.id]: info })
+    await swapAiBroll({ ...b, info }, info.alts.length - 1)
+  }
+
+  /** Use my own: a photo of the creator's, full screen over this moment, in place of the shot */
+  async function ownAiBroll(b: AiBrollInClip, file: File) {
+    if (aiBusy) return
+    const shot = isAiShot(b.id)
+    if (blocked(shot ? { kind: 'broll', id: b.id } : { kind: 'photo', id: b.id })) return
+    setAiBusy(b.id); setAiBusyLabel('Adding your photo…')
+    try {
+      const data = await uploadPhotoFile(file)
+      const id = crypto.randomUUID()
+      setOverlays(prev => [...prev, {
+        id, clip_id: clip.id, type: 'image' as const, storage_path: data.storage_path, preview_url: data.preview_url || undefined,
+        source_video_id: null, source_offset_ms: 0, x: 0, y: 0, w: 1, h: 1, start_ms: b.start_ms, end_ms: b.end_ms, z_index: 0,
+        created_at: new Date().toISOString(),
+      }])
+      if (shot) removeBrollShot(b.id)
+      else deleteOverlay(b.id)
+      // (the creator's own photo: no longer an AI B-roll, nothing to credit)
+      const { [b.id]: _was, ...rest } = aiBrollsRef.current // eslint-disable-line @typescript-eslint/no-unused-vars
+      setAiBrolls(rest)
+      syncCredits()
+      logAiBroll('own', b)
+      loadLibrary()
+    } catch (e) {
+      notifyLocked(e instanceof Error ? e.message : 'Could not add your photo')
+    } finally {
+      setAiBusy(null); setAiBusyLabel(null)
+    }
+  }
+
+  function removeAiBroll(b: AiBrollInClip, reason: string | null = null) {
     if (isAiShot(b.id)) {
       if (blocked({ kind: 'broll', id: b.id })) return
       removeBroll(b.id)
@@ -6905,6 +7018,7 @@ export function EditorShell({
     const { [b.id]: _was, ...rest } = aiBrollsRef.current // eslint-disable-line @typescript-eslint/no-unused-vars
     setAiBrolls(rest)
     syncCredits()
+    logAiBroll('remove', b, { reason })
   }
 
   function selectAiBroll(b: AiBrollInClip) {
@@ -9582,7 +9696,8 @@ export function EditorShell({
             {tool === 'brolls' && (
               <AiBrollPanel level={aiLevel} usedLevel={aiUsedLevel} onLevel={setAiLevel} inClip={aiInClip} suggestions={aiSuggestions} finding={aiFinding} error={aiError} busyKey={aiBusy}
                 onFind={findAiBrolls} onAdd={addAiBroll} onDismiss={i => setAiSuggestions(list => (list ? list.filter((_, k) => k !== i) : list))}
-                onSeek={ms => { pause(); seekToMs(ms) }} onSelect={selectAiBroll} onSwap={swapAiBroll} onRemove={removeAiBroll} />
+                onSeek={ms => { pause(); seekToMs(ms) }} onSelect={selectAiBroll} onSwap={swapAiBroll} onRemove={removeAiBroll}
+                busyLabel={aiBusyLabel} onFindStock={findStockForAiBroll} onRemake={remakeAiBroll} onOwn={ownAiBroll} />
             )}
             {tool === 'effects' && <EffectsPanel simple={simple} matchLook={lookInUse([...overlays, ...sceneGraphics])} onAdd={(g, ms) => addGraphicAt(g, ms, currentTimeMs)}
               inVideo={[

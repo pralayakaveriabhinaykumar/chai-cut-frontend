@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cleanAiBrolls, withAiBrolls, aiBrollCredits } from './aiBrolls'
+import { cleanAiBrolls, withAiBrolls, aiBrollCredits, isAiAlt } from './aiBrolls'
 
 const photo = (n: number, credit: string) => ({
   ref: `wikimedia:${n}`, provider: 'wikimedia', kind: 'photo', title: `Charminar ${n}`, preview: '',
@@ -99,4 +99,27 @@ test('AI-enhanced B-roll (2026-12-16): a library photo shown as a zooming shot i
     hiddenZoom: { kind: 'video', start_ms: 12000, end_ms: 14000, said: 's', queries: ['q'], alts: [photo(4, 'Y · CC0 · Wikimedia Commons')], at: 0 },
   })
   assert.deepEqual(aiBrollCredits(all, id => id !== 'hiddenZoom'), ['Photo: Ravi Kumar · Unsplash'])
+})
+
+test('Agentic B-roll (2026-12-28): an AI picture is a candidate of its own, and each shot keeps why it is there', () => {
+  const id = '0b7a4c1e-5f2d-4c3a-9e8b-1a2b3c4d5e6f'
+  const kept = cleanAiBrolls({
+    shot: {
+      kind: 'video', start_ms: 3000, end_ms: 5500, said: 's', queries: ['q'], at: 0,
+      alts: [{ ref: `ai:${id}`, provider: 'ai', title: 'a man walking out of a kirana shop', thumb: '', preview: '', url: '', width: 1080, height: 1920, duration: 2.5 },
+        { ref: 'ai:../../etc', provider: 'ai', title: 'x' }],
+      idea: 'customers give up waiting', feeling: 'frustration', why: 'the phone needs a screen', shot_kind: 'person_situation',
+      options: ['a', 'b', 'c', 'd'], subject: 'customer leaving shop', source: 'ai picture', prompt: 'p', extra: 'dropped',
+    },
+    odd: { kind: 'video', start_ms: 1, end_ms: 2, said: 's', queries: [], at: 0, alts: [{ ref: `ai:${id}`, provider: 'ai', title: 't' }], source: 'magic' },
+  })
+  assert.deepEqual(kept.shot.alts.map(a => a.ref), [`ai:${id}`], 'a bad AI ref is left out')
+  assert.equal(kept.shot.alts[0].provider, 'ai')
+  assert.equal(kept.shot.idea, 'customers give up waiting')
+  assert.deepEqual(kept.shot.options, ['a', 'b', 'c'])
+  assert.equal(kept.shot.source, 'ai picture')
+  assert.equal((kept.shot as unknown as Record<string, unknown>).extra, undefined)
+  assert.equal(kept.odd.source, undefined, 'an unknown source is left out')
+  assert.ok(isAiAlt(kept.shot.alts[0]))
+  assert.deepEqual(aiBrollCredits(kept, () => true), [], 'an AI picture has no credit')
 })

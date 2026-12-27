@@ -20,7 +20,16 @@ export interface AiBrollInfo {
   /** Every candidate looked at, and which one shows */
   alts: BrollAlt[]
   at: number
+  /** Agentic B-roll (2026-12-28, the worker's lib/aiBroll.ts): why the shot is there — the idea, the feeling,
+   *  what kind of shot (it decides the source), the options imagined and why this one — where it came from,
+   *  and an AI picture's description */
+  idea?: string; feeling?: string; why?: string; shot_kind?: string; options?: string[]; subject?: string
+  source?: 'library video' | 'library photo' | 'ai picture'; prompt?: string
 }
+
+/** An AI B-roll picture's candidate: "ai:<its asset video id>" (no library file; its title is its description) */
+export const AI_ALT = /^ai:[0-9a-f-]{36}$/
+export const isAiAlt = (a: { ref: string } | undefined) => !!a && AI_ALT.test(a.ref)
 
 const STR = (x: unknown, n: number) => (typeof x === 'string' ? x.slice(0, n) : '')
 const NUM = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : null)
@@ -33,6 +42,10 @@ export function cleanAlt(x: unknown): BrollAlt | null {
   const a = x as Record<string, unknown> | null
   if (!a || typeof a !== 'object') return null
   const ref = STR(a.ref, 80)
+  // an AI picture made for the clip: the user's own asset video, nothing to fetch from a library
+  if (AI_ALT.test(ref)) {
+    return { ref, provider: 'ai', title: STR(a.title, 300), thumb: '', preview: '', url: '', width: NUM(a.width) ?? 1080, height: NUM(a.height) ?? 1920, duration: NUM(a.duration) ?? 0 }
+  }
   if (!/^((pixabay|pexels):\d+|coverr:[A-Za-z0-9_-]{1,64}|wikimedia:\d{1,12}|unsplash:[A-Za-z0-9_-]{1,32})$/.test(ref) || !okUrl(a.url) || !okUrl(a.thumb)) return null
   const photo = a.kind === 'photo' || ref.startsWith('wikimedia:') || ref.startsWith('unsplash:')
   return {
@@ -47,7 +60,7 @@ export function cleanAlt(x: unknown): BrollAlt | null {
 export function cleanAiBroll(x: unknown): AiBrollInfo | null {
   const b = x as Record<string, unknown> | null
   if (!b || typeof b !== 'object') return null
-  const alts = (Array.isArray(b.alts) ? b.alts : []).slice(0, 12).flatMap(a => cleanAlt(a) ?? [])
+  const alts = (Array.isArray(b.alts) ? b.alts : []).slice(0, 24).flatMap(a => cleanAlt(a) ?? [])
   const at = NUM(b.at), start = NUM(b.start_ms), end = NUM(b.end_ms)
   if (!alts.length || at === null || at < 0 || at >= alts.length || start === null || end === null) return null
   return {
@@ -55,7 +68,22 @@ export function cleanAiBroll(x: unknown): AiBrollInfo | null {
     said: STR(b.said, 400), queries: (Array.isArray(b.queries) ? b.queries : []).flatMap(q => (typeof q === 'string' ? [q.slice(0, 60)] : [])).slice(0, 4),
     ...(typeof b.photo === 'string' && b.photo ? { photo: b.photo.slice(0, 60) } : {}),
     alts, at: Math.round(at),
+    ...reasons(b),
   }
+}
+
+const SOURCES = ['library video', 'library photo', 'ai picture'] as const
+/** An Agentic B-roll's why, made safe (only what is there) */
+function reasons(b: Record<string, unknown>): Partial<AiBrollInfo> {
+  const out: Partial<AiBrollInfo> = {}
+  for (const [k, n] of [['idea', 200], ['feeling', 60], ['why', 300], ['shot_kind', 30], ['subject', 40], ['prompt', 600]] as const) {
+    const v = STR(b[k], n).trim()
+    if (v) out[k] = v
+  }
+  const options = (Array.isArray(b.options) ? b.options : []).flatMap(o => (typeof o === 'string' && o.trim() ? [o.trim().slice(0, 200)] : [])).slice(0, 3)
+  if (options.length) out.options = options
+  if (SOURCES.includes(b.source as never)) out.source = b.source as AiBrollInfo['source']
+  return out
 }
 
 /** A clip note's AI B-rolls made safe (ids as the database makes them) */

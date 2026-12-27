@@ -1,0 +1,35 @@
+import { NextResponse } from 'next/server'
+import { requireUser } from '@/server/auth'
+import { startRemake, remakeStatus } from '@/server/services/aiBrollActions'
+import { apiError } from '@/lib/api-error'
+
+export const runtime = 'nodejs'
+export const dynamic = 'force-dynamic'
+
+/**
+ * AI B-rolls ▸ Make again (Agentic B-roll stage 4): a new AI picture for one shot, made by the worker.
+ * POST { part_id, shot: { said, idea, feeling, subject, shot_kind, prompt, indian, length_ms, motion }, note } → { id }
+ * GET ?id= → { status: queued | running | done | failed, video_id, prompt, message }
+ */
+export async function POST(req: Request, { params }: { params: Promise<{ clipId: string }> }) {
+  const user = await requireUser()
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const { clipId } = await params
+  const body = await req.json().catch(() => null) as { part_id?: unknown; shot?: unknown; note?: unknown } | null
+  try {
+    const shot = body?.shot && typeof body.shot === 'object' ? body.shot as Record<string, unknown> : {}
+    return NextResponse.json(await startRemake(user.id, clipId, String(body?.part_id ?? ''), shot, typeof body?.note === 'string' ? body.note : ''))
+  } catch (err) {
+    return apiError(err)
+  }
+}
+
+export async function GET(req: Request) {
+  const user = await requireUser()
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  try {
+    return NextResponse.json(await remakeStatus(user.id, new URL(req.url).searchParams.get('id') ?? ''))
+  } catch (err) {
+    return apiError(err)
+  }
+}

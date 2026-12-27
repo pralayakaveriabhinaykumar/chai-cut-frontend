@@ -86,9 +86,10 @@ export interface BrollMoment {
 /** A stock video, as the editor's stock search lists it (server/services/stock.ts StockItem) — or a
  *  Wikimedia Commons photo, as its photo search lists it (StockPhoto) */
 export interface StockCandidate {
-  /** "pixabay:<id>" / "pexels:<id>" / "coverr:<id>" / "wikimedia:<page id>" / "unsplash:<id>" — the same one is saved once per user */
+  /** "pixabay:<id>" / "pexels:<id>" / "coverr:<id>" / "wikimedia:<page id>" / "unsplash:<id>" — the same one is saved once per user;
+   *  "ai:<asset video id>": an AI B-roll picture already made for the clip (Agentic B-roll, lib/aiBroll.ts), its title the description */
   ref: string
-  provider: 'pixabay' | 'pexels' | 'coverr' | 'wikimedia' | 'unsplash'
+  provider: 'pixabay' | 'pexels' | 'coverr' | 'wikimedia' | 'unsplash' | 'ai'
   /** Absent: a video */
   kind?: 'video' | 'photo'
   title: string
