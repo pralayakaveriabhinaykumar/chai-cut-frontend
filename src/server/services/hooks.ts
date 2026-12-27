@@ -3,6 +3,8 @@ import { noEmoji } from '@/lib/shared/noEmoji'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import sql from '@/lib/db'
+import { clipWasRead, captionsState, CAPTIONS_FIRST_MESSAGE, NO_SPEECH_MESSAGE, type CaptionsState } from '@/lib/shared/hookCaptions'
+import { isHookSoundFile, type HookSound } from '@/lib/shared/hookSounds'
 import { creditsMode, HOOK_CREDITS, HOOK_REDO_CREDITS } from '@/lib/credits'
 import { charge, ensureCreditsSchema, linkJob } from './credits'
 
@@ -22,8 +24,9 @@ export const hooksOn = (env: Record<string, string | undefined> = process.env) =
 
 /** The looks a hook can be restyled to (the engine's moods: hook_judge.py MOODS) */
 // (savage + mass: hook plan phase 4, 13 Dec; the engine's hook_judge.py MOODS has them)
+// (prank, reaction, challenge, banter: 19 Dec, hook Track A4; rescue-only moods, their looks are hook_style.py's)
 export const HOOK_MOODS = ['heated', 'shocking', 'emotional', 'funny', 'advice', 'story', 'inspiring', 'suspense', 'hot_take',
-  'savage', 'mass'] as const
+  'savage', 'mass', 'prank', 'reaction', 'challenge', 'banter'] as const
 export type HookMood = typeof HOOK_MOODS[number]
 
 /** The engine refuses a clip shorter than this (hookJob.ts HOOK_MIN_CLIP_MS on the worker) */
@@ -81,6 +84,20 @@ export interface HookLook {
   duration_ms: number | null
   url: string
   transition: { kind: string; ms: number } | null
+  /** (spec 013) its sound effects as separate files, each with a playable link: the editor puts them on the timeline.
+   *  Absent: the effects are inside the video (a hook made before 23 Dec, or effects off) */
+  sounds?: Array<HookSound & { url: string }>
+}
+
+/** clip_hooks.looks[i].sounds → the effects with links; only this user's hook effect files */
+async function lookSounds(v: unknown, userId: string): Promise<Array<HookSound & { url: string }> | undefined> {
+  if (!Array.isArray(v) || !v.length) return undefined
+  const ok = v.filter((s): s is HookSound => !!s && typeof s === 'object' && Number.isInteger(s.slot) && typeof s.name === 'string'
+    && typeof s.at_ms === 'number' && typeof s.ms === 'number' && s.ms > 0 && typeof s.storage_path === 'string'
+    && isHookSoundFile(s.storage_path, userId))
+  if (ok.length !== v.length) return undefined // (one unreadable: the list isn't trusted; the hook plays without effects)
+  return Promise.all(ok.map(async s => ({ slot: s.slot, name: s.name, at_ms: s.at_ms, ms: s.ms, storage_path: s.storage_path,
+    lufs: typeof s.lufs === 'number' ? s.lufs : null, url: await signGet(s.storage_path) })))
 }
 
 /** The moods there is a moment for: this hook's own moment and the other moments the engine found */
@@ -116,6 +133,8 @@ export interface HooksState {
   /** The newest first */
   hooks: ClipHook[]
   prices: { make: number; redo: number }
+  /** (spec 012) Whether Make hook can start: 'none' = captions needed first, 'no_speech' = read, nothing said */
+  captions?: CaptionsState
 }
 
 function notReady(err: unknown): never {
@@ -128,11 +147,37 @@ function notReady(err: unknown): never {
 }
 
 async function ownClip(userId: string, clipId: string) {
-  const [clip] = await sql<{ id: string; user_id: string; start_ms: number; end_ms: number; title: string | null }[]>`
-    SELECT c.id, v.user_id, c.start_ms, c.end_ms, c.title FROM clips c JOIN videos v ON v.id = c.video_id WHERE c.id = ${clipId}`
+  const [clip] = await sql<{ id: string; user_id: string; video_id: string; start_ms: number; end_ms: number; title: string | null }[]>`
+    SELECT c.id, v.user_id, c.video_id, c.start_ms, c.end_ms, c.title FROM clips c JOIN videos v ON v.id = c.video_id WHERE c.id = ${clipId}`
   if (!clip) throw Object.assign(new Error('Clip not found'), { status: 404 })
   if (clip.user_id !== userId) throw Object.assign(new Error('Forbidden'), { status: 403 })
   return clip
+}
+
+/**
+ * (22 Dec, user) Captions first: a hook is picked from what is said, so a clip with no caption words in it gets none
+ * (the editor locks Make hook too). Before, one started before the words existed read nothing and said "no speech".
+ * (23 Dec, spec 012) A word counts when it STARTS inside the clip (the editor's rule, ../../lib/shared/hookCaptions).
+ * With none, 'no_speech' when the clip was already read (the whole video, or a finished captions job covering the
+ * whole clip): getting captions again would only charge for the same nothing; else 'none' (captions needed first).
+ */
+async function clipCaptions(clip: { video_id: string; start_ms: number; end_ms: number }): Promise<CaptionsState> {
+  const [row] = await sql<{ has_words: boolean; whole: boolean }[]>`
+    SELECT EXISTS (
+      SELECT 1 FROM transcript_words tw JOIN transcripts t ON t.id = tw.transcript_id
+      WHERE t.video_id = ${clip.video_id} AND tw.start_ms >= ${clip.start_ms} AND tw.start_ms < ${clip.end_ms}
+    ) AS has_words,
+    EXISTS (SELECT 1 FROM transcripts WHERE video_id = ${clip.video_id} AND whole_video = true) AS whole`
+  if (row?.has_words) return 'ok'
+  const jobs = row?.whole ? [] : await sql<{ start: string | null; end: string | null }[]>`
+    SELECT payload->>'clip_start_ms' AS start, payload->>'clip_end_ms' AS end FROM jobs
+    WHERE type = 'transcribe' AND status = 'done' AND payload->>'video_id' = ${clip.video_id}`
+  const read = clipWasRead({
+    whole: !!row?.whole,
+    jobs: jobs.map(j => ({ start: j.start == null ? null : Number(j.start), end: j.end == null ? null : Number(j.end) })),
+    start: clip.start_ms, end: clip.end_ms,
+  })
+  return captionsState({ hasWords: false, read })
 }
 
 function needOn() {
@@ -166,17 +211,19 @@ export async function getHooks(userId: string, clipId: string): Promise<HooksSta
         ? [{ look: r.style ?? r.mood ?? 'hook', video_id: r.hook_video_id, duration_ms: r.duration_ms, url, transition: r.transition }]
         : []
       const listed = r.status === 'ready' && Array.isArray(looks)
-        ? (await Promise.all((looks as Array<Partial<HookLook>>).map(async l => {
+        ? (await Promise.all((looks as Array<Partial<HookLook> & { sounds?: unknown }>).map(async (l): Promise<HookLook | null> => {
           if (!l?.video_id) return null
-          if (l.video_id === r.hook_video_id) return own[0] ?? null
+          const sounds = await lookSounds(l.sounds, userId)
+          if (l.video_id === r.hook_video_id) return own[0] ? { ...own[0], ...(sounds ? { sounds } : {}) } : null
           const p = paths.get(l.video_id)
-          return p ? { look: String(l.look ?? 'hook'), video_id: l.video_id, duration_ms: l.duration_ms ?? null, url: await signGet(p), transition: l.transition ?? null } : null
+          return p ? { look: String(l.look ?? 'hook'), video_id: l.video_id, duration_ms: l.duration_ms ?? null, url: await signGet(p), transition: l.transition ?? null,
+            ...(sounds ? { sounds } : {}) } : null
         }))).filter((l): l is HookLook => !!l)
         : []
       return hookRow(r, url, plan, choices, choice_index, listed.length ? listed : own, hookOutOfClip(plan, clip.start_ms, clip.end_ms),
         r.status === 'ready' ? hookTitleOf(title) : null)
     }))
-    return { enabled: true, hooks, prices }
+    return { enabled: true, hooks, prices, captions: await clipCaptions(clip) }
   } catch (e) {
     return notReady(e)
   }
@@ -257,6 +304,10 @@ export async function makeHook(userId: string, clipId: string, body: { pay?: unk
   const clip = await ownClip(userId, clipId)
   if (clip.end_ms - clip.start_ms < HOOK_MIN_CLIP_MS) {
     throw Object.assign(new Error('This clip is too short for a hook. It needs to be at least 15 seconds long.'), { status: 400, expose: true })
+  }
+  const captions = await clipCaptions(clip)
+  if (captions !== 'ok') {
+    throw Object.assign(new Error(captions === 'no_speech' ? NO_SPEECH_MESSAGE : CAPTIONS_FIRST_MESSAGE), { status: 409, expose: true })
   }
   try {
     if (!(await making(clipId))) {

@@ -2,6 +2,7 @@
 
 // Pro edit as a chat (like ChatGPT): send videos and a prompt, get the edit back; ask for a change in the next
 // message, or change it by hand in the edit screen (EditStudio). The chats are listed on the left.
+import { handEditsNote } from '@/modules/editor/proSimple'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -52,6 +53,8 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // (after a change is sent: what happens to the edits made in the editor — spec 008 stage 7)
+  const [handNote, setHandNote] = useState<string | null>(null)
   const [picker, setPicker] = useState(false)
   const [sideOpen, setSideOpen] = useState(false)
   const [contactOpen, setContactOpen] = useState(false)
@@ -127,7 +130,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
   const canChange = !isNew && !working && !!lastDone && lastDone.changeable !== false
 
   async function send(prompt = text) {
-    setError(null)
+    setError(null); setHandNote(null)
     if (isNew && !attached.length) { setError('Add a video first: upload one, or pick from your videos.'); return }
     if (!isNew && !prompt.trim()) return
     setSending(true)
@@ -140,6 +143,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
       if (!res.ok) { setError(data.error ?? 'Could not send. Try again.'); return }
       setText('')
       if (isNew) { router.push(`/pro-edit/${data.id}`); return }
+      setHandNote(handEditsNote(data))
       await loadChat(); loadList()
     } finally { setSending(false) }
   }
@@ -195,6 +199,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
 
         <div className="pe-compose-wrap">
           {error && <div className="pe-error">{error}</div>}
+          {handNote && <div className="pe-note" role="status" data-hand-note>{handNote}</div>}
           {isNew && !text && !attached.length && (
             <div className="pe-examples">{START_EXAMPLES.map(e => <button key={e} type="button" onClick={() => setText(e)}>{e}</button>)}</div>
           )}
@@ -294,7 +299,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
               </div>
             )}
           </div>
-          <p className="pe-foot">{isNew ? 'Several videos are edited into one, in this order.' : 'Ask for a change here, or press Edit video to change captions, graphics, B-roll, music and the end card yourself.'}</p>
+          <p className="pe-foot">{isNew ? 'Several videos are edited into one, in this order.' : 'Ask for a change here, or press Edit video to change anything yourself.'}</p>
         </div>
       </main>
       {editing && chatId && (
@@ -333,8 +338,11 @@ function Turn({ m, first, onEdit }: { m: Message; first: boolean; onEdit?: () =>
               {m.video_url && <video className="pe-video" src={m.video_url} controls playsInline preload="metadata" />}
               <div className="pe-actions">
                 {m.video_url && <a className="pe-btn pe-btn--main" href={m.video_url} download>Download</a>}
-                {onEdit && <button type="button" className="pe-btn pe-btn--edit" onClick={onEdit}>✎ Edit video</button>}
-                {m.clip_id && <Link className="pe-btn" href={`/editor/${m.clip_id}`}>Open in editor</Link>}
+                {/* (spec 008: one editor — every change shows at once; a version made before editor clips keeps the old
+                    edit screen) */}
+                {m.clip_id
+                  ? <Link className="pe-btn pe-btn--edit" href={`/editor/${m.clip_id}`} data-edit-video>✎ Edit video</Link>
+                  : onEdit && <button type="button" className="pe-btn pe-btn--edit" onClick={onEdit}>✎ Edit video</button>}
               </div>
               <p className="pe-meta">{[m.length_s ? `${Math.round(m.length_s)} s video` : '', m.look ? `${m.look} look` : '', m.seconds ? `made in ${mins(m.seconds * 1000)}` : ''].filter(Boolean).join(' · ')}</p>
             </>

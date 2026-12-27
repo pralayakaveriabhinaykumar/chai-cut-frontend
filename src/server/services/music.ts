@@ -2,6 +2,7 @@ import { PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import { safeName } from './media'
+import { isHookSoundFile } from '@/lib/shared/hookSounds'
 
 /** Music added in the editor: up to 20 MB; any audio file, or a video file (its sound is used) */
 export const MAX_MUSIC_BYTES = 20 * 1024 * 1024
@@ -40,9 +41,10 @@ export async function uploadMusic(userId: string, file: File) {
 export const isStoredMusic = (storagePath: string | null | undefined) =>
   !!storagePath && storagePath.startsWith('audio/') && !storagePath.includes('..')
 
-/** Playable links for a clip's stored songs, by track id */
-export async function musicUrls(tracks: Array<{ id: string; storage_path: string }>): Promise<Record<string, string>> {
-  const entries = await Promise.all(tracks.filter(t => isStoredMusic(t.storage_path))
+/** Playable links for a clip's stored songs, by track id; with the user's id also their hook's sound effects
+ *  (spec 013: hooks/<user>/…_fxN.wav, put on the timeline when the hook went in) */
+export async function musicUrls(tracks: Array<{ id: string; storage_path: string }>, userId = ''): Promise<Record<string, string>> {
+  const entries = await Promise.all(tracks.filter(t => isStoredMusic(t.storage_path) || isHookSoundFile(t.storage_path, userId))
     .map(async t => [t.id, await musicUrl(t.storage_path).catch(() => '')] as const))
   return Object.fromEntries(entries.filter(([, u]) => u))
 }

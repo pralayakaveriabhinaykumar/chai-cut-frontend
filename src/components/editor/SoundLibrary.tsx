@@ -17,13 +17,17 @@ const length = (s: number) => (s < 1 ? `${s.toFixed(1)}s` : `${Math.floor(Math.r
  * you saved; a search; listen with the play button (or click the wave to jump), + puts it on the clip at the
  * playhead. Every sound is CC0, so nothing needs to be credited.
  */
-export function SoundLibrary({ onAdd, onListen }: {
+export function SoundLibrary({ onAdd, onListen, only, useLabel }: {
   /** Puts a sound on the clip at the playhead (stores it first); rejects with a message */
   onAdd: (item: SoundItem, kind: SoundKind) => Promise<void>
+  /** Only this kind, no tabs (Simple Pro mode's "Change the song": music only) */
+  only?: SoundKind
+  /** The add button's name for what it does here ("Use this song"): instead of "Add … at the playhead" */
+  useLabel?: string
   /** A sound starts playing here: the editor's own playback stops */
   onListen?: () => void
 }) {
-  const [tab, setTab] = useState<Tab>('music')
+  const [tab, setTab] = useState<Tab>(only ?? 'music')
   const [group, setGroup] = useState<string | null>(null)
   const [typed, setTyped] = useState('')
   const [playing, setPlaying] = useState<string | null>(null)
@@ -139,7 +143,7 @@ export function SoundLibrary({ onAdd, onListen }: {
             style={{ background: muted(0.06), color: 'var(--ed-text)' }} />
         </div>
 
-        <div role="tablist" aria-label="Sound type" className="grid grid-cols-3 gap-0.5 p-0.5 rounded-lg" style={{ background: muted(0.05) }}>
+        {!only && <div role="tablist" aria-label="Sound type" className="grid grid-cols-3 gap-0.5 p-0.5 rounded-lg" style={{ background: muted(0.05) }}>
           {[...SOUND_TABS.map(t => ({ id: t.kind as Tab, label: t.label })), { id: 'saved' as Tab, label: savedHere.length ? `Saved ${savedHere.length}` : 'Saved' }].map(t => (
             <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => open(t.id)}
               className="h-7 rounded-md text-[12px] font-semibold transition-colors"
@@ -147,7 +151,7 @@ export function SoundLibrary({ onAdd, onListen }: {
               {t.label}
             </button>
           ))}
-        </div>
+        </div>}
 
         {groups.length > 0 && (
           <div className="flex flex-wrap gap-1.5" role="group" aria-label={tab === 'music' ? 'Mood' : 'Kind of effect'}>
@@ -173,7 +177,7 @@ export function SoundLibrary({ onAdd, onListen }: {
                 <Row key={item.id} item={item} at={playing === item.id ? at : null} saved={saved.includes(item.id)}
                   state={adding === item.id ? 'adding' : added === item.id ? 'added' : null} busy={!!adding}
                   onPlay={() => (playing === item.id ? stop() : play(item))} onSeek={to => seek(item, to)}
-                  onSave={() => save(item.id)} onAdd={() => void add(item)} />
+                  onSave={() => save(item.id)} onAdd={() => void add(item)} useLabel={useLabel} />
               ))}
             </ul>
           </section>
@@ -211,9 +215,9 @@ export function SoundLibrary({ onAdd, onListen }: {
 }
 
 /** One sound: play, name and length over its wave (the played part is lit), save, add */
-function Row({ item, at, saved, state, busy, onPlay, onSeek, onSave, onAdd }: {
+function Row({ item, at, saved, state, busy, onPlay, onSeek, onSave, onAdd, useLabel }: {
   item: SoundItem; at: number | null; saved: boolean; state: 'adding' | 'added' | null; busy: boolean
-  onPlay: () => void; onSeek: (to: number) => void; onSave: () => void; onAdd: () => void
+  onPlay: () => void; onSeek: (to: number) => void; onSave: () => void; onAdd: () => void; useLabel?: string
 }) {
   const on = at != null
   return (
@@ -240,7 +244,7 @@ function Row({ item, at, saved, state, busy, onPlay, onSeek, onSave, onAdd }: {
         className={`shrink-0 grid place-items-center w-7 h-7 rounded-md transition-opacity hover:bg-[rgb(var(--ed-fg)/0.08)] focus-visible:opacity-100 ${saved ? '' : 'opacity-40 group-hover:opacity-100'}`} style={{ color: 'var(--ed-text)' }}>
         <svg width="15" height="15" viewBox="0 0 24 24" fill={saved ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true"><path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z" /></svg>
       </button>
-      <button type="button" onClick={onAdd} disabled={busy} aria-label={state === 'added' ? `${item.name} added` : `Add ${item.name} at the playhead`} title="Add at the playhead"
+      <button type="button" onClick={onAdd} disabled={busy} aria-label={state === 'added' ? `${item.name} added` : useLabel ? `${useLabel}: ${item.name}` : `Add ${item.name} at the playhead`} title={useLabel ?? 'Add at the playhead'} data-sound-use={item.id}
         className="shrink-0 grid place-items-center w-7 h-7 rounded-full transition-colors hover:bg-[rgb(var(--ed-fg)/0.22)] disabled:cursor-default" style={{ background: muted(0.12), color: 'var(--ed-text)' }}>
         {state === 'adding'
           ? <span className="w-3 h-3 rounded-full border-[1.5px] border-current border-t-transparent animate-spin" aria-hidden="true" />

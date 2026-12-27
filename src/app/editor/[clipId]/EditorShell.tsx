@@ -3,6 +3,7 @@
 import { EffectsPanel } from '@/components/editor/EffectsPanel'
 import { lookInUse, timedGraphic } from '@/lib/shared/graphicLibrary'
 import { graphicName, sceneGraphicsOf } from '@/lib/shared/graphics'
+import { afterCaptions } from '@/lib/shared/hookCaptions'
 import type { GraphicLayer } from '@chai-cut/shared'
 import { GraphicPanel } from '@/components/editor/GraphicPanel'
 import { Spinner } from '@/components/ui/spinner'
@@ -78,6 +79,13 @@ import { BrandCaptionLooks } from '@/components/brand/BrandCaptionLooks'
 import { setBrandPalette, setBrandLock } from '@/components/editor/brandPalette'
 import { setBrandFonts, ensureBrandFont } from '@/components/editor/brandFonts'
 import { EditorTour, hasSeenEditorTour } from '@/components/editor/EditorTour'
+import { audioKind, soundName, isProEditTitle, isSimplePro, sceneAt, sceneShape, SIMPLE_TOOLS, simpleHint, simpleLabel, type ToolId } from '@/modules/editor/proSimple'
+import { captionLines as proCaptionLines, isCaptionGraphic, lineAt, setLineText, type CaptionLine } from '@/modules/editor/proWords'
+import { WordsPanel, type WordsFocus } from '@/components/editor/WordsPanel'
+import { brollAt, brollItems, partsAfterSwap, swapLength, type BrollItem } from '@/modules/editor/proBroll'
+import { SimpleBrollPanel } from '@/components/editor/SimpleBrollPanel'
+import { SimpleMusicPanel } from '@/components/editor/SimpleMusicPanel'
+import { SimpleTimeline, type SimpleBlock, type SimpleRow, type SimpleRowId } from '@/components/editor/SimpleTimeline'
 import { FrameAddMenu, addChoices, type AddChoice } from '@/components/editor/FrameAddMenu'
 import { createFrameMediaPool } from '@/modules/editor/frameMedia'
 import { FRAME_TEMPLATES, isMainHold, sameLayer, newHoldAt, MIN_ITEM_MS as MIN_FREEZE_MS, isMediaFrame, isFrameLayout, frameOf, mainAudioVolume, withoutMainSlot, mainSlotSound, frameLanes, frameSlotLabels, emptySlotStretches, slotOffers, laneInRowKey, newItemCorners, frameSlotCount, itemAt, isTextLane, textLaneLook, type TextLane } from '@/modules/editor/frames'
@@ -102,6 +110,7 @@ import { stateFromRows, type SegmentRow } from '@/modules/editor/loadRows'
 import { applyGroupShots, applyFormatSpans } from '@/modules/editor/groupShots'
 import { LAYOUT_SLOT_COUNT } from '@chai-cut/shared'
 import { fitsOn, freeTrackIn, settleTracks, savedLanes, type TrackItem, type TrackRef } from '@/modules/editor/tracks'
+import { hookSoundPieces, useSoundFor, ownSoundFor, missingHookSounds, savedHookSounds, withHookSounds, hookSoundRows, soundsOfHookGoingIn, type HookSoundTag } from '@/lib/shared/hookSounds'
 import { viewChanges } from '@/modules/editor/views'
 import { subjectBoxAt, seenShare, followChanges, autoDirectChanges, type SubjectPoint } from '@/modules/editor/subjects'
 import { buildKeyframes } from '@/modules/editor/views'
@@ -129,9 +138,9 @@ import { toast, dismissToast, showOnScreen, watchActivity } from '@/components/n
 import { TransitionsPanel, TRANSITION_DEFAULT_MS, TRANSITION_KINDS, playedTransitionMs, type TransitionJoin } from '@/components/editor/TransitionsPanel'
 import { transcriptWindowQuery } from '@/modules/editor/transcriptWindow'
 import { AiBrollPanel, type AiBrollSuggestion, type AiBrollInClip } from '@/components/editor/AiBrollPanel'
-import { cleanAiBrolls, withAiBrolls, aiBrollCredits, brollView, type AiBrollInfo } from '@/lib/aiBrolls'
+import { cleanAiBrolls, withAiBrolls, aiBrollCredits, brollView, isAiAlt, isAiPicture, hasAiLabel, withAiLabel, type AiBrollInfo } from '@/lib/aiBrolls'
 
-type Tool = 'format' | 'subedit' | 'subjects' | 'hook' | 'frames' | 'captions' | 'transitions' | 'text' | 'templates' | 'media' | 'brolls' | 'music' | 'cleanup' | 'post' | 'thumbnail' | 'brand' | 'graphic' | 'effects'
+type Tool = ToolId
 /** Media: the user's imported media, or Library (stock footage) */
 type MediaFilter = 'all' | 'video' | 'audio' | 'image'
 /** 'retrying': no answer (the connection); 'refused': the server answered with a failure — both tried again */
@@ -179,6 +188,8 @@ interface Props {
   hooksEnabled?: boolean
   /** The clip's ready hooks, read with the page (its own fetch below refreshes them) */
   initialHooks?: HookItem[]
+  /** A Pro edit's clip: the chat it came from (spec 008, Simple Pro mode's "Back to chat"); null when not found */
+  proChat?: { chatId: string; editId: string } | null
   initialTransitions: Transition[]
   initialOverlays: Overlay[]
   /** The clip board it was opened from (the dashboard's AI edit / Manual edit choice), so "Clip board" returns to it */
@@ -360,7 +371,7 @@ type AutoRecord = { mode: AutoMode; places: Array<[number, number, string]>; gro
 export function EditorShell({
   clip: savedClip, aiMade = null, videoUrl, words: initialWords, initialSegments,
   initialCaptionStyles, initialTextOverlays, initialAudioTracks, initialTransitions, initialOverlays,
-  initialMusicUrls, initialOriginalSound, initialBrand, initialCredits, initialBrandKits, backStart, toolGuideLoops = true, toolGuideWho, exportIncluded = false, openTool, hooksEnabled = false, initialHooks,
+  initialMusicUrls, initialOriginalSound, initialBrand, initialCredits, initialBrandKits, backStart, toolGuideLoops = true, toolGuideWho, exportIncluded = false, openTool, hooksEnabled = false, initialHooks, proChat = null,
 }: Props) {
   // The picture inside the video's black bars (none: the whole frame): the views the editor makes keep inside it
   setFramePicture(pictureOrWhole((savedClip as { picture_box?: Parameters<typeof pictureOrWhole>[0] }).picture_box))
@@ -582,7 +593,7 @@ export function EditorShell({
   const showWatermark = useFreeWatermark()
   // The Pro editor: a pro edit's project opens with only the tools it needs (its graphics first); "All tools" brings the
   // rest back (remembered) — user, 14 Dec 2026: "so many we don't use"
-  const isProEdit = useMemo(() => /^Pro edit:/.test(String((savedClip as { title?: string | null }).title ?? ''))
+  const isProEdit = useMemo(() => isProEditTitle((savedClip as { title?: string | null }).title) || !!proChat
     || initialOverlays.some(o => o.graphic) || initialSegments.some(s => (s.crop_boxes ?? []).some(b => (b as { graphic?: unknown }).graphic)), []) // eslint-disable-line react-hooks/exhaustive-deps
   const [proMode, setProModeState] = useState(() => isProEdit && (typeof window === 'undefined' || window.localStorage.getItem('shortcut:pro-editor') !== 'off'))
   const setProMode = (on: boolean) => {
@@ -590,7 +601,11 @@ export function EditorShell({
     try { window.localStorage.setItem('shortcut:pro-editor', on ? 'on' : 'off') } catch { /* private mode */ }
     if (on && PRO_HIDE.includes(tool)) setTool('effects')
   }
-  const [tool, setTool] = useState<Tool>(openTool ?? (isProEdit ? 'effects' : 'subedit'))
+  // Simple Pro mode (spec 008, user 21 Dec 2026: "no learning curve"): a real Pro edit in the Pro editor — one video
+  // view, no format bar, no output column, no tour, its few tools by the names a creator uses. "All tools" leaves it.
+  const simple = proMode && isSimplePro({ title: (savedClip as { title?: string | null }).title, chat: proChat })
+  // (Simple Pro mode opens on Words, its first tool: fixing a caption is the commonest change)
+  const [tool, setTool] = useState<Tool>(openTool ?? (simple ? 'captions' : isProEdit ? 'effects' : 'subedit'))
   // The Transition tiles' two pictures of this clip (a quarter and two thirds in), read in the background soon
   // after the editor opens — not when the tool opens, which showed blank tiles for a moment (user, 2026-10-31).
   // (a second and a half in, so the preview's own video loads first; at once if Transitions opens before that)
@@ -773,7 +788,7 @@ export function EditorShell({
   // First-time tour: opens once the page has settled; the header's "?" replays it
   const [tourOpen, setTourOpen] = useState(false)
   useEffect(() => {
-    if (hasSeenEditorTour()) return
+    if (hasSeenEditorTour() || simple) return   // (Simple Pro mode: straight to the video — the "?" still plays it)
     const t = setTimeout(() => setTourOpen(true), 900)
     return () => clearTimeout(t)
   }, [])
@@ -833,6 +848,8 @@ export function EditorShell({
     return () => { live = false }
   }, [savedClip.id])
   const hookVideoIdsRef = useRef<Set<string>>(new Set())
+  /** (spec 013) each hook look's own sound effects, by its video id */
+  const hookSoundsRef = useRef<Record<string, NonNullable<HookItem['sounds']>>>({})
   // (the inserted videos' players, made further down: hooksReady gets the hook at the start ready with them)
   const brollSourceRef = useRef<{ prepare(seg: SegmentLocal): void } | null>(null)
   // (the hook ids arrive after the clip's parts: "is a hook at the start" is asked again when they do)
@@ -842,6 +859,8 @@ export function EditorShell({
     // (each look of a hook is a video of its own: any of them can be the one at the start)
     const vids = hooks.flatMap(h => (h.looks?.length ? h.looks : [{ video_id: h.hook_video_id!, url: h.url!, duration_ms: h.duration_ms }]))
     hookVideoIdsRef.current = new Set(vids.map(v => v.video_id))
+    // (spec 013) each look's own sound effects, for "Back to the hook's own sounds"
+    hookSoundsRef.current = Object.fromEntries(hooks.flatMap(h => (h.looks ?? []).filter(l => l.sounds?.length).map(l => [l.video_id, l.sounds!])))
     setHookIdsKey([...hookVideoIdsRef.current].sort().join(','))
     // Each load signs a new link: a hook already playable keeps the one it has (a new src reloads the
     // video, and one playing in the preview stalled on it)
@@ -886,6 +905,47 @@ export function EditorShell({
       updateSegment(seg.id, { crop_boxes: seg.crop_boxes.map(b => (b.source_video_id === videoId && b.graphic ? { ...b, graphic: g } : b)) })
     }
   }
+  /** Simple Pro mode: the picked card / words on the video taken out; back to the list. (Not a split-screen or
+   *  full-screen one: the speaker is drawn inside those and the video under them isn't meant to be seen — sceneShape) */
+  function removePickedGraphic() {
+    if (activeOverlayId && overlays.some(o => o.id === activeOverlayId && o.graphic)) askDeleteOverlay(activeOverlayId)
+    setActiveOverlayId(null); setSceneGraphicId(null)
+    openSettings('effects')
+  }
+  /** Simple Pro mode: a click on the picture (not on a card or a caption) picks what shows there — a split-screen /
+   *  full-screen graphic, else a B-roll */
+  function pickSceneOnVideo() {
+    const t = usePlayerStore.getState().currentTimeMs
+    const sg = sceneAt(sceneGraphics, segments, t)
+    if (sg) { setActiveOverlayId(null); setSceneGraphicId(sg.videoId); openSettings('graphic'); return }
+    const b = brollAt(brollList, t)
+    if (b) { setBrollPick(b.ids[0]); openSettings('media') }
+  }
+  // Simple Pro mode's B-roll (spec 008 stage 5): the Pro edit's B-roll shots, one clip cut in parts as one
+  const [brollPick, setBrollPick] = useState<string | null>(null)
+  /** What to search stock for: the words said while it shows */
+  function brollSuggestion(item: BrollItem) {
+    return wordLines.filter(l => l.endMs > item.start_ms && l.startMs < item.end_ms).map(l => l.text).join(' ').split(/\s+/).slice(0, 6).join(' ')
+  }
+  function lockedBroll(item: BrollItem) { return item.ids.some(id => blocked({ kind: 'broll', id })) }
+  /** A B-roll taken out: all its parts — the speaker shows there again (the video under B-roll is the speaker) */
+  function removeBrollItem(item: BrollItem) {
+    if (lockedBroll(item)) return
+    for (const id of item.ids) removeBroll(id)
+    setBrollPick(null)
+  }
+  /** A B-roll playing another clip from its start, on through its parts; a shorter clip ends it early */
+  function swapBrollItem(item: BrollItem, videoId: string, clipMs: number | null) {
+    if (lockedBroll(item)) throw new Error('This part of the video is locked. Unlock it on the timeline first.')
+    const segs = useEditorStore.getState().segments
+    for (const p of partsAfterSwap(item, swapLength(item.end_ms - item.start_ms, clipMs))) {
+      const seg = segs.find(s => s.id === p.id)
+      if (!seg) continue
+      if (p.end_ms == null) { removeBroll(p.id); continue }
+      updateBoxSource(p.id, seg.crop_boxes[0].id, videoId, p.offset_ms)
+      if (p.end_ms < seg.end_ms) retimeShot(p.id, seg.start_ms, p.end_ms, false)
+    }
+  }
   /** A graphic from the list (Effects: in this video) picked: the playhead goes there, it opens in the Graphic panel */
   function pickGraphic(item: { kind: 'overlay' | 'scene'; id: string; start_ms: number; end_ms: number }) {
     pause(); seekToMs(item.start_ms + Math.min(700, (item.end_ms - item.start_ms) / 2))
@@ -893,6 +953,7 @@ export function EditorShell({
     else { setActiveOverlayId(null); setSceneGraphicId(item.id); openSettings('graphic') }
   }
   const shots = useMemo(() => segments.filter(s => isShot(s, mainVideoId)).sort((a, b) => a.start_ms - b.start_ms), [segments, mainVideoId])
+  const brollList = useMemo(() => (simple ? brollItems(shots).map(i => ({ ...i, url: videoUrls[i.videoId] })) : []), [simple, shots, videoUrls])
   const playParts = useMemo(() => flattenShots(segments, mainVideoId, false, belowRows, rawClip.start_ms), [segments, mainVideoId, belowRows, rawClip.start_ms])
   /** The gaps deleted parts left in the main row (timeline ms): no captions there */
   // (but where a part of the main video on a row plays there, its words are heard: the room the
@@ -1012,7 +1073,8 @@ export function EditorShell({
   }
   // (with videos put in between, the clip's clock runs the added videos: the main video waits during one)
   const brollSource = useBrollSources(videoRef, clip.start_ms, id => videoLibraryRef.current[id]?.url, mainVideoId, videoToTimeline,
-    hasInserts || hasFreeze || pieces.some(p => p.hold != null) ? () => ({ ms: liveTime.get(), playing: usePlayerStore.getState().playing }) : undefined)
+    hasInserts || hasFreeze || pieces.some(p => p.hold != null) ? () => ({ ms: liveTime.get(), playing: usePlayerStore.getState().playing }) : undefined,
+    true)   // (21 Dec) a video that never shows a picture is made again (this is the desktop editor; phones: EditorShellMobile)
   brollSourceRef.current = brollSource
   heldPlayedRef.current = id => {
     const seg = useEditorStore.getState().segments.find(s => s.id === id)
@@ -1061,6 +1123,13 @@ export function EditorShell({
   // picked for, by its id — kept in the clip's note (the save reads the ref, so it is always the latest)
   const [aiBrolls, setAiBrollsState] = useState<Record<string, AiBrollInfo>>(() => cleanAiBrolls((savedClip as unknown as { layers?: { aiBrolls?: unknown } | null }).layers?.aiBrolls))
   const aiBrollsRef = useRef(aiBrolls)
+  // (spec 013) The hook's sound effects in the clip: ordinary sounds on the timeline, each tagged as the hook's (sound
+  // id → which hook, which effect, the engine's own file), kept in the clip's note like the AI B-rolls
+  const [hookSoundTags, setHookSoundTagsState] = useState<Record<string, HookSoundTag>>(() => savedHookSounds((savedClip as unknown as { layers?: unknown }).layers))
+  const hookSoundTagsRef = useRef(hookSoundTags)
+  const setHookSoundTags = (f: (prev: Record<string, HookSoundTag>) => Record<string, HookSoundTag>) => {
+    hookSoundTagsRef.current = f(hookSoundTagsRef.current); setHookSoundTagsState(hookSoundTagsRef.current)
+  }
   const setAiBrolls = (next: Record<string, AiBrollInfo>) => { aiBrollsRef.current = next; setAiBrollsState(next) }
   // The export's problem (user, 2026-11-12): what failed (title), why in plain words (detail: friendlyError —
   // never the server's raw text) and what Try again does
@@ -1371,6 +1440,27 @@ export function EditorShell({
   const sectionListRef = useRef<HTMLDivElement>(null)
   // Picking a photo, text or music (timeline, preview or its panel) opens its settings on the left
   const openSettings = (t: Tool) => { setTool(t); toggleOptions(true) }
+  // Simple Pro mode's Words (spec 008 stage 3): the Pro edit's captions, line by line
+  const [wordsFocus, setWordsFocus] = useState<WordsFocus>(null)
+  /** Simple Pro mode: a caption clicked (video or timeline) opens Words with the cursor in its line, not the Graphic
+   *  panel's pieces; false when it is not a caption (or not Simple mode) */
+  function pickCaption(id: string): boolean {
+    if (!simple) return false
+    const o = useMediaStore.getState().overlays.find(x => x.id === id)
+    if (!o || !isCaptionGraphic(o.graphic)) return false
+    const lines = proCaptionLines([o]), t = usePlayerStore.getState().currentTimeMs
+    const l = lineAt(lines, t) ?? lines.find(x => x.startMs >= t) ?? lines[lines.length - 1]
+    if (l) setWordsFocus(f => ({ overlayId: l.overlayId, phrase: l.phrase, n: (f?.n ?? 0) + 1 }))
+    setActiveOverlayId(null); setSceneGraphicId(null)
+    openSettings('captions')
+    return true
+  }
+  /** A caption line retyped in Words: its graphic gets the words, each keeping its time; drawn again at export */
+  function setCaptionText(l: CaptionLine, text: string) {
+    const o = useMediaStore.getState().overlays.find(x => x.id === l.overlayId)
+    if (!o?.graphic || blocked({ kind: 'photo', id: o.id })) return
+    updateOverlay(o.id, { graphic: setLineText(o.graphic, l.phrase, text) })
+  }
   // Media: the library (Import ▸ Media, or Library = stock footage), and the item whose settings
   // are open over it (picked on the timeline, or just added)
   const [mediaSection, setMediaSection] = useState<MediaSection>('media')
@@ -1384,6 +1474,7 @@ export function EditorShell({
   // picked last (they used to act on an earlier pick that was still held: bug #5)
   /** A photo picked (timeline, preview): selected — moved, resized and turned on the preview, trimmed on the timeline (no settings page) */
   function pickPhoto(id: string, _open = true) {
+    if (pickCaption(id)) return
     setActiveOverlayId(id); setActiveTextOverlayId(null); setPickedSegIdState(null); setPickedMusicId(null); setLastPick('overlay'); setSceneGraphicId(null)
     // (a pro edit's graphic: its words and colours open beside it)
     if (useMediaStore.getState().overlays.find(o => o.id === id)?.graphic) openSettings('graphic')
@@ -1831,11 +1922,12 @@ export function EditorShell({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           segments: saved.rows,
-          layers: withAiBrolls(withExportMark(withGroupsSaved(withCaptionParts(withLanes(saved.layers, [...overlays, ...textOverlays, ...audioTracks], belowRowsRef.current), useCaptionStore.getState().captionParts),
+          layers: withHookSounds(withAiBrolls(withExportMark(withGroupsSaved(withCaptionParts(withLanes(saved.layers, [...overlays, ...textOverlays, ...audioTracks], belowRowsRef.current), useCaptionStore.getState().captionParts),
             cleanGroups(useGroupStore.getState().groups, id => editor.segments.some(s => s.id === id) || [...overlays, ...textOverlays, ...audioTracks].some(x => x.id === id))),
             editedSinceExportRef.current),
             // (only those still in the clip: a B-roll part or a photo)
             aiBrollsRef.current, id => segments.some(s => s.id === id && isShot(s, mainVideoId)) || overlays.some(o => o.id === id)),
+            hookSoundTagsRef.current, audioTracks),
           captionStyle, textOverlays, audioTracks, transitions, filters,
           // A photo on a higher track is drawn over one on a lower track (the export orders photos by z_index)
           overlays: overlays.map(o => (o.type === 'image' && o.track != null ? { ...o, z_index: o.track + 1 } : o)),
@@ -2037,6 +2129,37 @@ export function EditorShell({
     await handleSave()
     handleRetranscribe('unknown')
   }
+  // (22 Dec, user) "Get captions + make hook" (Hook panel, a clip with no captions): the captions first, then the hook
+  // by itself, with the Hook panel opened again for it. Kept here, not in the panel, so it still follows when another
+  // tool is open meanwhile; a page closed meanwhile forgets it (the captions finish, the hook waits for its button)
+  const [hookAfterCaptions, setHookAfterCaptions] = useState(false)
+  const [hookStartToken, setHookStartToken] = useState(0)
+  const [hookCaptionsError, setHookCaptionsError] = useState<string | null>(null)
+  // (those captions are ready and their hook hasn't started yet: the panel says "Captions are ready.")
+  const [hookCaptionsMade, setHookCaptionsMade] = useState(false)
+  const hookCaptionsSeenBusy = useRef(false)
+  const captionsBusyNow = transcribing || retranscribing
+  useEffect(() => {
+    if (!hookAfterCaptions) return
+    if (captionsBusyNow) { hookCaptionsSeenBusy.current = true; return }
+    if (!hookCaptionsSeenBusy.current) return
+    hookCaptionsSeenBusy.current = false
+    setHookAfterCaptions(false)
+    // (failed, or finished with no words: no hook, so none is charged)
+    // (spec 012, M2: words nearby but none inside the clip = no speech, never a hook the server then refuses)
+    const next = afterCaptions({ error: retranscribeError, hasWords: clipHasWords(words) })
+    if (!next.start) { setHookCaptionsError(next.message); return }
+    setHookCaptionsMade(true)
+    setHookStartToken(t => t + 1)
+    setTool('hook'); toggleOptions(true)
+  }, [hookAfterCaptions, captionsBusyNow, words, retranscribeError]) // eslint-disable-line react-hooks/exhaustive-deps
+  // (the clip has captions now, made here or anywhere else: an old "captions failed" line goes)
+  useEffect(() => { if (clipHasWords(words) && hookCaptionsError) setHookCaptionsError(null) }, [words, hookCaptionsError]) // eslint-disable-line react-hooks/exhaustive-deps
+  function captionsThenHook() {
+    if (captionsBusyNow || isFreePlan || hookAfterCaptions) return
+    setHookCaptionsError(null); hookCaptionsSeenBusy.current = false; setHookAfterCaptions(true)
+    setShowCaptions(true); setRetranscribeError(null); void makeCaptions()
+  }
   /** Captions on or off. Nothing is read until Get captions is pressed: it costs credits, so the price comes first */
   function turnCaptions(on: boolean) {
     setShowCaptions(on)
@@ -2145,7 +2268,7 @@ export function EditorShell({
           if (retranscribeRunRef.current !== run) return
           const res = await fetch(`/api/transcribe/words?video_id=${videoId}&since=${encodeURIComponent(queuedAt)}${jobId ? `&job=${jobId}` : ''}${wordsWindowQuery}`)
           if (res.ok) {
-            const { words: newWords, failed, place } = await res.json()
+            const { words: newWords, failed, place, done } = await res.json()
             // Waiting its turn (many people making captions at once): say where it is in line
             setRetranscribePlace(typeof place === 'number' ? place : null)
             if (newWords && newWords.length > 0) {
@@ -2159,6 +2282,8 @@ export function EditorShell({
               refreshCredits()
               return
             }
+            // (23 Dec, spec 012) it finished and found no words: the clip has no speech, so stop waiting
+            if (done) { stopTimer(); setRetranscribing(false); refreshCredits(); return }
           }
         }
         stopTimer(); setRetranscribing(false)
@@ -4655,6 +4780,13 @@ export function EditorShell({
   const hookInClip = (segs = useEditorStore.getState().segments) =>
     segs.find(x => x.start_ms <= 1 && isInsert(x, mainVideoId) && hookVideoIdsRef.current.has(x.crop_boxes[0]?.source_video_id ?? '')) ?? null
   const hookInClipVideoId = useMemo(() => hookInClip(storeSegments)?.crop_boxes[0]?.source_video_id ?? null, [storeSegments, hooksOn, hookIdsKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  /** (spec 013) The Hook panel's list of the hook in the clip's sound effects; changed: one was changed or removed */
+  const hookSounds = useMemo(() => {
+    const rows = hookSoundRows(audioTracks, hookSoundTags, hookInClipVideoId)
+    const own = hookInClipVideoId ? hookSoundsRef.current[hookInClipVideoId] ?? [] : []
+    const missing = hookInClipVideoId ? missingHookSounds(own, hookInClipVideoId, audioTracks, hookSoundTags).length : 0
+    return { rows, changed: rows.some(r => r.changed) || missing > 0 }
+  }, [audioTracks, hookSoundTags, hookInClipVideoId, hookIdsKey])
   /** A hook put first, once the one it replaces has gone (the clip's length is read again after) */
   const pendingHookRef = useRef<HookItem | null>(null)
   function putHookFirst(h: HookItem) {
@@ -4674,7 +4806,16 @@ export function EditorShell({
     }
     // (in the script picked in the Hook panel: Native or Hybrid; by default the captions' own, 14 Dec)
     if (id && h.title?.text) addHookTitle(hookTitleIn(h.title, hookTitleScript), h.duration_ms)
+    // (spec 013) its sound effects, each an ordinary sound at its spot (a hook made before 23 Dec has them inside it);
+    // (24 Dec) the hook itself has no list when it comes straight from Make hook: its look's
+    if (id) addHookSounds(h.hook_video_id, soundsOfHookGoingIn(h))
     seekAfterInsertRef.current = 0
+    // (21 Dec) its first picture got ready now that it IS at the start: hooksReady asked before the hook was put in
+    // (no hook at the start then, so nothing was readied) and the big preview stayed black until a refresh
+    if (id) requestAnimationFrame(() => {
+      const seg = hookInClip()
+      if (seg && !usePlayerStore.getState().playing) brollSourceRef.current?.prepare(seg)
+    })
   }
   /**
    * The hook's title (14 Dec), over the hook for its whole length: an ordinary text, so the user edits, moves or
@@ -4722,6 +4863,51 @@ export function EditorShell({
   function removeHook() {
     const was = hookInClip()
     if (was) removeInsert(was.id)
+  }
+  /** (spec 013) The hook's effects (or those of them given) put on the clip as sounds, tagged as the hook's */
+  function addHookSounds(hookVideoId: string, sounds: NonNullable<HookItem['sounds']>) {
+    const pieces = hookSoundPieces(sounds, { clipId: clip.id, hookVideoId, startMs: 0, newId: () => crypto.randomUUID() })
+    if (!pieces.length) return
+    const urls = new Map(sounds.map(s => [s.storage_path, s.url]))
+    setAudioTracks(prev => [...prev, ...pieces.map(p => p.track)])
+    setMusicUrls(m => ({ ...m, ...Object.fromEntries(pieces.map(p => [p.track.id, urls.get(p.track.storage_path) ?? ''])) }))
+    setHookSoundTags(prev => ({ ...prev, ...Object.fromEntries(pieces.map(p => [p.track.id, p.tag])) }))
+  }
+  /** Change: a library sound in its place (the same spot, the effect's level, at most the effect's length) */
+  async function changeHookSound(id: string, item: SoundItem) {
+    const tag = hookSoundTagsRef.current[id]
+    const t = useMediaStore.getState().audioTracks.find(x => x.id === id)
+    if (!tag || !t) return
+    if (blocked({ kind: 'music', id })) throw new Error('This sound is locked. Unlock it on the timeline first.')
+    const res = await fetch('/api/audio/library/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: item.id }) })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data.error ?? 'That sound could not be added. Try again.')
+    // (a new id, as a changed song: its player and length are read again)
+    const nid = crypto.randomUUID()
+    const next = { ...useSoundFor(t, tag, { storage_path: data.storage_path, ms: Math.round(item.seconds * 1000) }), id: nid }
+    setAudioTracks(prev => prev.map(x => (x.id === id ? next : x)))
+    if (data.url) setMusicUrls(m => ({ ...m, [nid]: data.url }))
+    // (the old one's tag is kept: an undo brings that sound back as the hook's; the save keeps only those in the clip)
+    setHookSoundTags(prev => ({ ...prev, [nid]: tag }))
+  }
+  function removeHookSound(id: string) {
+    if (blocked({ kind: 'music', id })) { notifyLocked('This sound is locked. Unlock it on the timeline first.'); return }
+    setAudioTracks(prev => prev.filter(x => x.id !== id))   // (its tag stays for an undo)
+  }
+  /** Back to the hook's own sounds: each changed one gets the engine's file again, the removed ones come back */
+  function ownHookSounds() {
+    const vid = hookInClipVideoId
+    if (!vid) return
+    const tags = hookSoundTagsRef.current
+    const own = hookSoundsRef.current[vid] ?? []
+    const urls = new Map(own.map(s => [s.storage_path, s.url]))
+    const mine = useMediaStore.getState().audioTracks.filter(t => tags[t.id]?.hook === vid && t.storage_path !== tags[t.id].own && !blocked({ kind: 'music', id: t.id }))
+    const fresh = new Map(mine.map(t => [t.id, crypto.randomUUID()]))
+    setAudioTracks(prev => prev.map(t => (fresh.has(t.id) ? { ...ownSoundFor(t, tags[t.id]), id: fresh.get(t.id)! } : t)))
+    setMusicUrls(m => ({ ...m, ...Object.fromEntries(mine.map(t => [fresh.get(t.id)!, urls.get(tags[t.id].own) ?? ''])) }))
+    setHookSoundTags(prev => ({ ...prev, ...Object.fromEntries([...fresh].map(([was, now]) => [now, prev[was]])) }))
+    // (read again: the changed ones now have new ids and tags)
+    addHookSounds(vid, missingHookSounds(own, vid, useMediaStore.getState().audioTracks, hookSoundTagsRef.current) as NonNullable<HookItem['sounds']>)
   }
   function removeInsert(segId: string) {
     const editor = useEditorStore.getState(), media = useMediaStore.getState()
@@ -6450,6 +6636,8 @@ export function EditorShell({
   }
   /** A video on top picked (on its lane, in a list): Hide / Mute / Lock, Trim and Delete act on it (its ends trim it on the timeline). The section under it is not picked. */
   function pickShot(id: string, _open = false) {
+    // (Simple Pro mode: a B-roll picked on the timeline opens in B-roll)
+    if (simple) { const it = brollList.find(i => i.ids.includes(id)); if (it) { setBrollPick(it.ids[0]); openSettings('media'); return } }
     setPickedSegId(id)
   }
 
@@ -6584,6 +6772,8 @@ export function EditorShell({
   }
   /** What is being added (`s<index>`) or swapped (an id) */
   const [aiBusy, setAiBusy] = useState<string | null>(null)
+  /** What the busy shot is doing, in words (Make again takes about a minute) */
+  const [aiBusyLabel, setAiBusyLabel] = useState<string | null>(null)
   // The AI B-rolls still in the clip, where they show now (moved or trimmed since, perhaps)
   const aiInClip = useMemo<AiBrollInClip[]>(() => Object.entries(aiBrolls).flatMap(([id, info]) => {
     const shot = shots.find(s => s.id === id)
@@ -6640,7 +6830,8 @@ export function EditorShell({
       }])
       return id
     }
-    const videoId = await importStock(c)
+    // (an AI picture made for the clip is already the user's own video: "ai:<its id>")
+    const videoId = isAiAlt(c) ? c.ref.slice(3) : await importStock(c)
     return placeBroll(videoId, start, end, 'broll', freeTrack(start, end), 0, brollView(c.width, c.height, focusX))
   }
 
@@ -6680,7 +6871,7 @@ export function EditorShell({
     try {
       const info: AiBrollInfo = { ...b.info, kind: c.kind === 'photo' ? 'photo' : 'video', at: alt }
       if (c.kind !== 'photo' && shot) {
-        const videoId = await importStock(c)
+        const videoId = isAiAlt(c) ? c.ref.slice(3) : await importStock(c)
         const box = useEditorStore.getState().segments.find(s => s.id === b.id)?.crop_boxes[0]
         if (box) updateBoxSource(b.id, box.id, videoId, 0)
         setAiBrolls({ ...aiBrollsRef.current, [b.id]: info })
@@ -6698,6 +6889,7 @@ export function EditorShell({
         setAiBrolls({ ...rest, [id]: info })
       }
       syncCredits()
+      logAiBroll('swap', b, { to: c.ref })
     } catch (e) {
       notifyLocked(e instanceof Error ? e.message : c.kind === 'photo' ? 'Could not add that photo' : 'Could not add that video')
     } finally {
@@ -6705,7 +6897,116 @@ export function EditorShell({
     }
   }
 
-  function removeAiBroll(b: AiBrollInClip) {
+  /** One swap, Make again, removal, own photo or stock search, with why: what teaches the B-roll planner (never blocks the edit) */
+  function logAiBroll(action: 'swap' | 'remake' | 'remove' | 'own' | 'find_stock', b: AiBrollInClip, extra: { to?: string; reason?: string | null; note?: string } = {}) {
+    const i = b.info
+    void fetch(`/api/clips/${clip.id}/ai-brolls/feedback`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action, reason: extra.reason ?? undefined, note: extra.note || undefined,
+        shot: { said: i.said, idea: i.idea, source: i.source, shot_kind: i.shot_kind, prompt: i.prompt, from: i.alts[i.at]?.ref, to: extra.to, start_ms: b.start_ms },
+      }),
+    }).catch(() => { /* a lost note never matters to the edit */ })
+  }
+
+  /** Find stock: our free libraries searched for this moment; what is found joins the shot's options (Swap) */
+  async function findStockForAiBroll(b: AiBrollInClip) {
+    if (aiBusy) return
+    setAiBusy(b.id); setAiBusyLabel('Searching stock…')
+    try {
+      const res = await fetch(`/api/clips/${clip.id}/ai-brolls/stock`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ queries: b.info.queries, subject: b.info.subject, photo: b.info.photo, indian: true }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error ?? 'Could not search stock right now')
+      const found = (Array.isArray(data.alts) ? data.alts : []) as AiBrollInfo['alts']
+      const now = aiBrollsRef.current[b.id]
+      if (!now) return
+      const have = new Set(now.alts.map(a => a.ref))
+      const alts = [...now.alts, ...found.filter(a => !have.has(a.ref))].slice(0, 24)
+      if (alts.length === now.alts.length) notifyLocked('No other stock found for this moment')
+      setAiBrolls({ ...aiBrollsRef.current, [b.id]: { ...now, alts } })
+      logAiBroll('find_stock', b)
+    } catch (e) {
+      notifyLocked(e instanceof Error ? e.message : 'Could not search stock right now')
+    } finally {
+      setAiBusy(null); setAiBusyLabel(null)
+    }
+  }
+
+  /** Make again: a new AI picture for this moment (with the creator's note), made by the worker, then swapped in */
+  async function remakeAiBroll(b: AiBrollInClip, note: string) {
+    if (aiBusy) return
+    const i = b.info
+    setAiBusy(b.id); setAiBusyLabel('Making a new picture… about a minute')
+    let made: AiBrollInfo['alts'][number] | null = null
+    try {
+      const res = await fetch(`/api/clips/${clip.id}/ai-brolls/remake`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          part_id: b.id, note,
+          shot: { said: i.said, idea: i.idea, feeling: i.feeling, subject: i.subject, shot_kind: i.shot_kind, prompt: i.prompt, length_ms: b.end_ms - b.start_ms },
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error ?? 'Could not make a new picture right now')
+      logAiBroll('remake', b, { note })
+      // (the worker takes about a minute; asked every 4 s for up to 5 minutes)
+      for (let k = 0; k < 75; k++) {
+        await new Promise(r => setTimeout(r, 4000))
+        const st = await fetch(`/api/clips/${clip.id}/ai-brolls/remake?id=${data.id}`).then(r => r.json()).catch(() => null)
+        if (st?.status === 'failed') throw new Error(st.message ?? 'Could not make a new picture right now')
+        if (st?.status === 'done' && st.video_id) {
+          made = { ref: `ai:${st.video_id}`, provider: 'ai', title: String(st.prompt ?? i.idea ?? '').slice(0, 300), thumb: '', preview: '', url: '', width: 1080, height: 1920, duration: (b.end_ms - b.start_ms) / 1000 }
+          break
+        }
+      }
+      if (!made) throw new Error('The new picture is taking too long. Try Make again later.')
+    } catch (e) {
+      notifyLocked(e instanceof Error ? e.message : 'Could not make a new picture right now')
+    } finally {
+      setAiBusy(null); setAiBusyLabel(null)
+    }
+    if (!made) return
+    // the new picture joins the shot's options and is swapped in
+    const now = aiBrollsRef.current[b.id]
+    if (!now) return
+    const info: AiBrollInfo = { ...now, alts: [...now.alts, made].slice(-24), source: 'ai picture', prompt: made.title }
+    setAiBrolls({ ...aiBrollsRef.current, [b.id]: info })
+    await swapAiBroll({ ...b, info }, info.alts.length - 1)
+  }
+
+  /** Use my own: a photo of the creator's, full screen over this moment, in place of the shot */
+  async function ownAiBroll(b: AiBrollInClip, file: File) {
+    if (aiBusy) return
+    const shot = isAiShot(b.id)
+    if (blocked(shot ? { kind: 'broll', id: b.id } : { kind: 'photo', id: b.id })) return
+    setAiBusy(b.id); setAiBusyLabel('Adding your photo…')
+    try {
+      const data = await uploadPhotoFile(file)
+      const id = crypto.randomUUID()
+      setOverlays(prev => [...prev, {
+        id, clip_id: clip.id, type: 'image' as const, storage_path: data.storage_path, preview_url: data.preview_url || undefined,
+        source_video_id: null, source_offset_ms: 0, x: 0, y: 0, w: 1, h: 1, start_ms: b.start_ms, end_ms: b.end_ms, z_index: 0,
+        created_at: new Date().toISOString(),
+      }])
+      if (shot) removeBrollShot(b.id)
+      else deleteOverlay(b.id)
+      // (the creator's own photo: no longer an AI B-roll, nothing to credit)
+      const { [b.id]: _was, ...rest } = aiBrollsRef.current // eslint-disable-line @typescript-eslint/no-unused-vars
+      setAiBrolls(rest)
+      syncCredits()
+      logAiBroll('own', b)
+      loadLibrary()
+    } catch (e) {
+      notifyLocked(e instanceof Error ? e.message : 'Could not add your photo')
+    } finally {
+      setAiBusy(null); setAiBusyLabel(null)
+    }
+  }
+
+  function removeAiBroll(b: AiBrollInClip, reason: string | null = null) {
     if (isAiShot(b.id)) {
       if (blocked({ kind: 'broll', id: b.id })) return
       removeBroll(b.id)
@@ -6717,6 +7018,7 @@ export function EditorShell({
     const { [b.id]: _was, ...rest } = aiBrollsRef.current // eslint-disable-line @typescript-eslint/no-unused-vars
     setAiBrolls(rest)
     syncCredits()
+    logAiBroll('remove', b, { reason })
   }
 
   function selectAiBroll(b: AiBrollInClip) {
@@ -7605,7 +7907,7 @@ export function EditorShell({
           </a>
           <SpinningBorderButton onClick={askRender} aria-label="Export again with your latest edits"
             className="ed-export rounded-[10px]" surfaceClassName="gap-1.5 h-8 px-3.5 text-xs font-bold">
-            <ExportIcon /> Export again{exportPrice}
+            <ExportIcon /> {simple ? 'Download again' : 'Export again'}{exportPrice}
           </SpinningBorderButton>
         </>
       ) : hasOutput ? (
@@ -7635,7 +7937,7 @@ export function EditorShell({
           data-pressed={exportPress || undefined}
           className="ed-export rounded-[10px]"
           surfaceClassName="gap-1.5 h-8 px-3.5 text-xs font-bold">
-          <ExportIcon /> Export{exportPrice}
+          <ExportIcon /> {simple ? 'Download' : 'Export'}{exportPrice}
         </SpinningBorderButton>
       )}
     </div>
@@ -7822,7 +8124,65 @@ export function EditorShell({
     editVersionRef.current++
     latestHandleSaveRef.current()
   }
-  const activeTool = TOOLS.find(t => t.id === tool)!
+  const toolDef = TOOLS.find(t => t.id === tool)!
+  // (Simple Pro mode: the panel is named as its rail button is)
+  const activeTool = simple && simpleLabel(tool) ? { ...toolDef, label: simpleLabel(tool)!, title: simpleLabel(tool)!, hint: simpleHint(tool) ?? toolDef.hint } : toolDef
+  const wordLines = useMemo(() => (simple ? proCaptionLines(overlays) : []), [simple, overlays])
+  // Simple Pro mode's timeline: one row each for words, graphics, B-roll and music
+  const simpleRows = useMemo((): SimpleRow[] => (!simple ? [] : [
+    { id: 'words', label: 'Words', blocks: wordLines.map(l => ({ key: `${l.overlayId}:${l.phrase}`, start: l.startMs, end: l.endMs, label: l.text })) },
+    { id: 'graphics', label: 'Graphics', blocks: [
+      ...overlays.filter(o => o.graphic?.spec && !o.hidden && !isCaptionGraphic(o.graphic)).map(o => ({ key: `o:${o.id}`, start: o.start_ms, end: o.end_ms, label: graphicName(o.graphic!.spec) })),
+      ...sceneGraphics.map(sg => ({ key: `s:${sg.videoId}`, start: sg.start_ms, end: sg.end_ms, label: graphicName(sg.graphic.spec) })),
+    ] },
+    { id: 'broll', label: 'B-roll', blocks: brollList.map(b => ({ key: b.ids[0], start: b.start_ms, end: b.end_ms, label: `B-roll ${b.n}` })) },
+    ...(() => {
+      // (the song under the video, and the short sound effects at the graphics: rows of their own)
+      const tracks = audioTracks.map(t => ({ t, end: t.end_ms ?? Math.min(clipLengthMs, t.start_ms + (musicDurations[t.id] ?? clipLengthMs)) }))
+      const music = tracks.filter(x => audioKind(x.end - x.t.start_ms) === 'music'), sounds = tracks.filter(x => audioKind(x.end - x.t.start_ms) === 'sound')
+      return [
+        { id: 'music' as const, label: 'Music', blocks: music.map(x => ({ key: x.t.id, start: x.t.start_ms, end: x.end, label: 'Music' })) },
+        ...(sounds.length ? [{ id: 'sounds' as const, label: 'Sounds', blocks: sounds.map(x => ({ key: x.t.id, start: x.t.start_ms, end: x.end, label: soundName(x.t.storage_path) })) }] : []),
+      ]
+    })(),
+  ]), [simple, wordLines, overlays, sceneGraphics, brollList, audioTracks, musicDurations, clipLengthMs])
+  // Simple Pro mode's Music (spec 008 stage 6): the song under the video and the short sound effects
+  const simpleAudio = useMemo(() => {
+    if (!simple) return { song: null, sounds: [] as AudioTrack[] }
+    const own = audioTracks.filter(t => !isMainAudio(t) && !isVoiceTrack(t))
+    const len = (t: AudioTrack) => (t.end_ms ?? Math.min(clipLengthMs, t.start_ms + (musicDurations[t.id] ?? clipLengthMs))) - t.start_ms
+    return { song: own.find(t => audioKind(len(t)) === 'music') ?? null, sounds: own.filter(t => audioKind(len(t)) === 'sound') }
+  }, [simple, audioTracks, musicDurations, clipLengthMs])
+  function patchTracks(ids: string[], patch: (t: AudioTrack) => Partial<AudioTrack>) {
+    const ok = ids.filter(id => !blocked({ kind: 'music', id }))
+    if (ok.length) setAudioTracks(prev => prev.map(t => (ok.includes(t.id) ? { ...t, ...patch(t) } : t)))
+  }
+  /** A song from the library under the video: in the old song's place (its time, level, fades), else from the start */
+  async function useLibrarySong(item: SoundItem) {
+    const res = await fetch('/api/audio/library/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: item.id }) })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data.error ?? 'That song could not be added. Try again.')
+    const old = simpleAudio.song
+    if (!old) { addStoredMusic(data.storage_path, data.url ?? null, 0); return }
+    if (blocked({ kind: 'music', id: old.id })) throw new Error('The music is locked. Unlock it on the timeline first.')
+    const id = crypto.randomUUID()
+    setAudioTracks(prev => prev.flatMap(t => (t.id === old.id ? [{ ...t, id, storage_path: data.storage_path, offset_ms: 0, muted: false }] : [t])))
+    if (data.url) setMusicUrls(m => ({ ...m, [id]: data.url }))
+  }
+  /** A block on the Simple timeline clicked: it opens in its panel, the playhead on it */
+  function pickSimpleBlock(row: SimpleRowId, key: string, b: SimpleBlock) {
+    pause()
+    if (row === 'words') {
+      const l = wordLines.find(x => `${x.overlayId}:${x.phrase}` === key)
+      if (!l) return
+      seekToMs(l.fullMs); setActiveOverlayId(null); setSceneGraphicId(null)
+      setWordsFocus(f => ({ overlayId: l.overlayId, phrase: l.phrase, n: (f?.n ?? 0) + 1 })); openSettings('captions')
+    } else if (row === 'graphics') {
+      pickGraphic({ kind: key.startsWith('s:') ? 'scene' : 'overlay', id: key.slice(2), start_ms: b.start, end_ms: b.end })
+    } else if (row === 'broll') {
+      seekToMs(b.start + Math.min(500, (b.end - b.start) / 2)); setBrollPick(key); openSettings('media')
+    } else { seekToMs(b.start); openSettings('music') }   // (music and sounds: Stage 6's Music panel)
+  }
 
   /** A section picked: its card in the Format panel shows its contents (opened on a double tap on the timeline) */
   // A click anywhere outside the timeline's parts lets go of the picked part: on the page's empty
@@ -8489,6 +8849,14 @@ export function EditorShell({
 
         <div className="w-px h-6 shrink-0" style={{ background: 'rgb(var(--ed-fg) / 0.1)' }} />
 
+        {simple ? (
+          // (Simple Pro mode: one way back — to the chat the edit came from)
+          <a href={proChat ? `/pro-edit/${proChat.chatId}` : '/pro-edit'} onClick={e => leaveTo(e, proChat ? `/pro-edit/${proChat.chatId}` : '/pro-edit')}
+            data-back-to-chat className="shrink-0 flex items-center gap-1.5 text-sm font-semibold rounded-full px-3 py-1.5 transition-colors hover:bg-[rgb(var(--ed-fg)/0.08)]"
+            style={{ color: 'var(--ed-text)' }}>
+            <span aria-hidden="true">←</span> Back to chat
+          </a>
+        ) : (
         <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 min-w-0 text-sm">
           <a href="/dashboard" onClick={e => leaveTo(e, '/dashboard')}
             className="shrink-0 transition-colors hover:text-[var(--ed-text)]" style={{ color: 'rgb(var(--ed-fg) / 0.5)' }}>
@@ -8502,6 +8870,7 @@ export function EditorShell({
           <BreadcrumbChevron />
           <span aria-current="page" className="font-semibold text-[var(--ed-text)] shrink-0" title={clipTitle}>Editing board</span>
         </nav>
+        )}
         {isProEdit && (proMode ? (
           <span className="shrink-0 flex items-center gap-2" data-pro-editor="on">
             <span className="rounded-full px-3 py-1 text-xs font-semibold" style={{ background: 'rgb(200 255 0 / 0.14)', color: '#C8FF00', border: '1px solid rgb(200 255 0 / 0.5)' }}>✦ Pro editor</span>
@@ -8595,7 +8964,8 @@ export function EditorShell({
       <div className="ed-top flex flex-1 min-h-0 overflow-hidden">
 
         {/* Tool rail: always there, down the left (open or closed, the options panel sits beside it) */}
-        <ToolRail tool={tool} open={optionsOpen} hide={proMode ? PRO_HIDE : hooksOn ? undefined : HIDE_HOOK}
+        <ToolRail tool={simple && tool === 'graphic' ? 'effects' : tool} open={optionsOpen} hide={simple ? SIMPLE_HIDE : proMode ? PRO_HIDE : hooksOn ? undefined : HIDE_HOOK}
+          labels={simple ? SIMPLE_LABELS : undefined}
           onPick={id => {
             // (Brand kit pressed again while open: its workshop closes too, back to what was open before it)
             if (id === 'brand' && tool === 'brand') { closeKitStudio(); return }
@@ -8632,7 +9002,7 @@ export function EditorShell({
           {/* (no title: the tool's tab above already says which it is; its ⓘ explains it) */}
           <div className="shrink-0 pl-3 pr-2 py-1.5 flex items-center gap-2" style={{ borderBottom: '1px solid rgb(var(--ed-fg) / 0.06)' }}>
             <div className="flex-1 min-w-0">
-            {tool === 'captions' && editingTranscript ? (
+            {tool === 'captions' && editingTranscript && !simple ? (
               <button onClick={() => setEditingTranscript(false)} className="flex items-center gap-1.5 text-sm font-semibold text-[var(--ed-text)] hover:opacity-80">
                 <svg width="12" height="12" viewBox="0 0 14 14" fill="none"><path d="M9 2.5L4.5 7 9 11.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
                 Edit caption text
@@ -8852,7 +9222,13 @@ export function EditorShell({
                 onCreditsChanged={refreshCredits}
                 onReady={hooksReady} onUse={putHookFirst} onRemove={removeHook} beforeMake={saveBeforeHook}
                 titleScript={hookTitleScript} onTitleScript={changeHookTitleScript}
-                captionsBusy={transcribing || retranscribing} noCaptions={words.length === 0} />
+                captionsBusy={transcribing || retranscribing} noCaptions={!clipHasWords(words)}
+                freePlan={isFreePlan} balance={credits ? credits.balance : null} captionPrice={credits ? captionQuote().credits : null}
+                hookAfterCaptions={hookAfterCaptions} captionsError={hookCaptionsError}
+                onCaptionsThenHook={captionsThenHook} startToken={hookStartToken} captionsJustMade={hookCaptionsMade}
+                onStarted={() => { setHookStartToken(0); setHookCaptionsMade(false) }}
+                sounds={hookSounds.rows} soundsChanged={hookSounds.changed}
+                onChangeSound={changeHookSound} onRemoveSound={removeHookSound} onOwnSounds={ownHookSounds} onListen={pause} />
             )}
 
             {tool === 'subedit' && (
@@ -8902,7 +9278,11 @@ export function EditorShell({
               />
             )}
 
-            {tool === 'captions' && (
+            {tool === 'captions' && simple && (
+              <WordsPanel lines={wordLines} nowMs={currentTimeMs} focus={wordsFocus}
+                onSeek={ms => { pause(); seekToMs(ms) }} onText={setCaptionText} />
+            )}
+            {tool === 'captions' && !simple && (
               isFreePlan ? (
                 <div className="m-4 flex flex-col items-center gap-3 py-8 px-4 rounded-xl text-center"
                   style={{ background: 'rgb(var(--ed-fg) / 0.03)', border: '1px solid rgb(var(--ed-fg) / 0.08)' }}>
@@ -9123,7 +9503,17 @@ export function EditorShell({
 
             {/* Background music. The file isn't uploaded yet (same as the phone editor):
                 TODO(backend): upload the track so the export can mix it in */}
-            {tool === 'music' && (
+            {tool === 'music' && simple && (
+              <SimpleMusicPanel onListen={pause}
+                song={simpleAudio.song ? { id: simpleAudio.song.id, name: musicName(simpleAudio.song).replace(/^\d+_/, ''), volume: simpleAudio.song.volume, muted: !!simpleAudio.song.muted } : null}
+                sounds={simpleAudio.sounds.map(t => ({ id: t.id, name: soundName(t.storage_path), start_ms: t.start_ms, volume: t.volume, muted: !!t.muted }))}
+                onSongLevel={v => { if (simpleAudio.song) patchTracks([simpleAudio.song.id], () => ({ volume: v })) }}
+                onSongOn={on => { if (simpleAudio.song) patchTracks([simpleAudio.song.id], () => ({ muted: !on })) }}
+                onSong={useLibrarySong}
+                onSoundsLevel={v => { const top = simpleAudio.sounds.reduce((m, t) => Math.max(m, t.volume), 0); patchTracks(simpleAudio.sounds.map(t => t.id), t => ({ volume: top > 0 ? Math.round((t.volume * v / top) * 10000) / 10000 : v })) }}
+                onSoundsOn={on => patchTracks(simpleAudio.sounds.map(t => t.id), () => ({ muted: !on }))} />
+            )}
+            {tool === 'music' && !simple && (
               <>
               {/* The clip's own sound, always first: turn it down or off before adding music */}
               <div className="mx-4 mt-4 p-3 flex flex-col gap-2.5 rounded-xl"
@@ -9196,7 +9586,14 @@ export function EditorShell({
 
             {/* Media: Import · B-roll · Photos (the switch on its own row: the names don't fit beside the header's buttons)
                 (Memes hidden 2026-11-13 until KLIPY/GIPHY approve: was grid-cols-4 with 'memes' last) */}
-            {tool === 'media' && (() => {
+            {tool === 'media' && simple && (
+              <SimpleBrollPanel items={brollList} picked={brollPick} suggestFor={brollSuggestion}
+                onPick={i => { setBrollPick(i.ids[0]); pause(); seekToMs(i.start_ms + Math.min(500, (i.end_ms - i.start_ms) / 2)) }}
+                onBack={() => setBrollPick(null)} onRemove={removeBrollItem}
+                onSwapStock={async (i, r) => { const id = await importStock(r); swapBrollItem(i, id, Math.round((r.duration || 0) * 1000)) }}
+                onUseOwn={async (i, id) => { await loadVideoLibrary(); swapBrollItem(i, id, await videoLengthMs(id)) }} />
+            )}
+            {tool === 'media' && !simple && (() => {
               return (
                 <div className="flex flex-col h-full min-h-0">
                 <div role="tablist" aria-label="Media" className="shrink-0 grid grid-cols-3 gap-0.5 p-0.5 mx-3 mt-2 rounded-lg"
@@ -9299,12 +9696,18 @@ export function EditorShell({
             {tool === 'brolls' && (
               <AiBrollPanel level={aiLevel} usedLevel={aiUsedLevel} onLevel={setAiLevel} inClip={aiInClip} suggestions={aiSuggestions} finding={aiFinding} error={aiError} busyKey={aiBusy}
                 onFind={findAiBrolls} onAdd={addAiBroll} onDismiss={i => setAiSuggestions(list => (list ? list.filter((_, k) => k !== i) : list))}
-                onSeek={ms => { pause(); seekToMs(ms) }} onSelect={selectAiBroll} onSwap={swapAiBroll} onRemove={removeAiBroll} />
+                onSeek={ms => { pause(); seekToMs(ms) }} onSelect={selectAiBroll} onSwap={swapAiBroll} onRemove={removeAiBroll}
+                busyLabel={aiBusyLabel} onFindStock={findStockForAiBroll} onRemake={remakeAiBroll} onOwn={ownAiBroll}
+                // (a clip with AI-made pictures says so, and offers the AI label line in the post caption)
+                aiLabel={aiInClip.some(b => !b.hidden && isAiPicture(b.info))
+                  ? { on: hasAiLabel(postText.post_caption), onToggle: () => setPostText(p => ({ ...p, post_caption: withAiLabel(p.post_caption, !hasAiLabel(p.post_caption)) })) }
+                  : null} />
             )}
-            {tool === 'effects' && <EffectsPanel matchLook={lookInUse([...overlays, ...sceneGraphics])} onAdd={(g, ms) => addGraphicAt(g, ms, currentTimeMs)}
+            {tool === 'effects' && <EffectsPanel simple={simple} matchLook={lookInUse([...overlays, ...sceneGraphics])} onAdd={(g, ms) => addGraphicAt(g, ms, currentTimeMs)}
               inVideo={[
-                ...overlays.filter(o => o.graphic?.spec && !o.hidden).map(o => ({ kind: 'overlay' as const, id: o.id, name: graphicName(o.graphic!.spec), start_ms: o.start_ms, end_ms: o.end_ms, behind: !!o.graphic!.behind })),
-                ...sceneGraphics.map(sg => ({ kind: 'scene' as const, id: sg.videoId, name: graphicName(sg.graphic.spec), start_ms: sg.start_ms, end_ms: sg.end_ms, behind: false })),
+                // (Simple mode: the captions are in Words, not here)
+                ...overlays.filter(o => o.graphic?.spec && !o.hidden && !(simple && isCaptionGraphic(o.graphic))).map(o => ({ kind: 'overlay' as const, id: o.id, name: graphicName(o.graphic!.spec), start_ms: o.start_ms, end_ms: o.end_ms, behind: !!o.graphic!.behind })),
+                ...sceneGraphics.map(sg => ({ kind: 'scene' as const, id: sg.videoId, name: graphicName(sg.graphic.spec), start_ms: sg.start_ms, end_ms: sg.end_ms, behind: false, split: sceneShape(sg.graphic.spec) === 'split' })),
               ].sort((a, b) => a.start_ms - b.start_ms)}
               onEdit={pickGraphic} />}
 
@@ -9312,7 +9715,14 @@ export function EditorShell({
               const o = activeOverlayId ? overlays.find(x => x.id === activeOverlayId && x.graphic) ?? null : null
               // (a full-screen / split graphic picked from the list: every part showing that scene changes together)
               const scene = !o && sceneGraphicId ? sceneGraphics.find(x => x.videoId === sceneGraphicId) ?? null : null
+              const mmss = (ms: number) => { const t = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}` }
               return <GraphicPanel graphic={o?.graphic ?? scene?.graphic ?? null} ownerId={o?.id ?? (scene ? `scene:${scene.videoId}` : null)}
+                simple={simple} onBack={simple ? () => { setActiveOverlayId(null); setSceneGraphicId(null); openSettings('effects') } : undefined}
+                onRemove={simple && o ? removePickedGraphic : undefined}
+                removeNote={scene ? (scene.graphic.spec?.template === 'endcard'
+                  ? 'The end card closes your video. To take it out, ask in the chat (for example “remove the end card”) — the edit is made again without it.'
+                  : `To take it out, ask in the chat (for example “remove the ${graphicName(scene.graphic.spec).toLowerCase()} screen at ${mmss(scene.start_ms)}”) — the edit is made again without it.`) : undefined}
+                where={o ? `${mmss(o.start_ms)} · ${o.graphic?.behind ? 'behind you' : 'on the video'}` : scene ? `${mmss(scene.start_ms)} · ${sceneShape(scene.graphic.spec) === 'split' ? 'split screen' : 'full screen'}` : undefined}
                 onChange={g => { if (o) { if (!blocked({ kind: 'photo', id: o.id })) updateOverlay(o.id, { graphic: g }) } else if (scene) setSceneGraphic(scene.videoId, g) }} />
             })()}
 
@@ -9394,7 +9804,9 @@ export function EditorShell({
         </aside>
 
         {/* The player: format bar, the video, play controls */}
-        <main data-layout-panel="Video view" className="ed-card ed-video relative flex flex-col flex-1 min-w-0 min-h-0">
+        {/* (Simple Pro mode: the source view stays — the Preview plays from its video — under the Preview, unseen) */}
+        <main data-layout-panel="Video view" className="ed-card ed-video relative flex flex-col flex-1 min-w-0 min-h-0"
+          {...(simple ? { 'aria-hidden': true, inert: true, style: SIMPLE_SOURCE_STYLE } : {})}>
           {/* Brand kit: its workshop in the video's place (the video stays underneath: the Preview plays from it) */}
           {/* (not tied to the options sidebar: closing that leaves the workshop open — user, 2026-10-20) */}
           {tool === 'brand' && kitStudio && (
@@ -9404,6 +9816,8 @@ export function EditorShell({
           )}
           {/* Canvas toolbar, centred: the layouts as one sliding switch, then the Motion button.
               Styles: .ed-fmt* and .ed-motion* at the end of globals.css */}
+{/* (Simple Pro mode: no formats or Motion — a Pro edit is already framed) */}
+          {!simple && (
           <div className="ed-canvas-bar shrink-0 flex items-center justify-center gap-3 px-4" style={{ minHeight: 60, borderBottom: '1px solid rgb(var(--ed-fg) / 0.06)' }}>
             {/* (in the empty space a deleted part left: nothing here — no layout to pick) */}
             {/* (nor on a frame made on media: it has no main video to lay out) */}
@@ -9428,6 +9842,7 @@ export function EditorShell({
               {motionMode ? 'Recording motion' : 'Motion'}
             </button>
           </div>
+          )}
 
           {/* (behind the stage and the play bar together) */}
           <AmbientGlow videoRef={videoRef} />
@@ -9443,9 +9858,10 @@ export function EditorShell({
                 // (no scan over the picture while captions are made — user, 2026-11-19: removed; the Captions panel
                 // shows how it's going. The phone editor keeps its own)
                 captionScan={null}
+                plain={simple}
               />
               {/* (from the live time: the editor isn't redrawn while playing, and the tag stayed on into the clip after a hook) */}
-              <LivePartTag partAtMs={ms => partAt(playParts, ms)} mainVideoId={mainVideoId} />
+              {!simple && <LivePartTag partAtMs={ms => partAt(playParts, ms)} mainVideoId={mainVideoId} />}
               {/* Motion on (user, 2026-11-12): what to do, said on the video itself */}
               {motionMode && (
                 <div className="ed-pv-tag ed-motion-tip absolute bottom-3 left-1/2 -translate-x-1/2 pointer-events-none" role="status">
@@ -9465,7 +9881,7 @@ export function EditorShell({
 
         {/* Right column: 9:16 output preview, always visible */}
         {/* Closed: a slim rail to bring the Preview back */}
-        {!previewOpen && (
+        {!previewOpen && !simple && (
           <div className="ed-preview-rail shrink-0 flex flex-col items-center gap-2 py-3" style={{ width: 52, background: 'var(--ed-panel)', borderLeft: '1px solid rgb(var(--ed-fg) / 0.07)' }}>
             {/* one chevron, pointing where the preview comes back from (styles: .ed-fold) */}
             <button onClick={() => togglePreview(true)} aria-label="Open the preview" title="Open the preview"
@@ -9479,18 +9895,21 @@ export function EditorShell({
             </button>
           </div>
         )}
-        <aside data-layout-panel="Preview" aria-hidden={!previewOpen} className="ed-preview-col relative shrink-0 flex flex-col min-h-0 overflow-hidden" data-open={previewOpen || undefined} data-resizing={resizing === 'preview' || undefined}
-          style={{ width: previewOpen ? shownPreviewW : 0, background: 'var(--ed-panel)' }}
-          {...(!previewOpen ? { inert: true } : {})}>
+        {/* (Simple Pro mode: the Preview is the one big video — the finished look, captions and graphics drawn and
+            clickable; the source view above has none of them) */}
+        <aside data-layout-panel="Preview" data-simple={simple || undefined} aria-hidden={!previewOpen && !simple} className={`${simple ? 'ed-card' : 'ed-preview-col shrink-0'} relative flex flex-col min-h-0 overflow-hidden`} data-open={previewOpen || simple || undefined} data-resizing={resizing === 'preview' || undefined}
+          style={simple ? { flex: '1 1 0%', minWidth: 0, background: 'var(--ed-panel)' } : { width: previewOpen ? shownPreviewW : 0, background: 'var(--ed-panel)' }}
+          {...(!previewOpen && !simple ? { inert: true } : {})}>
           {/* Its left edge: drag to make the preview wider or narrower */}
-          {previewOpen && (
+          {previewOpen && !simple && (
             <div role="separator" aria-orientation="vertical" aria-label="Drag to resize the preview. Double-click to reset."
               title="Drag to resize · double-click to reset" className="ed-col-handle" style={{ left: 0 }} data-on={resizing === 'preview' || undefined}
               onPointerDown={e => startColumnResize(e, 'preview')} onDoubleClick={() => resetColumn('preview')} />
           )}
-          <div className="ed-preview-inner flex flex-col min-h-0 h-full" style={{ width: shownPreviewW }}>
+          <div className="ed-preview-inner flex flex-col min-h-0 h-full" style={{ width: simple ? '100%' : shownPreviewW }}>
           {/* One row (user, 2026-10-29: more room for the phone): close · how it looks inside each app · Export */}
-          <div className="ed-pv-head shrink-0 px-3 flex items-center gap-2" style={{ height: 52, borderBottom: '1px solid rgb(var(--ed-fg) / 0.06)' }}>
+          {/* (Simple Pro mode: none — just the video) */}
+          {!simple && <div className="ed-pv-head shrink-0 px-3 flex items-center gap-2" style={{ height: 52, borderBottom: '1px solid rgb(var(--ed-fg) / 0.06)' }}>
             <span className="flex items-center shrink-0">
               {/* one chevron: sends the preview off to the right (styles: .ed-fold) */}
               <button onClick={() => togglePreview(false)} aria-label="Close the preview" title="Close the preview (more room to edit)"
@@ -9523,13 +9942,13 @@ export function EditorShell({
               <span className="truncate">Cover</span>
             </button>
           </div>
-          </div>
+          </div>}
 
           {/* Edited since the export (user, 2026-11-12): said where the reel is watched; the top bar's Export again fixes it */}
           {exportOutdated && !rendering && staleNote > 0 && (
             <p key={staleNote} role="status" className="ed-pv-stale shrink-0 mx-2 mt-2 flex items-start gap-2 px-2.5 py-2 rounded-lg text-[11px] leading-snug">
               <span className="ed-pv-stale-dot" aria-hidden="true" />
-              <span>Your latest edits aren&apos;t in the downloaded file yet. Press <b>Export again</b> to add them.</span>
+              <span>Your latest edits aren&apos;t in the downloaded file yet. Press <b>{simple ? 'Download again' : 'Export again'}</b> to add them.</span>
             </p>
           )}
           {/* Preview fills the column: as wide as it can be while the full 9:16 frame fits the height */}
@@ -9570,7 +9989,7 @@ export function EditorShell({
                   overlays={overlays.filter(o => !o.hidden).map(o => (o.type === 'video' && o.source_video_id ? { ...o, preview_url: videoUrls[o.source_video_id] ?? o.preview_url } : o))} activeOverlayId={activeOverlayId}
                   sceneGraphicId={tool === 'graphic' ? sceneGraphicId : null}
                   onSceneGraphicChange={setSceneGraphic}
-                  onOverlayChange={(id, u) => { if (!blocked({ kind: 'photo', id })) updateOverlay(id, u) }} onSelectOverlay={id => { const o = overlays.find(x => x.id === id); if (o?.type === 'image') pickPhoto(id); else { setActiveOverlayId(id); setLastPick('overlay'); if (o?.graphic) openSettings('graphic') } }} onDeleteOverlay={askDeleteOverlay}
+                  onOverlayChange={(id, u) => { if (!blocked({ kind: 'photo', id })) updateOverlay(id, u) }} onSelectOverlay={id => { if (pickCaption(id)) return; const o = overlays.find(x => x.id === id); if (o?.type === 'image') pickPhoto(id); else { setActiveOverlayId(id); setLastPick('overlay'); if (o?.graphic) openSettings('graphic') } }} onDeleteOverlay={askDeleteOverlay}
                   textOverlays={shownTextOverlays.filter(o => !o.hidden)} activeTextOverlayId={activeTextOverlayId}
                   onTextOverlayChange={(id, u) => {
                     if (blocked({ kind: 'text', id })) return
@@ -9578,6 +9997,7 @@ export function EditorShell({
                     const v = titleFromKit && 'size' in u ? (({ size: _size, ...rest }) => rest)(u) : u
                     if (Object.keys(v).length) updateTextOverlay(id, v)
                   }} onSelectTextOverlay={id => { if (id) pickText(id, false); else setActiveTextOverlayId(null) }}
+                  onPictureClick={simple ? pickSceneOnVideo : undefined}
                   editTextOverlayId={previewOpen ? editTextId : null} onEditTextDone={() => setEditTextId(null)} onDeleteTextOverlay={askDeleteTextOverlay}
                   templates={templatesOnPreview} templatePhotoIds={tplPhotos}
                   activeTemplateId={textOverlays.find(t => t.id === activeTextOverlayId)?.tpl_id ?? null}
@@ -9692,7 +10112,7 @@ export function EditorShell({
           </button>
           <span className="ed-tl-sep" aria-hidden="true" />
           {/* What's selected — Trim and Delete act on exactly this (click video or music on the timeline) */}
-          {(() => {
+          {!simple && (() => {
             // Split cuts what's selected (media, or a frame's item) — or, with nothing selected or a
             // section picked, the main video's section under the playhead
             const media = !!selTarget && selTarget.kind !== 'section'
@@ -9824,14 +10244,15 @@ export function EditorShell({
             )
           })()}
         </div>
-        <span className="ed-tl-sep" aria-hidden="true" />
+        {/* (Simple Pro mode: no cutting tools — the fold, undo / redo and play only) */}
+        {!simple && <span className="ed-tl-sep" aria-hidden="true" />}
         <UndoRedo />
         <div className="flex-1" />
         {playControls}
         {/* Where the playhead is, and how long the clip is — the one clock (user, 2026-10-28: here, not under the video) */}
         <ClipClock lengthMs={clipLengthMs} />
         <div className="flex-1" />
-        <div className="ml-auto shrink-0 flex items-center gap-1">
+        {!simple && <div className="ml-auto shrink-0 flex items-center gap-1">
           <div className="relative">
             <button onClick={() => setConfirmResetAll(v => !v)} aria-expanded={confirmResetAll}
               aria-label="Reset all edits" data-hint="reset"
@@ -9881,13 +10302,18 @@ export function EditorShell({
           </div>
           <span className="ed-tl-sep" aria-hidden="true" />
           <ZoomSlider zoom={timelineZoom} onZoom={setTimelineZoom} />
-        </div>
+        </div>}
       </div>
 
       {/* Timeline (hidden with "Hide timeline") */}
       {/* (it doesn't scroll as a whole: the ruler and the main video stay, the tracks under them scroll) */}
       <div ref={timelineRef} data-tour="timeline" data-layout-panel="Editing panel" hidden={timelineHidden} className="shrink-0 flex flex-col overflow-hidden px-4 pt-3 pb-4"
         style={{ ...(timelineH != null ? { height: timelineH } : timelineBaseH != null ? { height: timelineBaseH + TIMELINE_PAD_Y } : { maxHeight: TIMELINE_MAX_H }), background: 'var(--ed-track)', borderTop: '1px solid rgb(var(--ed-fg) / 0.06)', borderRadius: '0 0 11px 11px' }}>
+        {simple ? (
+          <SimpleTimeline totalMs={clipLengthMs} nowMs={currentTimeMs} rows={simpleRows}
+            picked={activeOverlayId ? `graphics:o:${activeOverlayId}` : sceneGraphicId ? `graphics:s:${sceneGraphicId}` : brollPick && tool === 'media' ? `broll:${brollPick}` : null}
+            onSeek={ms => { pause(); seekToMs(ms) }} onPick={pickSimpleBlock} />
+        ) : (
         <StableTimeline
           onBaseHeight={setTimelineBaseH}
           selectedMusicId={pickedMusicId} onSelectMusic={id => pickMusicTrack(id, doubleTap(`m${id}`))}
@@ -10025,6 +10451,7 @@ export function EditorShell({
             seekToMs(at)
           }}
         />
+        )}
       </div>
       </div>
       </div>
@@ -10685,9 +11112,19 @@ const RAIL_TOOLS_ALL = TOOLS.filter(t => t.id !== 'format' && t.id !== 'graphic'
 const HIDE_HOOK: Tool[] = ['hook']
 /** The Pro editor's rail: a pro edit's project needs its graphics, captions, words, media, music and transitions only */
 const PRO_HIDE: Tool[] = ['frames', 'subedit', 'subjects', 'hook', 'templates', 'brolls', 'cleanup', 'thumbnail', 'brand']
+// Simple Pro mode's rail: only its tools, in its order, by its names (modules/editor/proSimple.ts)
+const SIMPLE_HIDE: Tool[] = TOOLS.map(t => t.id).filter(id => !SIMPLE_TOOLS.includes(id))
+/** Simple Pro mode: the source view, out of sight under the Preview — still laid out at a real size and painted,
+ *  so its video plays and the Preview draws from it */
+const SIMPLE_SOURCE_STYLE: React.CSSProperties = { position: 'absolute', left: 0, top: 0, width: 360, height: 640, flex: 'none', opacity: 0, pointerEvents: 'none', zIndex: -1 }
+const SIMPLE_LABELS: Partial<Record<Tool, string>> = Object.fromEntries(SIMPLE_TOOLS.map(id => [id, simpleLabel(id) ?? id]))
 
-function ToolRail({ tool, open, onPick, hide }: { tool: Tool; open: boolean; onPick: (t: Tool) => void; hide?: Tool[] }) {
-  const RAIL_TOOLS = hide ? RAIL_TOOLS_ALL.filter(t => !hide.includes(t.id)) : RAIL_TOOLS_ALL
+function ToolRail({ tool, open, onPick, hide, labels }: { tool: Tool; open: boolean; onPick: (t: Tool) => void; hide?: Tool[]; labels?: Partial<Record<Tool, string>> }) {
+  const shownTools = hide ? RAIL_TOOLS_ALL.filter(t => !hide.includes(t.id)) : RAIL_TOOLS_ALL
+  // (Simple Pro mode: its own names, in its own order)
+  const RAIL_TOOLS = labels
+    ? shownTools.filter(t => labels[t.id]).sort((a, b) => Object.keys(labels).indexOf(a.id) - Object.keys(labels).indexOf(b.id)).map(t => ({ ...t, label: labels[t.id]!, title: labels[t.id]! }))
+    : shownTools
   const ref = useRef<HTMLDivElement>(null)
   const [more, setMore] = useState({ up: false, down: false })
   // The hovered tool's name, beside the rail (shown where the rail is icons only: light mode)

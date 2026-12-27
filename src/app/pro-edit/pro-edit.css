@@ -58,6 +58,7 @@
 
 .pe-compose-wrap { flex: none; padding: 8px 20px 14px; max-width: 800px; width: 100%; margin: 0 auto; box-sizing: border-box; }
 .pe-error { color: var(--danger); font-size: 13.5px; margin: 0 4px 8px; }
+.pe-note { color: var(--muted, rgba(255,255,255,.7)); font-size: 13px; margin: 0 4px 8px; }
 .pe-examples { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .pe-examples button { border: 1px solid var(--border); background: var(--surface); color: var(--text-muted); border-radius: 999px; padding: 6px 12px; font-size: 13px; cursor: pointer; }
 .pe-examples button:hover { color: var(--text); border-color: var(--border-strong); }

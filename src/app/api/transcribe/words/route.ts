@@ -47,10 +47,14 @@ export async function GET(req: NextRequest) {
   let failed: string | null = null
   // ...and while it waits its turn, its place in line (1 = next), so the editor can say so
   let place: number | null = null
+  // (23 Dec, spec 012) ...and when it finished: a clip with no speech gets no new words, so the editor stops waiting
+  // then (it used to wait the full 5 minutes and say "Captions are taking too long")
+  let done = false
   const jobId = searchParams.get('job')
   if (jobId && /^[0-9a-f-]{36}$/i.test(jobId)) {
     const [mine] = await sql`
       SELECT status, error FROM jobs WHERE id = ${jobId} AND type = 'transcribe' AND payload->>'video_id' = ${videoId}`
+    done = mine?.status === 'done'
     if (mine?.status === 'failed') failed = String(mine.error ?? 'the caption job failed').replace(/^Error:\s*/, '').slice(0, 200)
     if (mine?.status === 'queued' || mine?.status === 'processing') {
       const { placeInLine } = await import('@/server/services/transcribe')
@@ -58,7 +62,7 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  if (!rows.length) return NextResponse.json({ words: null, video_status: video.status, pending, failed, place })
+  if (!rows.length) return NextResponse.json({ words: null, video_status: video.status, pending, failed, place, done })
 
   // ?from=&to= (ms): only the words in that stretch — the editor asks for its clip's (F2 bug 8)
   const span = parseTranscriptWindow(searchParams.get('from'), searchParams.get('to'))

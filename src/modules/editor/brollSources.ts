@@ -29,8 +29,17 @@ export function useBrollSources(
    * plays (inserts.ts) the main video waits, and the inserted video follows this instead
    */
   clock?: () => { ms: number; playing: boolean },
+  /**
+   * (21 Dec, desktop editor only) A video that never shows a picture is made again: one that reports an error,
+   * or still has no picture HEAL_MS after it was made, is dropped and loaded fresh (what a page refresh did by
+   * hand: a new hook stayed black in the big preview until then). The phone editor and the clip board leave it off.
+   */
+  heal = false,
 ) {
   const els = useRef(new Map<string, HTMLVideoElement>())
+  /** (heal) when each element was made, and how many times its video was made again */
+  const made = useRef(new Map<string, number>())
+  const remade = useRef(new Map<string, number>())
   const active = useRef<string | null>(null)
   const getUrlRef = useRef(getUrl)
   getUrlRef.current = getUrl
@@ -42,6 +51,13 @@ export function useBrollSources(
   /** The element for a video (made, and loading, the first time it's asked for) */
   const elFor = (id: string): HTMLVideoElement | null => {
     let el = els.current.get(id)
+    if (el && heal && stuck(id, el)) {
+      // dropped and made again below; never the one playing, and at most HEAL_TRIES times a video
+      el.removeAttribute('src'); el.load()
+      els.current.delete(id)
+      remade.current.set(id, (remade.current.get(id) ?? 0) + 1)
+      el = undefined
+    }
     if (el) return el
     const url = getUrlRef.current(id)
     if (!url) return null
@@ -52,8 +68,13 @@ export function useBrollSources(
     el.crossOrigin = 'anonymous'
     el.src = url
     els.current.set(id, el)
+    made.current.set(id, performance.now())
     return el
   }
+  /** (heal) an element that will not show a picture: an error, or none HEAL_MS after it was made */
+  const stuck = (id: string, el: HTMLVideoElement) =>
+    (remade.current.get(id) ?? 0) < HEAL_TRIES && el.paused && el.readyState < 2 &&
+    (!!el.error || performance.now() - (made.current.get(id) ?? performance.now()) > HEAL_MS)
 
   const source = useCallback((seg: SegmentLocal | null) => {
     const box = seg && !isFrameLayout(seg.layout) ? seg.crop_boxes[0] : undefined
@@ -96,7 +117,9 @@ export function useBrollSources(
       if (!el) return
       const want = Math.max(0, (box?.source_offset_ms ?? 0) / 1000)
       if (!el.paused) el.pause()
-      if (!el.seeking && Math.abs(el.currentTime - want) > 0.05) el.currentTime = want
+      // (heal) no picture yet: the seek is asked even when already there, so the browser loads that frame
+      // (a new element sits at 0 s, the hook's first frame: no seek was asked, and it stayed black)
+      if (!el.seeking && (Math.abs(el.currentTime - want) > 0.05 || (heal && el.readyState < 2 && el.readyState >= 1))) el.currentTime = want
     },
     /**
      * The next part's video started just before its turn — muted, from as far ahead of its first
@@ -155,6 +178,10 @@ export function useBrollSources(
     },
   }), [source]) // eslint-disable-line react-hooks/exhaustive-deps
 }
+
+/** (heal) how long a video may take to show its first picture before it is made again, and how many times */
+const HEAL_MS = 5000
+const HEAL_TRIES = 2
 
 /** How far ahead the next part's borrowed slots are parked on their first frame */
 const LOOKAHEAD_MS = 1500

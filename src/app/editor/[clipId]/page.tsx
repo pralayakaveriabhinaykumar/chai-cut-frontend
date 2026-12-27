@@ -6,6 +6,8 @@ import { requireUser } from '@/server/auth'
 import { EditorShell, type AiMade } from './EditorShell'
 import { EditorShellMobile } from './EditorShellMobile'
 import sql from '@/lib/db'
+import { proEditChatOf } from '@/server/services/proEditChat'
+import { isProEditTitle } from '@/modules/editor/proSimple'
 import { creditsMode } from '@/lib/credits'
 import { balance, ensureFreeGrant, sweep } from '@/server/services/credits'
 import { listBrandKits } from '@/server/services/brandKits'
@@ -57,6 +59,9 @@ export default async function EditorPage({
 
   // The top bar's credit balance and brand kits, read alongside the rest (user, 2026-11-17: its Credits and Brand
   // buttons popped in a moment after the page). Either failing: the editor reads it itself once open, as before
+  // A Pro edit's clip: the chat it came from (spec 008: Simple Pro mode, "Back to chat")
+  const proChatStart = isProEditTitle(clip.title as string | null) || /^Pro edit:/.test(String(clip.video_title ?? ''))
+    ? proEditChatOf(user.id, clipId).catch(() => null) : Promise.resolve(null)
   const headStart = Promise.all([
     (async () => {
       if (creditsMode() === 'off') return null
@@ -153,7 +158,7 @@ export default async function EditorPage({
   const audioTracks = audioTracksRaw as unknown as AudioTrack[]
   // Stored songs play from storage (they survive a reload); old name-only entries have none
   const { musicUrls } = await import('@/server/services/music')
-  const initialMusicUrls = await musicUrls(audioTracks)
+  const initialMusicUrls = await musicUrls(audioTracks, user.id)
   const transitions = transitionsRaw as unknown as Transition[]
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -288,6 +293,7 @@ export default async function EditorPage({
   }
 
   const [initialCredits, initialBrandKits, toolGuideLoops, exportIncluded, initialHooks] = await headStart
+  const proChat = await proChatStart
   return isMobile ? <EditorShellMobile {...shellProps} />
-    : <EditorShell {...shellProps} backStart={backStart} aiMade={aiMade} initialCredits={initialCredits} initialBrandKits={initialBrandKits} toolGuideLoops={toolGuideLoops} toolGuideWho={user.id} exportIncluded={exportIncluded} openTool={tool === 'thumbnail' ? 'thumbnail' : undefined} hooksEnabled={hooksOn()} initialHooks={initialHooks} />
+    : <EditorShell {...shellProps} backStart={backStart} aiMade={aiMade} initialCredits={initialCredits} initialBrandKits={initialBrandKits} toolGuideLoops={toolGuideLoops} toolGuideWho={user.id} exportIncluded={exportIncluded} openTool={tool === 'thumbnail' ? 'thumbnail' : undefined} hooksEnabled={hooksOn()} initialHooks={initialHooks} proChat={proChat} />
 }

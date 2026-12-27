@@ -28,7 +28,10 @@ import { AlertCard, FieldMessage } from '@/components/notices/Notices'
 import { AccountBanner } from '@/components/notices/AccountBanner'
 import { watchActivity } from '@/components/notices/store'
 import { friendlyError } from '@/lib/friendlyError'
+import { Clapperboard } from 'lucide-react'
 import type { Currency } from '@/lib/currency'
+
+const RAWEDIT_URL = `${process.env.NEXT_PUBLIC_B2B_URL || 'https://b2b.shortcutapp.in'}/rawedit`
 
 type DashVideo = Video & { video_url?: string | null; clip_count?: number; error?: string | null
   /** Its picture (the worker's jobs/poster.ts), when it has one: shown instead of loading the video */
@@ -343,6 +346,11 @@ export default function DashboardPage() {
             <BrandTagIcon />
             <span>Brand kits</span>
           </button>
+          {/* RawEdit: a podcast's cameras in, the episode, trailers and clips out. Its pages are B2B's, in their own tab */}
+          <a href={RAWEDIT_URL} target="_blank" rel="noopener noreferrer" className="dash-brand-link" aria-label="RawEdit: turn a podcast's camera footage into the episode, trailers and clips (opens in a new tab)">
+            <Clapperboard size={16} aria-hidden="true" />
+            <span>RawEdit</span>
+          </a>
           <AccountMenu planInfo={planInfo} />
         </div>
       </nav>

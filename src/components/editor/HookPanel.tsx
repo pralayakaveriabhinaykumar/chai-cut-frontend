@@ -1,9 +1,14 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { CaptionsFirstDialog, type CaptionsFirstAsk } from './CaptionsFirstDialog'
 import { noEmoji } from '@/lib/shared/noEmoji'
+import { captionsCard, NO_SPEECH_MESSAGE } from '@/lib/shared/hookCaptions'
 import { hookTitleIn, type HookTitleScript } from '@/lib/shared/hookTitle'
 import { Spinner } from '@/components/ui/spinner'
+import { SoundLibrary } from './SoundLibrary'
+import type { SoundItem } from '@/modules/editor/soundCatalog'
+import type { HookSound } from '@/lib/shared/hookSounds'
 
 // ── The Hook tool (hook plan 7.1–7.3, desktop editor only) ────────────────────────────────────────────
 // "Make hook" asks the server (server/services/hooks.ts) to find the clip's best few seconds; the worker
@@ -34,21 +39,29 @@ export interface HookItem {
   stale?: boolean
   /** Its title (14 Dec): put over the hook as an ordinary text the user can edit or delete. Never an emoji */
   title?: { text: string; roman: string | null } | null
+  /** (spec 013) the look's sound effects as separate files: put on the timeline as sounds when the hook goes in */
+  sounds?: HookLookSound[]
 }
 
-export interface HookLook { look: string; video_id: string; duration_ms: number | null; url: string; transition: { kind: string; ms: number } | null }
+/** One of a look's sound effects, with a playable link */
+export type HookLookSound = HookSound & { url: string }
+
+export interface HookLook { look: string; video_id: string; duration_ms: number | null; url: string; transition: { kind: string; ms: number } | null; sounds?: HookLookSound[] }
+
+/** (spec 013) The hook in the clip's sound effects, as the editor lists them for the panel */
+export interface HookSoundRow { id: string; label: string; changed: boolean; was?: string }
 
 /** A hook's looks (one, the hook itself, for a hook made before looks) */
 const looksOf = (h: HookItem): HookLook[] => h.looks?.length ? h.looks
   : h.hook_video_id && h.url ? [{ look: h.style ?? h.mood ?? 'hook', video_id: h.hook_video_id, duration_ms: h.duration_ms, url: h.url, transition: h.transition }] : []
 /** The hook as one of its looks (what the editor puts first) */
-const withLook = (h: HookItem, l: HookLook): HookItem => ({ ...h, hook_video_id: l.video_id, url: l.url, duration_ms: l.duration_ms, transition: l.transition })
+const withLook = (h: HookItem, l: HookLook): HookItem => ({ ...h, hook_video_id: l.video_id, url: l.url, duration_ms: l.duration_ms, transition: l.transition, sounds: l.sounds })
 /** A look's name, in words (the engine's look names: hook_style.py LOOKS) */
 const LOOK_NAMES: Record<string, string> = { funny_freeze: 'Freeze', funny_laugh: 'Laugh' }
 const lookName = (look: string) => LOOK_NAMES[look]
-  ?? look.replace(/^(heated|shocking|emotional|funny|advice|story|inspiring|suspense|hot_take|savage|mass)_/, '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase())
+  ?? look.replace(/^(heated|shocking|emotional|funny|advice|story|inspiring|suspense|hot_take|savage|mass|prank|reaction|challenge|banter)_/, '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase())
 
-interface HooksState { enabled: boolean; hooks: HookItem[]; prices: { make: number; redo: number } }
+interface HooksState { enabled: boolean; hooks: HookItem[]; prices: { make: number; redo: number }; captions?: 'ok' | 'none' | 'no_speech' }
 
 /** The looks a hook can be changed to, in words (the engine's moods) */
 const STYLES: Array<{ mood: string; name: string }> = [
@@ -58,10 +71,14 @@ const STYLES: Array<{ mood: string; name: string }> = [
   { mood: 'inspiring', name: 'Inspiring' }, { mood: 'suspense', name: 'Suspense' }, { mood: 'hot_take', name: 'Hot take' },
   // (13 Dec, hook plan phase 4: a line aimed at someone; a hero / big-entry moment)
   { mood: 'savage', name: 'Savage' }, { mood: 'mass', name: 'Mass' },
+  // (19 Dec, hook Track A4: someone tricked; a face reacting; a dare and its payoff; two voices teasing)
+  { mood: 'prank', name: 'Prank' }, { mood: 'reaction', name: 'Reaction' }, { mood: 'challenge', name: 'Challenge' },
+  { mood: 'banter', name: 'Banter' },
 ]
 const styleName = (mood: string | null) => STYLES.find(s => s.mood === mood)?.name ?? 'Hook'
 
 const fg = (a: number) => `rgb(var(--ed-fg) / ${a})`
+
 const SFX_KEY = 'hook-sfx'
 
 // The panel closes when another tool opens. What it knew is kept per clip, so it opens on that at once (it showed
@@ -71,7 +88,9 @@ const lastState = new Map<string, HooksState>()
 const waitingFor = new Set<string>()
 const making = (h: HookItem | undefined) => !!h && (h.status === 'queued' || h.status === 'running')
 
-export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onReady, onUse, onRemove, beforeMake, titleScript = 'native', onTitleScript, captionsBusy = false, noCaptions = false }: {
+export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onReady, onUse, onRemove, beforeMake, titleScript = 'native', onTitleScript, captionsBusy = false, noCaptions = false,
+  freePlan = false, balance = null, captionPrice = null, hookAfterCaptions = false, captionsError = null, onCaptionsThenHook, startToken = 0, onStarted, captionsJustMade = false,
+  sounds = [], soundsChanged = false, onChangeSound, onRemoveSound, onOwnSounds, onListen }: {
   clipId: string
   /** The clip's own length (the engine needs 15 s) */
   clipMs: number
@@ -92,8 +111,36 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
    *  no words and said "no speech"). With no captions at all the worker fills the words from the video's reference
    *  transcript (jobs/make_hook.ts, lib/hookWords.ts), so a clip without captions may still make a hook. */
   captionsBusy?: boolean
-  /** (17 Dec, user) the clip has no captions: a line says they help; Make hook still works */
+  /** (22 Dec, user) the clip has no captions: Make hook is locked until it has them (the hook is picked from what is
+   *  said; a hook made without them found no words and said "no speech"). The server refuses one too (services/hooks.ts) */
   noCaptions?: boolean
+  /** (22 Dec, user) Make hook on a clip with no captions: a pop-up, then one button gets the captions and makes the
+   *  hook. The plan (captions are on Starter and above), the balance, the captions' price (null: credits off) */
+  freePlan?: boolean
+  balance?: number | null
+  captionPrice?: number | null
+  /** "Get captions + make hook" was pressed: the captions are being made, the hook follows (EditorShell) */
+  hookAfterCaptions?: boolean
+  /** Those captions failed or found no speech: no hook was made */
+  captionsError?: string | null
+  onCaptionsThenHook?: () => void
+  /** Raised by the editor when those captions are ready: the hook is made now, once */
+  startToken?: number
+  /** Told at once when that hook is started, so the editor clears startToken: a panel opened again later (a new
+   *  one, with no memory of it) never starts a second hook and charges again */
+  onStarted?: () => void
+  /** Those captions were made here and the hook hasn't started yet: "Captions are ready." over Make hook */
+  captionsJustMade?: boolean
+  /** (spec 013, user 23 Dec: "the same way we should show the sound effects in there so that user will change as he
+   *  likes") the hook in the clip's sound effects (ordinary sounds on the timeline): each changed for a library sound
+   *  at the same spot, or removed; soundsChanged: one was changed or removed, so "Back to the hook's own" is offered */
+  sounds?: HookSoundRow[]
+  soundsChanged?: boolean
+  onChangeSound?: (id: string, item: SoundItem) => Promise<void>
+  onRemoveSound?: (id: string) => void
+  onOwnSounds?: () => void
+  /** A library sound starts playing here: the editor's playback stops */
+  onListen?: () => void
 }) {
   const [state, setState] = useState<HooksState | null>(() => lastState.get(clipId) ?? null)
   const [error, setError] = useState<string | null>(null)
@@ -162,10 +209,35 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
     }
   }
 
+  // (22 Dec, user) Make hook on a clip with no captions: a short pop-up, only then. One total (captions once for this
+  // clip + this hook); too few credits: the top-up; the Free plan has no captions: the plans
+  const [capAsk, setCapAsk] = useState<CaptionsFirstAsk | null>(null)
+  function captionsFirst(hookPrice: number) {
+    setCapAsk(captionsCard({ freePlan: !!freePlan, balance: balance ?? null, captionPrice: captionPrice ?? null, hookPrice }))
+  }
+  // (spec 012) captions made here just finished: ask again, so a clip read with nothing said shows "no speech" (the
+  // server knows it was read) instead of the card, which would charge for the same captions twice
+  const wasBusy = useRef(!!captionsBusy)
+  useEffect(() => {
+    if (wasBusy.current && !captionsBusy) void load()
+    wasBusy.current = !!captionsBusy
+  }, [captionsBusy, load])
+
+  // (22 Dec) the captions asked for by "Get captions + make hook" are ready: the hook starts by itself, once
+  const startedRef = useRef(0)
+  useEffect(() => {
+    if (!startToken || startedRef.current === startToken || !state || busy || making(state.hooks[0])) return
+    startedRef.current = startToken
+    onStarted?.()
+    void ask('')
+  }, [startToken, state, busy]) // eslint-disable-line react-hooks/exhaustive-deps
+
   if (!state) {
     return <div className="p-4 flex items-center gap-2 text-[12px]" style={{ color: fg(0.55) }}>{error ?? <><Spinner size={14} /> Loading…</>}</div>
   }
   const prices = state.prices
+  // (spec 012, R3) no words in the clip, and its speech was already read: no card, nothing to pay, just say why
+  const noSpeech = !!noCaptions && (state.captions === 'no_speech' || captionsError === NO_SPEECH_MESSAGE)
   const ready = state.hooks.filter(h => h.status === 'ready' && h.url)
   const current = ready.find(h => looksOf(h).some(l => l.video_id === inClipVideoId)) ?? null
   const shown = current ?? ready[0] ?? null
@@ -270,6 +342,11 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
             </div>
           )}
 
+          {current && !shown.stale && (sounds.length > 0 || soundsChanged) && onChangeSound && (
+            <HookSoundsList sounds={sounds} changed={soundsChanged} onChange={onChangeSound} onRemove={id => onRemoveSound?.(id)}
+              onOwn={() => onOwnSounds?.()} onListen={onListen} />
+          )}
+
           {!shown.stale && <div className="flex gap-2">
             <button type="button" disabled={busy || shown.choices_left < 1} className={quietBtn} style={{ color: fg(0.85), border: `1px solid ${fg(0.14)}` }}
               title={shown.choices_left < 1 ? 'There are no other strong moments in this clip' : undefined}
@@ -316,22 +393,33 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
         </div>
       )}
 
-      {!shown && !isMaking && (
-        <button type="button" disabled={busy || tooShort || captionsBusy} className={mainBtn} style={{ background: 'var(--accent)', color: '#0b0b0b' }}
-          onClick={() => void ask('')}>
+      {/* (22 Dec) the captions made for this clip's first hook: say so above its button */}
+      {!shown && !isMaking && !tooShort && !noCaptions && !captionsBusy && captionsJustMade && (
+        <p className="text-[12px] leading-snug font-semibold" style={{ color: fg(0.8) }}>Captions are ready.</p>
+      )}
+      {/* (22 Dec, user) a clip with no captions: Make hook opens a small card in its place (CaptionsFirstDialog) */}
+      {!shown && !isMaking && capAsk && noCaptions && !noSpeech && !captionsBusy && (
+        <CaptionsFirstDialog ask={capAsk} onGo={() => onCaptionsThenHook?.()} onClose={() => setCapAsk(null)} />
+      )}
+      {!shown && !isMaking && !(capAsk && noCaptions && !noSpeech && !captionsBusy) && (
+        <button type="button" disabled={busy || tooShort || captionsBusy || noSpeech} className={mainBtn} style={{ background: 'var(--accent)', color: '#0b0b0b' }}
+          onClick={() => (noCaptions ? captionsFirst(prices.make) : void ask(''))}>
           {busy && <Spinner size={14} />} Make hook <span style={{ opacity: 0.7 }}>· {prices.make} credits</span>
         </button>
       )}
       {/* (14 Dec, user: say plainly why Make hook waits) */}
       {!shown && !isMaking && !tooShort && captionsBusy && (
         <p className="text-[11px] leading-snug" style={{ color: fg(0.55) }}>
-          Captions are being made. You can make the hook as soon as they&apos;re ready.
+          {hookAfterCaptions
+            ? <>Step 1 of 2: making captions. Your hook starts by itself as soon as they&apos;re ready.</>
+            : <>Captions are being made. You can make the hook as soon as they&apos;re ready.</>}
         </p>
       )}
-      {!shown && !isMaking && !tooShort && !captionsBusy && noCaptions && (
-        <p className="text-[11px] leading-snug" style={{ color: fg(0.55) }}>
-          Hooks work best with captions. Get captions first, then make your hook.
-        </p>
+      {!shown && !isMaking && !tooShort && !captionsBusy && noSpeech && (
+        <p className="text-[11px] leading-snug" style={{ color: fg(0.55) }}>{NO_SPEECH_MESSAGE} Hooks are picked from what is said.</p>
+      )}
+      {!shown && !isMaking && !captionsBusy && captionsError && !noSpeech && (
+        <p className="text-[11px] leading-snug" style={{ color: '#f87171' }}>{captionsError} No hook was made, and no hook credits were taken.</p>
       )}
       {tooShort && !shown && <p className="text-[11px]" style={{ color: fg(0.5) }}>The clip needs to be at least 15 seconds long for a hook.</p>}
       {!isMaking && !tooShort && (
@@ -350,6 +438,56 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
         </div>
       )}
       {error && <p className="text-[12px]" role="alert" style={{ color: '#f87171' }}>{error}</p>}
+    </div>
+  )
+}
+
+/**
+ * (spec 013) The hook's sound effects in the clip: each is an ordinary sound on the timeline too. Change = a sound from
+ * the library in its place (same spot, the effect's level, cut to the effect's length); Remove; and, once one was
+ * changed or removed, Back to the hook's own sounds.
+ */
+function HookSoundsList({ sounds, changed, onChange, onRemove, onOwn, onListen }: {
+  sounds: HookSoundRow[]
+  changed: boolean
+  onChange: (id: string, item: SoundItem) => Promise<void>
+  onRemove: (id: string) => void
+  onOwn: () => void
+  onListen?: () => void
+}) {
+  const [picking, setPicking] = useState<string | null>(null)
+  const row = picking ? sounds.find(s => s.id === picking) ?? null : null
+  if (row) return (
+    <div className="flex flex-col gap-1.5 min-h-0" data-hook-sound-picker>
+      <button type="button" onClick={() => setPicking(null)} className="self-start text-[12px] font-medium hover:underline" style={{ color: fg(0.7) }}>
+        ← Back to the hook
+      </button>
+      <p className="text-[11px] leading-snug" style={{ color: fg(0.55) }}>
+        Pick a sound for &ldquo;{row.label}&rdquo;. It plays at the same spot and the same level.
+      </p>
+      <div className="-mx-4">
+        <SoundLibrary only="sfx" useLabel="Use this sound" onListen={onListen}
+          onAdd={async item => { await onChange(row.id, item); setPicking(null) }} />
+      </div>
+    </div>
+  )
+  return (
+    <div className="flex flex-col gap-1.5" data-hook-sounds>
+      <span className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: fg(0.45) }}>Sound effects in this hook</span>
+      {sounds.length === 0 && <p className="text-[11px] leading-snug" style={{ color: fg(0.55) }}>You removed this hook&apos;s sound effects.</p>}
+      {sounds.map(s => (
+        <div key={s.id} className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg" style={{ border: `1px solid ${fg(0.12)}` }} data-hook-sound={s.id}>
+          <span className="min-w-0 flex-1 truncate text-[12px] font-semibold" style={{ color: fg(0.85) }}>{s.label}</span>
+          {s.changed && <span className="shrink-0 text-[11px]" style={{ color: fg(0.5) }}>{s.was ? `was ${s.was}` : 'changed'}</span>}
+          <button type="button" onClick={() => setPicking(s.id)} className="text-[12px] font-semibold underline-offset-2 hover:underline" style={{ color: fg(0.85) }}>Change</button>
+          <button type="button" onClick={() => onRemove(s.id)} className="text-[12px] font-semibold underline-offset-2 hover:underline" style={{ color: fg(0.6) }}>Remove</button>
+        </div>
+      ))}
+      {changed && (
+        <button type="button" onClick={onOwn} className="self-start text-[12px] font-semibold underline-offset-2 hover:underline" style={{ color: fg(0.7) }}>
+          Back to the hook&apos;s own sounds
+        </button>
+      )}
     </div>
   )
 }

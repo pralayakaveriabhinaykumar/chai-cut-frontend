@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react'
 import type { BrollAlt } from '@chai-cut/shared'
-import type { AiBrollInfo } from '@/lib/aiBrolls'
+import { isAiAlt, type AiBrollInfo } from '@/lib/aiBrolls'
 
 /**
  * The editor's AI B-rolls tool (user, 2026-12-14: "make an section naming ai brolls … a button get
@@ -12,6 +12,9 @@ import type { AiBrollInfo } from '@/lib/aiBrolls'
  *     candidate; Add puts the chosen one in full screen. Moments where nothing fit are listed too.
  *   • In this clip: the AI B-rolls the clip has (from Make my clips or added here), each with its
  *     words, a jump to it, Swap (the other candidates) and Remove.
+ *   • Agentic B-roll (2026-12-28): each shot also shows where it came from (AI picture / stock / real photo),
+ *     what it shows and the feeling, why it was chosen (the options imagined), and Find stock, Make again
+ *     (with a note), Use my own (a photo) and Remove with a reason — each logged, to teach the planner.
  */
 
 export interface AiBrollSuggestion {
@@ -45,7 +48,10 @@ function sourceLine(alts: BrollAlt[]) {
 /** A candidate's picture: a video plays its small preview while the pointer is on it */
 function Thumb({ a, size = 48, picked, onClick, disabled }: { a: BrollAlt; size?: number; picked?: boolean; onClick?: () => void; disabled?: boolean }) {
   const [hover, setHover] = useState(false)
-  const body = (
+  // (an AI picture made for the clip: no library picture to show — a tile, its description on hover)
+  const body = isAiAlt(a) ? (
+    <span className="w-full h-full flex items-center justify-center text-[11px] font-bold" style={{ background: 'linear-gradient(135deg, #3a2a5c, #1f3a5c)', color: '#e9e3ff' }}>AI</span>
+  ) : (
     <>
       {hover && a.kind !== 'photo' && a.preview
         ? <video src={a.preview} muted autoPlay loop playsInline className="w-full h-full object-cover" />
@@ -56,7 +62,7 @@ function Thumb({ a, size = 48, picked, onClick, disabled }: { a: BrollAlt; size?
     </>
   )
   const style = { width: size, height: size, boxShadow: picked ? '0 0 0 2px var(--ed-accent, #C8FF00)' : 'inset 0 0 0 1px rgb(var(--ed-fg) / 0.12)' }
-  const title = `${a.kind === 'photo' ? 'Photo: ' : 'Video: '}${a.title}${a.credit ? ` (${a.credit})` : ''}`
+  const title = isAiAlt(a) ? `AI picture: ${a.title}` : `${a.kind === 'photo' ? 'Photo: ' : 'Video: '}${a.title}${a.credit ? ` (${a.credit})` : ''}`
   return onClick
     ? (
       <button type="button" onClick={onClick} disabled={disabled} aria-pressed={!!picked} title={title}
@@ -182,11 +188,32 @@ function SuggestionCard({ s, busy, onAdd, onDismiss, onSeek }: {
   )
 }
 
-function InClipRow({ b, busy, onSeek, onSwap, onRemove }: {
-  b: AiBrollInClip; busy: boolean; onSeek: () => void; onSwap: (alt: number) => void; onRemove: () => void
+/** Why the creator took a shot out (logged with it: what teaches the planner) */
+export const REMOVE_REASONS = [
+  { key: 'wrong_idea', label: 'Wrong idea' }, { key: 'looks_fake', label: 'Looks fake' },
+  { key: 'text_or_defect', label: 'Text or a defect' }, { key: 'not_here', label: 'No B-roll here' },
+] as const
+
+/** Where a shot came from, in words */
+function sourceName(info: AiBrollInfo) {
+  if (info.source === 'ai picture' || isAiAlt(info.alts[info.at])) return 'AI picture'
+  if (info.source === 'library photo' || info.alts[info.at]?.kind === 'photo') return info.alts[info.at]?.provider === 'wikimedia' ? 'Real photo' : 'Stock photo'
+  return 'Stock video'
+}
+
+function InClipRow({ b, busy, busyLabel, onSeek, onSwap, onRemove, onFindStock, onRemake, onOwn }: {
+  b: AiBrollInClip; busy: boolean; busyLabel?: string | null; onSeek: () => void; onSwap: (alt: number) => void; onRemove: (reason: string | null) => void
+  onFindStock?: () => void; onRemake?: (note: string) => void; onOwn?: (file: File) => void
 }) {
   const [swapping, setSwapping] = useState(false)
+  const [remaking, setRemaking] = useState(false)
+  const [note, setNote] = useState('')
+  const [removing, setRemoving] = useState(false)
+  const [whyOpen, setWhyOpen] = useState(false)
+  const own = useRef<HTMLInputElement>(null)
   const a = b.info.alts[b.info.at]
+  const i = b.info
+  const canRemake = !!onRemake && i.shot_kind !== 'named_place' && !!(i.idea || i.said)
   return (
     <li className="rounded-lg p-2 flex flex-col gap-2" style={{ background: 'rgb(var(--ed-fg) / 0.04)', border: '1px solid rgb(var(--ed-fg) / 0.08)', opacity: b.hidden ? 0.6 : 1 }}>
       <div className="flex gap-2">
@@ -195,28 +222,77 @@ function InClipRow({ b, busy, onSeek, onSwap, onRemove }: {
           <div className="flex items-center gap-1.5">
             <button type="button" onClick={onSeek} className="text-[11px] font-semibold tabular-nums hover:underline" style={{ color: 'var(--ed-text)' }}
               title="Go to it and select it">{label(b.start_ms)}–{label(b.end_ms)}</button>
-            <span className="text-[10.5px]" style={muted}>{b.info.kind === 'photo' ? 'Photo' : 'Video'}{b.hidden ? ' · hidden' : ''}</span>
+            <span className="text-[10.5px]" style={muted}>{sourceName(i)}{b.hidden ? ' · hidden' : ''}</span>
           </div>
-          <Why said={b.info.said} queries={b.info.queries} photo={b.info.photo} />
+          {i.idea && (
+            <span className="text-[11.5px] leading-snug text-[var(--ed-text)] line-clamp-2" title={i.idea}>
+              <b className="font-semibold" style={{ color: 'var(--ed-accent-text)' }}>Shows: </b>{i.idea}{i.feeling ? <span style={muted}> · {i.feeling}</span> : null}
+            </span>
+          )}
+          <Why said={i.said} queries={i.queries} photo={i.photo} />
           {a?.credit && <span className="text-[10px] truncate" style={{ color: 'rgb(var(--ed-fg) / 0.4)' }} title={a.credit}>{a.credit}</span>}
+          {(i.why || i.options?.length || i.prompt) && (
+            <button type="button" onClick={() => setWhyOpen(v => !v)} className="self-start text-[10.5px] font-semibold hover:underline" style={muted} aria-expanded={whyOpen}>
+              {whyOpen ? 'Hide why' : 'Why this shot'}
+            </button>
+          )}
+          {whyOpen && (
+            <div className="flex flex-col gap-0.5 text-[10.5px] leading-snug" style={muted}>
+              {i.options?.length ? <span>Ideas it had: {i.options.map(o => quote(o)).join(' · ')}</span> : null}
+              {i.why ? <span>Chose this because: {i.why}</span> : null}
+              {i.prompt && sourceName(i) === 'AI picture' ? <span title={i.prompt} className="line-clamp-3">Picture made from: {i.prompt}</span> : null}
+            </div>
+          )}
         </div>
       </div>
-      {swapping && b.info.alts.length > 1 && (
-        <Options alts={b.info.alts} at={b.info.at} disabled={busy} onPick={i => { if (i !== b.info.at) onSwap(i) }} />
+      {swapping && i.alts.length > 1 && (
+        <Options alts={i.alts} at={i.at} disabled={busy} onPick={k => { if (k !== i.at) onSwap(k) }} />
       )}
-      <div className="flex gap-1.5">
+      {remaking && (
+        <div className="flex gap-1.5">
+          <input value={note} onChange={e => setNote(e.target.value.slice(0, 300))} maxLength={300} disabled={busy}
+            placeholder="What to change (optional), e.g. make him older" aria-label="What to change in the new picture"
+            className="flex-1 min-w-0 h-7 px-2 rounded-md text-[11.5px] bg-transparent" style={{ border: '1px solid rgb(var(--ed-fg) / 0.16)', color: 'var(--ed-text)' }} />
+          <button type="button" className={btn} style={accent} disabled={busy} onClick={() => { onRemake?.(note); setRemaking(false); setNote('') }}>Make</button>
+        </div>
+      )}
+      {removing && (
+        <div className="flex flex-wrap gap-1" role="group" aria-label="Why take it out">
+          {REMOVE_REASONS.map(r => (
+            <button key={r.key} type="button" className={btn} style={plain} onClick={() => { setRemoving(false); onRemove(r.key) }}>{r.label}</button>
+          ))}
+          <button type="button" className={btn} style={plain} onClick={() => { setRemoving(false); onRemove(null) }}>Just remove</button>
+        </div>
+      )}
+      {busy && busyLabel && <span className="text-[11px]" style={{ color: 'var(--ed-accent-text)' }}>{busyLabel}</span>}
+      <div className="flex flex-wrap gap-1.5">
         <button type="button" className={btn} style={plain} onClick={onSeek}>Play</button>
-        {b.info.alts.length > 1 && (
+        {i.alts.length > 1 && (
           <button type="button" className={btn} style={swapping ? accent : plain} disabled={busy} onClick={() => setSwapping(v => !v)}
-            title="Pick another stock video or photo the AI found for this moment">{busy ? 'Swapping…' : 'Swap'}</button>
+            title="Pick another picture found for this moment">Swap</button>
         )}
-        <button type="button" className={btn} style={plain} disabled={busy} onClick={onRemove}>Remove</button>
+        {onFindStock && (
+          <button type="button" className={btn} style={plain} disabled={busy} onClick={() => { setSwapping(true); onFindStock() }}
+            title="Search our free stock videos and photos for this moment">Find stock</button>
+        )}
+        {canRemake && (
+          <button type="button" className={btn} style={remaking ? accent : plain} disabled={busy} onClick={() => setRemaking(v => !v)}
+            title="Make a new AI picture for this moment">Make again</button>
+        )}
+        {onOwn && (
+          <>
+            <button type="button" className={btn} style={plain} disabled={busy} onClick={() => own.current?.click()}
+              title="Put a photo of your own here (for a video of your own, drag it from Media onto the B-roll lane)">Use my own</button>
+            <input ref={own} type="file" accept="image/*" className="hidden" onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onOwn(f) }} />
+          </>
+        )}
+        <button type="button" className={btn} style={removing ? accent : plain} disabled={busy} onClick={() => setRemoving(v => !v)}>Remove</button>
       </div>
     </li>
   )
 }
 
-export function AiBrollPanel({ level, usedLevel, onLevel, inClip, suggestions, finding, error, busyKey, onFind, onAdd, onDismiss, onSeek, onSelect, onSwap, onRemove }: {
+export function AiBrollPanel({ level, usedLevel, onLevel, inClip, suggestions, finding, error, busyKey, busyLabel, onFind, onAdd, onDismiss, onSeek, onSelect, onSwap, onRemove, onFindStock, onRemake, onOwn, aiLabel }: {
   /** How much B-roll Get B-rolls finds (1 Minimal … 5 Max), and the level the suggestions shown were found at */
   level: number
   usedLevel: number | null
@@ -234,7 +310,16 @@ export function AiBrollPanel({ level, usedLevel, onLevel, inClip, suggestions, f
   onSeek: (ms: number) => void
   onSelect: (b: AiBrollInClip) => void
   onSwap: (b: AiBrollInClip, alt: number) => void
-  onRemove: (b: AiBrollInClip) => void
+  /** Taken out, with why (null: no reason given) */
+  onRemove: (b: AiBrollInClip, reason: string | null) => void
+  /** What the busy shot is doing ("Making a new picture… about 1 min") */
+  busyLabel?: string | null
+  /** Agentic B-roll (2026-12-28): stock for this moment, a new AI picture (with a note), a photo of the creator's own */
+  onFindStock?: (b: AiBrollInClip) => void
+  onRemake?: (b: AiBrollInClip, note: string) => void
+  onOwn?: (b: AiBrollInClip, file: File) => void
+  /** The clip shows AI-made pictures: the AI label in the post caption (on), and its switch; null: none shown */
+  aiLabel?: { on: boolean; onToggle: () => void } | null
 }) {
   const picked = suggestions?.filter(s => s.at !== null).length ?? 0
   return (
@@ -281,10 +366,23 @@ export function AiBrollPanel({ level, usedLevel, onLevel, inClip, suggestions, f
 
       <section className="flex flex-col gap-2" aria-label="AI B-rolls in this clip">
         <h3 className="text-[12px] font-semibold text-[var(--ed-text)]">In this clip <span style={muted}>({inClip.length})</span></h3>
+        {aiLabel && (
+          <div className="rounded-lg p-2 flex flex-col gap-1.5" style={{ background: 'rgb(124 92 255 / 0.10)', border: '1px solid rgb(124 92 255 / 0.35)' }}>
+            <span className="text-[11.5px] leading-snug text-[var(--ed-text)]">
+              This clip has AI-made pictures. India&apos;s rules ask realistic AI visuals to be labelled, and Instagram and YouTube ask you to mark it when you post.
+            </span>
+            <button type="button" className={btn} style={aiLabel.on ? accent : plain} onClick={aiLabel.onToggle} aria-pressed={aiLabel.on}
+              title="A line in the post caption: “Contains AI-generated visuals.”">
+              {aiLabel.on ? 'AI label is in the caption ✓' : 'Add the AI label to the caption'}
+            </button>
+          </div>
+        )}
         {inClip.length
           ? <ul className="flex flex-col gap-2">
             {inClip.map(b => (
-              <InClipRow key={b.id} b={b} busy={busyKey === b.id} onSeek={() => onSelect(b)} onSwap={alt => onSwap(b, alt)} onRemove={() => onRemove(b)} />
+              <InClipRow key={b.id} b={b} busy={busyKey === b.id} busyLabel={busyKey === b.id ? busyLabel : null} onSeek={() => onSelect(b)} onSwap={alt => onSwap(b, alt)}
+                onRemove={reason => onRemove(b, reason)} onFindStock={onFindStock ? () => onFindStock(b) : undefined}
+                onRemake={onRemake ? note => onRemake(b, note) : undefined} onOwn={onOwn ? file => onOwn(b, file) : undefined} />
             ))}
           </ul>
           : <p className="text-[11.5px]" style={muted}>None yet. Make my clips adds them when its B-roll switch is on, or use Get B-rolls.</p>}

@@ -1,0 +1,128 @@
+/**
+ * The editor's AI B-rolls panel, per shot (Agentic B-roll stage 4, 2026-12-28):
+ *   • Find stock — our free libraries searched for one moment (the shot's searches / subject), for Swap
+ *   • Make again — a new AI picture for the moment, with the creator's note: a worker job
+ *     (backend jobs/ai_broll_shot.ts; its table ai_broll_remakes is made by the worker), polled by the editor
+ *   • Every swap, remake, removal and own upload, with its reason (broll_feedback, made here): what teaches
+ *     the planner later (plan: "your best source for improving the planner")
+ * Make again is free for now, with a daily limit; its credit price is a launch decision (stage 6).
+ */
+import sql from '@/lib/db'
+import { searchCandidates, brollPhotosOn, type StockCandidate } from './brollPick'
+
+const fail = (message: string, status: number) => Object.assign(new Error(message), { status, expose: true })
+
+/** Make again presses a user may make a day (until it has a credit price) */
+export const REMAKES_A_DAY = 20
+
+async function ownClip(userId: string, clipId: string): Promise<{ video_id: string }> {
+  const [clip] = await sql<{ video_id: string; user_id: string }[]>`SELECT c.video_id, v.user_id FROM clips c JOIN videos v ON v.id = c.video_id WHERE c.id = ${clipId}`
+  if (!clip) throw fail('Clip not found', 404)
+  if (clip.user_id !== userId) throw fail('Forbidden', 403)
+  return clip
+}
+
+const text = (x: unknown, n: number) => (typeof x === 'string' ? x.trim().slice(0, n) : '')
+
+/** The searches for one moment: the shot's own, else its subject (2-4 plain English words each) */
+export function stockQueries(b: { queries?: unknown; subject?: unknown }): string[] {
+  const qs = (Array.isArray(b.queries) ? b.queries : []).map(q => text(q, 60)).filter(q => q && !/[^\x20-\x7e]/.test(q))
+  const subject = text(b.subject, 60)
+  return [...new Set([...qs, ...(subject ? [subject] : [])])].slice(0, 3)
+}
+
+/** Find stock: candidates for one moment from our libraries (free) */
+export async function stockForShot(userId: string, clipId: string, b: { queries?: unknown; subject?: unknown; indian?: unknown; photo?: unknown }): Promise<StockCandidate[]> {
+  await ownClip(userId, clipId)
+  const queries = stockQueries(b)
+  if (!queries.length) throw fail('Nothing to search for this moment', 400)
+  if (!process.env.PIXABAY_API_KEY && !process.env.PEXELS_API_KEY && !brollPhotosOn()) throw fail('Stock footage is not set up on this server', 503)
+  const photo = text(b.photo, 60)
+  return searchCandidates(queries, { indian: b.indian === true, ...(photo ? { photo } : {}) })
+}
+
+/** The shot as Make again gets it (what the worker's remakeWindow takes) */
+export function remakeShot(b: Record<string, unknown>) {
+  const len = Number(b.length_ms)
+  const kind = b.shot_kind === 'concrete' || b.shot_kind === 'named_place' || b.shot_kind === 'person_situation' ? b.shot_kind : 'person_situation'
+  return {
+    said: text(b.said, 400), idea: text(b.idea, 200), feeling: text(b.feeling, 60), subject: text(b.subject, 40), kind,
+    indian: b.indian !== false, prompt: text(b.prompt, 600), length_ms: Number.isFinite(len) ? Math.max(1500, Math.min(3500, Math.round(len))) : 2500,
+    motion: b.motion === 'zoom_out' ? 'zoom_out' as const : 'zoom_in' as const,
+  }
+}
+
+/** Make again: queue a new picture for one shot (a B-roll part of the clip) */
+export async function startRemake(userId: string, clipId: string, partId: string, shot: Record<string, unknown>, note: string): Promise<{ id: string }> {
+  const clip = await ownClip(userId, clipId)
+  if (!/^[\w-]{1,64}$/.test(partId)) throw fail('Which shot?', 400)
+  const s = remakeShot(shot)
+  if (!s.said && !s.idea) throw fail('This shot has nothing to make a picture of', 400)
+  if (s.kind === 'named_place') throw fail('A real place is shown only in a real photo: use Find stock.', 400)
+  const [{ ok }] = await sql<{ ok: boolean }[]>`SELECT to_regclass('ai_broll_remakes') IS NOT NULL AS ok`
+  if (!ok) throw fail('Make again needs the latest worker. Try again after it restarts.', 503)
+  const [{ n }] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM ai_broll_remakes WHERE user_id = ${userId} AND created_at > now() - interval '24 hours'`
+  if (n >= REMAKES_A_DAY) throw fail(`You can make ${REMAKES_A_DAY} new pictures a day. Try again tomorrow.`, 429)
+  const [busy] = await sql`SELECT 1 FROM ai_broll_remakes WHERE clip_id = ${clipId} AND part_id = ${partId} AND status IN ('queued', 'running')`
+  if (busy) throw fail('A new picture for this shot is already being made', 409)
+  try {
+    return await sql.begin(async tx => {
+      const [row] = await tx<{ id: string }[]>`
+        INSERT INTO ai_broll_remakes (clip_id, user_id, part_id, shot, note)
+        VALUES (${clipId}, ${userId}, ${partId}, ${tx.json(s as never)}, ${text(note, 300) || null}) RETURNING id`
+      await tx`INSERT INTO jobs (type, payload, status) VALUES ('ai_broll_shot', ${tx.json({ remake_id: row.id, user_id: userId, clip_id: clipId, video_id: clip.video_id } as never)}, 'queued')`
+      return { id: row.id }
+    })
+  } catch (e) {
+    // (a worker from before Make again still has the old list of jobs)
+    if (/jobs_type_check/.test(e instanceof Error ? e.message : '')) throw fail('Make again needs the latest worker. Try again after it restarts.', 503)
+    throw e
+  }
+}
+
+export interface RemakeStatus { status: 'queued' | 'running' | 'done' | 'failed'; video_id: string | null; prompt: string | null; message: string | null }
+
+/** Where a Make again press is */
+export async function remakeStatus(userId: string, id: string): Promise<RemakeStatus> {
+  if (!/^[0-9a-f-]{36}$/.test(id)) throw fail('Not found', 404)
+  const [row] = await sql<{ status: RemakeStatus['status']; video_id: string | null; prompt: string | null; user_message: string | null }[]>`
+    SELECT status, video_id, prompt, user_message FROM ai_broll_remakes WHERE id = ${id} AND user_id = ${userId}`
+  if (!row) throw fail('Not found', 404)
+  return { status: row.status, video_id: row.video_id, prompt: row.prompt, message: row.user_message }
+}
+
+let feedbackReady: Promise<void> | null = null
+function ensureFeedback(): Promise<void> {
+  feedbackReady ??= (async () => {
+    await sql`
+      CREATE TABLE IF NOT EXISTS broll_feedback (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        user_id UUID NOT NULL,
+        clip_id UUID NOT NULL,
+        action TEXT NOT NULL,
+        reason TEXT,
+        note TEXT,
+        shot JSONB NOT NULL DEFAULT '{}'::jsonb,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`
+    await sql`CREATE INDEX IF NOT EXISTS broll_feedback_created ON broll_feedback (created_at DESC)`
+  })().catch(e => { feedbackReady = null; throw e })
+  return feedbackReady
+}
+
+export const FEEDBACK_ACTIONS = ['swap', 'remake', 'remove', 'own', 'find_stock'] as const
+export const FEEDBACK_REASONS = ['wrong_idea', 'looks_fake', 'text_or_defect', 'not_here', 'other'] as const
+
+/** One swap, remake, removal or own upload, with why (what the planner learns from) */
+export async function logFeedback(userId: string, clipId: string, f: { action?: unknown; reason?: unknown; note?: unknown; shot?: unknown }): Promise<void> {
+  if (!FEEDBACK_ACTIONS.includes(f.action as never)) throw fail('Unknown action', 400)
+  await ownClip(userId, clipId)
+  const s = (f.shot && typeof f.shot === 'object' ? f.shot : {}) as Record<string, unknown>
+  const shot = {
+    said: text(s.said, 400), idea: text(s.idea, 200), source: text(s.source, 20), shot_kind: text(s.shot_kind, 30),
+    prompt: text(s.prompt, 600), from: text(s.from, 80), to: text(s.to, 80), start_ms: Number(s.start_ms) || 0,
+  }
+  await ensureFeedback()
+  await sql`INSERT INTO broll_feedback (user_id, clip_id, action, reason, note, shot)
+    VALUES (${userId}, ${clipId}, ${f.action as string}, ${FEEDBACK_REASONS.includes(f.reason as never) ? f.reason as string : null}, ${text(f.note, 300) || null}, ${sql.json(shot as never)})`
+}

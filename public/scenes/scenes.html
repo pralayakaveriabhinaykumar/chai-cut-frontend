@@ -291,7 +291,8 @@ T.diagram = (d, dur) => {
     const c = el('div', 'card'); Object.assign(c.style, { padding: `${px(wide ? 30 : 22)} ${px(18)}`, width: px(boxW), textAlign: 'center' })
     const ic = iconEl(n._icon, (wide ? Math.min(64, boxW / 4) : 72) * U); if (ic) { ic.style.margin = `0 auto ${px(10)}`; ic.style.display = 'block'; c.append(ic) }
     const a = el('div', 'head', n.text || ''); a.style.fontSize = px(wide ? Math.max(46, Math.min(60, boxW / 5)) : 66)
-    const b = el('div', 'body', n.sub || ''); Object.assign(b.style, { fontSize: px(wide ? Math.max(36, Math.min(40, boxW / 8)) : 42), color: 'var(--mute)', marginTop: px(8) })
+    // (the sub-line at least 48 px as drawn: at 36–42 it came out ~30 px once the diagram shrank into a split, 21 Dec 2026)
+    const b = el('div', 'body', n.sub || ''); Object.assign(b.style, { fontSize: px(wide ? Math.max(48, Math.min(52, boxW / 7)) : 52), color: 'var(--mute)', marginTop: px(8) })
     c.append(a, b); row.append(c); parts.push(['node', c, n.at_ms])
   })
   r.append(h, row)
@@ -393,6 +394,13 @@ T.countdown = (d, dur) => {
   const end = el('div', 'head', d.end_text || ''); Object.assign(end.style, { fontSize: px(110), color: 'var(--onAccent)', background: 'var(--accent)', padding: `${px(10)} ${px(40)}`, borderRadius: `calc(var(--radius) * 0.6)`, marginTop: px(20) })
   fit(end, 980)
   r.append(lab, n, unit); if (d.end_text) r.append(end)
+  // (the slam starts as big as still fits the frame, at most 1.8x: from 1.8x a wide verdict ran off both edges — "SHUT
+  // DOWN" cut off in the split, QA 17e82d8d)
+  // (measured on screen at each frame with its own transform off — the look's type carries a zoom applied late, 821 px
+  // laid out was 972 px on screen; its width tilted 8° — w·cos + h·sin — and the landing shake's ±10 px kept inside)
+  const startScale = () => { const tf = end.style.transform; end.style.transform = 'none'; const b = end.getBoundingClientRect(); end.style.transform = tf
+    const w = b.width * 0.99 + b.height * 0.14
+    return w > 0 ? Math.max(1, Math.min(1.8, (W - 40 * U) / w)) : 1.8 }
   const a = Number(d.from) || 0, b = Number(d.to) || 0, at = d.at_ms ?? 200
   const runFor = Math.max(900, (d.end_at_ms ?? dur * 0.65) - at)
   return t => {
@@ -402,7 +410,9 @@ T.countdown = (d, dur) => {
     const hit = at + runFor
     n.style.color = p >= 1 ? 'var(--accent)' : 'var(--text)'
     const pe = prog(t, hit, 380 * F.dur), s = back(pe)
-    end.style.opacity = clamp(pe * 3); end.style.transform = `scale(${1.8 - 0.8 * s}) rotate(${(1 - pe) * -8}deg)`
+    const k = pe > 0 && pe < 1 ? startScale() : 1.8
+    // (the back easing winds up below 0 first — that pushed the slam past its start size: not for the scale)
+    end.style.opacity = clamp(pe * 3); end.style.transform = `scale(${k - (k - 1) * Math.max(0, s)}) rotate(${(1 - pe) * -8}deg)`
     // the frame shakes once when the verdict lands
     const sh = t > hit && t < hit + 260 ? Math.sin(t / 14) * 10 * (1 - (t - hit) / 260) : 0
     r.style.translate = `${px(sh)} 0`
@@ -489,7 +499,7 @@ T.headline = (d, dur) => {
       fit(e, 940); return e
     })
     const rule = el('div'); Object.assign(rule.style, { width: px(420), height: px(14), background: 'var(--accent)', borderRadius: px(14), marginTop: px(44), transformOrigin: 'left center' })
-    const src = el('div', 'body', d.source || ''); Object.assign(src.style, { fontSize: px(46), color: 'var(--mute)', marginTop: px(30), textAlign: 'left' })
+    const src = el('div', 'body', d.source || ''); Object.assign(src.style, { fontSize: px(58), color: 'var(--mute)', marginTop: px(30), textAlign: 'left' })   // (46 came out ~35 px in a split)
     r.append(strip, ...rows, rule); if (d.source) r.append(src)
     return t => {
       slideIn(strip, t, 0, 420, -60)
@@ -571,7 +581,7 @@ T.lower_third = (d, dur) => {
   const bar = el('div'); Object.assign(bar.style, { width: px(10), borderRadius: px(10), background: 'var(--accent)', flex: 'none' })
   const col = el('div'); col.style.display = 'flex'; col.style.flexDirection = 'column'; col.style.gap = px(6)
   const ti = el('div', 'head', d.title || ''); ti.style.fontSize = px(66); ti.style.textAlign = 'left'
-  const sb = el('div', 'body', d.sub || ''); Object.assign(sb.style, { fontSize: px(44), color: 'var(--mute)' })
+  const sb = el('div', 'body', d.sub || ''); Object.assign(sb.style, { fontSize: px(48), color: 'var(--mute)' })
   col.append(ti); if (d.sub) col.append(sb)
   box.append(bar, col); r.append(box)
   return t => { slideIn(box, t, 0, 500, -140); wipe(col, t, 150, 600) }
@@ -625,7 +635,7 @@ T.sticker = (d, dur) => {
   if (d.kind !== 'tag') s.append(shine)
   let kick = null
   if (d.kicker && d.kind !== 'tag') {
-    kick = el('div', 'body', d.kicker); Object.assign(kick.style, { fontSize: px(40), color: 'var(--text)', textShadow: `0 ${px(3)} ${px(12)} rgba(0,0,0,0.7)`,
+    kick = el('div', 'body', d.kicker); Object.assign(kick.style, { fontSize: px(50), color: 'var(--text)', textShadow: `0 ${px(3)} ${px(12)} rgba(0,0,0,0.7)`,
       marginBottom: px(14), letterSpacing: '0.04em', textTransform: 'uppercase' })
   }
   // (kind "tag": a small flat label — the reference reels' "prompt 01" sticky note: the bright accent, dark small type in
@@ -647,8 +657,8 @@ T.side_card = (d, dur) => {
   const r = band({ position: d.position || 'top', place: d.place })
   const c = el('div', 'card'); Object.assign(c.style, { width: px(940), padding: `${px(34)} ${px(42)}`, display: 'flex', flexDirection: 'column', gap: px(18) })
   // (user, 11 Dec 2026: the cards' words were too small to read on a phone — title 66, lines 50 at 1080 wide)
-  const ti = el('div', 'head', d.title || ''); ti.style.fontSize = px(66); ti.style.textAlign = 'left'
-  c.append(ti)
+  // (no heading: none drawn — an empty one left a gap above the lines)
+  if (d.title) { const ti = el('div', 'head', d.title); ti.style.fontSize = px(66); ti.style.textAlign = 'left'; c.append(ti) }
   const ls = (d.lines || []).slice(0, 3).map(x => {
     const it = typeof x === 'string' ? { text: x } : x
     const row = el('div'); Object.assign(row.style, { display: 'flex', alignItems: 'center', gap: px(16) })
@@ -727,11 +737,11 @@ T.prompt_box = (d, dur) => {
   const r = band({ position: d.position || 'top', place: d.place })
   const box = el('div', 'card'); glassify(box)
   Object.assign(box.style, { width: px(900), minHeight: px(140), display: 'flex', alignItems: 'center', gap: px(22), padding: `${px(26)} ${px(26)} ${px(26)} ${px(36)}`, borderRadius: px(36) })
-  const txt = el('div', 'body'); Object.assign(txt.style, { flex: 1, fontSize: px(46), lineHeight: 1.3, color: 'var(--text)', textAlign: 'left' })
+  const txt = el('div', 'body'); Object.assign(txt.style, { flex: 1, fontSize: px(48), lineHeight: 1.3, color: 'var(--text)', textAlign: 'left' })
   const send = el('div'); Object.assign(send.style, { width: px(84), height: px(84), borderRadius: '50%', background: 'var(--accent)', flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--onAccent)', fontSize: px(44), fontFamily: "'Head'" })
   send.textContent = '↑'
   const label = d.app ? el('div', 'kicker', d.app) : null
-  if (label) { label.style.fontSize = px(32); label.style.marginBottom = px(14); label.style.color = 'var(--mute)'; r.append(label) }
+  if (label) { label.style.fontSize = px(48); label.style.marginBottom = px(14); label.style.color = 'var(--mute)'; r.append(label) }
   box.append(txt, send); r.append(box)
   const full = String(d.text || ''), cps = 34
   return t => {
@@ -755,7 +765,7 @@ T.app_pair = (d, dur) => {
     const sq = el('div', 'card'); glassify(sq)
     Object.assign(sq.style, { width: px(180), height: px(180), borderRadius: px(44), display: 'flex', alignItems: 'center', justifyContent: 'center' })
     sq.append(iconEl(it._icon, 110 * U) || (() => { const e = el('div', 'head', String(it.text || '?').slice(0, 2)); e.style.fontSize = px(72); return e })())
-    const nm = el('div', 'body', it.text || ''); Object.assign(nm.style, { fontSize: px(40), color: 'var(--text)', textShadow: `0 ${px(2)} ${px(10)} rgba(0,0,0,0.6)` })
+    const nm = el('div', 'body', it.text || ''); Object.assign(nm.style, { fontSize: px(48), color: 'var(--text)', textShadow: `0 ${px(2)} ${px(10)} rgba(0,0,0,0.6)` })
     c.append(sq, nm); return [c, it.at_ms]
   }
   const tiles = items.map(tile)
@@ -797,11 +807,11 @@ T.card_pair = (d, dur) => {
     Object.assign(c.style, { width: px(400), padding: `${px(30)} ${px(30)}`, display: 'flex', flexDirection: 'column', gap: px(12), textAlign: 'left' })
     const top = el('div'); Object.assign(top.style, { display: 'flex', alignItems: 'center', gap: px(14) })
     const ic = iconEl(it._icon, 52 * U); if (ic) top.append(ic)
-    const lab = el('div', 'kicker', it.label || (i === 0 ? (d.left_label || '') : (d.right_label || ''))); lab.style.fontSize = px(32)
+    const lab = el('div', 'kicker', it.label || (i === 0 ? (d.left_label || '') : (d.right_label || ''))); lab.style.fontSize = px(48)
     if (lab.textContent) top.append(lab)
     const ti = el('div', 'head', it.title || it.text || ''); Object.assign(ti.style, { fontSize: px(it.value ? 92 : 50), textAlign: 'left', color: i === (d.accent ?? 1) ? 'var(--accent)' : 'var(--text)' })
     if (it.value) ti.textContent = it.value
-    const sb = el('div', 'body', it.value ? (it.title || it.text || '') : (it.sub || '')); Object.assign(sb.style, { fontSize: px(40), color: 'var(--mute)' })
+    const sb = el('div', 'body', it.value ? (it.title || it.text || '') : (it.sub || '')); Object.assign(sb.style, { fontSize: px(48), color: 'var(--mute)' })
     if (top.children.length) c.append(top)
     c.append(ti); if (sb.textContent) c.append(sb)
     row.append(c); return [c, it.at_ms, ti, it]
@@ -847,8 +857,8 @@ T.product_card = (d, dur) => {
     const play = el('div'); Object.assign(play.style, { position: 'absolute', left: '50%', top: '50%', width: px(130), height: px(92), margin: `${px(-46)} 0 0 ${px(-65)}`, borderRadius: px(26), background: '#FF0033', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: px(46) })
     play.textContent = '▶'; th.append(play)
     const row = el('div'); Object.assign(row.style, { padding: `${px(22)} ${px(28)}`, display: 'flex', flexDirection: 'column', gap: px(6) })
-    const ti = el('div', 'head', d.name || ''); ti.style.fontSize = px(46); ti.style.textAlign = 'left'
-    const sb = el('div', 'body', d.sub || ''); Object.assign(sb.style, { fontSize: px(36), color: 'var(--mute)' })
+    const ti = el('div', 'head', d.name || ''); ti.style.fontSize = px(50); ti.style.textAlign = 'left'
+    const sb = el('div', 'body', d.sub || ''); Object.assign(sb.style, { fontSize: px(48), color: 'var(--mute)' })
     row.append(ti); if (d.sub) row.append(sb)
     c.append(th, row)
   } else {
@@ -857,11 +867,11 @@ T.product_card = (d, dur) => {
     ic.append(iconEl(d._icon, 100 * U) || (() => { const e = el('div', 'head', String(d.name || '?').slice(0, 1)); e.style.fontSize = px(80); e.style.color = 'var(--accent)'; return e })())
     const col = el('div'); Object.assign(col.style, { flex: 1, display: 'flex', flexDirection: 'column', gap: px(8), minWidth: 0 })
     const nm = el('div', 'head', d.name || ''); nm.style.fontSize = px(48); nm.style.textAlign = 'left'
-    const sb = el('div', 'body', d.sub || ''); Object.assign(sb.style, { fontSize: px(36), color: 'var(--mute)' })
-    const st = el('div', 'body', '★★★★★' + (d.rating ? `  ${d.rating}` : '')); Object.assign(st.style, { fontSize: px(36), color: '#FFC83D', letterSpacing: '0.06em' })
+    const sb = el('div', 'body', d.sub || ''); Object.assign(sb.style, { fontSize: px(48), color: 'var(--mute)' })
+    const st = el('div', 'body', '★★★★★' + (d.rating ? `  ${d.rating}` : '')); Object.assign(st.style, { fontSize: px(48), color: '#FFC83D', letterSpacing: '0.06em' })
     col.append(nm); if (d.sub) col.append(sb); col.append(st)
     // (a short button only: "WEB APPLICATION" as the button squeezed the app's name off the card, 11 Dec 2026)
-    const get = el('div', 'head', d.cta && String(d.cta).length <= 10 ? d.cta : 'Get'); Object.assign(get.style, { fontSize: px(42), background: 'var(--accent)', color: 'var(--onAccent)', borderRadius: px(60), padding: `${px(14)} ${px(36)}`, flex: 'none' })
+    const get = el('div', 'head', d.cta && String(d.cta).length <= 10 ? d.cta : 'Get'); Object.assign(get.style, { fontSize: px(48), background: 'var(--accent)', color: 'var(--onAccent)', borderRadius: px(60), padding: `${px(14)} ${px(36)}`, flex: 'none' })
     c.append(ic, col, get)
   }
   r.append(c)
@@ -890,14 +900,14 @@ T.cta_bar = (d, dur) => {
   if (d.kind === 'follow') {
     const pill = el('div'); Object.assign(pill.style, { display: 'flex', alignItems: 'center', gap: px(18), padding: `${px(14)} ${px(18)} ${px(14)} ${px(14)}`, borderRadius: px(80), background: 'rgba(255,255,255,0.94)', color: '#111', boxShadow: `0 ${px(18)} ${px(40)} rgba(0,0,0,0.35)` })
     const av = el('div'); Object.assign(av.style, { width: px(72), height: px(72), borderRadius: '50%', background: 'var(--accent)', flex: 'none' })
-    const h = el('div', null, d.handle || ''); Object.assign(h.style, { fontFamily: "'Body'", fontSize: px(44), fontWeight: 700 })
-    const b = el('div', null, d.button || 'Follow'); Object.assign(b.style, { fontFamily: "'Body'", fontSize: px(38), fontWeight: 700, padding: `${px(12)} ${px(30)}`, borderRadius: px(40), background: '#0095F6', color: '#fff' })
+    const h = el('div', null, d.handle || ''); Object.assign(h.style, { fontFamily: "'Body'", fontSize: px(48), fontWeight: 700 })
+    const b = el('div', null, d.button || 'Follow'); Object.assign(b.style, { fontFamily: "'Body'", fontSize: px(48), fontWeight: 700, padding: `${px(12)} ${px(30)}`, borderRadius: px(40), background: '#0095F6', color: '#fff' })
     pill.append(av, h, b); r.append(pill)
     return t => { cardIn(pill, t, 0, 300, 40); const q = prog(t, 900, 260); if (q > 0) { b.textContent = q > 0.5 ? 'Following' : (d.button || 'Follow'); b.style.background = q > 0.5 ? '#EFEFEF' : '#0095F6'; b.style.color = q > 0.5 ? '#111' : '#fff' } }
   }
   const bar = el('div'); Object.assign(bar.style, { width: px(900), display: 'flex', alignItems: 'center', gap: px(20), padding: `${px(20)} ${px(26)}`, borderRadius: px(60), background: 'rgba(255,255,255,0.95)', color: '#111', boxShadow: `0 ${px(18)} ${px(40)} rgba(0,0,0,0.35)` })
   const av = el('div'); Object.assign(av.style, { width: px(64), height: px(64), borderRadius: '50%', background: 'var(--accent)', flex: 'none' })
-  const tx = el('div'); Object.assign(tx.style, { flex: 1, fontFamily: "'Body', 'IndicB'", fontSize: px(44), fontWeight: 600, textAlign: 'left' })
+  const tx = el('div'); Object.assign(tx.style, { flex: 1, fontFamily: "'Body', 'IndicB'", fontSize: px(48), fontWeight: 600, textAlign: 'left' })
   const heart = el('div', null, '♡'); Object.assign(heart.style, { fontSize: px(46), color: '#E1306C' })
   bar.append(av, tx, heart); r.append(bar)
   const full = String(d.text || 'Comment "EDIT"')
@@ -928,8 +938,8 @@ T.bracket = (d, dur) => {
   const cap = el('div'); Object.assign(cap.style, { position: 'absolute', left: 0, width: `${bw}px`, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: px(4),
     ...(above ? { bottom: `calc(100% + ${10 * U}px)` } : { top: `${14 * U}px`, left: `${14 * U}px` }) })
   const shadow = `0 ${px(2)} ${px(10)} rgba(0,0,0,0.85), 0 0 ${px(2)} rgba(0,0,0,0.6)`
-  const sub = el('div', 'kicker', d.sub || ''); Object.assign(sub.style, { fontSize: px(30), color: '#FFFFFF', opacity: 0.92, whiteSpace: 'nowrap', textShadow: shadow })
-  const lab = el('div', 'kicker', d.label || ''); Object.assign(lab.style, { fontSize: px(44), color: onVideo, whiteSpace: 'nowrap', textShadow: shadow })
+  const sub = el('div', 'kicker', d.sub || ''); Object.assign(sub.style, { fontSize: px(48), color: '#FFFFFF', opacity: 0.92, whiteSpace: 'nowrap', textShadow: shadow })
+  const lab = el('div', 'kicker', d.label || ''); Object.assign(lab.style, { fontSize: px(50), color: onVideo, whiteSpace: 'nowrap', textShadow: shadow })
   if (d.sub) cap.append(sub)
   cap.append(lab); g.append(cap)
   afterFonts.push(() => { for (const e of [lab, sub]) { const w = e.scrollWidth; if (w > bw) e.style.fontSize = `${parseFloat(e.style.fontSize) * bw / w}px` } })
@@ -1386,6 +1396,31 @@ function inkColours() {
   if (lum < 95) { const k = 95 / Math.max(lum, 1); acc = `rgb(${Math.min(255, r * k + 40)},${Math.min(255, g * k + 40)},${Math.min(255, b * k + 40)})` }
   return { ink, acc, plate: 'rgba(10,10,12,0.6)' }
 }
+// the footage behind a caption is light (relative luminance > 0.5): only then a plate behind the words (spec 006b)
+// white or near-black on a colour, whichever has the higher contrast ratio (WCAG relative luminance)
+function onAccentFor(c) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(c || '')); if (!m) return '#FFFFFF'
+  const lin = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }
+  const L = [0, 2, 4].map(i => lin(parseInt(m[1].slice(i, i + 2), 16))).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0)
+  return (1.05 / (L + 0.05)) >= ((L + 0.05) / (0.0035 + 0.05)) ? '#FFFFFF' : '#0B0B0E'
+}
+function lightUnder(under) {
+  if (!under || !/^#[0-9a-f]{6}$/i.test(under)) return false
+  const lin = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(under.slice(i, i + 2), 16))
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b) > 0.5
+}
+// one caption word: bold sans with a soft shadow; the emphasis (hero) word in the voice's italic serif, a little bigger,
+// in the accent — the emphasis changes FONT, not only colour (the user's reference reels, spec 006b)
+function capWord(w, size, ink, acc, accOn, plated) {
+  const hero = !!w.hero && VOICE.S && VOICE.S !== VOICE.H[0]
+  const e = tyWord(w.text, hero ? 'S' : 'H', hero ? Math.round(size * 1.22) : size, hero && accOn ? acc : ink)
+  Object.assign(e.style, { textTransform: 'none', letterSpacing: '0' })
+  if (!hero) e.style.fontWeight = 760
+  e.dataset.base = e.style.color   // (kept while it is said: no moving karaoke colour — the AI-caption cliché)
+  e.style.textShadow = plated ? 'none' : `0 ${px(3)} ${px(14)} rgba(0,0,0,0.8), 0 0 ${px(3)} rgba(0,0,0,0.55)`
+  return e
+}
 function tyWord(text, role, size, colour) {
   const e = el('span', 'tyw', text)
   const ind = e.classList.contains('indic')
@@ -1415,9 +1450,9 @@ function tyZone(f, box) {
   if (f) { lowTop = Math.max((f[1] + f[3] * 1.12) * H + 0.03 * H, 0.4 * H); highBot = (f[1] - f[3] * 0.62) * H - 0.012 * H }
   return { safeT, safeB, lowTop, highBot, lowH: safeB - lowTop, highH: highBot - safeT }
 }
-function tyBox(e, maxW) {   // a word wider than the block is made smaller (a long Telugu word as a hero)
+function tyBox(e, maxW, minPx = 48) {   // a word wider than the block is made smaller (a long Telugu word as a hero) — never under 48 px
   const w = e.getBoundingClientRect().width, m = maxW * U
-  if (w > m) e.style.fontSize = `${parseFloat(e.style.fontSize) * m / w}px`
+  if (w > m) e.style.fontSize = `${Math.max(minPx * U, parseFloat(e.style.fontSize) * m / w)}px`
 }
 
 // a caption line's colours against the footage behind it (ph.under, measured by typeset.py): the accent must stand out
@@ -1473,7 +1508,11 @@ T.type = (d, dur) => {
     const style = ph.style === 'ghost' && layer !== 'behind' ? 'chip' : (ph.style || 'chip')
     // (this line's colours, fitted to the footage behind it)
     // (on its own dark plate a line keeps the light words, whatever is behind the plate)
-    const fitted = fitColours(ph.under, ink0, acc0), plated = style === 'chip' || style === 'mini'
+    // (no box — the user's reference reels: "small, bold, no box", spec 006b; a plate only where the footage behind the
+    // words is light: white words with a shadow vanished on a cream wall)
+    // (or part light, part dark — a white desk under a black shirt: no one colour reads on both, the average grey chose
+    // dark words on the shirt, QA 9c9e907f, 21 Dec 2026)
+    const fitted = fitColours(ph.under, ink0, acc0), plated = (style === 'chip' || style === 'mini') && (lightUnder(ph.under) || !!ph.mixed)
     const { stroke, darkInk } = plated ? { stroke: null, darkInk: false } : fitted
     const ink = plated ? ink0 : fitted.ink, acc = plated ? acc0 : fitted.acc, acc_ = acc
     const ws = (ph.words || []).filter(w => String(w.text || '').trim())
@@ -1490,22 +1529,24 @@ T.type = (d, dur) => {
       // (a graphic on screen: 1–3 words, bold, no plate, a soft shadow — the reference reels' small caption that never
       // competes with the graphic, 11 Dec 2026)
       // (a small dark pill behind it: white words with only a shadow vanished on a cream wall)
-      Object.assign(blk.style, { display: 'flex', flexWrap: 'nowrap', justifyContent: 'center', alignItems: 'baseline', columnGap: px(14), maxWidth: px(990),
-        padding: `${px(6)} ${px(20)} ${px(10)}`, borderRadius: px(16), background: 'rgba(8,8,10,0.58)' })
+      // (it wraps, inside the 60 px side margins, and a word too wide for a line is made smaller — "daaka okkasari
+      // teesukuragalaguthaayi" ran off both edges on one line, the user, QA e757223a, 20 Dec 2026)
+      Object.assign(blk.style, { display: 'flex', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'baseline', columnGap: px(14), rowGap: px(2), maxWidth: px(960) },
+        plated ? { padding: `${px(6)} ${px(20)} ${px(10)}`, borderRadius: px(16), background: 'rgba(8,8,10,0.58)' } : {})
       ws.forEach((w, i) => {
-        const e = tyWord(w.text, 'H', 68, ink)
-        Object.assign(e.style, { fontWeight: 760, textTransform: 'none', letterSpacing: '0', textShadow: `0 ${px(3)} ${px(14)} rgba(0,0,0,0.85), 0 0 ${px(3)} rgba(0,0,0,0.6)` })
+        const e = capWord(w, 68, ink, acc, accOn, plated)
         blk.append(e); parts.push([e, w.at, !!w.hero, 'karaoke', i + 1 < ws.length ? ws[i + 1].at : ph.until])
+        afterFonts.push(() => tyBox(e, plated ? 920 : 960))
       })
     } else if (style === 'chip') {
       // (user, 11 Dec 2026: the thin serif captions on a light plate were weak and the words not yet said were faded —
       // now a bold sans on a darker plate, every word fully there, the word being said in the accent)
       Object.assign(blk.style, { display: 'flex', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'baseline', columnGap: px(18), rowGap: px(2),
-        maxWidth: px(990), padding: `${px(14)} ${px(32)} ${px(18)}`, borderRadius: px(22), background: 'rgba(8,8,10,0.74)' })
+        maxWidth: px(960) }, plated ? { padding: `${px(14)} ${px(32)} ${px(18)}`, borderRadius: px(22), background: 'rgba(8,8,10,0.74)' } : {})
       ws.forEach((w, i) => {
-        const e = tyWord(w.text, 'H', 70, ink)
-        Object.assign(e.style, { textShadow: 'none', fontWeight: 720, textTransform: 'none', letterSpacing: '0' })
+        const e = capWord(w, 70, ink, acc, accOn, plated)
         blk.append(e); parts.push([e, w.at, !!w.hero, 'karaoke', i + 1 < ws.length ? ws[i + 1].at : ph.until])
+        afterFonts.push(() => tyBox(e, plated ? 896 : 960))
       })
     } else if (style === 'single') {
       Object.assign(blk.style, { position: 'relative', width: px(1000), height: px(260) })
@@ -1513,6 +1554,7 @@ T.type = (d, dur) => {
         const e = tyWord(w.text, 'H', w.hero ? 168 : 124, w.hero && accOn ? acc : ink)
         Object.assign(e.style, { position: 'absolute', left: '50%', top: '50%', translate: '-50% -50%' })
         blk.append(e); parts.push([e, w.at, w.hero, 'single', i + 1 < ws.length ? ws[i + 1].at : 1e9])
+        afterFonts.push(() => tyBox(e, 940))   // (a long word made smaller: "matladabothunna" at 168 px ran off both edges)
       })
     } else if (style === 'stack') {
       Object.assign(blk.style, { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: px(0), width: px(900) })
@@ -1622,7 +1664,10 @@ T.type = (d, dur) => {
       outer.style.transform = `translate(${it.x}px, ${it.y - (1 - pout) * 16 * U}px) scale(${it.k * drift})`
       for (const [e, at, hero, kind, next] of parts) {
         const wa = Math.max(a, at - 60)
-        if (kind === 'karaoke') { const on = t >= wa && t < next - 30; e.style.opacity = 1; e.style.color = on ? accLit : ink; continue }
+        if (kind === 'karaoke') {
+          if (e.dataset.base) { e.style.opacity = 1; e.style.color = e.dataset.base; continue }   // (spec 006b: one colour, the emphasis by its font)
+          const on = t >= wa && t < next - 30; e.style.opacity = 1; e.style.color = on ? accLit : ink; continue
+        }
         if (kind === 'single') {
           const on = t >= wa && t < Math.max(wa + 220, next - 40)
           if (!on) { e.style.opacity = 0; continue }
@@ -1746,10 +1791,14 @@ function tyPlace(it, layer) {
     k = Math.min(1, highH / bh, (0.94 * bxW) / bw)
     cy = safeT + highH / 2
   } else {
-    k = Math.min(1, lowH / bh, (0.94 * bxW) / bw)
-    const room = Math.min(lowH, 0.3 * H)
-    cy = lowTop + Math.max(bh * k / 2, room * 0.45)
-    if (style === 'behind') cy = lowTop + bh * k / 2 + 0.01 * H
+    // (no room under the chin — a selfie, the chin below the safe line: the words take the band above the safe line, never
+    // a negative room. It was drawn at a negative scale, upside-down: "EROJU MANAM…", "SERIAL", QA f773ef6e, 21 Dec 2026.
+    // typeset.py sends such a line as a plain caption; this is the net under it)
+    const band = Math.max(lowH, 0.2 * H), top = Math.min(lowTop, safeB - band)
+    k = Math.min(1, band / bh, (0.94 * bxW) / bw)
+    const room = Math.min(band, 0.3 * H)
+    cy = top + Math.max(bh * k / 2, room * 0.45)
+    if (style === 'behind') cy = top + bh * k / 2 + 0.01 * H
     cy = Math.min(cy, safeB - bh * k / 2)
   }
   // (a card on screen meanwhile: the plate moved clear of it — under it when there is room above the safe line, else
@@ -1784,7 +1833,9 @@ function applyLook(lk, fontDir) {
   const css = document.documentElement.style
   css.setProperty('--bg', pal.bg); css.setProperty('--card', pal.surface); css.setProperty('--text', pal.text)
   css.setProperty('--mute', rgba(pal.text, 0.6)); css.setProperty('--accent', pal.accent); css.setProperty('--accent2', pal.accent2)
-  css.setProperty('--line', rgba(pal.text, 0.12)); css.setProperty('--onAccent', light(pal.accent) ? '#0B0B0E' : '#FFFFFF')
+  // (the words on the accent: white or near-black, whichever reads better — measured; white on a light blue accent
+  // was 2.6:1, impeccable's scan, spec 006d)
+  css.setProperty('--line', rgba(pal.text, 0.12)); css.setProperty('--onAccent', onAccentFor(pal.accent))
   css.setProperty('--headCase', look.uppercase ? 'uppercase' : 'none')
   const shape = look.shape || 'rounded'
   const S = {
@@ -1895,11 +1946,12 @@ function buildChrome(sc) {
     ;['#FF5F57', '#FEBC2E', '#28C840'].forEach(col => { const b = el('span'); Object.assign(b.style, { width: px(18), height: px(18), borderRadius: '50%', background: col, flex: 'none' }); bar.append(b) })
     const d = sc.data || {}
     if (sc.chrome === 'browser') {
-      const url = el('div', 'body', d.url || d.source || 'shortcutapp.in'); Object.assign(url.style, { flex: 1, marginLeft: px(18), height: px(46), borderRadius: px(23), background: 'rgba(255,255,255,0.07)',
+      // (the address bar is decoration — data-deco; no made-up address: "shortcutapp.in" put our domain in a creator's reel)
+      const url = el('div', 'body', d.url || d.source || ''); url.dataset.deco = '1'; Object.assign(url.style, { flex: 1, marginLeft: px(18), height: px(46), borderRadius: px(23), background: 'rgba(255,255,255,0.07)',
         display: 'flex', alignItems: 'center', padding: `0 ${px(22)}`, fontSize: px(24), color: 'var(--mute)', whiteSpace: 'nowrap', overflow: 'hidden' })
-      url.textContent = '🔒  ' + url.textContent; bar.append(url)
+      if (url.textContent) url.textContent = '🔒  ' + url.textContent; bar.append(url)
     } else {
-      const ti = el('div', 'kicker', d.app || d.file || d.title || d.heading || ''); Object.assign(ti.style, { marginLeft: px(16), fontSize: px(22), color: 'var(--mute)', overflow: 'hidden', textOverflow: 'ellipsis' }); bar.append(ti)
+      const ti = el('div', 'kicker', d.app || d.file || d.title || d.heading || ''); ti.dataset.deco = '1'; Object.assign(ti.style, { marginLeft: px(16), fontSize: px(22), color: 'var(--mute)', overflow: 'hidden', textOverflow: 'ellipsis' }); bar.append(ti)
     }
     p.append(bar)
   }
@@ -1972,8 +2024,23 @@ window.setup = (sc, w, h, fontDir) => {
       const availW = r.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
       const f0 = Math.min(need > avail ? avail / need : 1, needW > availW ? availW / needW : 1)
       if (f0 < 1) {
-        const f = Math.max(0.4, f0 * 0.92); for (const c of r.children) c.style.zoom = f
-        const g = parseFloat(cs.rowGap || cs.gap || '0'); if (g) r.style.gap = `${g * f}px`   // (the gaps shrink with it)
+        // (shrunk to fit — but the small lines keep 42 px as seen, and the big words give way: everything shrinking by one
+        // factor took a headline's source and a diagram's sub-lines to ~33 px in a split, QA f836c559, 21 Dec 2026)
+        const g0 = parseFloat(cs.rowGap || cs.gap || '0')
+        const texts = [...r.querySelectorAll('*')].filter(e => !e.closest('[data-deco]') &&
+          [...e.childNodes].some(n => n.nodeType === 3 && /[\p{L}\p{N}]/u.test(n.textContent)))
+        const base = texts.map(e => [e, parseFloat(getComputedStyle(e).fontSize) || 0])
+        let f = Math.max(0.4, f0 * 0.92)
+        for (let i = 0; i < 6; i++) {
+          for (const c of r.children) c.style.zoom = f
+          if (g0) r.style.gap = `${g0 * f}px`   // (the gaps shrink with it)
+          for (const [e, fs] of base) if (fs) e.style.fontSize = fs * f < 42 ? `${42 / f}px` : `${fs}px`
+          const bx = [...r.children].map(c => c.getBoundingClientRect())
+          const nH = Math.max(...bx.map(b => b.bottom)) - Math.min(...bx.map(b => b.top))
+          const nW = Math.max(...bx.map(b => b.right)) - Math.min(...bx.map(b => b.left))
+          if (nH <= avail + 1 && nW <= availW + 1) break
+          f = Math.max(0.3, f * Math.min(avail / nH, availW / nW) * 0.98)
+        }
       }
       // and smaller than its box: grown to fill it (a gauge or a diagram sat small in a big empty panel, its words too
       // small to read on a phone — user, 11 Dec 2026), never past 1.7×

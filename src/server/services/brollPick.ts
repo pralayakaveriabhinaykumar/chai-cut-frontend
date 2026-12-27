@@ -86,9 +86,10 @@ export interface BrollMoment {
 /** A stock video, as the editor's stock search lists it (server/services/stock.ts StockItem) — or a
  *  Wikimedia Commons photo, as its photo search lists it (StockPhoto) */
 export interface StockCandidate {
-  /** "pixabay:<id>" / "pexels:<id>" / "coverr:<id>" / "wikimedia:<page id>" / "unsplash:<id>" — the same one is saved once per user */
+  /** "pixabay:<id>" / "pexels:<id>" / "coverr:<id>" / "wikimedia:<page id>" / "unsplash:<id>" — the same one is saved once per user;
+   *  "ai:<asset video id>": an AI B-roll picture already made for the clip (Agentic B-roll, lib/aiBroll.ts), its title the description */
   ref: string
-  provider: 'pixabay' | 'pexels' | 'coverr' | 'wikimedia' | 'unsplash'
+  provider: 'pixabay' | 'pexels' | 'coverr' | 'wikimedia' | 'unsplash' | 'ai'
   /** Absent: a video */
   kind?: 'video' | 'photo'
   title: string
@@ -697,10 +698,14 @@ const COMMONS_MIN_PX = 900
 const FULL_MAX_BYTES = 20 * 1024 * 1024
 const commonsCache = new Map<string, { at: number; items: StockCandidate[] }>()
 
-/** Public domain, CC0, CC BY and CC BY-SA (any version): free to use commercially, with a credit */
+/**
+ * Public domain, CC0 and CC BY (any version): free to use commercially, with a credit. CC BY-SA left out
+ * (user, 2026-12-27): a photo cropped into a video is changed, and share-alike would then ask the clip to be
+ * shared under the same terms.
+ */
 export function freeLicence(name: string): boolean {
   const l = name.trim().toLowerCase()
-  return /^(public domain|pd(-[a-z0-9-]+)?|cc0( 1\.0)?|cc[ -]by(-sa)?( \d(\.\d)?)?( [a-z]{2,4})?)$/.test(l)
+  return /^(public domain|pd(-[a-z0-9-]+)?|cc0( 1\.0)?|cc[ -]by( \d(\.\d)?)?( [a-z]{2,4})?)$/.test(l)
 }
 
 /** Text of a bit of a file page's HTML (the author is a link, often) */

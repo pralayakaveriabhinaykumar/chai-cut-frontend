@@ -229,8 +229,7 @@ const AUTO_OPTIONS_KEY = 'clipboard.makeOptions'
 // talks below, only where it fits what is said (the worker: lib/broll.ts). Off by default; remembered per browser
 const AUTO_BROLL_KEY = 'clipboard.makeBroll'
 // AI-enhanced B-roll (2026-12-16): pictures made for the clip (people, situations) + real photos for named things,
-// with zoom. Shown only where the website has NEXT_PUBLIC_AI_BROLL=on (the worker also needs AI_BROLL=on).
-const AI_BROLL_SHOWN = process.env.NEXT_PUBLIC_AI_BROLL === 'on'
+// with zoom. Shown only to creators lib/aiBrollAccess.ts allows (NEXT_PUBLIC_AI_BROLL=on, AI_BROLL_USERS; the worker also needs AI_BROLL=on).
 const AUTO_BROLL_AI_KEY = 'clipboard.makeBrollAi'
 // true: Make my clips' B-rolls show "Coming soon" with no switch, and are never asked for (user, 2026-11-29).
 // false = the switch is back as before (the remembered choice too) — switched on again 2026-12-14 (user: test on QA)
@@ -275,6 +274,8 @@ interface Props {
   savedClips: SavedClip[]
   /** Pro edit is switched on here (PRO_EDIT=on, QA): its button in the top bar */
   proEdit?: boolean
+  /** Agentic B-roll may be chosen by this creator (lib/aiBrollAccess.ts: the site's switch and AI_BROLL_USERS) */
+  aiBroll?: boolean
 }
 
 const ACCENT = '#c8ff00'
@@ -346,7 +347,8 @@ const stageLabel = (pct: number) =>
 
 // ── main component ─────────────────────────────────────────────────────────────
 
-export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, videoKey, needsProxy, sizeUrl = null, startWith, savedClips, proEdit }: Props) {
+export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, videoKey, needsProxy, sizeUrl = null, startWith, savedClips, proEdit, aiBroll = false }: Props) {
+  const AI_BROLL_SHOWN = aiBroll
   // (the loader shown when a clip is opened has the mascot: its picture is fetched now)
   preloadMascot()
   // The whole video is downloaded once (modules/clips/localVideo.ts), then the player and the clip
