@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cleanAiBrolls, withAiBrolls, aiBrollCredits, isAiAlt } from './aiBrolls'
+import { cleanAiBrolls, withAiBrolls, aiBrollCredits, isAiAlt, AI_LABEL, withAiLabel, hasAiLabel, isAiPicture } from './aiBrolls'
 
 const photo = (n: number, credit: string) => ({
   ref: `wikimedia:${n}`, provider: 'wikimedia', kind: 'photo', title: `Charminar ${n}`, preview: '',
@@ -122,4 +122,18 @@ test('Agentic B-roll (2026-12-28): an AI picture is a candidate of its own, and 
   assert.equal(kept.odd.source, undefined, 'an unknown source is left out')
   assert.ok(isAiAlt(kept.shot.alts[0]))
   assert.deepEqual(aiBrollCredits(kept, () => true), [], 'an AI picture has no credit')
+})
+
+test('the AI label: put in once, after the text and before the photo credits; taken out cleanly', () => {
+  assert.equal(withAiLabel('', true), AI_LABEL)
+  assert.equal(withAiLabel('Great tips #money', true), `Great tips #money\n\n${AI_LABEL}`)
+  const withCredit = 'Great tips\n\nPhoto: Ravi Kumar · Unsplash'
+  const on = withAiLabel(withCredit, true)
+  assert.equal(on, `Great tips\n\n${AI_LABEL}\n\nPhoto: Ravi Kumar · Unsplash`)
+  assert.equal(withAiLabel(on, true), on, 'never doubled')
+  assert.ok(hasAiLabel(on))
+  assert.equal(withAiLabel(on, false), withCredit)
+  assert.equal(withAiLabel(null, false), '')
+  assert.ok(isAiPicture({ source: 'ai picture', alts: [], at: 0 }))
+  assert.ok(!isAiPicture({ alts: [{ ref: 'pixabay:1' } as never], at: 0 }))
 })

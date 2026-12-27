@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireUser } from '@/server/auth'
+import { aiBrollAllowed } from '@/lib/aiBrollAccess'
 import { cancelAutoClips, confirmAutoClips, createAutoClips, getAutoClips } from '@/server/services/videos'
 import { apiError } from '@/lib/api-error'
 
@@ -32,7 +33,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ vid
       // 'new': look for new moments instead of making more from the saved ones; pay: agreed to its credits
       search: body?.search === 'new' ? 'new' : 'more', pay: body?.pay === true,
       // AI-enhanced B-roll (only with add_broll; the worker also checks its own AI_BROLL switch)
-      brollAi: body?.broll_ai === true,
+      brollAi: body?.broll_ai === true && aiBrollAllowed(process.env, user),
     }))
   } catch (err: unknown) {
     // (apiError keeps the 402 "this search costs N credits" details the page asks with)

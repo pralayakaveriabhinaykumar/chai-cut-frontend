@@ -292,7 +292,7 @@ function InClipRow({ b, busy, busyLabel, onSeek, onSwap, onRemove, onFindStock, 
   )
 }
 
-export function AiBrollPanel({ level, usedLevel, onLevel, inClip, suggestions, finding, error, busyKey, busyLabel, onFind, onAdd, onDismiss, onSeek, onSelect, onSwap, onRemove, onFindStock, onRemake, onOwn }: {
+export function AiBrollPanel({ level, usedLevel, onLevel, inClip, suggestions, finding, error, busyKey, busyLabel, onFind, onAdd, onDismiss, onSeek, onSelect, onSwap, onRemove, onFindStock, onRemake, onOwn, aiLabel }: {
   /** How much B-roll Get B-rolls finds (1 Minimal … 5 Max), and the level the suggestions shown were found at */
   level: number
   usedLevel: number | null
@@ -318,6 +318,8 @@ export function AiBrollPanel({ level, usedLevel, onLevel, inClip, suggestions, f
   onFindStock?: (b: AiBrollInClip) => void
   onRemake?: (b: AiBrollInClip, note: string) => void
   onOwn?: (b: AiBrollInClip, file: File) => void
+  /** The clip shows AI-made pictures: the AI label in the post caption (on), and its switch; null: none shown */
+  aiLabel?: { on: boolean; onToggle: () => void } | null
 }) {
   const picked = suggestions?.filter(s => s.at !== null).length ?? 0
   return (
@@ -364,6 +366,17 @@ export function AiBrollPanel({ level, usedLevel, onLevel, inClip, suggestions, f
 
       <section className="flex flex-col gap-2" aria-label="AI B-rolls in this clip">
         <h3 className="text-[12px] font-semibold text-[var(--ed-text)]">In this clip <span style={muted}>({inClip.length})</span></h3>
+        {aiLabel && (
+          <div className="rounded-lg p-2 flex flex-col gap-1.5" style={{ background: 'rgb(124 92 255 / 0.10)', border: '1px solid rgb(124 92 255 / 0.35)' }}>
+            <span className="text-[11.5px] leading-snug text-[var(--ed-text)]">
+              This clip has AI-made pictures. India&apos;s rules ask realistic AI visuals to be labelled, and Instagram and YouTube ask you to mark it when you post.
+            </span>
+            <button type="button" className={btn} style={aiLabel.on ? accent : plain} onClick={aiLabel.onToggle} aria-pressed={aiLabel.on}
+              title="A line in the post caption: “Contains AI-generated visuals.”">
+              {aiLabel.on ? 'AI label is in the caption ✓' : 'Add the AI label to the caption'}
+            </button>
+          </div>
+        )}
         {inClip.length
           ? <ul className="flex flex-col gap-2">
             {inClip.map(b => (

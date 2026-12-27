@@ -138,7 +138,7 @@ import { toast, dismissToast, showOnScreen, watchActivity } from '@/components/n
 import { TransitionsPanel, TRANSITION_DEFAULT_MS, TRANSITION_KINDS, playedTransitionMs, type TransitionJoin } from '@/components/editor/TransitionsPanel'
 import { transcriptWindowQuery } from '@/modules/editor/transcriptWindow'
 import { AiBrollPanel, type AiBrollSuggestion, type AiBrollInClip } from '@/components/editor/AiBrollPanel'
-import { cleanAiBrolls, withAiBrolls, aiBrollCredits, brollView, isAiAlt, type AiBrollInfo } from '@/lib/aiBrolls'
+import { cleanAiBrolls, withAiBrolls, aiBrollCredits, brollView, isAiAlt, isAiPicture, hasAiLabel, withAiLabel, type AiBrollInfo } from '@/lib/aiBrolls'
 
 type Tool = ToolId
 /** Media: the user's imported media, or Library (stock footage) */
@@ -9697,7 +9697,11 @@ export function EditorShell({
               <AiBrollPanel level={aiLevel} usedLevel={aiUsedLevel} onLevel={setAiLevel} inClip={aiInClip} suggestions={aiSuggestions} finding={aiFinding} error={aiError} busyKey={aiBusy}
                 onFind={findAiBrolls} onAdd={addAiBroll} onDismiss={i => setAiSuggestions(list => (list ? list.filter((_, k) => k !== i) : list))}
                 onSeek={ms => { pause(); seekToMs(ms) }} onSelect={selectAiBroll} onSwap={swapAiBroll} onRemove={removeAiBroll}
-                busyLabel={aiBusyLabel} onFindStock={findStockForAiBroll} onRemake={remakeAiBroll} onOwn={ownAiBroll} />
+                busyLabel={aiBusyLabel} onFindStock={findStockForAiBroll} onRemake={remakeAiBroll} onOwn={ownAiBroll}
+                // (a clip with AI-made pictures says so, and offers the AI label line in the post caption)
+                aiLabel={aiInClip.some(b => !b.hidden && isAiPicture(b.info))
+                  ? { on: hasAiLabel(postText.post_caption), onToggle: () => setPostText(p => ({ ...p, post_caption: withAiLabel(p.post_caption, !hasAiLabel(p.post_caption)) })) }
+                  : null} />
             )}
             {tool === 'effects' && <EffectsPanel simple={simple} matchLook={lookInUse([...overlays, ...sceneGraphics])} onAdd={(g, ms) => addGraphicAt(g, ms, currentTimeMs)}
               inVideo={[

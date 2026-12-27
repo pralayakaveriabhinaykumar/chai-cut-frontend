@@ -27,6 +27,29 @@ export interface AiBrollInfo {
   source?: 'library video' | 'library photo' | 'ai picture'; prompt?: string
 }
 
+/**
+ * The AI label (Agentic B-roll stage 6, 2026-12-28): India's IT rules (in force 20 Feb 2026) ask realistic AI-made
+ * visuals to be labelled, and platforms ask creators to declare them. A clip with AI pictures says so in the editor
+ * and offers this line in the post caption — the creator's choice, on its own line, never doubled.
+ */
+export const AI_LABEL = 'Contains AI-generated visuals.'
+export const hasAiLabel = (caption: string | null | undefined) => (caption ?? '').split('\n').some(l => l.trim() === AI_LABEL)
+/** The caption with the AI label put in (after the text, before the photo credits) or taken out */
+export function withAiLabel(caption: string | null | undefined, on: boolean): string {
+  // (the label out, and the blank line it leaves: never two blank lines in a row)
+  const lines = (caption ?? '').split('\n').filter(l => l.trim() !== AI_LABEL)
+    .filter((l, i, all) => l.trim() || i === 0 || all[i - 1].trim())
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop()
+  if (!on) return lines.join('\n')
+  const credit = lines.findIndex(l => /^Photo: /.test(l.trim()))
+  const body = credit < 0 ? lines : lines.slice(0, credit)
+  while (body.length && !body[body.length - 1].trim()) body.pop()
+  const credits = credit < 0 ? [] : lines.slice(credit)
+  return [...body, ...(body.length ? [''] : []), AI_LABEL, ...(credits.length ? [''] : []), ...credits].join('\n')
+}
+/** A shot shows an AI-made picture */
+export const isAiPicture = (b: Pick<AiBrollInfo, 'source' | 'alts' | 'at'>) => b.source === 'ai picture' || isAiAlt(b.alts[b.at])
+
 /** An AI B-roll picture's candidate: "ai:<its asset video id>" (no library file; its title is its description) */
 export const AI_ALT = /^ai:[0-9a-f-]{36}$/
 export const isAiAlt = (a: { ref: string } | undefined) => !!a && AI_ALT.test(a.ref)
