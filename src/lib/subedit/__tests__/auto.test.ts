@@ -1,4 +1,4 @@
-// Copy of mobileR src/editor/subedit/__tests__/auto.test.ts @ aead0b7 (scripts/sync-subedit.mjs). KEEP IN STEP: change it in mobileR, never here.
+// Copy of mobileR src/editor/subedit/__tests__/auto.test.ts @ f258f53 (scripts/sync-subedit.mjs). KEEP IN STEP: change it in mobileR, never here.
 /// <reference types="node" />
 /**
  * Automatic cutaways (auto.ts): a second or two on the guest beside the speaker when they fold their hands, raise a

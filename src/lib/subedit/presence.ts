@@ -1,4 +1,4 @@
-// Copy of mobileR src/editor/subedit/presence.ts @ aead0b7 (scripts/sync-subedit.mjs). KEEP IN STEP: change it in mobileR, never here.
+// Copy of mobileR src/editor/subedit/presence.ts @ f258f53 (scripts/sync-subedit.mjs). KEEP IN STEP: change it in mobileR, never here.
 import { whoTalks, type Talking } from './speaker'
 import type { Cast, CastSighting, FBox, SubEditOptions } from './types'
 

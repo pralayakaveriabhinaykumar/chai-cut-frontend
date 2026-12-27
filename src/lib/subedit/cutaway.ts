@@ -1,12 +1,14 @@
-// Copy of mobileR src/editor/subedit/cutaway.ts @ aead0b7 (scripts/sync-subedit.mjs). KEEP IN STEP: change it in mobileR, never here.
+// Copy of mobileR src/editor/subedit/cutaway.ts @ f258f53 (scripts/sync-subedit.mjs). KEEP IN STEP: change it in mobileR, never here.
+import { centred } from './frame'
 import { section } from './plan'
 import type { People } from './presence'
 import { CUTAWAY_MS, type Cast, type CastSighting, type FBox, type ManualCutaway, type PlanSection, type SubEditOptions } from './types'
 
 /**
- * Cutaways the person placed: at the moment they chose, the clip shows the face they tapped alone (a still 9:16 crop,
- * the whole head in it) for SubEditOptions.cutawayMs, then goes back to the plan as it was. Every frame outside a
- * cutaway stays as planned. A cutaway stays inside its camera shot: it ends at the next camera cut if that comes first.
+ * Cutaways the person placed: at the moment they chose, the clip shows the face they tapped alone (a 9:16 crop, the
+ * whole head in it, the face held in the middle) for SubEditOptions.cutawayMs, then goes back to the plan, the speaker
+ * held in the middle again from the cut back (frame.ts centred). Every other frame stays as planned. A cutaway stays
+ * inside its camera shot: it ends at the next camera cut if that comes first.
  *
  * The face is followed by place and size from the moment it was tapped, not by the reading's person numbers (at stage
  * events one face can have several, and one number can move to another face): a camera move is taken out first, a
@@ -48,11 +50,12 @@ export function withManualCutaways(sections: PlanSection[], cast: Cast, people: 
     if (i1 - i0 + 1 < f(300)) continue
     const face = follow(cast, a, b, tap)
     if (!face) continue
-    const faces: Sight[] = []
-    for (let i = i0; i <= i1; i++) { const s = face.get(i); if (s) faces.push(s) }
-    // seen in the cutaway (it may look away for a moment; the crop is still)
+    const track: (Sight | null)[] = []
+    for (let i = i0; i <= i1; i++) track.push(face.get(i) ?? null)
+    const faces = track.filter((s): s is Sight => !!s)
+    // seen in the cutaway (it may look away for a moment: the crop holds)
     if (!faces.length) continue
-    placed.push({ from: i0, to: i1, faces, who: personOf(face, i0, i1, people) ?? tap.p, auto: tap.auto })
+    placed.push({ from: i0, to: i1, faces, track, who: personOf(face, i0, i1, people) ?? tap.p, auto: tap.auto })
   }
   if (!placed.length) return sections
   const out: PlanSection[] = []
@@ -66,10 +69,21 @@ export function withManualCutaways(sections: PlanSection[], cast: Cast, people: 
     }
     if (pos <= s.to) out.push(slice(s, pos, s.to, cast, people))
   }
-  return out
+  // Back from a cutaway: the person in the middle again
+  return out.map((s, k) => (k > 0 && out[k - 1].cutaway && !s.cutaway ? recentred(s, cast, people) : s))
 }
 
-interface Placed { from: number; to: number; faces: Sight[]; who: number; auto?: ManualCutaway['auto'] }
+interface Placed { from: number; to: number; faces: Sight[]; track: (Sight | null)[]; who: number; auto?: ManualCutaway['auto'] }
+
+/** A single crop on someone, moved across to hold them in the middle (when their face is seen through most of it) */
+function recentred(s: PlanSection, cast: Cast, people: People): PlanSection {
+  const person = s.slots[0]?.person
+  if (s.layout !== 'vertical' || s.slots.length !== 1 || person == null || s.whole) return s
+  const faces: (FBox | null)[] = []
+  for (let i = s.from; i <= s.to; i++) faces.push(people.kinds.get(person)?.[i] === 'f' ? people.boxes.get(person)?.[i] ?? null : null)
+  if (faces.filter(Boolean).length < 0.5 * faces.length) return s
+  return { ...s, slots: [{ ...s.slots[0], path: centred(s.slots[0].path, faces, cast.fps) }] }
+}
 
 /** The still crop on the tapped face: the whole head, and never a closer look than the single crops it is cut between */
 function cutawaySection(c: Placed, sections: PlanSection[], host: PlanSection, cast: Cast, people: People, canvasAR: number, sa: number): PlanSection {
@@ -100,7 +114,7 @@ function cutawaySection(c: Placed, sections: PlanSection[], host: PlanSection, c
     ...base,
     layout: 'vertical',
     people: [c.who], around: host.around, talker: host.talker ?? null,
-    slots: [{ ...base.slots[0], person: c.who, path: base.slots[0].path.map(() => ({ ...box })) }],
+    slots: [{ ...base.slots[0], person: c.who, path: centred(base.slots[0].path.map(() => ({ ...box })), c.track, cast.fps) }],
     chosen: true,
     cutaway: c.auto ? { who: c.who, auto: c.auto } : { who: c.who },
   }

@@ -1,4 +1,4 @@
-// Copy of mobileR src/editor/doc.ts @ aead0b7 (scripts/sync-subedit.mjs). KEEP IN STEP: change it in mobileR, never here.
+// Copy of mobileR src/editor/doc.ts @ f258f53 (scripts/sync-subedit.mjs). KEEP IN STEP: change it in mobileR, never here.
 import { randomUUID } from 'node:crypto'
 
 type Shape = '9:16' | '1:1' | '4:5' | '16:9' | 'original'

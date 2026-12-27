@@ -1,4 +1,4 @@
-// Copy of mobileR src/editor/subedit/types.ts @ aead0b7 (scripts/sync-subedit.mjs). KEEP IN STEP: change it in mobileR, never here.
+// Copy of mobileR src/editor/subedit/types.ts @ f258f53 (scripts/sync-subedit.mjs). KEEP IN STEP: change it in mobileR, never here.
 /**
  * Sub-edit's data. The cast comes from the scene reader on the iPhone
  * (modules/shortcut-engine/ios/SceneReader.swift); the plan is what the planner decides from it.

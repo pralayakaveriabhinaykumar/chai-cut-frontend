@@ -1,4 +1,4 @@
-// Copy of mobileR src/editor/subedit/plan.ts @ aead0b7 (scripts/sync-subedit.mjs). KEEP IN STEP: change it in mobileR, never here.
+// Copy of mobileR src/editor/subedit/plan.ts @ f258f53 (scripts/sync-subedit.mjs). KEEP IN STEP: change it in mobileR, never here.
 import { bandShape, centrePath, followPath, groupPath, rectAR, shareInside, slotRects, type Room } from './frame'
 import { median, readPeople, type People } from './presence'
 import { sameText, textOf, wholeOf, WHOLE_MIN_MS, type Whole, type WholeWhy } from './whole'

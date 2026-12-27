@@ -1,4 +1,4 @@
-// Copy of mobileR src/editor/subedit/frame.ts @ aead0b7 (scripts/sync-subedit.mjs). KEEP IN STEP: change it in mobileR, never here.
+// Copy of mobileR src/editor/subedit/frame.ts @ f258f53 (scripts/sync-subedit.mjs). KEEP IN STEP: change it in mobileR, never here.
 import type { FBox, ViewLayout } from './types'
 
 /**
@@ -187,6 +187,25 @@ function operator(v: number[], fps: number): number[] {
   const speed = quick.map((x, i) => Math.abs(x - quick[Math.max(0, i - 1)]) * fps)  // picture widths a second
   const mix = smooth(speed.map((s) => Math.min(1, Math.max(0, (s - 0.05) / 0.25))), fps * 0.4)
   return slow.map((s, i) => s + (quick[i] - s) * mix[i])
+}
+
+/** Held in the middle: the face's centre at most this share of the crop's width off the crop's centre */
+export const CENTRE_BAND = 0.05
+
+/**
+ * A crop path moved across so its person stays in the middle of it (within CENTRE_BAND of the crop's width), as smoothly
+ * as that allows; against the picture's edge, as near the middle as the picture lets it. The crop's size and its place up
+ * and down are kept. faces: the person's face at each frame (null where unknown: held from the nearest known).
+ */
+export function centred(path: FBox[], faces: (FBox | null)[], fps: number): FBox[] {
+  const held = fillHeld(faces)
+  if (!held || !path.length) return path
+  const c = steady(held, fps).map((f) => f.x + f.w / 2)
+  const edge = (v: number, w: number) => Math.min(1 - w / 2, Math.max(w / 2, v))
+  const lo = path.map((b, i) => edge(c[i] - CENTRE_BAND * b.w, b.w))
+  const hi = path.map((b, i) => edge(c[i] + CENTRE_BAND * b.w, b.w))
+  const x = corridorPath(smooth(c, fps * 0.4), lo, hi, fps * 0.25)
+  return path.map((b, i) => ({ ...b, x: Math.min(1 - b.w, Math.max(0, x[i] - b.w / 2)) }))
 }
 
 /**

@@ -1,4 +1,4 @@
-// Copy of mobileR src/editor/subedit/__tests__/whole.test.ts @ aead0b7 (scripts/sync-subedit.mjs). KEEP IN STEP: change it in mobileR, never here.
+// Copy of mobileR src/editor/subedit/__tests__/whole.test.ts @ f258f53 (scripts/sync-subedit.mjs). KEEP IN STEP: change it in mobileR, never here.
 // Film style's whole picture (whole.ts): a title wider than a crop is shown whole, once per shot, never in Podcast
 import assert from 'node:assert/strict'
 import { test } from 'node:test'

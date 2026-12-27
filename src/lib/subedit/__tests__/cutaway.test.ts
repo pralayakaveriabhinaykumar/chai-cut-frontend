@@ -1,4 +1,4 @@
-// Copy of mobileR src/editor/subedit/__tests__/cutaway.test.ts @ aead0b7 (scripts/sync-subedit.mjs). KEEP IN STEP: change it in mobileR, never here.
+// Copy of mobileR src/editor/subedit/__tests__/cutaway.test.ts @ f258f53 (scripts/sync-subedit.mjs). KEEP IN STEP: change it in mobileR, never here.
 /// <reference types="node" />
 /**
  * Cutaways placed by hand (SubEditOptions.cutaways): at a moment the person chose, the clip shows the face they

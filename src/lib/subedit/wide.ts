@@ -1,4 +1,4 @@
-// Copy of mobileR src/editor/subedit/wide.ts @ aead0b7 (scripts/sync-subedit.mjs). KEEP IN STEP: change it in mobileR, never here.
+// Copy of mobileR src/editor/subedit/wide.ts @ f258f53 (scripts/sync-subedit.mjs). KEEP IN STEP: change it in mobileR, never here.
 import type { People } from './presence'
 import type { Cast, FBox, PlanSection } from './types'
 

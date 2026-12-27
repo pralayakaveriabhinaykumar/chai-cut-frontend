@@ -1,4 +1,4 @@
-// Copy of mobileR src/editor/subedit/shots.ts @ aead0b7 (scripts/sync-subedit.mjs). KEEP IN STEP: change it in mobileR, never here.
+// Copy of mobileR src/editor/subedit/shots.ts @ f258f53 (scripts/sync-subedit.mjs). KEEP IN STEP: change it in mobileR, never here.
 import { shotsOf, shotStarts } from './presence'
 import type { Cast, ManualCutaway, SubEditOptions } from './types'
 
