@@ -70,3 +70,12 @@ test('one person can send at most 30 readings in ten minutes', () => {
   assert.equal(maySend('u-test', t + 31), false)
   assert.equal(maySend('u-test', t + 11 * 60_000), true)
 })
+
+test('who reads on their device: everyone with SUBEDIT_READER=device, else only the accounts named', async () => {
+  const { readsOnDevice } = await import('./deviceReading')
+  assert.equal(readsOnDevice('a@x.com', {}), false)
+  assert.equal(readsOnDevice('a@x.com', { SUBEDIT_READER: 'device' }), true)
+  assert.equal(readsOnDevice('Developer@ShortcutApp.in', { SUBEDIT_READER_USERS: 'developer@shortcutapp.in, b@x.com' }), true)
+  assert.equal(readsOnDevice('c@x.com', { SUBEDIT_READER_USERS: 'developer@shortcutapp.in' }), false)
+  assert.equal(readsOnDevice(null, { SUBEDIT_READER_USERS: 'developer@shortcutapp.in' }), false)
+})

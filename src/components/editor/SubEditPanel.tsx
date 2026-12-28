@@ -12,7 +12,7 @@ import {
   type AutoReason, type CastPerson, type PlanResult, type ReadingSummary, type SubEditOptions, type SubEditSaved,
 } from '@/modules/editor/subedit'
 import { CANT_READ_MESSAGE, cantRead } from '@/modules/subeditReader/probe'
-import { DeviceReadError, readOnDevice, sendReading, type ReaderSetup } from '@/modules/subeditReader/client'
+import { DeviceReadError, readOnDevice, readerSetup, sendReading, type ReaderSetup } from '@/modules/subeditReader/client'
 
 // ── Sub-edit: the iPhone app's Sub-edit, in the editor ────────────────────────
 // Finds everyone in the clip and who is talking, and frames it: one person full screen, two in a split with the
@@ -41,9 +41,8 @@ interface Job { status: JobStatus; error: string | null; estimate: number | null
 /** The clip read on this computer (Job 2): getting the reader ready (the first time), reading, sending */
 interface DeviceStep { stage: 'models' | 'reading' | 'sending'; fraction: number }
 
-// Where Sub-edit reads the clip: 'device' (this computer; owner's decision 28 Dec 2026) or the worker (until the
-// device reader is switched on everywhere: NEXT_PUBLIC_SUBEDIT_READER)
-const ON_DEVICE = process.env.NEXT_PUBLIC_SUBEDIT_READER === 'device'
+// Where Sub-edit reads the clip: this computer (owner's decision 28 Dec 2026), when the server says so for this
+// person (SUBEDIT_READER / SUBEDIT_READER_USERS: GET /api/subedit/reader), else the worker as before
 /** The editing copy's codec as the worker makes it (backend proxyArgs: H.264 High), for the device check */
 const COPY_CODEC = 'avc1.640028'
 
@@ -139,7 +138,8 @@ export function SubEditPanel({ clipId, videoUrl, mainVideoId, savedRange, srcMs,
 
   /** Read the clip (on this computer, or on the worker): credits as the clip board's Sub-edit, asked first when it costs */
   async function startReading(choices: SubEditOptions, pay = false): Promise<void> {
-    if (ON_DEVICE) return readHere(choices, pay)
+    const setup = await readerSetup()
+    if (setup) return readHere(choices, pay, setup)
     setNotice(null); setStarting(true)
     try {
       const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pay, read_only: true, style: choices.style ?? 'auto' }) })
@@ -159,7 +159,7 @@ export function SubEditPanel({ clipId, videoUrl, mainVideoId, savedRange, srcMs,
   }
   // ── The clip read on this computer (Job 2): the reading only goes to the server, which checks it and plans ──
   const deviceRef = useRef<AbortController | null>(null)
-  async function readHere(choices: SubEditOptions, pay: boolean): Promise<void> {
+  async function readHere(choices: SubEditOptions, pay: boolean, setup: ReaderSetup): Promise<void> {
     setNotice(null); setStarting(true)
     const why = await cantRead(COPY_CODEC, 1920, 1080)
     if (why) { setStarting(false); setNotice(CANT_READ_MESSAGE[why]); return }
@@ -170,12 +170,10 @@ export function SubEditPanel({ clipId, videoUrl, mainVideoId, savedRange, srcMs,
     const d = await ask.json().catch(() => ({}))
     if (ask.status === 402 && d.code === 'subjects_cost') {
       setStarting(false)
-      if (await askConfirm({ title: 'Sub-edit this clip?', body: d.error, confirmLabel: 'Continue', tone: 'warning' })) await readHere(choices, true)
+      if (await askConfirm({ title: 'Sub-edit this clip?', body: d.error, confirmLabel: 'Continue', tone: 'warning' })) await readHere(choices, true, setup)
       return
     }
     if (!ask.ok || !d.video) { setStarting(false); setJob(j => ({ ...j, status: 'failed', error: d.error ?? 'This clip’s video isn’t ready to read yet. Try again in a minute.' })); return }
-    const setup = await fetch('/api/subedit/reader', { cache: 'no-store' }).then(r => (r.ok ? r.json() as Promise<ReaderSetup> : null)).catch(() => null)
-    if (!setup) { setStarting(false); setJob(j => ({ ...j, status: 'failed', error: 'Sub-edit could not start. Check the connection and try again.' })); return }
     const stop = new AbortController()
     deviceRef.current = stop
     setStarting(false)
@@ -297,7 +295,7 @@ export function SubEditPanel({ clipId, videoUrl, mainVideoId, savedRange, srcMs,
   /** Read the clip again (the people may be numbered differently: choices about them start again) */
   async function readAgain() {
     if (!options) return
-    if (!(await askConfirm({ title: 'Read the clip again?', body: `Sub-edit reads the clip again ${ON_DEVICE ? 'on this computer (a few minutes per minute of clip; keep this tab open)' : 'on our servers (about a minute per minute of clip)'} and plans it from the new reading. People left out, merged or chosen for a shot start again; the footage and cutaway choices stay.`, confirmLabel: 'Read again', tone: 'warning' }))) return
+    if (!(await askConfirm({ title: 'Read the clip again?', body: `Sub-edit reads the clip again (about a minute per minute of clip on our servers, a few minutes on this computer when it reads here) and plans it from the new reading. People left out, merged or chosen for a shot start again; the footage and cutaway choices stay.`, confirmLabel: 'Read again', tone: 'warning' }))) return
     const { style: s, follow, autoCutaways, cutawayMs } = options
     await startReading(withDefaults({ style: s, follow, autoCutaways, cutawayMs }))
   }

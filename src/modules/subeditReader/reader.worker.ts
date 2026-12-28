@@ -100,7 +100,10 @@ const faceHelpers = () => (cores() >= 8 ? 2 : 1)
 /** This worker's models and the three helpers (bodies + attention; arms + text; voices + crowd). A helper that can't
  * start: its models are loaded here and its parts run here. */
 async function prepare(setup: Setup, f: PinnedModelFiles, threads: number, poseCount?: number): Promise<{ models: Models; help: Helpers }> {
-  // This worker's own models and the helpers start together (each fetches, checks and keeps its own files)
+  // Every file fetched, checked and kept here first (one progress bar for all; each fetched once): the helpers then
+  // find them all in the browser's cache. (UNISAL comes in a size per picture shape: those load when first used.)
+  for (const p of setup.manifest) if (!p.name.startsWith('unisal_')) await f.bytes(p.name)
+  // This worker's own models and the helpers then start together
   const [own, started, posers, finders] = await Promise.all([
     loadModels(f, threads, undefined, new Set(OWN)),
     Promise.all(GROUPS.map(g => startHelper(setup, g))),
@@ -163,7 +166,8 @@ if (!isHelper) {
     const stop = new AbortController()
     running.set(m.id, stop)
     try {
-      const total = m.manifest.reduce((s, f) => s + f.bytes, 0)
+      // (UNISAL's files: one size per picture shape, fetched when first used, not counted here)
+      const total = m.manifest.filter(f => !f.name.startsWith('unisal_')).reduce((s, f) => s + f.bytes, 0)
       if (!models) {
         const f = files(m, got => post({ type: 'progress', id: m.id, stage: 'models', fraction: Math.min(1, got / Math.max(1, total)) }))
         models = prepare(m, f, m.threads ?? 1, m.poseWorkers)

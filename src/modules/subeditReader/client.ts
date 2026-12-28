@@ -6,6 +6,8 @@
 import type { PinnedFile } from './modelFiles'
 
 export interface ReaderSetup {
+  /** Whether this person's Sub-edit reads on their device (the server's switch) */
+  enabled: boolean
   /** The model files' pins and where they're served from (GET /api/subedit/reader) */
   manifest: PinnedFile[]
   base: string
@@ -57,4 +59,12 @@ export async function sendReading(clipId: string, cast: unknown, pay: boolean): 
     return fetch(`/api/clips/${clipId}/subedit/reading`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' }, body: gz })
   }
   return fetch(`/api/clips/${clipId}/subedit/reading`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: text })
+}
+
+/** The device reader's setup, or null when it isn't on for this person (or can't be fetched) */
+export async function readerSetup(): Promise<ReaderSetup | null> {
+  const r = await fetch('/api/subedit/reader', { cache: 'no-store' }).catch(() => null)
+  if (!r?.ok) return null
+  const s = await r.json().catch(() => null) as ReaderSetup | null
+  return s?.enabled ? s : null
 }

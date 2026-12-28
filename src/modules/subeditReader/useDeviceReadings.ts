@@ -3,13 +3,12 @@
  * Make my clips read on this device (Job 2, stage 9): while Make my clips runs and the page is open, the clips it
  * asks to be read (GET /api/videos/<video>/device-readings) are read here one after another and sent back
  * (POST /api/device-readings/<id>). A device that can't read leaves them: the worker keeps the Rulebook's framing.
- * Only with the device reader switched on (NEXT_PUBLIC_SUBEDIT_READER=device).
+ * Only when the server's switch is on for this person (SUBEDIT_READER / SUBEDIT_READER_USERS).
  */
 import { useEffect, useRef, useState } from 'react'
 import { cantRead } from './probe'
-import { readOnDevice, type ReaderSetup } from './client'
+import { readOnDevice, readerSetup, type ReaderSetup } from './client'
 
-const ON = process.env.NEXT_PUBLIC_SUBEDIT_READER === 'device'
 const POLL_MS = 3000
 
 export interface DeviceReadingState { reading: boolean; done: number; fraction: number }
@@ -27,7 +26,7 @@ export function useDeviceReadings(videoId: string, running: boolean): DeviceRead
   const [state, setState] = useState<DeviceReadingState>({ reading: false, done: 0, fraction: 0 })
   const busy = useRef(false)
   useEffect(() => {
-    if (!ON || !running) return
+    if (!running) return
     let stopped = false
     const stop = new AbortController()
     let setup: ReaderSetup | null = null
@@ -42,8 +41,8 @@ export function useDeviceReadings(videoId: string, running: boolean): DeviceRead
         if (!waiting.length) return
         able ??= (await cantRead('avc1.640028', 1920, 1080)) === null
         if (!able) return                                   // (the worker waits a little, then keeps the Rulebook's framing)
-        setup ??= await fetch('/api/subedit/reader', { cache: 'no-store' }).then(x => (x.ok ? x.json() as Promise<ReaderSetup> : null)).catch(() => null)
-        if (!setup) return
+        setup ??= await readerSetup()
+        if (!setup) return                                  // (not on for this person: the worker reads)
         for (const w of waiting) {
           if (stopped) break
           setState(s => ({ ...s, reading: true, fraction: 0 }))

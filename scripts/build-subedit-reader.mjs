@@ -10,8 +10,8 @@ import { fileURLToPath } from 'node:url'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const out = join(root, 'public', 'subedit-reader')
 // Without the reader's packages installed (an older checkout: run npm install) it only warns, so dev and builds
-// still start; with the device reader switched on (NEXT_PUBLIC_SUBEDIT_READER=device) a build can't go without it
-const must = process.env.NEXT_PUBLIC_SUBEDIT_READER === 'device'
+// still start; with the device reader on for everyone (SUBEDIT_READER=device) a build can't go without it
+const must = process.env.SUBEDIT_READER === 'device'
 try {
 mkdirSync(out, { recursive: true })
 const { build } = await import('esbuild')

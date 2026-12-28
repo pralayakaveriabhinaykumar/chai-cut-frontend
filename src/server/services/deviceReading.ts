@@ -18,6 +18,14 @@ import { charge, ensureCreditsSchema, settle, sweep } from './credits'
 import { ensureCharges } from './subjects'
 import type { Cast } from '@/server/subedit/types'
 
+/** Does this person's Sub-edit read on their device? SUBEDIT_READER=device: everyone; SUBEDIT_READER_USERS: these
+ * accounts only (comma-separated emails: a trial on QA); else the server reads, as before */
+export function readsOnDevice(email: string | null | undefined, env: Record<string, string | undefined> = process.env): boolean {
+  if (env.SUBEDIT_READER === 'device') return true
+  const list = (env.SUBEDIT_READER_USERS ?? '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean)
+  return !!email && list.includes(email.trim().toLowerCase())
+}
+
 /** The device reader's version this server takes (subeditReader/read.ts READER) */
 export const DEVICE_READER = 7
 const MAX_PEOPLE_LISTED = 6
