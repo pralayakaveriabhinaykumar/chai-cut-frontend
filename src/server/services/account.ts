@@ -182,6 +182,8 @@ export async function purgeAccount(userId: string): Promise<void> {
   for (const c of clipOutputs) keys.push(c.output_storage_path)
   const { thumbnailKeys } = await import('./thumbnails')
   keys.push(...await thumbnailKeys((await sql<{ id: string }[]>`SELECT c.id FROM clips c JOIN videos v ON v.id = c.video_id WHERE v.user_id = ${userId}`).map(r => r.id)))
+  const { proEditKeysOf } = await import('./proEditFiles')
+  keys.push(...await proEditKeysOf(userId))
   // (REEL_FOLDER: reels uploaded for "Use template", spec 014; their rows go with the user by their foreign key)
   keys.push(...await listR2Keys(`overlays/${userId}/`), ...await listR2Keys(`avatars/${userId}/`), ...await listR2Keys(`${REEL_FOLDER}${userId}/`))
   await deleteR2Keys(keys)

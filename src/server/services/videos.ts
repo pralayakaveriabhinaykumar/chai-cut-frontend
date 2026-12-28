@@ -291,6 +291,9 @@ export async function deleteVideos(userId: string, videoIds: string[]) {
 
   const { thumbnailKeys } = await import('./thumbnails')
   keysToDelete.push(...await thumbnailKeys(clipIds))
+  // What Pro edit kept of them: cut pieces, the plan's pictures, what its edits were made from
+  const { proEditKeys } = await import('./proEditFiles')
+  keysToDelete.push(...await proEditKeys(userId, ids))
 
   await deleteR2Keys(keysToDelete)
   // Clips, formats, captions, overlays… go with their video (foreign keys cascade)
