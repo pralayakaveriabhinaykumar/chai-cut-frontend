@@ -32,6 +32,10 @@ export function withoutNames<T>(value: T, names: string[]): T {
 interface Row { edit_id: string; status: string; brief: { questions?: { choices?: { person?: string }[] }[] } | null; media: Record<string, string> | null; answers: { names?: Record<string, string> } | null; decided: unknown }
 
 export async function forgetPeople(userId: string): Promise<void> {
+  // (an edit of theirs that writes a name at this very moment: one of the two is stopped by the database, and this one is done again)
+  for (let left = 3; ;) try { return await forget(userId) } catch (e) { if ((e as { code?: string })?.code !== '40P01' || !--left) throw e }
+}
+async function forget(userId: string): Promise<void> {
   const files: string[] = []
   await sql.begin(async t => {
     const tx = t as unknown as typeof sql
@@ -39,6 +43,8 @@ export async function forgetPeople(userId: string): Promise<void> {
     const names = !has.people ? [] : (await tx<{ name: string }[]>`
       SELECT name FROM footage_people WHERE user_id = ${userId}
       UNION SELECT is_now #>> '{}' FROM footage_corrections WHERE user_id = ${userId} AND field = 'name' AND node_id ~ '^p[0-9]+$'`).map(r => r.name)
+    // (before the plans: a video deleted at this moment takes them in the same order)
+    if (has.people) await tx`SELECT footage_forget_people(${userId})`
     if (has.briefs) {
       const rows = await tx<Row[]>`SELECT edit_id, status, brief, media, answers, decided FROM pro_edit_briefs WHERE user_id = ${userId} FOR UPDATE`
       names.push(...rows.flatMap(r => Object.values(r.answers?.names ?? {})))
@@ -51,7 +57,6 @@ export async function forgetPeople(userId: string): Promise<void> {
           media = ${r.media ? tx.json(media) : null} WHERE edit_id = ${r.edit_id}`
       }
     }
-    if (has.people) await tx`SELECT footage_forget_people(${userId})`
   })
   await deleteR2Keys(files)
 }
