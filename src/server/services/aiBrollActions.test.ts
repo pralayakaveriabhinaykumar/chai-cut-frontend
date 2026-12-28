@@ -40,3 +40,7 @@ test('a real moment stays a real moment for Make again (never an AI picture of a
   assert.equal(remakeShot({ shot_kind: 'real_moment', said: 's' }).kind, 'real_moment')
   assert.equal(remakeShot({ shot_kind: 'odd', said: 's' }).kind, 'person_situation')
 })
+
+test('a graphic stays a graphic for Make again (it is changed in the Graphic panel)', () => {
+  assert.equal(remakeShot({ shot_kind: 'graphic', said: 's' }).kind, 'graphic')
+})

@@ -45,7 +45,7 @@ export async function stockForShot(userId: string, clipId: string, b: { queries?
 export function remakeShot(b: Record<string, unknown>) {
   const len = Number(b.length_ms)
   // (a real moment — a real person, place or event — stays one: never read as a person to make by AI)
-  const kind = b.shot_kind === 'concrete' || b.shot_kind === 'named_place' || b.shot_kind === 'person_situation' || b.shot_kind === 'real_moment' ? b.shot_kind : 'person_situation'
+  const kind = b.shot_kind === 'concrete' || b.shot_kind === 'named_place' || b.shot_kind === 'person_situation' || b.shot_kind === 'real_moment' || b.shot_kind === 'graphic' ? b.shot_kind : 'person_situation'
   return {
     said: text(b.said, 400), idea: text(b.idea, 200), feeling: text(b.feeling, 60), subject: text(b.subject, 40), kind,
     indian: b.indian !== false, prompt: text(b.prompt, 600), length_ms: Number.isFinite(len) ? Math.max(1500, Math.min(3500, Math.round(len))) : 2500,
@@ -61,6 +61,7 @@ export async function startRemake(userId: string, clipId: string, partId: string
   if (!s.said && !s.idea) throw fail('This shot has nothing to make a picture of', 400)
   if (s.kind === 'named_place') throw fail('A real place is shown only in a real photo: use Find stock.', 400)
   if (s.kind === 'real_moment') throw fail('A real person, place or event is shown only in a real photo: use Find stock.', 400)
+  if (s.kind === 'graphic') throw fail('A graphic is changed in the Graphic panel, not made again as a picture.', 400)
   const [{ ok }] = await sql<{ ok: boolean }[]>`SELECT to_regclass('ai_broll_remakes') IS NOT NULL AS ok`
   if (!ok) throw fail('Make again needs the latest worker. Try again after it restarts.', 503)
   const [{ n }] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM ai_broll_remakes WHERE user_id = ${userId} AND created_at > now() - interval '24 hours'`

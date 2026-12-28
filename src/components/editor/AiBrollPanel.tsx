@@ -215,7 +215,7 @@ function InClipRow({ b, busy, busyLabel, onSeek, onSwap, onRemove, onFindStock, 
   const own = useRef<HTMLInputElement>(null)
   const a = b.info.alts[b.info.at]
   const i = b.info
-  const canRemake = !!onRemake && i.shot_kind !== 'named_place' && i.shot_kind !== 'real_moment' && !!(i.idea || i.said)
+  const canRemake = !!onRemake && i.shot_kind !== 'named_place' && i.shot_kind !== 'real_moment' && i.shot_kind !== 'graphic' && !!(i.idea || i.said)
   return (
     <li className="rounded-lg p-2 flex flex-col gap-2" style={{ background: 'rgb(var(--ed-fg) / 0.04)', border: '1px solid rgb(var(--ed-fg) / 0.08)', opacity: b.hidden ? 0.6 : 1 }}>
       <div className="flex gap-2">
