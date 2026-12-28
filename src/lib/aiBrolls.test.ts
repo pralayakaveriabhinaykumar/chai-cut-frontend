@@ -146,3 +146,15 @@ test('a shot\'s size is kept (half, attached); anything else is full', async () 
   assert.equal(cleanAiBrolls({ [id]: { ...base, format: 'attached' } })[id]?.format, 'attached')
   assert.equal(cleanAiBrolls({ [id]: { ...base, format: 'giant' } })[id]?.format, undefined)
 })
+
+test('a credit\'s licence page; the credits to copy, each once with its licence', async () => {
+  const { licenceLink, creditsToCopy } = await import('./aiBrolls')
+  assert.equal(licenceLink('Ravi · CC BY 4.0 · Wikimedia Commons'), 'https://creativecommons.org/licenses/by/4.0/')
+  assert.equal(licenceLink('Ravi · CC BY-SA 3.0 · Wikimedia Commons'), 'https://creativecommons.org/licenses/by-sa/3.0/')
+  assert.equal(licenceLink('Ravi · CC BY 2 · Wikimedia Commons'), 'https://creativecommons.org/licenses/by/2.0/')
+  assert.equal(licenceLink('Ravi · CC0 · Wikimedia Commons'), 'https://creativecommons.org/publicdomain/zero/1.0/')
+  assert.equal(licenceLink('Public domain · Wikimedia Commons'), 'https://creativecommons.org/publicdomain/mark/1.0/')
+  assert.equal(licenceLink('Ravi Kumar · Unsplash'), null)
+  assert.equal(creditsToCopy(['Ravi · CC BY 4.0 · Wikimedia Commons', 'Ravi · CC BY 4.0 · Wikimedia Commons', 'Sita · Unsplash']),
+    'Photo: Ravi · CC BY 4.0 · Wikimedia Commons (https://creativecommons.org/licenses/by/4.0/)\nPhoto: Sita · Unsplash')
+})

@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react'
 import type { BrollAlt } from '@chai-cut/shared'
-import { isAiAlt, type AiBrollInfo } from '@/lib/aiBrolls'
+import { isAiAlt, licenceLink, creditsToCopy, type AiBrollInfo } from '@/lib/aiBrolls'
 
 /**
  * The editor's AI B-rolls tool (user, 2026-12-14: "make an section naming ai brolls … a button get
@@ -232,7 +232,12 @@ function InClipRow({ b, busy, busyLabel, onSeek, onSwap, onRemove, onFindStock, 
             </span>
           )}
           <Why said={i.said} queries={i.queries} photo={i.photo} />
-          {a?.credit && <span className="text-[10px] truncate" style={{ color: 'rgb(var(--ed-fg) / 0.4)' }} title={a.credit}>{a.credit}</span>}
+          {a?.credit && (
+            <span className="text-[10px] truncate" style={{ color: 'rgb(var(--ed-fg) / 0.4)' }} title={a.credit}>
+              {a.credit}
+              {licenceLink(a.credit) && <> · <a href={licenceLink(a.credit)!} target="_blank" rel="noopener noreferrer" className="underline hover:opacity-80">licence</a></>}
+            </span>
+          )}
           {(i.why || i.options?.length || i.prompt) && (
             <button type="button" onClick={() => setWhyOpen(v => !v)} className="self-start text-[10.5px] font-semibold hover:underline" style={muted} aria-expanded={whyOpen}>
               {whyOpen ? 'Hide why' : 'Why this shot'}
@@ -296,6 +301,26 @@ function InClipRow({ b, busy, busyLabel, onSeek, onSwap, onRemove, onFindStock, 
 
 /** Make my clips' shots it planned but left out, with why (the worker's decision record) */
 export interface AiBrollDropped { id: string; at_ms?: number; idea: string; step: string; why: string }
+
+/** The photos' credits, for the post (they are in its caption already): each once with its licence, and a button to copy them */
+function CreditsBox({ credits }: { credits: string[] }) {
+  const [copied, setCopied] = useState(false)
+  const text = creditsToCopy(credits)
+  if (!text) return null
+  return (
+    <div className="rounded-lg p-2 flex flex-col gap-1.5" style={{ background: 'rgb(var(--ed-fg) / 0.04)', border: '1px solid rgb(var(--ed-fg) / 0.08)' }}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[12px] font-semibold text-[var(--ed-text)]">Photo credits</span>
+        <button type="button" className={btn} style={plain}
+          onClick={() => { void navigator.clipboard?.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500) }).catch(() => {}) }}>
+          {copied ? 'Copied ✓' : 'Copy credits'}
+        </button>
+      </div>
+      <p className="text-[10.5px] leading-snug" style={muted}>Already at the end of the post caption. Keep them when you post: the photos&apos; licences ask for it.</p>
+      <pre className="text-[10px] leading-snug whitespace-pre-wrap break-words" style={{ color: 'rgb(var(--ed-fg) / 0.55)' }}>{text}</pre>
+    </div>
+  )
+}
 
 function DroppedList({ dropped, onSeek }: { dropped: AiBrollDropped[]; onSeek: (ms: number) => void }) {
   return (
@@ -416,6 +441,7 @@ export function AiBrollPanel({ level, usedLevel, onLevel, inClip, suggestions, f
           </ul>
           : <p className="text-[11.5px]" style={muted}>None yet. Make my clips adds them when its B-roll switch is on, or use Get B-rolls.</p>}
         {dropped && dropped.length > 0 && <DroppedList dropped={dropped} onSeek={onSeek} />}
+        <CreditsBox credits={inClip.filter(b => !b.hidden).flatMap(b => { const c = b.info.alts[b.info.at]?.credit; return c ? [c] : [] })} />
       </section>
     </div>
   )

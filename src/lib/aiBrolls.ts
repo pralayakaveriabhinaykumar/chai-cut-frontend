@@ -156,3 +156,24 @@ export function brollView(width: number, height: number, focusX: number | null |
   const x = Math.max(0, Math.min(1 - w, fx - w / 2))
   return { x: Math.round(x * 10000) / 10000, y: 0, w: Math.round(w * 10000) / 10000, h: 1 }
 }
+
+/**
+ * The licence page of a Commons photo's credit ("Author · CC BY 4.0 · Wikimedia Commons" → its Creative Commons page),
+ * for the editor's credit line and the copied credits (2026-12-28 plan, stage 10); null: no licence named in it
+ */
+export function licenceLink(credit: string): string | null {
+  const part = credit.split(' · ').map(p => p.trim()).find(p => /^(cc[ -]by|cc0|public domain|pdm?\b)/i.test(p))
+  if (!part) return null
+  const l = part.toLowerCase()
+  if (l.startsWith('cc0')) return 'https://creativecommons.org/publicdomain/zero/1.0/'
+  if (l.startsWith('public domain') || l.startsWith('pd')) return 'https://creativecommons.org/publicdomain/mark/1.0/'
+  const m = /^cc[ -]by(-sa)?(?:[ -](\d(?:\.\d)?))?/.exec(l)
+  if (!m) return null
+  const v = m[2] ? (m[2].includes('.') ? m[2] : `${m[2]}.0`) : '4.0'
+  return `https://creativecommons.org/licenses/${m[1] ? 'by-sa' : 'by'}/${v}/`
+}
+
+/** The credits to copy into a post: each photo's line once, with its licence page */
+export function creditsToCopy(credits: string[]): string {
+  return [...new Set(credits)].map(c => { const l = licenceLink(c); return `Photo: ${c}${l ? ` (${l})` : ''}` }).join('\n')
+}
