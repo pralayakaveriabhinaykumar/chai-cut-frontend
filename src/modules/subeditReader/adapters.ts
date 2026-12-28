@@ -5,8 +5,7 @@
  *   other features) is a different package and isn't touched: this one is installed under its own name.
  * Model files come from `files` (pinned and cached by models.ts), never fetched here.
  */
-// (the WebGPU build: runs a model on the graphics chip where that's quicker, else WebAssembly)
-import * as ort from 'onnxruntime-web/webgpu'
+import * as ort from 'onnxruntime-web'
 import { FaceLandmarker, FilesetResolver } from 'mediapipe-tasks-vision-1'
 import { AudioClassifier, FilesetResolver as AudioFiles } from '@mediapipe/tasks-audio'
 import type { Runner, Tensor } from './faces'
@@ -42,6 +41,15 @@ export const FILES = {
   yamnet: 'yamnet.tflite',
 } as const
 
+/** Model runs in this worker one at a time: onnxruntime-web refuses a run while another is going ("Session already
+ * started"); helper workers have their own, so they still run side by side */
+let queue: Promise<unknown> = Promise.resolve()
+function oneAtATime<T>(fn: () => Promise<T>): Promise<T> {
+  const p = queue.then(fn)
+  queue = p.catch(() => {})
+  return p
+}
+
 export async function onnxRunner(bytes: Uint8Array, gpu = false): Promise<Runner> {
   let s: ort.InferenceSession
   try {
@@ -51,14 +59,14 @@ export async function onnxRunner(bytes: Uint8Array, gpu = false): Promise<Runner
     s = await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' })
   }
   return {
-    run: async (feeds: Record<string, Tensor>) => {
+    run: (feeds: Record<string, Tensor>) => oneAtATime(async () => {
       const f: Record<string, ort.Tensor> = {}
       for (const [k, v] of Object.entries(feeds)) f[k] = new ort.Tensor('float32', v.data, v.dims)
       const out = await s.run(f)
       const r: Record<string, Tensor> = {}
       for (const [k, v] of Object.entries(out)) r[k] = { data: v.data as Float32Array, dims: [...v.dims] }
       return r
-    },
+    }),
   }
 }
 
@@ -97,27 +105,30 @@ async function classifier(files: ModelFiles): Promise<SoundClassifier> {
   }
 }
 
-/** The models worth running on the graphics chip (measured in the lab: the big convolution networks) */
-export const ON_GPU: ReadonlySet<string> = new Set(['rtmo', 'yolox', 'unisal', 'ocrDet', 'ocrRec', 'sface', 'wespeaker'])
+/** Models to run on the graphics chip. None: onnxruntime-web 1.31's WebGPU run failed on RTMO in the lab
+ * (buffer_manager.cc, 2026-12-29); everything runs on the CPU (WebAssembly) until a version that passes */
+export const ON_GPU: ReadonlySet<string> = new Set()
 
 /** Every model the reader needs, loaded (about 90 MB of files the first time; the browser keeps them after).
- * gpu: which run on the graphics chip when the device has WebGPU (others, and every model without it, on the CPU) */
-export async function loadModels(files: ModelFiles, threads = 1, gpu: ReadonlySet<string> = ON_GPU): Promise<Models> {
+ * gpu: which run on the graphics chip when the device has WebGPU (others, and every model without it, on the CPU).
+ * only: load just these (a helper worker runs a few of them); the rest answer with an error if used. */
+export async function loadModels(files: ModelFiles, threads = 1, gpu: ReadonlySet<string> = ON_GPU, only?: ReadonlySet<keyof Models>): Promise<Models> {
   ort.env.wasm.wasmPaths = files.ortWasm
   ort.env.wasm.numThreads = threads
   const hasGpu = typeof navigator !== 'undefined' && 'gpu' in navigator && !!(await (navigator as any).gpu.requestAdapter().catch(() => null))
   const onGpu = (key: string) => hasGpu && gpu.has(key)
-  const runAs = async (key: string, name: string) => onnxRunner(await files.bytes(name), onGpu(key))
-  const run = async (name: string) => onnxRunner(await files.bytes(name))
+  const want = (k: keyof Models) => !only || only.has(k)
+  const missing = (k: string): any => ({ run: () => { throw new Error(`${k} isn't loaded in this worker`) }, detect: () => { throw new Error(`${k} isn't loaded in this worker`) }, classify: () => { throw new Error(`${k} isn't loaded in this worker`) } })
+  const runAs = async (key: keyof Models, name: string) => (want(key) ? onnxRunner(await files.bytes(name), onGpu(key)) : missing(key))
   const unisal = new Map<string, Promise<Runner>>()
-  const chars = JSON.parse(new TextDecoder().decode(await files.bytes(FILES.ocrChars))) as string[]
+  const chars = want('ocrChars') ? JSON.parse(new TextDecoder().decode(await files.bytes(FILES.ocrChars))) as string[] : []
   return {
-    yunet: await run(FILES.yunet),
+    yunet: await runAs('yunet', FILES.yunet),
     sface: await runAs('sface', FILES.sface),
-    landmarker: await landmarker(files),
-    talkLips: await run(FILES.talkLips),
-    talkSound: await run(FILES.talkSound),
-    talkMatch: await run(FILES.talkMatch),
+    landmarker: want('landmarker') ? await landmarker(files) : missing('landmarker'),
+    talkLips: await runAs('talkLips', FILES.talkLips),
+    talkSound: await runAs('talkSound', FILES.talkSound),
+    talkMatch: await runAs('talkMatch', FILES.talkMatch),
     wespeaker: await runAs('wespeaker', FILES.wespeaker),
     yolox: await runAs('yolox', FILES.yolox),
     rtmo: await runAs('rtmo', FILES.rtmo),
@@ -129,6 +140,6 @@ export async function loadModels(files: ModelFiles, threads = 1, gpu: ReadonlySe
     ocrDet: await runAs('ocrDet', FILES.ocrDet),
     ocrRec: await runAs('ocrRec', FILES.ocrRec),
     ocrChars: recCharacters(chars),
-    yamnet: await classifier(files),
+    yamnet: want('yamnet') ? await classifier(files) : missing('yamnet'),
   }
 }

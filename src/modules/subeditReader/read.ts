@@ -20,7 +20,7 @@ import { readerSound } from './sound'
 import { loudness } from './soundFeatures'
 import { readTalk, TalkNet } from './talk'
 import { TextReader, worthReading } from './text'
-import { Tracker, type Box, type Pixels, type Thumb } from './tracker'
+import { Tracker, type Box, type Face, type Pixels, type Thumb } from './tracker'
 import { STEP as VOICE_STEP, voices as voicesOf, VoiceID } from './voice'
 
 /** The port's own version (the server reader's READER this follows) */
@@ -48,10 +48,54 @@ export interface Models {
 
 export interface ReadResult { cast: any; thumbs: Map<number, Thumb> }
 
+/** The parts of a reading that can run beside the main pass (in helper workers: reader.worker.ts), each a pure
+ * function of its input, so where it runs changes nothing in the reading */
+export interface Helpers {
+  bodies(p: Pixels): Promise<Box[]>
+  attention(p: Pixels): Promise<{ sal: Float64Array; w: number; h: number }>
+  poses(p: Pixels): Promise<number[][]>
+  text(p: Pixels): Promise<[number[][], string[]]>
+  prints(samples: Float32Array, loud: Float64Array): Promise<Array<Float32Array | null>>
+  crowd(samples: Float32Array, startMs: number): Promise<number[][] | null>
+  /** The lips part of LR-ASD (its 48-picture chunks shared out among helpers); none: this worker's own */
+  lips?: Runner
+  /** A frame's faces with their face points (before calibrate): FaceFinder.detect then readMarks, as below */
+  faces?(p: Pixels, onGrid: boolean): Promise<Face[]>
+}
+
+/** A frame's faces and their points (FaceFinder.detect, then MediaPipe's points on faces big enough): read.py's order */
+export async function facesWithMarks(finder: FaceFinder, landmarker: Landmarker, frame: Pixels, onGrid: boolean): Promise<Face[]> {
+  const faces = await finder.detect(frame, onGrid)
+  let lit: Pixels | null = null
+  for (const f of faces) {
+    // measured on YuNet's own (taller) box, as when the rule was set
+    if ((f.marks ? f.marks[3] / frame.height : f.box[3]) >= MARKS_MIN_H) {
+      if (f.bright && !lit) lit = brighten(frame)
+      await readMarks(landmarker, f.bright ? lit! : frame, f)
+    }
+  }
+  return faces
+}
+
+/** The helpers run here, one after another (the reader without helper workers) */
+export function localHelpers(m: Models): Helpers {
+  const body = new Bodies(m.yolox, m.rtmo), att = new Attention(m.unisal), txt = new TextReader(m.ocrDet, m.ocrRec, m.ocrChars)
+  const finder = new FaceFinder(m.yunet)
+  return {
+    faces: (p, g) => facesWithMarks(finder, m.landmarker, p, g),
+    bodies: p => body.bodies(p), attention: p => att.map(p), poses: p => body.poses(p), text: p => txt.read(p),
+    prints: (x, l) => new VoiceID(m.wespeaker, 'feats').prints(x, l), crowd: async (x, t) => hearCrowd(m.yamnet, x, t),
+  }
+}
+
+/** Frames waiting for the pose or text helper at most (each holds a frame's picture: ~1.5 MB) — read.py POSE_QUEUE */
+const QUEUE = 6
+
 const rnd = (v: number, k: number) => { const s = 10 ** k; return (v >= 0 ? Math.floor(v * s + 0.5) : -Math.floor(-v * s + 0.5)) / s }
 
 export async function read(movie: Movie, src: Source, startMs: number, endMs: number, m: Models,
-  opts: { fps?: number; progress?: (f: number) => void; signal?: AbortSignal } = {}): Promise<ReadResult> {
+  opts: { fps?: number; progress?: (f: number) => void; signal?: AbortSignal; helpers?: Helpers } = {}): Promise<ReadResult> {
+  const help = opts.helpers ?? localHelpers(m)
   const t0 = performance.now()
   const fps = Math.max(4, Math.min(30, opts.fps ?? 12))
   const start = Math.max(0, startMs)
@@ -70,11 +114,12 @@ export async function read(movie: Movie, src: Source, startMs: number, endMs: nu
   const pcm = await audioPcm(movie, src, start, end)
   const samples = pcm ? readerSound(pcm.channels, pcm.rate) : null
   const voice20 = samples ? loudness(samples) : new Float64Array(0)
-  const crowd = samples ? hearCrowd(m.yamnet, samples, start) : null
-  const soundMs = performance.now() - s0
+  // The crowd heard and the voice prints: sound alone, beside the picture reading (wanted only at the end)
   const v0 = performance.now()
-  const prints = samples ? await new VoiceID(m.wespeaker, 'feats').prints(samples, voice20) : null
-  const voiceMs = performance.now() - v0
+  let voiceMs = 0
+  const crowdP = samples ? help.crowd(samples, start) : Promise.resolve(null)
+  const printsP = samples ? help.prints(samples, voice20).finally(() => { voiceMs = performance.now() - v0 }) : Promise.resolve(null)
+  const soundMs = performance.now() - s0
 
   const voiceAt = (t: number) => {
     if (!voice20.length) return 0
@@ -88,13 +133,19 @@ export async function read(movie: Movie, src: Source, startMs: number, endMs: nu
 
   const tracker = new Tracker(fps, new SFaceIdentity(m.sface))
   const finder = new FaceFinder(m.yunet)
-  const bodyReader = new Bodies(m.yolox, m.rtmo)
   const poseEvery = Math.max(1, Math.floor(fps / 4 + 0.5))
-  const poses = new Map<number, number[][]>()
-  const textReader = new TextReader(m.ocrDet, m.ocrRec, m.ocrChars)
-  const texts = new Map<number, [number[][], string[]]>()
+  const poses = new Map<number, Promise<number[][]>>()
+  const texts = new Map<number, Promise<[number[][], string[]]>>()
+  // (at most QUEUE frames waiting for them: else the main pass waits for the oldest)
+  const pending: Array<Promise<unknown>> = []
+  let queueMs = 0, stepMs = 0, decodeMs = 0, histMs = 0
+  const queue = async (p: Promise<unknown>) => {
+    pending.push(p)
+    const q0 = performance.now()
+    while (pending.length > QUEUE) await pending.shift()
+    queueMs += performance.now() - q0
+  }
   let lastText = -1e9
-  const attention = new Attention(m.unisal)
   const focusAt = new Map<number, number[]>()
   const attentionEvery = Math.max(1, Math.trunc(fps / 4))
   let recent: Array<[number, Float32Array, number]> = []
@@ -115,16 +166,42 @@ export async function read(movie: Movie, src: Source, startMs: number, endMs: nu
   const total = Math.max(1, end - start)
   const step = 1000 / fps, denseStep = 1000 / denseFps, frameStep = 1000 / decodeFps
 
-  for await (const g of gridFrames(videoFrames(movie, src, start, end, opts.signal), start, end, decodeFps)) {
+  // One frame read ahead: while a frame's face points and tracking run here, the next grid frame's bodies and where
+  // the eye goes are already being read by the helpers (pure: they change nothing here; the cut check and tracking
+  // still go frame by frame, in order)
+  type Ahead = { t: number; frame: Pixels; spec?: { faces: Promise<Face[]> | null; bodies: Promise<Box[]>; sal: Promise<{ sal: Float64Array; w: number; h: number } | null> } }
+  const timed = async <T>(fn: () => Promise<T>, add: (ms: number) => void): Promise<T> => { const t1 = performance.now(); try { return await fn() } finally { add(performance.now() - t1) } }
+  const helped = (frame: Pixels, wantSal: boolean, onGrid: boolean) => ({
+    // (faces and their points in a helper when there is one; else here, in order, below)
+    faces: help.faces ? timed(() => help.faces!(frame, onGrid), ms => { visionMs += ms }) : null,
+    bodies: timed(() => help.bodies(frame), ms => { bodyMs += ms }),
+    sal: wantSal ? timed(() => help.attention(frame), ms => { attentionMs += ms }) : Promise.resolve(null),
+  })
+  const it = gridFrames(videoFrames(movie, src, start, end, opts.signal), start, end, decodeFps)[Symbol.asyncIterator]()
+  const pull = async (): Promise<Ahead | null> => {
+    const d0 = performance.now()
+    const r = await it.next()
+    decodeMs += performance.now() - d0
+    if (r.done) return null
+    const c0 = performance.now()
+    const frame = toPixels(r.value.frame.yuv, W, H)
+    convertMs += performance.now() - c0
+    return { t: r.value.tMs, frame }
+  }
+  let ahead: Ahead | null = null
+  try {
+  for (;;) {
+    const item = ahead ?? (await pull())
+    ahead = null
+    if (!item) break
     stop()
-    const t = g.tMs
+    const t = item.t
     if (t < start - 1 || t > end + 1) continue
     decoded++
-    const c0 = performance.now()
-    const frame = toPixels(g.frame.yuv, W, H)
-    convertMs += performance.now() - c0
+    const frame = item.frame
 
     // A camera cut, on its exact frame: most of the picture changes colour at once, compared with ~80 ms back
+    const h0 = performance.now()
     if (decoded % 3 === 1) bars.add(frame.data, W, H)
     const hist = regionHistograms(frame.data, W, H)
     recent.push([t, hist, recent.length ? share(hist, recent[recent.length - 1][1]) : 0])
@@ -151,6 +228,7 @@ export async function read(movie: Movie, src: Source, startMs: number, endMs: nu
     }
     if (cutHere) closeUntil = t + 400
     if (cutFinder.wants(t)) { cutFinder.feed(t, thumb(frame.data, W, H)); takeCuts() }
+    histMs += performance.now() - h0
 
     // Faces: on the grid, and on every frame where it matters
     const onGrid = t >= nextGrid - frameStep / 2
@@ -158,25 +236,22 @@ export async function read(movie: Movie, src: Source, startMs: number, endMs: nu
     if (!(onGrid || (close && t - lastVision >= denseStep - 1))) continue
     if (onGrid) while (nextGrid <= t + frameStep / 2) nextGrid += step
     // Faces, bodies and (every few grid frames) where the eye goes don't depend on each other: started together, as
-    // the server runs them side by side (a model on the graphics chip then works while another runs on the CPU)
-    const timed = async <T>(fn: () => Promise<T>, add: (ms: number) => void): Promise<T> => { const t1 = performance.now(); try { return await fn() } finally { add(performance.now() - t1) } }
+    // the server runs them side by side; bodies and the eye already asked for if this frame was read ahead
     // (where the eye goes: counted before this frame joins the grid)
     const wantSal = onGrid && gridTimes.length % attentionEvery === 0
+    const own = item.spec ?? helped(frame, wantSal, onGrid)
+    // The next frame read ahead now, its helpers started if it's a grid frame (always a reading frame)
+    ahead = await pull()
+    if (ahead && ahead.t >= start - 1 && ahead.t <= end + 1 && ahead.t >= nextGrid - frameStep / 2) {
+      ahead.spec = helped(ahead.frame, (gridTimes.length + (onGrid ? 1 : 0)) % attentionEvery === 0, true)
+    }
     const [found, bodies, sal] = await Promise.all([
-      timed(() => finder.detect(frame, onGrid), ms => { visionMs += ms }),
-      timed(() => bodyReader.bodies(frame), ms => { bodyMs += ms }),
-      wantSal ? timed(() => attention.map(frame), ms => { attentionMs += ms }) : Promise.resolve(null),
+      own.faces ?? timed(() => facesWithMarks(finder, m.landmarker, frame, onGrid), ms => { visionMs += ms }),
+      own.bodies,
+      own.sal,
     ])
     let faces = found
     const m0 = performance.now()
-    let lit: Pixels | null = null
-    for (const f of faces) {
-      // measured on YuNet's own (taller) box, as when the rule was set
-      if ((f.marks ? f.marks[3] / H : f.box[3]) >= MARKS_MIN_H) {
-        if (f.bright && !lit) lit = brighten(frame)
-        await readMarks(m.landmarker, f.bright ? lit! : frame, f)
-      }
-    }
     faces = calibrate(faces)
     marksMs += performance.now() - m0
     let salFocus: number[] | null = null
@@ -188,10 +263,21 @@ export async function read(movie: Movie, src: Source, startMs: number, endMs: nu
       gridTimes.push(t)
       bodyCounts.push(bodies.length)
       if (salFocus) focusAt.set(gridTimes.length - 1, salFocus)
-      if ((gridTimes.length - 1) % poseEvery === 0) { const p0 = performance.now(); poses.set(gridTimes.length - 1, await bodyReader.poses(frame)); poseMs += performance.now() - p0 }
+      // Arms and hands about 4 times a second, text about once a second: beside the main pass, collected at the end
+      if ((gridTimes.length - 1) % poseEvery === 0) {
+        const p0 = performance.now()
+        const job = help.poses(frame).finally(() => { poseMs += performance.now() - p0 })
+        poses.set(gridTimes.length - 1, job)
+        await queue(job)
+      }
       if (t - lastText >= 999) {
         lastText = t
-        if (worthReading(faces)) { const x0 = performance.now(); texts.set(gridTimes.length - 1, await textReader.read(frame)); textMs += performance.now() - x0 }
+        if (worthReading(faces)) {
+          const x0 = performance.now()
+          const job = help.text(frame).finally(() => { textMs += performance.now() - x0 })
+          texts.set(gridTimes.length - 1, job)
+          await queue(job)
+        }
       }
     }
     readings++
@@ -199,9 +285,15 @@ export async function read(movie: Movie, src: Source, startMs: number, endMs: nu
       oldCuts.push(t); cuts.push(t); tracker.cut(t); cutFinder.offerOld(t)
       closeUntil = t + 400
     }
+    const st0 = performance.now()
     await tracker.step(t, faces, bodies, frame)
+    stepMs += performance.now() - st0
     lastVision = t
     say(Math.min(0.8, ((t - start) / total) * 0.8))
+  }
+  } finally {
+    // (stopped or failed part-way: the decoder is closed now, not when it's collected)
+    await it.return?.(undefined)
   }
   cutFinder.finish()
   takeCuts()
@@ -229,7 +321,7 @@ export async function read(movie: Movie, src: Source, startMs: number, endMs: nu
     }
   }
   const pieces = tracker.pieces.map(p => [p.id, p.samples.filter(s => s.kind === 'f').map(s => [s.t, s.box] as [number, Box])] as [number, Array<[number, Box]>])
-  const talk = await readTalk(new TalkNet(m.talkLips, m.talkSound, m.talkMatch), gray(), gw, gh, start, end, samples, pieces, f => say(0.8 + 0.18 * f))
+  const talk = await readTalk(new TalkNet(help.lips ?? m.talkLips, m.talkSound, m.talkMatch), gray(), gw, gh, start, end, samples, pieces, f => say(0.8 + 0.18 * f))
   for (const p of tracker.pieces) p.talk = talk.get(p.id) ?? new Map()
   const talkMs = performance.now() - k0
 
@@ -243,14 +335,19 @@ export async function read(movie: Movie, src: Source, startMs: number, endMs: nu
   const g0 = performance.now()
   const grouped = tracker.people()
   const groupMs = performance.now() - g0
+  const prints = await printsP
+  const crowd = await crowdP
   const voices = prints && talk.size ? voicesOf(tracker.pieces, grouped.personOf, prints) : []
+  const poseRows = new Map<number, number[][]>(), textRows = new Map<number, [number[][], string[]]>()
+  for (const [i, p] of poses) poseRows.set(i, await p)
+  for (const [i, p] of texts) textRows.set(i, await p)
   say(1)
 
   const frames: any[] = grouped.frames(gridTimes, start)
   frames.forEach((f, i) => {
     f.n = bodyCounts[i]
-    if (poses.has(i)) f.hp = poses.get(i)
-    if (texts.has(i)) { f.tx = texts.get(i)![0]; f.ts = texts.get(i)![1] }
+    if (poseRows.has(i)) f.hp = poseRows.get(i)
+    if (textRows.has(i)) { f.tx = textRows.get(i)![0]; f.ts = textRows.get(i)![1] }
     if (focusAt.has(i)) f.ac = focusAt.get(i)
   })
   const stats = Object.entries(cutFinder.stats).map(([k, v]) => `${k}=${v}`).sort()
@@ -260,7 +357,7 @@ export async function read(movie: Movie, src: Source, startMs: number, endMs: nu
     fps, width: movie.width, height: movie.height, startMs: start, endMs: end,
     cuts, picture: bars.picture(), voice, people: grouped.people, frames, voices, voiceStep: VOICE_STEP, crowd,
     timings: { gpu: gpu ? 1 : 0, read: readMs, vision: visionMs, marks: marksMs, sound: soundMs, talk: talkMs, voice: voiceMs, group: groupMs, bodies: bodyMs, pose: poseMs,
-      poseReads: poses.size, text: textMs, textReads: texts.size, attention: attentionMs, attentionReads: focusAt.size, convert: convertMs,
+      poseReads: poses.size, text: textMs, textReads: texts.size, attention: attentionMs, attentionReads: focusAt.size, convert: convertMs, queueWait: queueMs, step: stepMs, decodeWait: decodeMs, cutsAndHist: histMs,
       total: performance.now() - t0, frames: gridTimes.length, decoded, readings, decodeFps },
     debug: [...grouped.debug, 'cutFinder ' + stats.join(' '), 'oldCuts ' + oldCuts.map(c => Math.trunc(c)).join(',')],
   }

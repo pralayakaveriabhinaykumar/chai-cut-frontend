@@ -156,16 +156,19 @@ export async function readTalk(net: TalkNet | null, gray: AsyncIterable<{ tick: 
   const live: number[] = []
   const pictures = new Map<number, Uint8Array[]>()
   const total = Math.max(1, ((endMs - startMs) / 1000) * FPS)
-  const results: Array<[number, number, Float32Array] | null> = []
+  // (each followed face is scored as soon as its pictures are cut, beside the cutting of the rest; merged at the end
+  // in the same order, as talk.py's thread pool does: nothing changes but the time)
+  const results: Array<Promise<[number, number, Float32Array] | null>> = []
 
   const score = async (t: Track, pics: Uint8Array[]): Promise<[number, number, Float32Array] | null> => {
     const seen = Array.from({ length: pics.length }, () => new Float32Array(128))
-    for (const [at, frm, to] of chunks(pics.length)) {
+    // (the 48-picture chunks don't depend on each other: asked together, so helper workers can take one each)
+    await Promise.all(chunks(pics.length).map(async ([at, frm, to]) => {
       const px = pics.slice(at, at + CHUNK)
       while (px.length < CHUNK) px.push(px[px.length - 1])       // a short last chunk repeats its last picture
       const e = await net.see(px)
       for (let i = frm; i < to; i++) seen[i].set(e.subarray((i - at) * 128, (i - at + 1) * 128))
-    }
+    }))
     const m = Math.min(seen.length, heardN - t.first)
     if (m < 8) return null
     return [t.piece, t.first, await net.compare(heard.slice(t.first, t.first + m), seen.slice(0, m))]
@@ -173,7 +176,7 @@ export async function readTalk(net: TalkNet | null, gray: AsyncIterable<{ tick: 
   const finish = async (k: number) => {
     const pics = pictures.get(k) ?? []
     pictures.delete(k)
-    if (pics.length) results.push(await score(every[k], pics))
+    if (pics.length) results.push(score(every[k], pics))
   }
 
   let tick = -1
@@ -198,7 +201,7 @@ export async function readTalk(net: TalkNet | null, gray: AsyncIterable<{ tick: 
     progress?.(Math.min(1, here / total))
   }
   // (a track the video ended inside gets no scores, as on the iPhone)
-  for (const r of results) {
+  for (const r of await Promise.all(results)) {
     if (!r) continue
     const [piece, first, scores] = r
     if (!out.has(piece)) out.set(piece, new Map())
