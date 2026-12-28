@@ -104,11 +104,11 @@ test('the tags kept beside the clip (clips.layers.hookSounds): only well-formed 
 
 test('only this user\'s own hook effect files get a playable link', () => {
   assert.equal(isHookSoundFile('hooks/u1/c1/h1_fx0.wav', 'u1'), true)
-  assert.equal(isHookSoundFile('hooks/u1/c1/h1-2_fx3.wav', 'u1'), true)
+  assert.equal(isHookSoundFile('hooks/u1/c1/h1-2_fx7.wav', 'u1'), true)
   assert.equal(isHookSoundFile('hooks/u2/c1/h1_fx0.wav', 'u1'), false)       // (another user's)
   assert.equal(isHookSoundFile('hooks/u1/c1/h1.mp4', 'u1'), false)            // (the hook video itself)
   assert.equal(isHookSoundFile('hooks/u1/../u2/h1_fx0.wav', 'u1'), false)
-  assert.equal(isHookSoundFile('hooks/u1/c1/h1_fx9.wav', 'u1'), false)        // (past the 4 a look hands over)
+  assert.equal(isHookSoundFile('hooks/u1/c1/h1_fx9.wav', 'u1'), false)        // (past the 8 a look hands over)
   assert.equal(isHookSoundFile('audio/u1/x.mp3', 'u1'), false)
   assert.equal(isHookSoundFile('hooks/u1/c1/h1_fx0.wav', ''), false)
 })

@@ -27,7 +27,7 @@ import { TranscriptPanel } from '@/components/editor/TranscriptPanel'
 import { useConfirm } from '@/components/editor/ConfirmDialog'
 import { useEditorStore, type KeyframeMap } from '@/modules/editor/store'
 import { editableSnapshot, sameEditable, type EditableSnapshot } from '@/modules/editor/history'
-import { usePlayerStore, liveTime } from '@/modules/player/store'
+import { usePlayerStore, liveTime, useLiveTimeMs } from '@/modules/player/store'
 import { useFreeWatermark } from '@/components/editor/watermark'
 import { useVideoSync } from '@/modules/player/useSync'
 import { useCaptionStore } from '@/modules/captions/store'
@@ -35,6 +35,8 @@ import { useMediaStore } from '@/modules/media/store'
 import { rowsToLocal, normalizeCoverage, msToLabel, uncoveredRanges } from '@/modules/editor/utils'
 import { fillUncovered } from '@/modules/editor/place'
 import { insertsOf, insertedMs, piecesOf } from '@/modules/editor/inserts'
+import { useBrollSources } from '@/modules/editor/brollSources'
+import type { HookItem } from '@/components/editor/HookPanel'
 import { isShot } from '@/modules/editor/shots'
 import { pictureOrWhole } from '@/modules/editor/pictureBox'
 import { setFramePicture } from '@/modules/editor/framePicture'
@@ -60,6 +62,8 @@ interface Props {
   initialAudioTracks: AudioTrack[]
   initialTransitions: Transition[]
   initialOverlays: Overlay[]
+  /** The new hook is on (HOOK_BURST): videos put in the clip play here too */
+  addedPlay?: boolean
 }
 
 // ── Constants ────────────────────────────────────────────────────────────────
@@ -89,7 +93,7 @@ const SEG_COLORS = ['#22c55e', '#3b82f6', '#a855f7', '#f59e0b', '#ef4444', '#06b
 
 export function EditorShellMobile({
   clip, videoUrl, words: initialWords, initialSegments,
-  initialCaptionStyles, initialTextOverlays, initialAudioTracks, initialTransitions, initialOverlays,
+  initialCaptionStyles, initialTextOverlays, initialAudioTracks, initialTransitions, initialOverlays, addedPlay = false,
 }: Props) {
   // The picture inside the video's black bars (none: the whole frame): the views the editor makes keep inside it
   setFramePicture(pictureOrWhole((clip as { picture_box?: Parameters<typeof pictureOrWhole>[0] }).picture_box))
@@ -165,7 +169,29 @@ export function EditorShellMobile({
     return insertsOf(mobileSegments, vid).length || all.some(p => p.hold != null || (p.from != null && Math.abs(p.from - p.at) > 1) || (p.speed ?? 1) !== 1) ? all : []
   }, [mobileSegments, clip])
   const { videoRef, seekToMs, togglePlay, pause } = useVideoSync(clip.start_ms, clip.end_ms, mobileInserts)
-  const { currentTimeMs, durationMs, playing } = usePlayerStore()
+  const { currentTimeMs: heldTimeMs, durationMs, playing } = usePlayerStore()
+  // (the store's time stands still while playing: the clock, the captions and the part on screen follow the live one)
+  const liveTimeMs = useLiveTimeMs(addedPlay, 100), currentTimeMs = addedPlay ? liveTimeMs : heldTimeMs
+  // The videos put in the clip (a hook at its start, B-roll) play here as on the desktop: until now the main video's picture stood in their place
+  const mainVideoId = (clip as unknown as { video_id: string }).video_id
+  const [addedVideos, setAddedVideos] = useState<{ urls: Record<string, string>; hooks: string[] }>({ urls: {}, hooks: [] })
+  const addedVideosRef = useRef(addedVideos)
+  addedVideosRef.current = addedVideos
+  const hasAdded = addedPlay && mobileSegments.some(s => s.crop_boxes.some(b => b.source_video_id && b.source_video_id !== mainVideoId))
+  useEffect(() => {
+    if (!hasAdded) return
+    let live = true
+    const get = (url: string) => fetch(url).then(r => (r.ok ? r.json() : null)).catch(() => null)
+    void Promise.all([get('/api/videos?assets=1'), get(`/api/clips/${clip.id}/hook`)]).then(([lib, hook]: [{ videos?: { id: string; video_url?: string | null }[] } | null, { hooks?: HookItem[] } | null]) => {
+      if (!live) return
+      const own = (hook?.hooks ?? []).flatMap(h => [...(h.looks ?? []).map(l => [l.video_id, l.url] as const), ...(h.hook_video_id && h.url ? [[h.hook_video_id, h.url] as const] : [])])
+      setAddedVideos({ urls: Object.fromEntries([...(lib?.videos ?? []).flatMap(v => v.video_url ? [[v.id, v.video_url] as const] : []), ...own]), hooks: own.map(([id]) => id) })
+    })
+    return () => { live = false }
+  }, [hasAdded, clip.id])
+  const addedSource = useBrollSources(videoRef, clip.start_ms, id => addedVideosRef.current.urls[id], mainVideoId, undefined,
+    mobileInserts.length ? () => ({ ms: liveTime.get(), playing: usePlayerStore.getState().playing }) : undefined)
+  const brollSource = addedPlay ? addedSource : undefined
   const clipVideoUrl = videoUrl && clip.start_ms > 0
     ? `${videoUrl}#t=${clip.start_ms / 1000}`
     : videoUrl
@@ -343,7 +369,8 @@ export function EditorShellMobile({
     () => romanize ? words.map(w => ({ ...w, word: w.word_roman ?? w.word, source_word: w.word })) : words,
     [words, romanize],
   )
-  const clipDurationMs = (clip.end_ms - clip.start_ms) || durationMs || 1
+  // (with a video put in between, the clip plays longer than its part of the main video)
+  const clipDurationMs = (addedPlay && mobileInserts.length ? durationMs : 0) || (clip.end_ms - clip.start_ms) || durationMs || 1
 
   // ── Polls ─────────────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -825,7 +852,7 @@ export function EditorShellMobile({
               </div>
             ) : (
               <OutputCanvas watermark={showWatermark}
-                videoRef={videoRef} currentTimeMs={currentTimeMs} clipStartMs={clip.start_ms} clock={mobileInserts.length ? liveTime.get : undefined}
+                videoRef={videoRef} currentTimeMs={currentTimeMs} clipStartMs={clip.start_ms} clock={mobileInserts.length ? liveTime.get : undefined} sourceFor={brollSource}
                 activeSegment={playingSegment} getPositionAt={getPositionAt}
                 skipTransitionRef={skipCanvasTransitionRef}
                 words={displayWords} captionStyle={captionStyle} captionTextCase={captionTextCase} showCaptions={showCaptions}
@@ -968,9 +995,10 @@ export function EditorShellMobile({
         onSelectBox={(segId, boxId) => { setActiveSegmentId(segId); setActiveBoxId(boxId) }}
         onBoxChange={moveView}
         captionScan={captionScan}
+        overlaySource={brollSource} mainVideoId={mainVideoId}
       />
       {activeSegment?.crop_boxes[0]?.source_video_id && (
-        <div style={{ position: 'absolute', top: 8, left: 8, zIndex: 20, background: 'rgba(249,115,22,0.85)', color: '#fff', fontSize: 11, fontWeight: 700, padding: '3px 8px', borderRadius: 6, pointerEvents: 'none' }}>B-roll</div>
+        <div style={{ position: 'absolute', top: 8, left: 8, zIndex: 20, background: 'rgba(249,115,22,0.85)', color: '#fff', fontSize: 11, fontWeight: 700, padding: '3px 8px', borderRadius: 6, pointerEvents: 'none' }}>{addedVideos.hooks.includes(activeSegment.crop_boxes[0].source_video_id) ? 'Hook' : 'B-roll'}</div>
       )}
     </div>
   )
@@ -985,12 +1013,13 @@ export function EditorShellMobile({
         onSelectBox={(segId, boxId) => { setActiveSegmentId(segId); setActiveBoxId(boxId) }}
         onBoxChange={moveView}
         captionScan={captionScan}
+        overlaySource={brollSource} mainVideoId={mainVideoId}
       />
       <div style={{ position: 'absolute', inset: 0, zIndex: 10, touchAction: 'none' }}
         onTouchStart={onCropTouchStart} onTouchMove={onCropTouchMove} onTouchEnd={onCropTouchEnd}
       />
       {activeSegment?.crop_boxes[0]?.source_video_id && (
-        <div style={{ position: 'absolute', top: 8, left: 8, zIndex: 20, background: 'rgba(249,115,22,0.85)', color: '#fff', fontSize: 11, fontWeight: 700, padding: '3px 8px', borderRadius: 6, pointerEvents: 'none' }}>B-roll</div>
+        <div style={{ position: 'absolute', top: 8, left: 8, zIndex: 20, background: 'rgba(249,115,22,0.85)', color: '#fff', fontSize: 11, fontWeight: 700, padding: '3px 8px', borderRadius: 6, pointerEvents: 'none' }}>{addedVideos.hooks.includes(activeSegment.crop_boxes[0].source_video_id) ? 'Hook' : 'B-roll'}</div>
       )}
     </div>
   )
@@ -1246,7 +1275,7 @@ export function EditorShellMobile({
                     </div>
                   ) : (
                     <OutputCanvas watermark={showWatermark}
-                      videoRef={videoRef} currentTimeMs={currentTimeMs} clipStartMs={clip.start_ms} clock={mobileInserts.length ? liveTime.get : undefined}
+                      videoRef={videoRef} currentTimeMs={currentTimeMs} clipStartMs={clip.start_ms} clock={mobileInserts.length ? liveTime.get : undefined} sourceFor={brollSource}
                       activeSegment={playingSegment} getPositionAt={getPositionAt}
                       skipTransitionRef={skipCanvasTransitionRef}
                       words={displayWords} captionStyle={captionStyle} captionTextCase={captionTextCase} showCaptions={showCaptions}

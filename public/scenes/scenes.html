@@ -174,6 +174,143 @@ T.title = (d, dur) => {
   return t => { slideIn(k, t, 0, 400, -40); pop(h, t, 120, 520, 50); bar.style.transform = `scaleX(${easeInOut(prog(t, 380, 600))})` }
 }
 
+// the last card of a reel: the creator's own line, its first word large, a rule drawn under it, all of it settling and staying
+T.reel_end = (d, dur) => {
+  const r = root(), quiet = d.style === 'serif' || d.style === 'hand', ws = String(d.text || '').split(/\s+/).filter(Boolean)
+  Object.assign(r.style, { justifyContent: 'center', alignItems: 'center', gap: px(quiet ? 26 : 14), padding: `0 ${px(80)} ${px(60)}` })
+  const shade = `0 ${px(4)} ${px(34)} rgba(0,0,0,0.4)`
+  // (their words as typed, their capitals too)
+  const link = /[@#./:]|\d/.test(ws[0]), other = NON_LATIN.test(ws[0])
+  const big = el('div', 'head' + (other ? ' indic' : ''), ws[0]); Object.assign(big.style, { fontSize: px(quiet ? 230 : 280), lineHeight: other ? '1.75' : '1', textTransform: 'none', letterSpacing: quiet ? '-0.02em' : '0.005em', color: 'var(--text)', textShadow: shade })
+  const rest = el('div', 'body' + (NON_LATIN.test(ws.slice(1).join('')) ? ' indic' : ''), ws.slice(1).join(' ')); Object.assign(rest.style, { overflowWrap: 'anywhere', fontSize: px(64), lineHeight: '1.2', fontWeight: '600', color: 'var(--text)', textAlign: 'center', maxWidth: px(860), textShadow: shade })
+  const rule = el('div'); Object.assign(rule.style, { width: px(300), height: px(quiet ? 4 : 10), background: 'var(--accent)', borderRadius: px(10) })
+  r.append(big, rule); if (ws.length > 1) r.append(rest)
+  fit(big, 940)
+  return t => {
+    const a = easeOut(prog(t, 180, 900)), b = easeInOut(prog(t, 520, 800)), c = easeOut(prog(t, 780, 900))
+    big.style.opacity = a; big.style.transform = `translateY(${px((1 - a) * 40)})`; if (quiet) big.style.filter = `blur(${(1 - a) * 9 * U}px)`
+    rule.style.transform = `scaleX(${b})`
+    rest.style.opacity = c; rest.style.transform = `translateY(${px((1 - c) * 26)})`
+  }
+}
+
+// how far along the way this place is: a line of stops, travelled from the last one to this one while its name is read
+const wayTo = d => {
+  if (!d.stops) return null
+  const e = el('div'), wide = Math.min(560, 78 * (d.stops - 1)), at = i => d.stops > 1 ? i * wide / (d.stops - 1) : 0, line = (color, h) => { const l = el('div'); Object.assign(l.style, { position: 'absolute', left: px(14), top: px(22 - h / 2), height: px(h), width: px(wide), background: color, borderRadius: px(h), transformOrigin: 'left', boxShadow: `0 0 ${px(10)} rgba(0,0,0,0.35)` }); e.append(l); return l }
+  Object.assign(e.style, { position: 'relative', width: px(wide + 28), height: px(44), marginBottom: px(6) })
+  line('rgba(255,255,255,0.42)', 4); const done = line('var(--accent)', 6)
+  const dots = Array.from({ length: d.stops }, (_, i) => { const o = el('div'); Object.assign(o.style, { position: 'absolute', left: px(14 + at(i) - 9), top: px(13), width: px(18), height: px(18), borderRadius: '50%', background: '#fff', boxShadow: `0 0 ${px(8)} rgba(0,0,0,0.4)` }); e.append(o); return o })
+  const here = el('div'); Object.assign(here.style, { position: 'absolute', left: px(-8), top: px(0), width: px(44), height: px(44), borderRadius: '50%', border: `${px(6)} solid var(--accent)`, boxSizing: 'border-box', background: 'rgba(0,0,0,0.25)' }); e.append(here)
+  e.tick = (t, gone) => {
+    const go = easeInOut(prog(t, 220, 760)), i = Math.max(0, d.stop - 2) + go * Math.min(1, d.stop - 1), x = at(i), land = prog(t, 900, 420)
+    e.style.opacity = easeOut(prog(t, 0, 320)) * gone
+    done.style.transform = `scaleX(${wide ? x / wide : 0})`; dots.forEach((o, k) => { o.style.background = k <= i + 0.02 ? 'var(--accent)' : '#fff' })
+    here.style.transform = `translateX(${px(x)}) scale(${1 + 0.45 * Math.sin(Math.PI * land)})`
+  }
+  return e
+}
+
+// (nothing jumps in it: the words come up out of nothing and are let go, a letter's breath apart)
+// a long name is read in two lines, not in one small one: where its second line begins
+const secondLine = words => { const all = words.join(' ').length; if (all <= 24 || words.length < 2) return -1; let at = 0, best = 1, off = 1e9; words.forEach((w, i) => { if (i && Math.abs(at - all / 2) < off) { off = Math.abs(at - all / 2); best = i } at += w.length + 1 }); return best }
+// where a name lies when the usual low place is taken: under the top edge, or across the middle (lib/voiceoverFrame.ts BANDS)
+const topOf = d => d.high ? 250 : d.mid ? 760 : 0
+const quietTitle = (d, dur) => {
+  const r = root(), hand = d.style === 'hand', place = d.kind === 'place'
+  Object.assign(r.style, { justifyContent: topOf(d) ? 'flex-start' : hand || place ? 'flex-end' : 'center', alignItems: place ? 'flex-start' : 'center', padding: topOf(d) ? `${px(topOf(d))} ${px(80)} 0` : `0 ${px(80)} ${px(hand || place ? 480 : 60)}`, gap: px(18) })
+  const shade = `0 ${px(3)} ${px(26)} rgba(0,0,0,0.5)`
+  // (a place's name lies on a breath of shade and has a line drawn beside it: read at a glance over a white pan or a crowd)
+  const dusk = el('div'), mark = el('div')
+  if (place) {
+    Object.assign(dusk.style, { position: 'absolute', left: '0', right: '0', bottom: '0', height: px(980), background: 'linear-gradient(to top, rgba(0,0,0,0) 0%, rgba(0,0,0,0.62) 38%, rgba(0,0,0,0.6) 62%, rgba(0,0,0,0) 100%)' })
+    Object.assign(mark.style, { width: px(10), height: px(178), background: 'var(--accent)', borderRadius: px(6), position: 'absolute', left: px(80), ...(topOf(d) ? { top: px(topOf(d) - 2) } : { bottom: px(486) }), transformOrigin: 'bottom' }); r.append(dusk, mark)
+    if (d.high) Object.assign(dusk.style, { bottom: 'auto', top: '0', height: px(620), background: 'linear-gradient(to bottom, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0.5) 50%, rgba(0,0,0,0) 100%)' })
+    if (d.mid) Object.assign(dusk.style, { bottom: 'auto', top: px(500), height: px(740), background: 'linear-gradient(to bottom, rgba(0,0,0,0) 0%, rgba(0,0,0,0.55) 40%, rgba(0,0,0,0.55) 62%, rgba(0,0,0,0) 100%)' })
+    r.style.paddingLeft = px(118)
+  }
+  const k = el('div', 'body', d.kicker || ''); Object.assign(k.style, { fontSize: px(38), letterSpacing: '0.3em', textTransform: 'uppercase', textShadow: shade })
+  const h = el('div', 'head', ''); Object.assign(h.style, { fontSize: px(place ? 176 : hand ? 150 : 158), lineHeight: '1.04', letterSpacing: hand ? '0' : '-0.015em', textTransform: 'none', textShadow: shade, maxWidth: px(940), color: hand ? 'var(--accent)' : 'var(--text)' })
+  const plain = String(d.text || '').split(/\s+/).filter(Boolean), brk = place ? secondLine(plain) : -1
+  const words = plain.map((w, i) => { if (i === brk) h.append(el('br')); const e = el('span', NON_LATIN.test(w) ? 'indic' : '', (i || d.own ? w : w.charAt(0).toUpperCase() + w.slice(1)) + ' '); Object.assign(e.style, { display: 'inline-block', whiteSpace: 'pre' }); h.append(e); return e })
+  if (d.kicker) r.append(k)
+  const way = place && wayTo(d), stroke = hand && place && el('div')
+  if (way) { r.append(way); r.style.gap = px(6); mark.style.height = px(232) }
+  r.append(h); if (place) { h.style.position = 'relative'; k.style.position = 'relative' }
+  // (friends' own hand: the name underlined as it is written, no ruled mark beside it)
+  if (stroke) { mark.style.display = 'none'; stroke.innerHTML = '<svg viewBox="0 0 600 40" width="100%" height="100%" preserveAspectRatio="none"><path d="M6 26 C 120 6, 250 34, 380 18 S 560 14, 594 22" pathLength="1" fill="none" stroke="var(--accent)" stroke-width="9" stroke-linecap="round" stroke-dasharray="1"/></svg>'; Object.assign(stroke.style, { position: 'relative', width: px(560), height: px(36), rotate: '-3deg' }); r.append(stroke) }
+  if (place) { h.style.maxWidth = 'none'; h.style.textAlign = 'left'; h.style.webkitTextStroke = `${px(2.6)} currentColor`; h.style.paintOrder = 'stroke fill'; fit(h, 880) }
+  if (hand) h.style.rotate = '-3deg'
+  return t => {
+    const gone = 1 - prog(t, dur - (place ? 300 : 520), place ? 260 : 480)
+    k.style.opacity = easeInOut(prog(t, 0, 700)) * gone * 0.92
+    // (as tall as the name came out: it is fitted after it is laid)
+    if (brk > 0) mark.style.height = px((way ? 54 : 0) + h.offsetHeight / U)
+    dusk.style.opacity = easeInOut(prog(t, 0, 500)) * gone; mark.style.transform = `scaleY(${easeOut(prog(t, 60, 620)) * gone})`
+    if (way) way.tick(t, gone); if (stroke) { stroke.firstChild.firstChild.style.strokeDashoffset = 1 - easeInOut(prog(t, 420, 700)); stroke.style.opacity = gone }
+    // (it is never quite still: carried a little along the way it goes)
+    if (place) h.style.transform = `translateX(${px(26 * prog(t, 0, dur) - 13)})`
+    words.forEach((e, i) => { const p = easeInOut(prog(t, (place ? 40 : 160) + i * (place ? 70 : 170), place ? 380 : 760)); e.style.opacity = p * gone; e.style.filter = `blur(${(1 - p) * 10 * U}px)`; e.style.transform = `translateY(${px((1 - p) * 18)})` })
+  }
+}
+
+// a reel's opening line, or the place it has come to (kind "place"): big words risen out of their own line one after another,
+// a small line over them, and gone the same way. One word may be the serif: `accent`, its number
+T.reel_title = (d, dur) => {
+  // (its face is the footage's: a poster for a party, a route board for a trip, a quiet serif for views, a hand for friends)
+  if (d.style === 'serif' || d.style === 'hand') return quietTitle(d, dur)
+  const route = d.style === 'route'
+  const r = root(), place = d.kind === 'place'; Object.assign(r.style, { justifyContent: 'flex-end', alignItems: place ? 'flex-start' : 'center', ...(topOf(d) && { justifyContent: 'flex-start' }), padding: topOf(d) ? `${px(topOf(d))} ${px(84)} 0` : place ? `0 ${px(84)} ${px(430)}` : `0 ${px(60)} ${px(470)}`, gap: px(place ? 10 : 4) })
+  const shade = { textShadow: `0 ${px(4)} ${px(30)} rgba(0,0,0,0.45), 0 ${px(2)} ${px(6)} rgba(0,0,0,0.35)` }
+  const line = (cls, txt, size, more) => { const o = el('div'), e = el('div', cls, txt); Object.assign(o.style, { overflow: 'hidden', padding: `${px(size * 0.1)} ${px(16)}`, margin: `${px(-size * 0.07)} 0` }); Object.assign(e.style, { fontSize: px(size), lineHeight: e.classList.contains('indic') ? '1.3' : '0.98', ...shade, ...more }); o.append(e); return [o, e] }
+  const [ko, k] = line('body', d.kicker || '', place ? 40 : 46, { letterSpacing: '0.24em', textTransform: 'uppercase', fontWeight: '700' })
+  if (d.kicker) r.append(ko)
+  const words = String(d.text || '').split(/\s+/).filter(Boolean), brk = place ? secondLine(words) : -1, acc = Number.isInteger(d.accent) ? d.accent : -1, rows = []
+  for (const [i, w] of words.entries()) { const last = rows.at(-1); if (last && !place && i !== acc && last.every(x => x[1] !== acc) && last.map(x => x[0]).join(' ').length + w.length < 17) last.push([w, i]); else if (last && place && i !== brk) last.push([w, i]); else rows.push([[w, i]]) }
+  const es = rows.map(ws => {
+    const serif = !route && ws.length === 1 && ws[0][1] === acc && !NON_LATIN.test(ws[0][0]), size = place ? 132 : serif ? 210 : route ? 200 : 176
+    const [o, e] = line('head', ws.map(x => x[0]).join(' '), size, { textTransform: serif || d.own ? 'none' : 'uppercase', letterSpacing: serif ? '-0.02em' : '0.005em', ...(serif ? { fontFamily: "'NumSerif', serif", color: 'var(--accent)' } : {}) })
+    if (route && !place && ws.some(x => x[1] === acc)) e.style.color = 'var(--accent)'
+    r.append(o); fit(e, place ? 800 : 940); return e
+  })
+  const way = place && wayTo(d), bar = place && !route; if (way) r.prepend(way)
+  // (a party's name is pasted on: a block of colour slams in under it)
+  if (bar) es.forEach(e => { Object.assign(e.style, { color: '#0B0B0E', textShadow: 'none' }); Object.assign(e.parentNode.style, { position: 'relative', padding: `${px(10)} ${px(26)}`, margin: '0', background: 'linear-gradient(var(--accent), var(--accent)) left / 0% 100% no-repeat' }) })
+  const rule = el('div'); Object.assign(rule.style, { width: px(place && !bar ? 150 : 0), height: px(8), background: 'var(--accent)', transformOrigin: 'left', marginTop: px(12) }); if (place) r.append(rule)
+  return t => {
+    const gone = easeInOut(prog(t, dur - 320, 300))
+    k.style.transform = `translateY(${(1 - easeOut(prog(t, 0, 420))) * 115 - gone * 115}%)`
+    es.forEach((e, i) => { e.style.transform = `translateY(${(1 - easeOut(prog(t, 90 + i * 110, 520))) * 118 - gone * 118}%)` })
+    if (way) way.tick(t, 1 - gone); if (bar) es.forEach(e => { e.parentNode.style.backgroundSize = `${easeOut(prog(t, 0, 300)) * (1 - gone) * 100}% 100%` })
+    rule.style.transform = `scaleX(${easeInOut(prog(t, 260, 480)) * (1 - gone)})`
+  }
+}
+
+// a step of a tutorial over the screen it is done on: how far along it is (a short bar for each step, this one filling), its
+// number, and what to do. kind "goal": what all of it is for, over the first picture. Never lower than where the screen begins
+T.step_title = (d, dur) => {
+  const r = root(), goal = d.kind === 'goal', indic = NON_LATIN.test(d.text), shade = `0 ${px(3)} ${px(22)} rgba(0,0,0,0.55)`
+  Object.assign(r.style, { justifyContent: 'flex-start', alignItems: 'flex-start', padding: `${px(196)} ${px(64)} 0`, gap: px(16) })
+  if (!d.panel) { const dusk = el('div'); Object.assign(dusk.style, { position: 'absolute', left: '0', right: '0', top: '0', height: px(640), background: 'linear-gradient(to bottom, rgba(0,0,0,0.72) 0%, rgba(0,0,0,0.6) 55%, rgba(0,0,0,0) 100%)' }); r.append(dusk); r.dusk = dusk }
+  const bars = el('div'); Object.assign(bars.style, { position: 'relative', display: goal ? 'none' : 'flex', gap: px(10), height: px(10) })
+  const fills = Array.from({ length: d.of || 0 }, (_, i) => { const b = el('div'), f = el('div'); Object.assign(b.style, { width: px(Math.min(84, 700 / d.of)), height: px(10), borderRadius: px(10), background: 'rgba(255,255,255,0.32)', overflow: 'hidden' }); Object.assign(f.style, { height: '100%', background: 'var(--accent)', transformOrigin: 'left', transform: `scaleX(${i < d.n - 1 ? 1 : 0})` }); b.append(f); bars.append(b); return f })
+  const row = el('div'); Object.assign(row.style, { position: 'relative', display: 'flex', alignItems: 'flex-start', gap: px(26) })
+  const size = goal ? 104 : 88, base = { fontSize: px(size), lineHeight: indic ? '1.3' : '1.02', textTransform: 'none', textAlign: 'left', textShadow: shade }
+  const n = el('div', 'head', goal ? '' : String(d.n)); Object.assign(n.style, { ...base, color: 'var(--accent)' })
+  const h = el('div', 'head' + (indic ? ' indic' : ''), d.text || ''); Object.assign(h.style, { ...base, maxWidth: px(goal ? 940 : 840), textWrap: 'balance' })
+  if (!goal) row.append(n)
+  row.append(h); r.append(bars, row)
+  return t => {
+    // (two lines at the most, and off the screen under it: a long one is set smaller, once it is laid out)
+    if (!row.done) { row.done = true; for (let k = size; h.offsetHeight > (d.panel ? 165 : 230) * U && k > 44; k -= 4) for (const e of [n, h]) e.style.fontSize = px(k) }
+    const gone = 1 - easeInOut(prog(t, dur - 260, 240)), a = easeOut(prog(t, 40, 420)), b = easeOut(prog(t, 0, 360))
+    if (r.dusk) r.dusk.style.opacity = easeInOut(prog(t, 0, 300)) * gone
+    bars.style.opacity = b * gone; if (fills[d.n - 1]) fills[d.n - 1].style.transform = `scaleX(${easeInOut(prog(t, 200, 700))})`
+    n.style.opacity = b * gone; n.style.transform = `scale(${1 + 0.35 * (1 - easeOut(prog(t, 0, 380)))})`; n.style.transformOrigin = '0 60%'
+    h.style.opacity = a * gone; h.style.transform = `translateX(${px((1 - a) * 46)})`
+  }
+}
+
 T.list = (d, dur) => {
   const r = root(); r.style.alignItems = 'stretch'; r.style.padding = `0 ${px(90)}`; r.style.gap = px(30)
   const h = el('div', 'head', d.heading || ''); h.style.fontSize = px(76); h.style.textAlign = 'left'; h.style.marginBottom = px(20)
@@ -1367,7 +1504,7 @@ const TYPE_INDIC = {
 TYPE_INDIC.C = TYPE_INDIC.H   // (Anek, narrowed: font-stretch 75 %)
 let VOICE = TYPE_VOICES.editorial, afterFonts = []
 // a font file: on disk (the renderer here and on Modal) or on the website (the editor's live preview: an https folder)
-const fontUrl = (dir, file) => /^https?:/.test(dir || '') ? `${dir}/${file}.ttf` : `file://${dir}/${file}.ttf`
+const fontUrl = (dir, file) => /^https?:/.test(dir || '') ? `${dir}/${file}.ttf` : `file:///${String(dir).replace(/\\/g, '/').replace(/^\//, '')}/${file}.ttf`
 
 function typeFaces(fontDir, voiceName) {
   // ('web': the creator's reference reel's own fonts, fetched from Google Fonts — pro_edit.ts webFonts)
@@ -1389,7 +1526,8 @@ function typeFaces(fontDir, voiceName) {
 // when it is too dark to read on a face or a shirt
 function inkColours() {
   const pal = look.palette || {}
-  const ink = light(pal.text || '#FFFFFF') ? pal.text : '#FFFFFF'
+  // (pal.caption: a colour the creator asked for the spoken words themselves, lib/styleSpec.ts)
+  const ink = pal.caption || (light(pal.text || '#FFFFFF') ? pal.text : '#FFFFFF')
   // (a light accent darkened for the light cards stays bright over the video, where it reads — make_visuals.py)
   let acc = pal.accent_on_video || pal.accent || '#FFD43B'
   const [r, g, b] = hexRgb(acc), lum = 0.299 * r + 0.587 * g + 0.114 * b
@@ -1413,8 +1551,9 @@ function lightUnder(under) {
 // one caption word: bold sans with a soft shadow; the emphasis (hero) word in the voice's italic serif, a little bigger,
 // in the accent — the emphasis changes FONT, not only colour (the user's reference reels, spec 006b)
 function capWord(w, size, ink, acc, accOn, plated) {
-  const hero = !!w.hero && VOICE.S && VOICE.S !== VOICE.H[0]
-  const e = tyWord(w.text, hero ? 'S' : 'H', hero ? Math.round(size * 1.22) : size, hero && accOn ? acc : ink)
+  // (hero_solid: the word that matters in the same heavy face and in the accent: a thin italic in Telugu or Hindi is lost over moving footage)
+  const mark = !!w.hero && !!look.hero_solid && NON_LATIN.test(w.text), hero = !!w.hero && !mark && VOICE.S && VOICE.S !== VOICE.H[0]
+  const e = tyWord(w.text, hero ? 'S' : 'H', hero ? Math.round(size * 1.22) : mark ? Math.round(size * 1.08) : size, mark || (hero && accOn) ? acc : ink)
   Object.assign(e.style, { textTransform: 'none', letterSpacing: '0' })
   if (!hero) e.style.fontWeight = 760
   e.dataset.base = e.style.color   // (kept while it is said: no moving karaoke colour — the AI-caption cliché)
@@ -1493,6 +1632,24 @@ function fitColours(under, ink, acc) {
   return { ink, acc: best, stroke: ratio(ink, under) < 2.2 ? `${px(2.5)} rgba(0,0,0,0.6)` : null }
 }
 
+// ── custom: a one-off animation written for one edit (lib/oneOff.ts), when no template draws what was asked for ──
+// HTML and CSS only, in a frame of its own in which no script runs and nothing is fetched but our fonts. Its CSS
+// animations are held and set to each moment, so it renders as exactly as the rest. Fonts: Head, Body, Mono, Hand;
+// colours: var(--bg) var(--card) var(--text) var(--accent) var(--accent2). It is always written for 1080 wide.
+T.custom = (d, dur) => {
+  const r = root(); r.style.display = 'block'
+  const f = document.createElement('iframe'), own = document.documentElement.style
+  f.setAttribute('sandbox', 'allow-same-origin')
+  Object.assign(f.style, { position: 'absolute', left: 0, top: 0, width: '1080px', height: `${H / U}px`, border: 0, background: 'transparent', transformOrigin: '0 0', transform: `scale(${U})` })
+  const vars = ['--bg', '--card', '--text', '--accent', '--accent2', '--onAccent'].map(v => `${v}:${own.getPropertyValue(v)}`).join(';')
+  f.srcdoc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src file: https://fonts.gstatic.com ${/^https?:/.test(location.origin) ? location.origin : ''}">` +
+    `<style>${document.getElementById('fonts').textContent}</style><style>:root{${vars}}*{box-sizing:border-box;margin:0;padding:0}html,body{width:100%;height:100%;overflow:hidden;background:transparent;color:var(--text);font-family:'Body','IndicB',sans-serif}</style><body>${d._html || ''}</body>`
+  waits.push(new Promise(res => { f.onload = () => { void f.contentDocument.body.offsetHeight; f.contentDocument.fonts.ready.then(res) } }))
+  r.append(f)
+  let moves = null
+  return t => { moves = moves || (f.contentDocument ? f.contentDocument.getAnimations() : []); for (const a of moves) { a.pause(); a.currentTime = t } }
+}
+
 T.type = (d, dur) => {
   const r = root(); r.innerHTML = ''; r.style.display = 'block'
   const layer = d.layer || 'front'
@@ -1512,9 +1669,10 @@ T.type = (d, dur) => {
     // words is light: white words with a shadow vanished on a cream wall)
     // (or part light, part dark — a white desk under a black shirt: no one colour reads on both, the average grey chose
     // dark words on the shirt, QA 9c9e907f, 21 Dec 2026)
-    const fitted = fitColours(ph.under, ink0, acc0), plated = (style === 'chip' || style === 'mini') && (lightUnder(ph.under) || !!ph.mixed)
+    const fitted = fitColours(ph.under, ink0, acc0), plated = (style === 'chip' || style === 'mini') && (lightUnder(ph.under) || !!ph.mixed || !!look.caption_box)
     const { stroke, darkInk } = plated ? { stroke: null, darkInk: false } : fitted
-    const ink = plated ? ink0 : fitted.ink, acc = plated ? acc0 : fitted.acc, acc_ = acc
+    const mine = !!(look.palette || {}).caption, ink = plated || mine ? ink0 : fitted.ink, acc = plated || mine ? acc0 : fitted.acc,   // (a colour the creator asked for is never swapped)
+      acc_ = acc
     const ws = (ph.words || []).filter(w => String(w.text || '').trim())
     if (!ws.length) continue
     if (layer === 'behind' && style !== 'behind' && style !== 'ghost') continue
@@ -1534,7 +1692,7 @@ T.type = (d, dur) => {
       Object.assign(blk.style, { display: 'flex', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'baseline', columnGap: px(14), rowGap: px(2), maxWidth: px(960) },
         plated ? { padding: `${px(6)} ${px(20)} ${px(10)}`, borderRadius: px(16), background: 'rgba(8,8,10,0.58)' } : {})
       ws.forEach((w, i) => {
-        const e = capWord(w, 68, ink, acc, accOn, plated)
+        const e = capWord(w, 68 * (look.caption_scale || 1), ink, acc, accOn, plated)
         blk.append(e); parts.push([e, w.at, !!w.hero, 'karaoke', i + 1 < ws.length ? ws[i + 1].at : ph.until])
         afterFonts.push(() => tyBox(e, plated ? 920 : 960))
       })
@@ -1544,7 +1702,7 @@ T.type = (d, dur) => {
       Object.assign(blk.style, { display: 'flex', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'baseline', columnGap: px(18), rowGap: px(2),
         maxWidth: px(960) }, plated ? { padding: `${px(14)} ${px(32)} ${px(18)}`, borderRadius: px(22), background: 'rgba(8,8,10,0.74)' } : {})
       ws.forEach((w, i) => {
-        const e = capWord(w, 70, ink, acc, accOn, plated)
+        const e = capWord(w, 70 * (look.caption_scale || 1), ink, acc, accOn, plated)
         blk.append(e); parts.push([e, w.at, !!w.hero, 'karaoke', i + 1 < ws.length ? ws[i + 1].at : ph.until])
         afterFonts.push(() => tyBox(e, plated ? 896 : 960))
       })
@@ -1658,7 +1816,8 @@ T.type = (d, dur) => {
       const a = ph.at - 90, z = ph.until
       if (t < a - 40 || t > z + 40) { outer.style.opacity = 0; continue }
       const pin = expoOut(prog(t, a, 160)), pout = clamp((z - t) / 200)
-      const drift = 1 + 0.025 * clamp((t - a) / Math.max(1, z - a))
+      // ("quick", render_scenes.cjs: between its way in and its way out a line only drifts, by under half a pixel a picture: ten times a second is enough)
+      const drift = 1 + 0.025 * clamp(((scene.quick && pin === 1 && pout === 1 ? Math.floor(t / 100) * 100 : t) - a) / Math.max(1, z - a))
       outer.style.opacity = Math.min(pin, pout)
       outer.style.filter = pout < 1 ? `blur(${px((1 - pout) * 10)})` : 'none'
       outer.style.transform = `translate(${it.x}px, ${it.y - (1 - pout) * 16 * U}px) scale(${it.k * drift})`
@@ -2006,7 +2165,11 @@ window.setup = (sc, w, h, fontDir) => {
   } else if (sc.presenter) r.style.paddingBottom = `${H * 0.46}px`
   if ((sc.look || {}).shape === 'glass') document.querySelectorAll('.card').forEach(e => e.classList.add('glass'))
   void r.offsetHeight   // (laid out first, so every face the texts need starts loading)
-  return Promise.all([document.fonts.ready, ...waits]).then(() => {
+  // (every text's own letters asked for by name: "ready" can be said between the Latin file and the Telugu one, and a caption measured
+  // then stood half a line too high on a plate too wide, one run in three, 27 Dec 2026)
+  const letters = new Map()
+  if (sc.quick) for (const e of document.querySelectorAll('#stage *')) { const t = [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim(); if (t) { const c = getComputedStyle(e), f = `${c.fontStyle} ${c.fontWeight} 40px ${c.fontFamily}`; letters.set(f, (letters.get(f) || '') + t) } }
+  return Promise.all([...waits, ...[...letters].map(([f, t]) => document.fonts.load(f, t).catch(() => {}))]).then(() => document.fonts.ready).then(() => {
     fitAll()
     // (the type layouts measure their words in their real fonts: line widths first, then each phrase's place)
     for (const f of afterFonts.filter(f => f.name !== 'placeLater')) f()

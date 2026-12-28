@@ -9,7 +9,7 @@ import { listFont, loadFamilies, previewFonts, scriptOf } from '@/modules/thumbn
 import { H, W, type Cover, type El } from '@/modules/thumbnail/pen'
 import { designOf, fieldsOf, LANGS, MAX_ITEMS, MAX_TEXT, mixedWhos, readyWhos, styleName, styleOrder, TEXT_FIELDS, textsOf, type Change, type CoverItem, type Custom, type Rows, type TextField, type ThumbChoice, type ThumbLang, type ThumbState } from '@/modules/thumbnail/types'
 import { HowItWorks } from './HowItWorks'
-import { comingText, NOT_REMADE, REMAKING, api, BTN, Card, drawnFrom, EMPTY, fg, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, hasCovers, noCovers, ThumbnailIcon, toldDownloaded, why, type ThumbClip } from './shared'
+import { comingText, fewCovers, LanguageNote, notRemade, REMAKING, api, BTN, Card, drawnFrom, EMPTY, fg, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, hasCovers, noCovers, ThumbnailIcon, toldDownloaded, why, type ThumbClip } from './shared'
 
 // ── The editor's Thumbnail tool (user, 2026-12-08) ────────────────────────────
 // The covers and every control are in the sidebar (CoverPanel); the picked cover shows in the Preview column, its
@@ -189,7 +189,7 @@ export function useCoverStudio({ clip, on, startOpen, before, makeWords }: {
     if (was.set !== ready.set) {
       unsaved.current = null; if (timer.current) clearTimeout(timer.current)
       setMine(null); setPast([]); setNext([]); setSel(null)
-    } else if (was.remaking && !ready.remaking) setError(NOT_REMADE)
+    } else if (was.remaking && !ready.remaking) setError(notRemade(ready))
   }, [ready])
 
   async function start(opts: { again?: boolean; text?: Rows; lang?: ThumbLang } = {}) {
@@ -760,6 +760,8 @@ export function CoverPanel({ s }: { s: CoverStudio }) {
             {/* (marked whether or not the preview shows it: it is the one Download saves) */}
             {order.map(id => <Card key={id} cover={s.coverFor(who)} style={id} width={280} name={styleName(ready.plan, id)} custom={choice.custom?.[id]} on={id === style} first={id === style} onPick={x => pick(x)} />)}
           </div>
+          <LanguageNote t={ready} />
+          {fewCovers(ready) && <p role="status" className="text-[12px] leading-relaxed" style={{ color: fg(0.75) }}>{fewCovers(ready)}</p>}
           {ready.remaking && <p role="status" className="text-[12px] leading-relaxed flex items-start gap-2" style={{ color: fg(0.75) }}><Spinner />{REMAKING}</p>}
           {!!order.length && ready.more && !ready.remaking && <p role="status" className="text-[12px] flex items-center gap-2" style={{ color: fg(0.65) }}><Spinner />{comingText(ready, order.length)}</p>}
           {!order.length && !ready.more && <p role="status" className="p-3 rounded-lg text-[12px] leading-relaxed" style={{ ...edge, color: fg(0.75) }}>{noCovers(ready)}</p>}

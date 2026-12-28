@@ -251,7 +251,9 @@ export async function sweep(userId?: string): Promise<void> {
 /** What became of a hook's hold: its clip_hooks row's status ('gone': no row, the clip was deleted while it was made) */
 async function hookOutcome(holdId: string): Promise<string | null> {
   try {
-    const [row] = await sql<{ status: string }[]>`SELECT status FROM clip_hooks WHERE hold_id = ${holdId}`
+    // ("start later" is advice, no hook was made: nothing is taken)
+    const [row] = await sql<{ status: string }[]>`
+      SELECT CASE WHEN status = 'ready' AND style = 'start_later' THEN 'none' ELSE status END AS status FROM clip_hooks WHERE hold_id = ${holdId}`
     return row?.status ?? 'gone'
   } catch {
     return null // (no clip_hooks table yet: wait, the stale rule still gives them back)

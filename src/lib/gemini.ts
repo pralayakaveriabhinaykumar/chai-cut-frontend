@@ -26,11 +26,20 @@ import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-export type GeminiPart = { text: string } | { inlineData: { mimeType: string; data: string } }
+/** videoMetadata.fps: looks a second at a video (Gemini's own: one, which sees four pictures of a 4 s hook) */
+export type GeminiPart = { text: string } | { inlineData: { mimeType: string; data: string }; videoMetadata?: { fps: number } }
 
 export interface AskOptions {
   /** Default GEMINI_MODEL (gemini-2.5-flash, or VERTEX_MODEL) */
   model?: string
+  /** Most tokens in the answer (the model's own default when not set) */
+  maxOutputTokens?: number
+  /** maxOutputTokens holds on the Gemini key's path too (it was never sent there: callers that hold a cost ceiling ask for it) */
+  capOutput?: boolean
+  /** Busy on Vertex: wait and ask again at the ordinary price, never at the priority one (there is not the money for it) */
+  noPriority?: boolean
+  /** How closely pictures are looked at (~280, 560 or 1,120 tokens each). Not given: low on the key's path, the model's own on Vertex */
+  resolution?: 'low' | 'medium' | 'high'
   /** The model on the Gemini key (GEMINI_FIRST=key) instead of GEMINI_KEY_MODEL; Vertex keeps `model` */
   keyModel?: string
   /** System instruction */
@@ -44,8 +53,15 @@ export interface AskOptions {
   thinkingBudget?: number
   /** Default 120 s */
   timeoutMs?: number
+  /** The job was stopped: nothing more is sent, waited for or tried again */
+  signal?: AbortSignal
+  /** Sent once: a request that got no answer (too slow, the line dropped) may still be paid for, so it is not sent again here;
+   *  only one that was refused, which costs nothing, goes on to the next try or to Vertex */
+  once?: boolean
   /** Told what the answer used (tokens), to record what each call cost (never stops the answer) */
   onUsage?: (u: GeminiUsage) => void
+  /** Told when a request was sent and no answer came (out of time, dropped): it may be billed, nobody knows for what */
+  onLost?: () => void
 }
 
 /**
@@ -53,7 +69,12 @@ export interface AskOptions {
  * part of inputTokens that was audio (priced apart: speech reading sends ~25 a second). via: who
  * bills it: 'key' = the Gemini API key's prepaid credits (AI Studio), 'vertex' = Google Cloud
  */
-export interface GeminiUsage { model: string; inputTokens: number; outputTokens: number; audioTokens?: number; via?: 'key' | 'vertex' }
+export interface GeminiUsage {
+  model: string; inputTokens: number; outputTokens: number; audioTokens?: number; via?: 'key' | 'vertex'
+  /** The part of inputTokens Google served from its cache (a prompt starting the same as a recent one: implicit
+   *  caching, ~90 % cheaper on Gemini 3 / 2.5 — aiUsage.ts prices it so) */
+  cachedTokens?: number
+}
 
 const usageScope = new AsyncLocalStorage<(u: GeminiUsage) => void>()
 /**
@@ -128,11 +149,12 @@ export function sttAudioInput(buf: Buffer): { type: 'audio'; data: string; mime_
  * An ask as the Interactions API's input (images at low resolution: ~260 tokens a frame, as on Vertex). Sound
  * (audio/*: the hook judge listens to each hook, jobs/make_hook.ts) goes as audio, not as an image.
  */
-export function toInteractionInput(input: string | GeminiPart[]): string | Array<Record<string, string>> {
+export function toInteractionInput(input: string | GeminiPart[], resolution: 'low' | 'medium' | 'high' = 'low'): string | Array<Record<string, unknown>> {
   if (typeof input === 'string') return input
-  return input.map((p): Record<string, string> => 'text' in p ? { type: 'text', text: p.text }
+  return input.map((p): Record<string, unknown> => 'text' in p ? { type: 'text', text: p.text }
     : /^audio\//i.test(p.inlineData.mimeType) ? { type: 'audio', data: p.inlineData.data, mime_type: p.inlineData.mimeType }
-    : { type: 'image', data: p.inlineData.data, mime_type: p.inlineData.mimeType, resolution: 'low' })
+    : /^video\//i.test(p.inlineData.mimeType) ? { type: 'video', data: p.inlineData.data, mime_type: p.inlineData.mimeType, ...(p.videoMetadata ? { processing: { type: 'static', fps: p.videoMetadata.fps } } : {}) }   // (the style library watches reels)
+    : { type: 'image', data: p.inlineData.data, mime_type: p.inlineData.mimeType, resolution })
 }
 
 /** Gemini's responseSchema (OpenAPI subset, types in capitals, `nullable`) as a JSON schema */
@@ -159,7 +181,7 @@ export function thinkingLevel(budget: number | undefined, minimalOk = true): 'mi
 let minimalRefused = false
 
 /** The answer's text (its model_output steps) and tokens (thoughts counted as output) */
-export function interactionAnswer(body: unknown): { text: string; inputTokens: number; outputTokens: number; audioTokens: number } {
+export function interactionAnswer(body: unknown): { text: string; inputTokens: number; outputTokens: number; audioTokens: number; cachedTokens?: number } {
   const b = (body ?? {}) as { steps?: { type?: string; content?: { type?: string; text?: string }[] }[]; usage?: InteractionUsage }
   const text = (b.steps ?? []).filter(st => st.type === 'model_output')
     .flatMap(st => st.content ?? []).filter(c => c.type === 'text').map(c => c.text ?? '').join('')
@@ -168,11 +190,12 @@ export function interactionAnswer(body: unknown): { text: string; inputTokens: n
 
 /** The usage an Interactions answer reports (Gemini key) */
 export interface InteractionUsage {
-  total_input_tokens?: number; total_output_tokens?: number; total_thought_tokens?: number
+  total_input_tokens?: number; total_output_tokens?: number; total_thought_tokens?: number; total_cached_tokens?: number
   input_tokens_by_modality?: { modality?: string; tokens?: number }[]
 }
-export function interactionTokens(u: InteractionUsage | undefined): { inputTokens: number; outputTokens: number; audioTokens: number } {
+export function interactionTokens(u: InteractionUsage | undefined): { inputTokens: number; outputTokens: number; audioTokens: number; cachedTokens?: number } {
   return {
+    ...(u?.total_cached_tokens ? { cachedTokens: u.total_cached_tokens } : {}),
     inputTokens: u?.total_input_tokens ?? 0,
     outputTokens: (u?.total_output_tokens ?? 0) + (u?.total_thought_tokens ?? 0),
     audioTokens: (u?.input_tokens_by_modality ?? []).filter(m => /audio/i.test(m.modality ?? '')).reduce((n, m) => n + (m.tokens ?? 0), 0),
@@ -222,7 +245,14 @@ export function isNetworkDrop(e: unknown): boolean {
   if (name === 'AbortError' || name === 'TimeoutError') return false
   return DROPS.has(dropCode(e))
 }
-const pause = (ms: number) => new Promise(r => setTimeout(r, ms))
+const pause = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, reject) => {
+  const stop = () => { clearTimeout(t); reject(signal!.reason) }
+  const t = setTimeout(() => { signal?.removeEventListener('abort', stop); resolve() }, ms)
+  signal?.addEventListener('abort', stop, { once: true })
+  if (signal?.aborted) stop()
+})
+/** How long a request may take, and the job's own stop */
+const limits = (opts: AskOptions) => { const t = AbortSignal.timeout(opts.timeoutMs ?? 120_000); return opts.signal ? AbortSignal.any([t, opts.signal]) : t }
 
 /** Sends one request and returns the answer's text (thinking parts left out) */
 export async function askGemini(input: string | GeminiPart[], opts: AskOptions = {}): Promise<string> {
@@ -235,7 +265,7 @@ export async function askGemini(input: string | GeminiPart[], opts: AskOptions =
       } catch (e) {
         // (the caller's own time limit or stop is not the key's fault: Vertex would not answer it either)
         const name = (e as { name?: unknown } | null)?.name
-        if (name === 'AbortError') throw e
+        if (name === 'AbortError' || opts.signal?.aborted || opts.once && !(e instanceof GeminiError)) throw e
         const status = e instanceof GeminiError ? e.status : 0
         // (only an empty balance rests it long: under load Google also refuses for a moment)
         const empty = isCreditsEmpty(status, e instanceof Error ? e.message : '')
@@ -243,7 +273,8 @@ export async function askGemini(input: string | GeminiPart[], opts: AskOptions =
         console.warn(`[gemini] the Gemini key failed (${e instanceof Error ? e.message.slice(0, 160) : e}): asking Vertex`)
       }
     }
-    return askGenerate(input, opts, 'vertex')
+    // (once: its caller set aside the ordinary price (coverCritic.ts holdFor), so a busy Vertex is not asked at 1.8 times that)
+    return askGenerate(input, opts.once ? { ...opts, noPriority: true } : opts, 'vertex')
   }
   if (order[0] === 'key') return askKey(input, opts)
   return askGenerate(input, opts, order[0])
@@ -255,10 +286,11 @@ async function askKey(input: string | GeminiPart[], opts: AskOptions): Promise<s
   if (opts.temperature !== undefined) generation_config.temperature = opts.temperature
   const level = thinkingLevel(opts.thinkingBudget, !minimalRefused)
   if (level) generation_config.thinking_level = level
+  if (opts.capOutput && opts.maxOutputTokens) generation_config.max_output_tokens = opts.maxOutputTokens
   const model = opts.keyModel ?? KEY_MODEL
   const body = JSON.stringify({
     model,
-    input: toInteractionInput(input),
+    input: toInteractionInput(input, opts.resolution),
     ...(opts.system ? { system_instruction: opts.system } : {}),
     ...(Object.keys(generation_config).length ? { generation_config } : {}),
     ...(opts.json || opts.schema ? { response_format: { type: 'text', mime_type: 'application/json', ...(opts.schema ? { schema: toJsonSchema(opts.schema) } : {}) } } : {}),
@@ -269,24 +301,25 @@ async function askKey(input: string | GeminiPart[], opts: AskOptions): Promise<s
     let res: Response
     try {
       res = await inTurn(() => fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
-        method: 'POST', headers, body, signal: AbortSignal.timeout(opts.timeoutMs ?? 120_000),
-      }))
+        method: 'POST', headers, body, signal: limits(opts),
+      }), opts.signal)
     } catch (e) {
-      if (!isNetworkDrop(e) || attempt >= KEY_TRIES) throw e
-      await pause(retryDelayMs(attempt))
+      opts.onLost?.()
+      if (!isNetworkDrop(e) || attempt >= KEY_TRIES || opts.once) throw e
+      await pause(retryDelayMs(attempt), opts.signal)
       continue
     }
     if (res.ok) {
       const answer = interactionAnswer(await res.json())
       const report = opts.onUsage ?? usageScope.getStore()
       if (report) {
-        try { report({ model, inputTokens: answer.inputTokens, outputTokens: answer.outputTokens, audioTokens: answer.audioTokens, via: 'key' }) } catch { /* recording never fails the answer */ }
+        try { report({ model, inputTokens: answer.inputTokens, outputTokens: answer.outputTokens, audioTokens: answer.audioTokens, cachedTokens: answer.cachedTokens, via: 'key' }) } catch { /* recording never fails the answer */ }
       }
       return answer.text
     }
     const text = await res.text()
     if ((res.status === 429 || res.status >= 500) && attempt < KEY_TRIES) {
-      await pause(retryDelayMs(attempt, retryAfterMs(res.headers.get('retry-after'))))
+      await pause(retryDelayMs(attempt, retryAfterMs(res.headers.get('retry-after'))), opts.signal)
       continue
     }
     // This model has no 'minimal' thinking: ask again at 'low', and use 'low' from now on
@@ -308,7 +341,10 @@ async function askGenerate(input: string | GeminiPart[], opts: AskOptions, provi
   if (opts.json || opts.schema) generationConfig.responseMimeType = 'application/json'
   if (opts.schema) generationConfig.responseSchema = opts.schema
   if (opts.temperature !== undefined) generationConfig.temperature = opts.temperature
-  if (opts.thinkingBudget !== undefined) generationConfig.thinkingConfig = { thinkingBudget: opts.thinkingBudget }
+  // (no thinking at all: 3.5 Flash-Lite refuses a budget of 0, 400, and takes 'minimal')
+  if (opts.thinkingBudget !== undefined) generationConfig.thinkingConfig = opts.thinkingBudget <= 0 && model === 'gemini-3.5-flash-lite' ? { thinkingLevel: 'minimal' } : { thinkingBudget: opts.thinkingBudget }
+  if (opts.maxOutputTokens) generationConfig.maxOutputTokens = opts.maxOutputTokens
+  if (opts.resolution) generationConfig.mediaResolution = `MEDIA_RESOLUTION_${opts.resolution.toUpperCase()}`
   const body = JSON.stringify({
     contents: [{ role: 'user', parts: typeof input === 'string' ? [{ text: input }] : input }],
     ...(opts.system ? { systemInstruction: { parts: [{ text: opts.system }] } } : {}),
@@ -336,32 +372,33 @@ async function askGenerate(input: string | GeminiPart[], opts: AskOptions, provi
     let res: Response
     try {
       const sent = priority ? { ...headers, ...PRIORITY_HEADERS } : headers
-      res = await inTurn(() => fetch(url, { method: 'POST', headers: sent, body, signal: AbortSignal.timeout(opts.timeoutMs ?? 120_000) }))
+      res = await inTurn(() => fetch(url, { method: 'POST', headers: sent, body, signal: limits(opts) }), opts.signal)
     } catch (e) {
       // The connection dropped before an answer came: send it again, like a 5xx
-      if (!isNetworkDrop(e) || attempt >= TRIES) throw e
-      await pause(retryDelayMs(attempt))
+      opts.onLost?.()
+      if (!isNetworkDrop(e) || attempt >= TRIES || opts.once) throw e
+      await pause(retryDelayMs(attempt), opts.signal)
       continue
     }
     if (res.ok) {
       const data = await res.json() as {
         candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[]
-        usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number; promptTokensDetails?: { modality?: string; tokenCount?: number }[]; trafficType?: string }
+        usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number; cachedContentTokenCount?: number; promptTokensDetails?: { modality?: string; tokenCount?: number }[]; trafficType?: string }
       }
       const report = opts.onUsage ?? usageScope.getStore()
       if (report) {
         const u = data.usageMetadata ?? {}
         // (an answer served at priority is priced higher: its model is recorded as "<model>:priority", aiUsage.ts)
         const as = u.trafficType === 'ON_DEMAND_PRIORITY' ? `${model}${PRIORITY_SUFFIX}` : model
-        try { report({ model: as, inputTokens: u.promptTokenCount ?? 0, outputTokens: (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0), audioTokens: audioTokensOf(u.promptTokensDetails), via: provider === 'vertex' ? 'vertex' : 'key' }) } catch { /* recording never fails the answer */ }
+        try { report({ model: as, inputTokens: u.promptTokenCount ?? 0, outputTokens: (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0), audioTokens: audioTokensOf(u.promptTokensDetails), ...(u.cachedContentTokenCount ? { cachedTokens: u.cachedContentTokenCount } : {}), via: provider === 'vertex' ? 'vertex' : 'key' }) } catch { /* recording never fails the answer */ }
       }
       return (data.candidates?.[0]?.content?.parts ?? []).filter(p => !p.thought).map(p => p.text ?? '').join('')
     }
     const text = await res.text()
     // Busy on Vertex: try again at once as Priority PayGo (paid more, only for this request)
-    if (provider === 'vertex' && res.status === 429 && !priority && vertexPriorityOn() && !noPriority.has(model) && attempt < TRIES) {
+    if (provider === 'vertex' && res.status === 429 && !priority && !opts.noPriority && vertexPriorityOn() && !noPriority.has(model) && attempt < TRIES) {
       priority = true
-      await pause(200 + Math.random() * 800)
+      await pause(200 + Math.random() * 800, opts.signal)
       continue
     }
     // A model or place that does not take Priority PayGo: never ask for it again, and go on as before
@@ -372,7 +409,7 @@ async function askGenerate(input: string | GeminiPart[], opts: AskOptions, provi
       continue
     }
     if ((res.status === 429 || res.status >= 500) && attempt < TRIES) {
-      await new Promise(r => setTimeout(r, retryDelayMs(attempt, retryAfterMs(res.headers.get('retry-after')))))
+      await pause(retryDelayMs(attempt, retryAfterMs(res.headers.get('retry-after'))), opts.signal)
       continue
     }
     if (provider === 'gemini-api') noteKeyRefusal(res.status, text)
@@ -409,10 +446,11 @@ let inFlight = 0
 const waiting: Array<() => void> = []
 
 /** Runs `send` when fewer than MAX_IN_FLIGHT requests are out; a finished one hands its turn to the next in line */
-async function inTurn<T>(send: () => Promise<T>): Promise<T> {
+async function inTurn<T>(send: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   if (inFlight < MAX_IN_FLIGHT) inFlight++
   else await new Promise<void>(r => waiting.push(r))
   try {
+    signal?.throwIfAborted()
     return await send()
   } finally {
     const next = waiting.shift()

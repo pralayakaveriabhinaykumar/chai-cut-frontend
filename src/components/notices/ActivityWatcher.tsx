@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from 'react'
 import { useSession } from 'next-auth/react'
-import { finishedNote, plainTitle, readyTitle, shownAlready, dashboardFor, SPOT_VIDEO, type FinishedJob } from '@/lib/notices'
+import { finishedNote, fineInProEdit, plainTitle, readyTitle, shownAlready, dashboardFor, SPOT_VIDEO, type FinishedJob } from '@/lib/notices'
 import { onScreenNow, toast, useNotices } from './store'
 import { accountChanged } from './AccountBanner'
 
@@ -59,6 +59,7 @@ export function ActivityWatcher() {
       const hidden = document.hidden
       let toasted = false
       for (const j of jobs) {
+        if (fineInProEdit(j, window.location.pathname)) continue
         const note = finishedNote(j)
         // (the editor shows its own export, with its own "✓ Ready" tab name)
         const ownClip = !!j.clipId && on.clipIds.includes(j.clipId)

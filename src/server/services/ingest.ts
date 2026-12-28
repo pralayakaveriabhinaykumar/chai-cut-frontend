@@ -5,7 +5,7 @@ import {
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import sql from '@/lib/db'
-import { ACCEPTED_VIDEO_EXTENSIONS, UPLOAD_VIDEO_EXTENSIONS, UPLOAD_FORMATS_TEXT, needsConversion, notAVideoMessage } from '@chai-cut/shared'
+import { ACCEPTED_VIDEO_EXTENSIONS, UPLOAD_VIDEO_EXTENSIONS, UPLOAD_FORMATS_TEXT, needsConversion, VOICE_EXTENSIONS, isVoiceFile, notAVideoMessage } from '@chai-cut/shared'
 
 const err = (message: string, status: number) => Object.assign(new Error(message), { status })
 
@@ -142,6 +142,8 @@ export interface SignUploadRequest {
   file?: { name: string; size: number; type?: string; duration_ms?: number }
   /** B-roll uploaded in the editor: saved as an asset (not on the dashboard, not counted as a video) */
   asset?: boolean
+  /** Sent from the Pro edit chat, which also takes a sound file: somebody's voiceover */
+  voice?: boolean
 }
 
 const UPLOAD_URL_TTL_S = 3600
@@ -151,12 +153,14 @@ const UPLOAD_URL_TTL_S = 3600
  * browser calls a video whatever its name ends in — the worker turns anything but MP4 / MOV / M4V / WebM
  * into an MP4 first (jobs/normalise.ts). B-roll goes into the clip at once, so it must play as it is.
  */
-export function uploadExtension(filename: string, type?: string, asset = false) {
+export function uploadExtension(filename: string, type?: string, asset = false, voice = false) {
   const raw = filename.includes('.') ? (filename.split('.').pop() ?? '').toLowerCase() : ''
   const ext = '.' + raw
   if (ACCEPTED_VIDEO_EXTENSIONS.includes(ext as never)) return ext
   if (asset) throw err('B-roll must be an MP4, MOV, M4V or WebM video.', 415)
   if (UPLOAD_VIDEO_EXTENSIONS.includes(ext as never)) return ext
+  // (a sound file only where a voiceover may be sent; one with a name we do not list is told by its type)
+  if (voice && !asset && isVoiceFile(filename, type)) return VOICE_EXTENSIONS.includes(ext) ? ext : '.m4a'
   const notVideo = notAVideoMessage(filename)
   if (notVideo) throw err(notVideo, 415)
   if (typeof type === 'string' && type.toLowerCase().startsWith('video/')) return /^[a-z0-9]{1,8}$/.test(raw) ? ext : '.video'
@@ -167,7 +171,8 @@ export async function signUploadRequest(userId: string, r: SignUploadRequest): P
   const startsUpload = !r.uploadId && (r.method === 'POST' || r.method === 'PUT')
   if (startsUpload) {
     if (!r.file?.name || !(r.file.size > 0)) throw err('File details missing', 400)
-    const ext = uploadExtension(r.file.name, r.file.type, r.asset === true)
+    const { proVoiceoverOn } = await import('./proEdit')
+    const ext = uploadExtension(r.file.name, r.file.type, r.asset === true, r.voice === true && proVoiceoverOn())
     const { checkFileSizeQuota, checkBrollSize } = await import('./quota')
     if (r.asset === true) {
       await checkBrollSize(userId, r.file.size)

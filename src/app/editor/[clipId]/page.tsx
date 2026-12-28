@@ -13,7 +13,7 @@ import { balance, ensureFreeGrant, sweep } from '@/server/services/credits'
 import { listBrandKits } from '@/server/services/brandKits'
 import { toolGuides } from '@/server/services/toolGuides'
 import { freeExports } from '@/server/services/export'
-import { getHooks, hooksOn } from '@/server/services/hooks'
+import { burstOn, getHooks, hooksOn } from '@/server/services/hooks'
 import { cleanBrandOn } from '@/lib/shared/brandOn'
 import { brandCaptionWords } from '@/lib/brandWords'
 import { transcriptWindow } from '@/modules/editor/transcriptWindow'
@@ -294,6 +294,6 @@ export default async function EditorPage({
 
   const [initialCredits, initialBrandKits, toolGuideLoops, exportIncluded, initialHooks] = await headStart
   const proChat = await proChatStart
-  return isMobile ? <EditorShellMobile {...shellProps} />
+  return isMobile ? <EditorShellMobile {...shellProps} addedPlay={burstOn()} />
     : <EditorShell {...shellProps} backStart={backStart} aiMade={aiMade} initialCredits={initialCredits} initialBrandKits={initialBrandKits} toolGuideLoops={toolGuideLoops} toolGuideWho={user.id} exportIncluded={exportIncluded} openTool={tool === 'thumbnail' ? 'thumbnail' : undefined} hooksEnabled={hooksOn()} initialHooks={initialHooks} proChat={proChat} />
 }

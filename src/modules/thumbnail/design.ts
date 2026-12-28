@@ -1,4 +1,4 @@
-import { fontOf, listFont, type Face } from './fonts'
+import { fontOf, listFont, rowFont, type Face } from './fonts'
 import { H, roundRect, W, wrapRow, type Box, type Ctx, type DesignLook, type Line, type Part, type Pen } from './pen'
 import { titleField, type Painted, type TitleField } from './types'
 
@@ -162,12 +162,12 @@ function extras(p: Pen, P: Painted, title: Box) {
  *  picture (`main`: the title; the others are plain, left-aligned); field ids from `offset`. The title's box when drawn */
 function drawWords(p: Pen, P: Painted, prows: Painted['rows'], z: Painted['zone'], at: number, offset: number, main: boolean): Box | undefined {
   const zone: Box = { x: (z.cx - z.w / 2) / 100 * W, y: (z.cy - z.h / 2) / 100 * H, w: z.w / 100 * W, h: z.h / 100 * H }
-  const held = !P.surface && P.holder !== 'none', paper = P.surface ?? (held ? P.holderColor : null), room = held ? grow(zone, -44, -34) : zone
+  const held = !P.surface && P.holder !== 'none' && P.holder !== 'bars', paper = P.surface ?? (held ? P.holderColor : null), room = held ? grow(zone, -44, -34) : zone
   const c = p.c, rows = prows.flatMap((row, kk) => {
     const k = offset + kk, id: TitleField = titleField(at, k), ch = p.changeOf(id), typed = (p.o.texts[id] ?? '').trim(), words = colorsOf(row, typed)
     let n = 0
     return ([...typed].length > 26 ? wrapRow(typed) : typed ? [typed] : []).map(line => {
-      const fam = listFont(ch?.font)?.name ?? (ch?.font ? undefined : listFont(row.font)?.name), face = (listFont(ch?.font) ? 'heavy' : ch?.font as Face | undefined) ?? 'heavy'
+      const fam = listFont(ch?.font)?.name ?? (ch?.font ? undefined : !P.plain ? listFont(row.font)?.name : rowFont(row.font, row.words.map(w => w.t).join(' '), line)), face = (listFont(ch?.font) ? 'heavy' : ch?.font as Face | undefined) ?? 'heavy'
       const list = line.split(/\s+/).map(() => words[n++]).filter(Boolean).map(w => ({ ...w, sign: SIGNS[w.t], t: ch?.caps === 'upper' ? w.t.toUpperCase() : ch?.caps === 'lower' ? w.t.toLowerCase() : w.t }))
       const t = list.map(w => w.t).join(' '), only = list.filter(w => !w.sign).map(w => w.t).join(' ')
       c.font = fontOf(t, face, 100, fam)
@@ -188,22 +188,27 @@ function drawWords(p: Pen, P: Painted, prows: Painted['rows'], z: Painted['zone'
   }
   const keyColor = (i: number) => { const c0 = rows[0].list[0]?.c; return (rows[i].list.find(q => !q.sign && q.c !== c0) ?? rows[i].list[0])?.c ?? '#ffd60a' }
   // (the letters as big as the place lets them be, by what they really fill: fonts leave very different space round theirs)
-  const space = .17
+  const bars = P.holder === 'bars', space = bars ? .36 : .17
   let lines: Array<{ px: number; ink: number }> = [], tall = 0
   for (let big = room.h; big > 12; big *= .97) {
     lines = rows.map(r => { const px = Math.min(big * r.size / (r.a + r.d) * 100, room.w / r.w * 100); return { px, ink: (r.a + r.d) * px / 100 } })
+    // (covers v2: the key words are the biggest whatever their length; the lines round them at most three quarters of their size)
+    if (P.plain && rows.some(r => r.size === 1) && rows.some(r => r.size < 1)) {
+      const key = Math.min(...lines.filter((_, i) => rows[i].size === 1).map(l => l.px))
+      lines = lines.map((l, i) => (rows[i].size < 1 && l.px > key * .75 ? { px: key * .75, ink: l.ink * key * .75 / l.px } : l))
+    }
     tall = lines.reduce((n, l) => n + l.ink, 0) + space * Math.max(...lines.map(l => l.ink)) * (rows.length - 1)
     if (tall <= room.h) break
   }
   const between = space * Math.max(...lines.map(l => l.ink))
   let y = room.y + (room.h - tall) / 2
   const R = rows.map((r, i): Line => {
-    const { px, ink } = lines[i], k = px / 100, w = r.w * k, x = main ? room.x + (room.w - w) / 2 : room.x
+    const { px, ink } = lines[i], k = px / 100, w = r.w * k, x = (P.plain ? P.align === 'left' : !main) ? room.x : room.x + (room.w - w) / 2
     let dx = 0
     // (behind a highlighter swipe the words take a colour that reads on it)
     const on = accent === 'marker' && keys.includes(i) ? keyColor(i) : paper
     const parts = r.list.map((q, j): Part => {
-      const part: Part = { t: q.t, x: dx, w: r.wide[j] * k, color: wordOn(q.c, on), edge: edgeOf(wordOn(q.c, on), P.edge, on), sign: q.sign }
+      const part: Part = { t: q.t, x: dx, w: r.wide[j] * k, color: wordOn(q.c, on), edge: P.plain ? null : edgeOf(wordOn(q.c, on), P.edge, on), sign: q.sign }
       dx += part.w + r.gap * k
       return part
     })
@@ -225,7 +230,10 @@ function drawWords(p: Pen, P: Painted, prows: Painted['rows'], z: Painted['zone'
       else { g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(.3, a(.42)); g.addColorStop(.7, a(.42)); g.addColorStop(1, 'rgba(0,0,0,0)') }
       q.fillStyle = g; q.fillRect(0, y0, W, y1 - y0)
     })
-  } else if (!P.surface && main) {
+  } else if (bars) {
+    // (each line on a strip of its own, as wide as the line)
+    p.el('holder', 'shape', grow(around(R), 30, 24), q => { q.fillStyle = P.holderColor; for (const l of R) q.fillRect(l.x - 30, l.y0 - 24, l.w + 60, l.y1 - l.y0 + 48) })
+  } else if (!P.surface && main && !P.plain) {
     // (straight over the picture: a soft dark patch behind it)
     const b = around(R), rad = Math.max(b.w, b.h) * .72
     p.deco(q => { q.translate(b.x + b.w / 2, b.y + b.h / 2); q.scale(1, Math.min(1, (b.h + 240) / (b.w + 60))); q.fillStyle = p.rad(0, 0, rad, [[0, 'rgba(0,0,0,.42)'], [.6, 'rgba(0,0,0,.28)'], [1, 'rgba(0,0,0,0)']]); q.fillRect(-rad, -rad, 2 * rad, 2 * rad) })
@@ -239,7 +247,7 @@ function drawWords(p: Pen, P: Painted, prows: Painted['rows'], z: Painted['zone'
   // The title leans as one: each row round its own middle, that middle moved round the title's
   for (const id of new Set(R.map(r => r.id))) {
     const mine = R.filter(r => r.id === id), b = around(mine), [dx, dy] = swing(b, mid, turn)
-    p.text(mine.map(r => ({ ...r, x: r.x + dx, y0: r.y0 + dy, y: r.y + dy, y1: r.y1 + dy })), { color: '#ffffff', turn, shadow: paper ? undefined : ['rgba(0,0,0,.45)', 16, 6] })
+    p.text(mine.map(r => ({ ...r, x: r.x + dx, y0: r.y0 + dy, y: r.y + dy, y1: r.y1 + dy })), { color: '#ffffff', turn, shadow: paper || P.plain ? undefined : ['rgba(0,0,0,.45)', 16, 6] })
   }
   return around(R)
 }

@@ -7,7 +7,7 @@ import { usePolling } from '@/lib/usePolling'
 import { coverFile, freeLayers, loadCover } from '@/modules/thumbnail/draw'
 import type { Cover } from '@/modules/thumbnail/pen'
 import { fieldsOf, MAX_TEXT, styleName, styleOrder, TEXT_FIELDS, textsOf, type TextField, type ThumbChoice, type ThumbState } from '@/modules/thumbnail/types'
-import { api, comingText, Card, drawnFrom, NOT_REMADE, REMAKING, EMPTY, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, hasCovers, noCovers, ThumbnailIcon, toldDownloaded, why, type ThumbClip } from './shared'
+import { api, comingText, Card, drawnFrom, fewCovers, LanguageNote, notRemade, REMAKING, EMPTY, fileName, isCustom, keepChoice, makeThumbs, NoWords, readThumbs, saveFiles, styleOf, hasCovers, noCovers, ThumbnailIcon, toldDownloaded, why, type ThumbClip } from './shared'
 
 export { ThumbnailIcon, type ThumbClip } from './shared'
 
@@ -52,7 +52,7 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo, onCustomi
       const was = seen.current[s.clip_id]
       if (was?.status === 'done' && s.status === 'done') {
         if (was.set !== s.set) { unsaved.current.delete(s.clip_id); setChoices(({ [s.clip_id]: _, ...rest }) => rest) }
-        else if (was.remaking && !s.remaking) setError(NOT_REMADE)
+        else if (was.remaking && !s.remaking) setError(notRemade(s))
       }
       seen.current[s.clip_id] = s
     }
@@ -229,6 +229,8 @@ export function ThumbnailDialog({ clips, onClose, videoReady, onVideo, onCustomi
                   <Card key={id} cover={cover} style={id} name={styleName(ready!.plan, id)} custom={choice.custom?.[id]} on={id === picked} first={id === picked} onPick={pick} />
                 ))}
               </div>
+              <LanguageNote t={ready} />
+              {fewCovers(ready) && <p role="status" className="-mt-3 text-[12px] text-white/75">{fewCovers(ready)}</p>}
               {ready.remaking && <p role="status" className="-mt-3 flex items-center gap-2 text-[12px] text-white/70"><Spinner />{REMAKING}</p>}
               {order.length > 0 && ready.more && !ready.remaking && <p role="status" className="-mt-3 flex items-center gap-2 text-[12px] text-white/60"><Spinner />{comingText(ready, order.length)}</p>}
               {!order.length && <p role="status" className="text-sm text-white/75 leading-relaxed">{ready.more ? 'Making covers for this clip…' : noCovers(ready)}</p>}

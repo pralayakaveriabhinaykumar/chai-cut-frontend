@@ -134,7 +134,7 @@ function online(): Promise<void> {
 interface Multipart { key: string; uploadId: string; etags: (string | null)[] }
 
 /** `asset`: B-roll uploaded in the editor (kept off the dashboard, not counted as a video) */
-export function useVideoUpload(onDone: (videoId: string, credits?: CreditsInfo) => void, { asset = false }: { asset?: boolean } = {}) {
+export function useVideoUpload(onDone: (videoId: string, credits?: CreditsInfo) => void, { asset = false, voice = false }: { asset?: boolean; /** A sound file may be sent too (a voiceover: the Pro edit chat) */ voice?: boolean } = {}) {
   const [state, setState] = useState<UploadState>(IDLE)
   const fileRef = useRef<File | null>(null)
   const mpRef = useRef<Multipart | null>(null)
@@ -142,6 +142,9 @@ export function useVideoUpload(onDone: (videoId: string, credits?: CreditsInfo) 
   const uploadedKeyRef = useRef<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const xhrs = useRef(new Set<XMLHttpRequest>())
+  // (known only once the page's list is in: `start` is made on the first render and would keep the answer it had then)
+  const voiceRef = useRef(voice)
+  voiceRef.current = voice
   const onDoneRef = useRef(onDone)
   onDoneRef.current = onDone
 
@@ -195,7 +198,7 @@ export function useVideoUpload(onDone: (videoId: string, credits?: CreditsInfo) 
       res = await fetch('/api/ingest/sign', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...body, file: f ? { name: f.name, size: f.size, type: f.type, ...(durationRef.current ? { duration_ms: durationRef.current } : {}) } : undefined, ...(asset ? { asset: true } : {}) }),
+        body: JSON.stringify({ ...body, file: f ? { name: f.name, size: f.size, type: f.type, ...(durationRef.current ? { duration_ms: durationRef.current } : {}) } : undefined, ...(asset ? { asset: true } : {}), ...(voiceRef.current ? { voice: true } : {}) }),
         signal: timed(SIGN_TIMEOUT_MS),
       })
     } catch (e) {

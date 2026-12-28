@@ -788,7 +788,8 @@ export function EditorShell({
   // First-time tour: opens once the page has settled; the header's "?" replays it
   const [tourOpen, setTourOpen] = useState(false)
   useEffect(() => {
-    if (hasSeenEditorTour() || simple) return   // (Simple Pro mode: straight to the video — the "?" still plays it)
+    // (Simple Pro mode: straight to the video — the "?" still plays it; opened on a cover to adjust: the tour waits for the next clip)
+    if (hasSeenEditorTour() || simple || openTool === 'thumbnail') return
     const t = setTimeout(() => setTourOpen(true), 900)
     return () => clearTimeout(t)
   }, [])
@@ -4859,6 +4860,14 @@ export function EditorShell({
     const untouched = [h.title.text, h.title.roman ?? ''].some(v => v && hookTitleLines(v) === box.text)
     if (untouched) swap()
     else confirm({ title: 'Replace your edited title?', body: 'The title goes back to the hook\u2019s own words in this script. Your edits to it will be lost.', confirmLabel: 'Replace', tone: 'warning' }, swap)
+  }
+  /** "Start later" (the Hook panel): the clip's slow start taken off, one undo step like any cut; false when nothing changed */
+  function startClipLater(cutMs: number): boolean {
+    if (hookInClip() || cutMs >= clipLengthMs) return false
+    const before = useEditorStore.getState()
+    removePart(0, cutMs)
+    const after = useEditorStore.getState()
+    return after.trims !== before.trims || after.segments !== before.segments
   }
   function removeHook() {
     const was = hookInClip()
@@ -9220,7 +9229,7 @@ export function EditorShell({
             {tool === 'hook' && hooksOn && (
               <HookPanel clipId={clip.id} clipMs={rawClip.end_ms - rawClip.start_ms} inClipVideoId={hookInClipVideoId}
                 onCreditsChanged={refreshCredits}
-                onReady={hooksReady} onUse={putHookFirst} onRemove={removeHook} beforeMake={saveBeforeHook}
+                onReady={hooksReady} onUse={putHookFirst} onRemove={removeHook} onStartLater={startClipLater} beforeMake={saveBeforeHook}
                 titleScript={hookTitleScript} onTitleScript={changeHookTitleScript}
                 captionsBusy={transcribing || retranscribing} noCaptions={!clipHasWords(words)}
                 freePlan={isFreePlan} balance={credits ? credits.balance : null} captionPrice={credits ? captionQuote().credits : null}
