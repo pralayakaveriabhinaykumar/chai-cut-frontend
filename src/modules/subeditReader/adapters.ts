@@ -115,7 +115,8 @@ export const ON_GPU: ReadonlySet<string> = new Set()
 export async function loadModels(files: ModelFiles, threads = 1, gpu: ReadonlySet<string> = ON_GPU, only?: ReadonlySet<keyof Models>): Promise<Models> {
   ort.env.wasm.wasmPaths = files.ortWasm
   ort.env.wasm.numThreads = threads
-  const hasGpu = typeof navigator !== 'undefined' && 'gpu' in navigator && !!(await (navigator as any).gpu.requestAdapter().catch(() => null))
+  // (the graphics chip asked for only when some model would use it: asking can hang in a nested worker)
+  const hasGpu = gpu.size > 0 && typeof navigator !== 'undefined' && 'gpu' in navigator && !!(await (navigator as any).gpu.requestAdapter().catch(() => null))
   const onGpu = (key: string) => hasGpu && gpu.has(key)
   const want = (k: keyof Models) => !only || only.has(k)
   const missing = (k: string): any => ({ run: () => { throw new Error(`${k} isn't loaded in this worker`) }, detect: () => { throw new Error(`${k} isn't loaded in this worker`) }, classify: () => { throw new Error(`${k} isn't loaded in this worker`) } })

@@ -76,6 +76,8 @@ async function startHelper(setup: Setup, models: Array<keyof Models>): Promise<(
       else if (m.type === 'error') { waiting.get(m.id)?.fail(new Error(m.reason)); waiting.delete(m.id) }
     }
     w.onerror = () => resolve(false)
+    // (a helper not ready in a minute is let go: its parts run here instead; a reading never waits on one forever)
+    setTimeout(() => resolve(false), 60_000)
   })
   w.postMessage({ type: 'init', manifest: setup.manifest, base: setup.base, wasm: setup.wasm, models })
   if (!(await ready)) { w.terminate(); return null }
@@ -112,6 +114,7 @@ async function prepare(setup: Setup, f: PinnedModelFiles, threads: number, poseC
     Promise.all(Array.from({ length: faceHelpers() }, () => startHelper(setup, FACES))),
   ])
   const pose = posers.filter((h): h is NonNullable<typeof h> => !!h)
+  console.info(`[subedit reader] helpers ready: ${started.filter(Boolean).length + pose.length + finders.filter(Boolean).length} of ${started.length + posers.length + finders.length}`)
   const face = finders.filter((h): h is NonNullable<typeof h> => !!h)
   const extra = new Set<keyof Models>()
   // (faces read here too when no face helper could start; and always ready here for the read-again fallback)
