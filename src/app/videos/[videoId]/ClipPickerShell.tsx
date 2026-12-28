@@ -239,13 +239,14 @@ const AUTO_BROLL_AI_KEY = 'clipboard.makeBrollAi'
 // How much AI-enhanced B-roll (user 2026-12-28): Light / Normal / More = at most 3 / 6 / 8 shots a minute
 // (the worker's perMinuteFor); one tap moves to the next; remembered per browser
 const AUTO_BROLL_AMOUNT_KEY = 'clipboard.makeBrollAmount'
-const BROLL_AMOUNTS = ['light', 'normal', 'more'] as const
+const BROLL_AMOUNTS = ['light', 'normal', 'more', 'auto'] as const
 type BrollAmount = (typeof BROLL_AMOUNTS)[number]
-const BROLL_AMOUNT_NAME: Record<BrollAmount, string> = { light: 'Light', normal: 'Normal', more: 'More' }
+const BROLL_AMOUNT_NAME: Record<BrollAmount, string> = { light: 'Light', normal: 'Normal', more: 'More', auto: 'Auto' }
 const BROLL_AMOUNT_TIP: Record<BrollAmount, string> = {
   light: 'Light: a few B-rolls, about 3 a minute at most',
   normal: 'Normal: about 6 a minute at most',
   more: 'More: about 8 a minute at most',
+  auto: 'Auto: the AI picks from the clip — more for tips and explainers, fewer for stories',
 }
 // true: Make my clips' B-rolls show "Coming soon" with no switch, and are never asked for (user, 2026-11-29).
 // false = the switch is back as before (the remembered choice too) — switched on again 2026-12-14 (user: test on QA)
