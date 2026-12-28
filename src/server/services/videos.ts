@@ -676,6 +676,8 @@ export interface MakeClipsOptions extends AutoClipOptions {
   pay?: boolean
   /** AI-enhanced B-roll (pictures made per moment + real photos); only counts with add_broll */
   brollAi?: boolean
+  /** With brollAi: how much, at most 3 / 6 / 8 shots a minute (the worker's perMinuteFor) */
+  brollAmount?: 'light' | 'normal' | 'more'
 }
 
 /**
@@ -764,6 +766,7 @@ export async function createAutoClips(userId: string, videoId: string, clipCount
     const payload = {
       ai_edit_job_id: aiJob.id, video_id: videoId, clip_count: count, add_broll: addBroll,
       broll_ai: addBroll && options.brollAi === true,
+      ...(addBroll && options.brollAi === true ? { broll_amount: options.brollAmount === 'light' || options.brollAmount === 'more' ? options.brollAmount : 'normal' } : {}),
       captions: options.captions !== false, title: options.title !== false,
       motion: options.motion !== false, layouts: options.layouts !== false,
       ...(splitsAnyway ? { splits_anyway: true } : {}),

@@ -231,6 +231,17 @@ const AUTO_BROLL_KEY = 'clipboard.makeBroll'
 // AI-enhanced B-roll (2026-12-16): pictures made for the clip (people, situations) + real photos for named things,
 // with zoom. Shown only to creators lib/aiBrollAccess.ts allows (NEXT_PUBLIC_AI_BROLL=on, AI_BROLL_USERS; the worker also needs AI_BROLL=on).
 const AUTO_BROLL_AI_KEY = 'clipboard.makeBrollAi'
+// How much AI-enhanced B-roll (user 2026-12-28): Light / Normal / More = at most 3 / 6 / 8 shots a minute
+// (the worker's perMinuteFor); one tap moves to the next; remembered per browser
+const AUTO_BROLL_AMOUNT_KEY = 'clipboard.makeBrollAmount'
+const BROLL_AMOUNTS = ['light', 'normal', 'more'] as const
+type BrollAmount = (typeof BROLL_AMOUNTS)[number]
+const BROLL_AMOUNT_NAME: Record<BrollAmount, string> = { light: 'Light', normal: 'Normal', more: 'More' }
+const BROLL_AMOUNT_TIP: Record<BrollAmount, string> = {
+  light: 'Light: a few B-rolls, about 3 a minute at most',
+  normal: 'Normal: about 6 a minute at most',
+  more: 'More: about 8 a minute at most',
+}
 // true: Make my clips' B-rolls show "Coming soon" with no switch, and are never asked for (user, 2026-11-29).
 // false = the switch is back as before (the remembered choice too) — switched on again 2026-12-14 (user: test on QA)
 const BROLL_SOON = false
@@ -519,6 +530,20 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
     setBrollAi(on => {
       try { localStorage.setItem(AUTO_BROLL_AI_KEY, on ? 'off' : 'on') } catch { /* storage blocked */ }
       return !on
+    })
+  }
+  const [brollAmount, setBrollAmount] = useState<BrollAmount>('normal')
+  useEffect(() => {
+    try {
+      const v = localStorage.getItem(AUTO_BROLL_AMOUNT_KEY)
+      if ((BROLL_AMOUNTS as readonly string[]).includes(v ?? '')) setBrollAmount(v as BrollAmount)
+    } catch { /* storage blocked */ }
+  }, [])
+  function nextBrollAmount() {
+    setBrollAmount(a => {
+      const next = BROLL_AMOUNTS[(BROLL_AMOUNTS.indexOf(a) + 1) % BROLL_AMOUNTS.length]
+      try { localStorage.setItem(AUTO_BROLL_AMOUNT_KEY, next) } catch { /* storage blocked */ }
+      return next
     })
   }
   function toggleBroll() {
@@ -1256,6 +1281,7 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           clip_count: count, add_broll: autoBroll && !BROLL_SOON, broll_ai: autoBroll && !BROLL_SOON && AI_BROLL_SHOWN && brollAi, ...autoOpts, motion: true,
+          ...(autoBroll && !BROLL_SOON && AI_BROLL_SHOWN && brollAi ? { broll_amount: brollAmount } : {}),
           // (a kit bringing its captions / title: they're on, in its look — the own picks aren't sent)
           ...(capFromKit ? { captions: true } : {}), ...(titleFromKit ? { title: true } : {}),
           // (today's worker reads layouts as Split screen on / off: on when Split or Three may be used)
@@ -2177,12 +2203,23 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
                         : !autoBroll ? <span className="mmc-li-value">Off</span>
                         : AI_BROLL_SHOWN
                           // (one tap swaps the kind: stock footage only, or AI-enhanced)
-                          ? <button type="button" className="mmc-li-value" onClick={flipBrollAi}
-                              title={brollAi ? 'Pictures made for each moment + real photos, with zoom. Tap for stock footage only'
-                                : 'Stock videos and photos. Tap for AI-enhanced'}
-                              style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', color: 'inherit', font: 'inherit' }}>
-                              {brollAi ? 'AI-enhanced ⇄' : 'Stock footage ⇄'}
-                            </button>
+                          ? <span className="mmc-li-value" style={{ display: 'inline-flex', gap: 6 }}>
+                              <button type="button" onClick={flipBrollAi}
+                                title={brollAi ? 'Pictures made for each moment + real photos, with zoom. Tap for stock footage only'
+                                  : 'Stock videos and photos. Tap for AI-enhanced'}
+                                style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', color: 'inherit', font: 'inherit' }}>
+                                {brollAi ? 'AI-enhanced ⇄' : 'Stock footage ⇄'}
+                              </button>
+                              {/* (how much: AI-enhanced only) */}
+                              {brollAi && <>
+                                <span aria-hidden="true">·</span>
+                                <button type="button" onClick={nextBrollAmount}
+                                  title={`${BROLL_AMOUNT_TIP[brollAmount]}. Tap to change`} aria-label={`B-roll amount: ${BROLL_AMOUNT_NAME[brollAmount]}. Tap to change`}
+                                  style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', color: 'inherit', font: 'inherit' }}>
+                                  {BROLL_AMOUNT_NAME[brollAmount]} ⇄
+                                </button>
+                              </>}
+                            </span>
                           : <span className="mmc-li-value">Stock footage</span>}
                     </span>
                     {!BROLL_SOON && sw(autoBroll, 'B-rolls on the clips', toggleBroll)}
