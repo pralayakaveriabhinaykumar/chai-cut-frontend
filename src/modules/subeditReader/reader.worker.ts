@@ -14,7 +14,7 @@
  *                { type: 'run', id, op, args } → { type: 'result', id, value } | { type: 'error', id, reason }
  * The reading only: what it found goes to the server, which checks it and plans (the planner is never here).
  */
-import { loadModels } from './adapters'
+import { loadModels, ortRuntime } from './adapters'
 import { blobSource, openMovie, urlSource } from './decode'
 import { PinnedModelFiles, type PinnedFile } from './modelFiles'
 import { localHelpers, read, type Helpers, type Models } from './read'
@@ -42,7 +42,7 @@ if (isHelper) {
     const m = e.data
     if (m.type === 'init') {
       try {
-        const models = await loadModels(files(m), 1, undefined, new Set(m.models as Array<keyof Models>))
+        const models = await loadModels(files(m), 1, undefined, new Set(m.models as Array<keyof Models>), m.wasmBinary)
         helperModels = models
         ops = localHelpers(models)
         post({ type: 'ready' })
@@ -61,7 +61,7 @@ if (isHelper) {
 }
 
 /** One helper worker, asked by message; null when this browser can't start a worker from a worker */
-async function startHelper(setup: Setup, models: Array<keyof Models>): Promise<((op: keyof Helpers, args: unknown[]) => Promise<any>) | null> {
+async function startHelper(setup: Setup, models: Array<keyof Models>, wasmBinary: ArrayBuffer): Promise<((op: keyof Helpers, args: unknown[]) => Promise<any>) | null> {
   if (typeof Worker === 'undefined' || typeof location === 'undefined') return null
   let w: Worker
   try { w = new Worker(`${location.pathname}?role=helper`) } catch { return null }
@@ -79,7 +79,7 @@ async function startHelper(setup: Setup, models: Array<keyof Models>): Promise<(
     // (a helper not ready in a minute is let go: its parts run here instead; a reading never waits on one forever)
     setTimeout(() => resolve(false), 60_000)
   })
-  w.postMessage({ type: 'init', manifest: setup.manifest, base: setup.base, wasm: setup.wasm, models })
+  w.postMessage({ type: 'init', manifest: setup.manifest, base: setup.base, wasm: setup.wasm, models, wasmBinary })
   if (!(await ready)) { w.terminate(); return null }
   return (op, args) => new Promise((ok, fail) => {
     const id = next++
@@ -105,13 +105,14 @@ async function prepare(setup: Setup, f: PinnedModelFiles, threads: number, poseC
   // Every file fetched, checked and kept here first (one progress bar for all; each fetched once): the helpers then
   // find them all in the browser's cache. (UNISAL comes in a size per picture shape: those load when first used.)
   for (const p of setup.manifest) if (!p.name.startsWith('unisal_')) await f.bytes(p.name)
+  const runtime = await ortRuntime(f)
   // This worker's own models and the helpers then start together
   const [own, started, posers, finders] = await Promise.all([
-    loadModels(f, threads, undefined, new Set(OWN)),
-    Promise.all(GROUPS.map(g => startHelper(setup, g))),
+    loadModels(f, threads, undefined, new Set(OWN), runtime),
+    Promise.all(GROUPS.map(g => startHelper(setup, g, runtime))),
     // (the arms helpers also hold the lips model: they're free by the time the lips are read, after the main pass)
-    Promise.all(Array.from({ length: poseHelpers(poseCount) }, () => startHelper(setup, ['rtmo', 'talkLips']))),
-    Promise.all(Array.from({ length: faceHelpers() }, () => startHelper(setup, FACES))),
+    Promise.all(Array.from({ length: poseHelpers(poseCount) }, () => startHelper(setup, ['rtmo', 'talkLips'], runtime))),
+    Promise.all(Array.from({ length: faceHelpers() }, () => startHelper(setup, FACES, runtime))),
   ])
   const pose = posers.filter((h): h is NonNullable<typeof h> => !!h)
   console.info(`[subedit reader] helpers ready: ${started.filter(Boolean).length + pose.length + finders.filter(Boolean).length} of ${started.length + posers.length + finders.length}`)
@@ -121,7 +122,7 @@ async function prepare(setup: Setup, f: PinnedModelFiles, threads: number, poseC
   if (!face.length) FACES.forEach(x => extra.add(x))
   started.forEach((h, k) => { if (!h) GROUPS[k].forEach(x => extra.add(x)) })
   if (!pose.length) extra.add('rtmo')
-  const models: Models = extra.size ? { ...own, ...pick(await loadModels(f, threads, undefined, extra), extra) } : own
+  const models: Models = extra.size ? { ...own, ...pick(await loadModels(f, threads, undefined, extra, runtime), extra) } : own
   const local = localHelpers(models)
   const [a, a2, b, c] = started
   let turn = 0, lipsTurn = 0, faceTurn = 0

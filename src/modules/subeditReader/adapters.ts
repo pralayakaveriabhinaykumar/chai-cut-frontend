@@ -5,7 +5,8 @@
  *   other features) is a different package and isn't touched: this one is installed under its own name.
  * Model files come from `files` (pinned and cached by models.ts), never fetched here.
  */
-import * as ort from 'onnxruntime-web'
+// (the CPU-only build: its runtime is 15 MB, not the 30 MB of the build that can use the graphics chip, which we don't)
+import * as ort from 'onnxruntime-web/wasm'
 import { FaceLandmarker, FilesetResolver } from 'mediapipe-tasks-vision-1'
 import { AudioClassifier, FilesetResolver as AudioFiles } from '@mediapipe/tasks-audio'
 import type { Runner, Tensor } from './faces'
@@ -112,9 +113,11 @@ export const ON_GPU: ReadonlySet<string> = new Set()
 /** Every model the reader needs, loaded (about 90 MB of files the first time; the browser keeps them after).
  * gpu: which run on the graphics chip when the device has WebGPU (others, and every model without it, on the CPU).
  * only: load just these (a helper worker runs a few of them); the rest answer with an error if used. */
-export async function loadModels(files: ModelFiles, threads = 1, gpu: ReadonlySet<string> = ON_GPU, only?: ReadonlySet<keyof Models>): Promise<Models> {
+export async function loadModels(files: ModelFiles, threads = 1, gpu: ReadonlySet<string> = ON_GPU, only?: ReadonlySet<keyof Models>, wasmBinary?: ArrayBuffer): Promise<Models> {
   ort.env.wasm.wasmPaths = files.ortWasm
   ort.env.wasm.numThreads = threads
+  // (the runtime's bytes, fetched once by the main worker and handed to each helper: no worker downloads it again)
+  if (wasmBinary) ort.env.wasm.wasmBinary = wasmBinary
   // (the graphics chip asked for only when some model would use it: asking can hang in a nested worker)
   const hasGpu = gpu.size > 0 && typeof navigator !== 'undefined' && 'gpu' in navigator && !!(await (navigator as any).gpu.requestAdapter().catch(() => null))
   const onGpu = (key: string) => hasGpu && gpu.has(key)
@@ -143,4 +146,11 @@ export async function loadModels(files: ModelFiles, threads = 1, gpu: ReadonlySe
     ocrChars: recCharacters(chars),
     yamnet: want('yamnet') ? await classifier(files) : missing('yamnet'),
   }
+}
+
+/** onnxruntime-web's runtime file (the CPU-only build's), fetched once */
+export async function ortRuntime(files: ModelFiles): Promise<ArrayBuffer> {
+  const r = await fetch(`${files.ortWasm}ort-wasm-simd-threaded.wasm`)
+  if (!r.ok) throw new Error(`the reader's runtime could not be fetched (${r.status})`)
+  return r.arrayBuffer()
 }
