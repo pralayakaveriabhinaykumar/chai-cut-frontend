@@ -32,16 +32,16 @@ const noTable = (e: unknown) => { if ((e as { code?: string })?.code === '42P01'
 
 /** For these videos about to be deleted. An edit that began with one of them goes whole, as its row does; one that only has it among
  *  its clips keeps the finished reel, and nothing else that was made from the video */
-export async function proEditKeys(userId: string, videoIds: string[]): Promise<string[]> {
-  if (!videoIds.length) return []
+export async function proEditKeys(userId: string, videoIds: string[]): Promise<{ keys: string[]; /** Looked at again in some hours: an edit that was being made may still write there */ later: string[] }> {
+  if (!videoIds.length) return { keys: [], later: [] }
   const rows = await sql<{ id: string; whole: boolean }[]>`
     SELECT id, video_id = ANY(${videoIds}::uuid[]) AS whole FROM pro_edit_jobs
     WHERE user_id = ${userId} AND (video_id = ANY(${videoIds}::uuid[]) OR to_jsonb(pro_edit_jobs)->'video_ids' ?| ${videoIds}::text[])`.catch(noTable)
-  return filesOf(rows as { id: string; whole: boolean }[])
+  return { keys: await filesOf(rows as { id: string; whole: boolean }[]), later: rows.flatMap(r => r.whole ? [`pro_edits/${r.id}/`] : []) }
 }
 
 /** For an account about to be deleted: all of every edit of theirs */
-export async function proEditKeysOf(userId: string): Promise<string[]> {
+export async function proEditKeysOf(userId: string): Promise<{ keys: string[]; later: string[] }> {
   const rows = await sql<{ id: string }[]>`SELECT id FROM pro_edit_jobs WHERE user_id = ${userId} OR video_id IN (SELECT id FROM videos WHERE user_id = ${userId})`.catch(noTable)
-  return filesOf(rows.map(r => ({ id: r.id as string, whole: true })), true)
+  return { keys: await filesOf(rows.map(r => ({ id: r.id as string, whole: true })), true), later: rows.flatMap(r => [`pro_edits/${r.id}/*`]) }
 }

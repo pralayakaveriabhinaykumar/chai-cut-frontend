@@ -59,7 +59,7 @@ test('forgotten at once: people, names in their plans, the faces\' pictures; ano
   const done = await plan(A, 1, 'answered'), waits = await plan(A, 2, 'ready'), theirs = await plan(B, 3, 'answered'), before_ = await theirs.row()
   assert.equal(await people.remembersPeople(A), true)
   for (const press of [1, 2]) {
-    await people.forgetPeople(A)
+    assert.equal(await people.forgetPeople(A), true)
     assert.deepEqual((await sql`SELECT user_id, name FROM footage_people`).map(r => [r.user_id, r.name]), [[B, 'Priya']], `press ${press}`)
     const d = await done.row(), w = await waits.row()
     assert.doesNotMatch(JSON.stringify([d, w]), /Priya|Ravi|Meera/)
@@ -68,6 +68,25 @@ test('forgotten at once: people, names in their plans, the faces\' pictures; ano
     assert.deepEqual([r2.files.has(done.media.p1), r2.files.has(done.media.c1s1), r2.files.has(waits.media.p1), r2.files.has(theirs.media.p1)], [false, true, true, true])
   }
   assert.deepEqual(await theirs.row(), before_)
+})
+test('storage down: never told it is all forgotten; the picture is written down, and the next press, or the sweep, deletes it', opts, async () => {
+  await tables(); const { deleteNoted } = await import('./fileDeletions'), { r2: client } = await import('@/lib/r2'), send = client.send.bind(client)
+  for (const [n, how] of ['press', 'sweep'].entries()) {
+    await person(A, 'Priya'); const p = await plan(A, 5 + n, 'answered')
+    // (all of it refused; or, the second time, answered with one error among them)
+    client.send = (async (c: { constructor: { name: string } }) => { if (c.constructor.name !== 'DeleteObjectsCommand') return send(c as never); if (n) return { Errors: [{ Key: p.media.p1, Code: 'InternalError' }] }; throw new Error('storage is down') }) as never
+    try { const said = await people.forgetReply(A); assert.equal(said.status, 503, how); assert.ok('error' in said.body && !('ok' in said.body)) } finally { client.send = send as never }
+    assert.equal((await sql`SELECT 1 FROM footage_people WHERE user_id = ${A}`).length, 0, 'the names and faces are gone all the same')
+    assert.equal(r2.files.has(p.media.p1), true)
+    if (how === 'press') assert.deepEqual(await people.forgetReply(A), { status: 200, body: { ok: true } }); else assert.equal(await deleteNoted(), 0)
+    assert.equal(r2.files.has(p.media.p1), false, how); assert.equal((await sql`SELECT 1 FROM file_deletions`).length, 0)
+  }
+})
+test('the worker has not made its function yet: an error, not "forgotten", and nothing half done', { skip: !LOCAL || REAL }, async () => {
+  await tables(); await person(A, 'Priya'); const p = await plan(A, 8, 'answered'), was = await p.row(); await sql`DROP FUNCTION footage_forget_people(uuid)`
+  await assert.rejects(people.forgetPeople(A), /not there/); assert.equal((await people.forgetReply(A)).status, 500)
+  assert.deepEqual(await p.row(), was); assert.equal((await sql`SELECT 1 FROM footage_people`).length, 1)
+  await tables(); assert.equal(await people.forgetPeople(A), true)
 })
 test('both presses at the same moment', opts, async () => {
   await tables(); await person(A, 'Priya'); const p = await plan(A, 4, 'answered')

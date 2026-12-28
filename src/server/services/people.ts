@@ -1,5 +1,5 @@
 import sql from '@/lib/db'
-import { deleteR2Keys } from './videos'
+import { deleteNoted, withFiles } from './fileDeletions'
 import { proBriefOn } from './proEdit'
 
 /**
@@ -31,32 +31,43 @@ export function withoutNames<T>(value: T, names: string[]): T {
 
 interface Row { edit_id: string; status: string; brief: { questions?: { choices?: { person?: string }[] }[] } | null; media: Record<string, string> | null; answers: { names?: Record<string, string> } | null; decided: unknown }
 
-export async function forgetPeople(userId: string): Promise<void> {
-  // (an edit of theirs that writes a name at this very moment: one of the two is stopped by the database, and this one is done again)
-  for (let left = 3; ;) try { return await forget(userId) } catch (e) { if ((e as { code?: string })?.code !== '40P01' || !--left) throw e }
-}
-async function forget(userId: string): Promise<void> {
+/** False: the faces and names are cleared, but a picture could not be deleted yet. It is written down and tried again, by itself and at the next press */
+export async function forgetPeople(userId: string): Promise<boolean> {
   const files: string[] = []
-  await sql.begin(async t => {
-    const tx = t as unknown as typeof sql
-    const [has] = await tx<{ people: boolean; briefs: boolean }[]>`SELECT to_regclass('footage_people') IS NOT NULL AND to_regprocedure('footage_forget_people(uuid)') IS NOT NULL AS people, to_regclass('pro_edit_briefs') IS NOT NULL AS briefs`
+  await withFiles(files, async tx => {
+    files.length = 0
+    const [has] = await tx<{ people: boolean; able: boolean; briefs: boolean }[]>`SELECT to_regclass('footage_people') IS NOT NULL AS people, to_regprocedure('footage_forget_people(uuid)') IS NOT NULL AS able, to_regclass('pro_edit_briefs') IS NOT NULL AS briefs`
+    // (never "forgotten" when it was not: the worker that makes the function has not started yet)
+    if (has.people && !has.able) throw new Error('footage_forget_people is not there: the worker has not made it yet')
     const names = !has.people ? [] : (await tx<{ name: string }[]>`
       SELECT name FROM footage_people WHERE user_id = ${userId}
       UNION SELECT is_now #>> '{}' FROM footage_corrections WHERE user_id = ${userId} AND field = 'name' AND node_id ~ '^p[0-9]+$'`).map(r => r.name)
     // (before the plans: a video deleted at this moment takes them in the same order)
     if (has.people) await tx`SELECT footage_forget_people(${userId})`
-    if (has.briefs) {
-      const rows = await tx<Row[]>`SELECT edit_id, status, brief, media, answers, decided FROM pro_edit_briefs WHERE user_id = ${userId} FOR UPDATE`
-      names.push(...rows.flatMap(r => Object.values(r.answers?.names ?? {})))
-      for (const r of rows) {
-        const faces = new Set((r.brief?.questions ?? []).flatMap(q => (q.choices ?? []).flatMap(c => c.person ?? []))), media = { ...r.media }
-        // (a plan that still waits for its answer keeps its pictures: they are how it asks who is who)
-        if (r.status === 'answered') for (const p of faces) if (media[p]) { files.push(media[p]); delete media[p] }
-        const { names: _names, ...answers } = r.answers ?? {}, clean = withoutNames({ brief: r.brief, answers: r.answers && answers, decided: r.decided }, names)
-        await tx`UPDATE pro_edit_briefs SET brief = ${clean.brief ? tx.json(clean.brief as never) : null}, answers = ${clean.answers ? tx.json(clean.answers as never) : null}, decided = ${clean.decided ? tx.json(clean.decided as never) : null},
-          media = ${r.media ? tx.json(media) : null} WHERE edit_id = ${r.edit_id}`
-      }
+    if (!has.briefs) return
+    const rows = await tx<Row[]>`SELECT edit_id, status, brief, media, answers, decided FROM pro_edit_briefs WHERE user_id = ${userId} ORDER BY edit_id FOR UPDATE`
+    names.push(...rows.flatMap(r => Object.values(r.answers?.names ?? {})))
+    for (const r of rows) {
+      const faces = new Set((r.brief?.questions ?? []).flatMap(q => (q.choices ?? []).flatMap(c => c.person ?? []))), media = { ...r.media }
+      // (a plan that still waits for its answer keeps its pictures: they are how it asks who is who)
+      if (r.status === 'answered') for (const p of faces) if (media[p]) { files.push(media[p]); delete media[p] }
+      const { names: _names, ...answers } = r.answers ?? {}, clean = withoutNames({ brief: r.brief, answers: r.answers && answers, decided: r.decided }, names)
+      await tx`UPDATE pro_edit_briefs SET brief = ${clean.brief ? tx.json(clean.brief as never) : null}, answers = ${clean.answers ? tx.json(clean.answers as never) : null}, decided = ${clean.decided ? tx.json(clean.decided as never) : null},
+        media = ${r.media ? tx.json(media) : null} WHERE edit_id = ${r.edit_id}`
     }
   })
-  await deleteR2Keys(files)
+  // (with what an earlier press left)
+  await deleteNoted((await sql<{ key: string }[]>`SELECT d.key FROM file_deletions d JOIN pro_edit_jobs j ON d.key LIKE 'pro_edits/' || j.id || '/brief/%' WHERE j.user_id = ${userId}`.catch(e => { if (missing(e)) return []; throw e })).map(r => r.key))
+  return !(await sql`SELECT 1 FROM file_deletions d JOIN pro_edit_jobs j ON d.key LIKE 'pro_edits/' || j.id || '/brief/%' WHERE j.user_id = ${userId} LIMIT 1`.catch(e => { if (missing(e)) return []; throw e })).length
+}
+
+/** What the button is told (app/api/account/people): ok only when nothing is left */
+export async function forgetReply(userId: string): Promise<{ status: number; body: { ok: true } | { error: string } }> {
+  try {
+    if (await forgetPeople(userId)) return { status: 200, body: { ok: true } }
+    return { status: 503, body: { error: 'The names and faces are cleared, but some pictures of them could not be deleted yet. We will keep trying; you can also press again.' } }
+  } catch (e) {
+    console.error('[people] not forgotten:', e instanceof Error ? e.message : e)
+    return { status: 500, body: { error: 'Could not clear this. Try again.' } }
+  }
 }

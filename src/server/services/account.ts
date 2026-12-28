@@ -167,7 +167,7 @@ export async function purgeAccount(userId: string): Promise<void> {
   const [row] = await sql<{ email: string }[]>`SELECT email FROM users WHERE id = ${userId}`
   if (!row) return
 
-  // Files first (best effort: a missing file shouldn't keep the account alive)
+  // Its files, written down with the deletion of the rows and deleted after it (fileDeletions.ts: tried again when storage is down)
   const videos = await sql<{ storage_path: string | null }[]>`SELECT storage_path FROM videos WHERE user_id = ${userId}`
   const clipOutputs = await sql<{ output_storage_path: string }[]>`
     SELECT c.output_storage_path FROM clips c JOIN videos v ON v.id = c.video_id
@@ -183,10 +183,11 @@ export async function purgeAccount(userId: string): Promise<void> {
   const { thumbnailKeys } = await import('./thumbnails')
   keys.push(...await thumbnailKeys((await sql<{ id: string }[]>`SELECT c.id FROM clips c JOIN videos v ON v.id = c.video_id WHERE v.user_id = ${userId}`).map(r => r.id)))
   const { proEditKeysOf } = await import('./proEditFiles')
-  keys.push(...await proEditKeysOf(userId))
+  const pro = await proEditKeysOf(userId)
+  keys.push(...pro.keys)
   // (REEL_FOLDER: reels uploaded for "Use template", spec 014; their rows go with the user by their foreign key)
   keys.push(...await listR2Keys(`overlays/${userId}/`), ...await listR2Keys(`avatars/${userId}/`), ...await listR2Keys(`${REEL_FOLDER}${userId}/`))
-  await deleteR2Keys(keys)
+  const { deleteNoted, withFiles } = await import('./fileDeletions')
 
   // (the tables the note below reads and writes)
   await ensureDeletionSchema()
@@ -194,14 +195,14 @@ export async function purgeAccount(userId: string): Promise<void> {
 
   // Then every row pointing at the user, found from the database's own foreign keys (so a table
   // added later is covered too), then the user. One transaction: all of it or none of it.
-  await sql.begin(async tx => {
+  await withFiles(keys, async tx => {
     // First the note that stays (deletedAccounts.ts): did this account use the Trial, was it blocked — so neither
     // can be had again by deleting the account and signing up with the same email
     const [orders] = await tx<{ t: string | null }[]>`SELECT to_regclass('topup_orders')::text AS t`
     const trialUsed = !!orders?.t && (await tx`
       SELECT 1 FROM topup_orders WHERE user_id = ${userId} AND pack = 'trial' AND status = 'paid' LIMIT 1`).length > 0
     const [lock] = await tx<{ blocked_at: Date | null }[]>`SELECT blocked_at FROM users WHERE id = ${userId}`
-    await noteDeletedAccount(tx, row.email, { trialUsed, blocked: !!lock?.blocked_at })
+    await noteDeletedAccount(tx as never, row.email, { trialUsed, blocked: !!lock?.blocked_at })
 
     const refs = await tx<{ tbl: string; col: string }[]>`
       SELECT cl.relname AS tbl, att.attname AS col
@@ -226,7 +227,8 @@ export async function purgeAccount(userId: string): Promise<void> {
     // Sign-in codes are kept by email, not user id
     await tx`DELETE FROM verification_otps WHERE email = ${row.email}`
     await tx`DELETE FROM users WHERE id = ${userId}`
-  })
+  }, pro.later)
+  await deleteNoted(keys).catch(e => console.warn('[account] files left for later:', e instanceof Error ? e.message : e))
 }
 
 /** Every stored file under a folder, e.g. the images and logos a user added in the editor (best effort) */

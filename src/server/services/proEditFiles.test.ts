@@ -36,10 +36,34 @@ test('a deleted account takes all of its edits\' files, and nobody else\'s', opt
   await purgeAccount(u); await purgeAccount(u)
   assert.deepEqual([mine.left(), theirs.left()], [[], ALL(theirs.id)])
 })
+test('a video that could not be deleted keeps its files, and is deleted at the second go when another stood in the way (a deadlock)', opts, async () => {
+  const { deleteVideos } = await import('./videos'), u = await user(), v = await video(u), e = await edit(u, [v]), key = (await sql`SELECT storage_path FROM videos WHERE id = ${v}`)[0].storage_path as string
+  r2.put(key)
+  const stop = (code: string, times: number) => sql.unsafe(`CREATE SEQUENCE IF NOT EXISTS stopped; SELECT setval('stopped', 1, false); CREATE OR REPLACE FUNCTION stop_it() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF nextval('stopped') <= ${times} THEN RAISE EXCEPTION 'stopped' USING ERRCODE = '${code}'; END IF; RETURN OLD; END $$;
+    DROP TRIGGER IF EXISTS stop_it ON videos; CREATE TRIGGER stop_it BEFORE DELETE ON videos FOR EACH ROW EXECUTE FUNCTION stop_it()`)
+  try {
+    await stop('23503', 99); await assert.rejects(deleteVideos(u, [v]), /stopped/)
+    assert.deepEqual([(await sql`SELECT 1 FROM videos WHERE id = ${v}`).length, r2.files.has(key), e.left()], [1, true, ALL(e.id)], 'still listed, still whole')
+    await stop('40P01', 2); await deleteVideos(u, [v])
+    assert.deepEqual([(await sql`SELECT 1 FROM videos WHERE id = ${v}`).length, r2.files.has(key), e.left()], [0, false, ['edit/0_main.mp4']])
+  } finally { await sql.unsafe('DROP TRIGGER IF EXISTS stop_it ON videos; DROP FUNCTION IF EXISTS stop_it(); DROP SEQUENCE IF EXISTS stopped') }
+})
+test('storage down while a video is deleted: its files are written down and go later; so does what its edit still wrote afterwards', opts, async () => {
+  const { deleteVideos } = await import('./videos'), { deleteNoted } = await import('./fileDeletions'), u = await user(), v = await video(u), e = await edit(u, [v]), { r2: client } = await import('@/lib/r2'), send = client.send.bind(client)
+  client.send = (async (c: { constructor: { name: string } }) => { if (c.constructor.name === 'DeleteObjectsCommand') throw new Error('down'); return send(c as never) }) as never
+  try { await deleteVideos(u, [v]) } finally { client.send = send as never }
+  assert.deepEqual([(await sql`SELECT 1 FROM videos WHERE id = ${v}`).length, e.left()], [0, ALL(e.id)])
+  assert.equal(await deleteNoted(), 0); assert.deepEqual(e.left(), ['edit/0_main.mp4'])
+  // (the worker finishes its edit after the video is gone)
+  for (const k of [`pro_edits/${e.id}/final.mp4`, `pro_edits/${e.id}/edit/1_x.mp4`, `pro_edit_kept/${e.id}.tar`]) r2.put(k)
+  await deleteNoted(); assert.equal(e.left().length, 4, 'not before its time')
+  await sql`UPDATE file_deletions SET due_at = now() WHERE key LIKE ${`pro_edits/${e.id}/%`}`; assert.equal(await deleteNoted(), 0)
+  assert.deepEqual(e.left(), ['edit/0_main.mp4', 'edit/1_x.mp4'])
+})
 test('storage that cannot be listed does not stop a video from being deleted', opts, async () => {
   const { deleteVideos } = await import('./videos'), { proEditKeys } = await import('./proEditFiles'), u = await user(), v = await video(u), e = await edit(u, [v])
   const { r2: client } = await import('@/lib/r2'), send = client.send.bind(client)
   client.send = (async (c: { constructor: { name: string } }) => { if (c.constructor.name === 'ListObjectsV2Command') throw new Error('down'); return send(c as never) }) as never
-  try { assert.deepEqual(await proEditKeys(u, [v]), [`pro_edit_kept/${e.id}.tar`]); await deleteVideos(u, [v]) } finally { client.send = send as never }
+  try { assert.deepEqual((await proEditKeys(u, [v])).keys, [`pro_edit_kept/${e.id}.tar`]); await deleteVideos(u, [v]) } finally { client.send = send as never }
   assert.equal((await sql`SELECT 1 FROM videos WHERE id = ${v}`).length, 0)
 })

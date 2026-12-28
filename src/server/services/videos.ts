@@ -293,11 +293,14 @@ export async function deleteVideos(userId: string, videoIds: string[]) {
   keysToDelete.push(...await thumbnailKeys(clipIds))
   // What Pro edit kept of them: cut pieces, the plan's pictures, what its edits were made from
   const { proEditKeys } = await import('./proEditFiles')
-  keysToDelete.push(...await proEditKeys(userId, ids))
+  const pro = await proEditKeys(userId, ids)
+  keysToDelete.push(...pro.keys)
 
-  await deleteR2Keys(keysToDelete)
-  // Clips, formats, captions, overlays… go with their video (foreign keys cascade)
-  await sql`DELETE FROM videos WHERE id = ANY(${ids}) AND user_id = ${userId}`
+  // The rows first, with their files written down: a video that could not be deleted keeps its files, and files that could not
+  // are tried again (fileDeletions.ts). Clips, formats, captions, overlays… go with their video (foreign keys cascade)
+  const { deleteNoted, withFiles } = await import('./fileDeletions')
+  await withFiles(keysToDelete, tx => tx`DELETE FROM videos WHERE id = ANY(${ids}) AND user_id = ${userId}`, pro.later)
+  await deleteNoted(keysToDelete).catch(e => console.warn('[videos] files left for later:', e instanceof Error ? e.message : e))
   await deleteUploads(uploads)
   return { deleted: ids.length }
 }
