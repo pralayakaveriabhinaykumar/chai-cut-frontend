@@ -747,11 +747,41 @@ const IMAGE_INFO = { prop: 'imageinfo', iiprop: 'url|size|mime|extmetadata', iiu
 
 /** A Wikimedia API answer (null: it failed, or "too busy" — its search often is) */
 async function wikiGet<T>(base: string, params: Record<string, string>): Promise<T | null> {
-  const res = await fetch(`${base}?${new URLSearchParams({ format: 'json', formatversion: '2', ...params })}`, { headers: COMMONS_HEADERS, signal: AbortSignal.timeout(15_000) }).catch(() => null)
-  if (!res?.ok) return null
+  let why = ''
+  const res = await fetch(`${base}?${new URLSearchParams({ format: 'json', formatversion: '2', ...params })}`, { headers: COMMONS_HEADERS, signal: AbortSignal.timeout(15_000) })
+    .catch((e: unknown) => { why = e instanceof Error ? `${e.name}: ${e.message}` : String(e); return null })
+  if (!res?.ok) {
+    wikiFailed(base, res ? `HTTP ${res.status} ${(await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 160)}` : why)
+    return null
+  }
   const data = await res.json().catch(() => null) as (T & { error?: unknown }) | null
+  if (data?.error) wikiFailed(base, `API error ${JSON.stringify(data.error).slice(0, 160)}`)
   return data && !data.error ? data : null
 }
+
+// Why a Wikimedia call failed, at most once a minute (2026-12-28: every call from the Railway worker failed,
+// the same calls from a PC worked, and the reason was thrown away)
+let wikiLogged = 0
+function wikiFailed(base: string, why: string) {
+  if (Date.now() - wikiLogged < 60_000) return
+  wikiLogged = Date.now()
+  console.warn(`[broll] Wikimedia call failed (${new URL(base).host}): ${why}`)
+}
+
+/** Once, when a Railway service starts: whether Wikipedia and Commons answer it (free: two small lookups) */
+export async function probeWikimedia(): Promise<void> {
+  for (const [name, base, params] of [
+    ['wikipedia', wikipediaApi(), { action: 'query', titles: 'Charminar', prop: 'pageimages', piprop: 'name' }],
+    ['commons', commonsApi(), { action: 'query', list: 'search', srnamespace: '6', srsearch: 'Charminar', srlimit: '1' }],
+  ] as const) {
+    const t0 = Date.now()
+    const res = await fetch(`${base}?${new URLSearchParams({ format: 'json', formatversion: '2', ...params })}`, { headers: COMMONS_HEADERS, signal: AbortSignal.timeout(15_000) })
+      .catch((e: unknown) => e instanceof Error ? `${e.name}: ${e.message}` : String(e))
+    const said = typeof res === 'string' ? res : `HTTP ${res.status} ${(await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 160)}`
+    console.log(`[broll] Wikimedia check: ${name} ${said} (${Date.now() - t0} ms)`)
+  }
+}
+if (process.env.RAILWAY_ENVIRONMENT_NAME && !process.env.NODE_TEST_CONTEXT) setTimeout(() => { void probeWikimedia().catch(() => {}) }, 5_000).unref?.()
 
 /**
  * The photos of the English Wikipedia article about the thing ("Charminar", "Hyderabadi biryani"; the
