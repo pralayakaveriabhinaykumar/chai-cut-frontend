@@ -690,7 +690,9 @@ async function searchCoverr(query: string): Promise<StockCandidate[]> {
 // on every request, pictures served in its standard widths (500, 1280 … px). Photos only (JPEG: no maps,
 // diagrams or drawings), big enough to fill the reel, under a free licence that allows commercial use.
 
-export const COMMONS_HEADERS = { 'User-Agent': 'Shortcut/1.0 (reel editor B-roll; stock photo search)' }
+// (2026-12-28 paid test: from the Railway worker every Commons call came back "too busy" while the same call
+// from a PC worked: Wikimedia's User-Agent policy asks for a way to reach the app — its site — or it limits cloud servers)
+export const COMMONS_HEADERS = { 'User-Agent': 'Shortcut/1.0 (https://shortcutapp.in; reel editor B-roll stock photo search)' }
 const COMMONS_W = 1280, COMMONS_THUMB_W = 500
 /** The picture's short side at least this (cropped to the 9:16 reel) */
 const COMMONS_MIN_PX = 900
