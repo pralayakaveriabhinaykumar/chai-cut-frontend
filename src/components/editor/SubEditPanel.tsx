@@ -297,7 +297,7 @@ export function SubEditPanel({ clipId, videoUrl, mainVideoId, savedRange, srcMs,
   /** Read the clip again (the people may be numbered differently: choices about them start again) */
   async function readAgain() {
     if (!options) return
-    if (!(await askConfirm({ title: 'Read the clip again?', body: 'Sub-edit reads the clip again on our servers (about a minute per minute of clip) and plans it from the new reading. People left out, merged or chosen for a shot start again; the footage and cutaway choices stay.', confirmLabel: 'Read again', tone: 'warning' }))) return
+    if (!(await askConfirm({ title: 'Read the clip again?', body: `Sub-edit reads the clip again ${ON_DEVICE ? 'on this computer (a few minutes per minute of clip; keep this tab open)' : 'on our servers (about a minute per minute of clip)'} and plans it from the new reading. People left out, merged or chosen for a shot start again; the footage and cutaway choices stay.`, confirmLabel: 'Read again', tone: 'warning' }))) return
     const { style: s, follow, autoCutaways, cutawayMs } = options
     await startReading(withDefaults({ style: s, follow, autoCutaways, cutawayMs }))
   }
