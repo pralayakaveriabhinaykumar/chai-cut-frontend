@@ -35,3 +35,8 @@ test('Not shown: only dropped shots, with their last reason; odd records give no
   assert.deepEqual(droppedOf({ shots: 'x' }), [])
   assert.deepEqual(droppedOf({ shots: [null, 3, { outcome: 'dropped' }] }), [{ id: '', idea: '', step: '', why: '' }])
 })
+
+test('a real moment stays a real moment for Make again (never an AI picture of a real person)', () => {
+  assert.equal(remakeShot({ shot_kind: 'real_moment', said: 's' }).kind, 'real_moment')
+  assert.equal(remakeShot({ shot_kind: 'odd', said: 's' }).kind, 'person_situation')
+})
