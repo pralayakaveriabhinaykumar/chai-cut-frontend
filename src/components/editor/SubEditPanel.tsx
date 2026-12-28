@@ -11,6 +11,8 @@ import {
   useSubEditStore, withDefaults,
   type AutoReason, type CastPerson, type PlanResult, type ReadingSummary, type SubEditOptions, type SubEditSaved,
 } from '@/modules/editor/subedit'
+import { CANT_READ_MESSAGE, cantRead } from '@/modules/subeditReader/probe'
+import { DeviceReadError, readOnDevice, sendReading, type ReaderSetup } from '@/modules/subeditReader/client'
 
 // ── Sub-edit: the iPhone app's Sub-edit, in the editor ────────────────────────
 // Finds everyone in the clip and who is talking, and frames it: one person full screen, two in a split with the
@@ -35,7 +37,15 @@ interface Props {
 
 interface Reading { saved: SubEditSaved | null; read: ReadingSummary | null }
 type JobStatus = 'none' | 'queued' | 'processing' | 'done' | 'failed' | 'stopped'
-interface Job { status: JobStatus; error: string | null; estimate: number | null; startedAt: number | null; ahead: number | null }
+interface Job { status: JobStatus; error: string | null; estimate: number | null; startedAt: number | null; ahead: number | null; device?: DeviceStep }
+/** The clip read on this computer (Job 2): getting the reader ready (the first time), reading, sending */
+interface DeviceStep { stage: 'models' | 'reading' | 'sending'; fraction: number }
+
+// Where Sub-edit reads the clip: 'device' (this computer; owner's decision 28 Dec 2026) or the worker (until the
+// device reader is switched on everywhere: NEXT_PUBLIC_SUBEDIT_READER)
+const ON_DEVICE = process.env.NEXT_PUBLIC_SUBEDIT_READER === 'device'
+/** The editing copy's codec as the worker makes it (backend proxyArgs: H.264 High), for the device check */
+const COPY_CODEC = 'avc1.640028'
 
 // The reading of each clip opened, kept while the editor is open (reopening the panel needs no new download)
 const readings = new Map<string, Reading>()
@@ -111,10 +121,11 @@ export function SubEditPanel({ clipId, videoUrl, mainVideoId, savedRange, srcMs,
   }, [url]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { void check() }, [check])
   useEffect(() => {
-    if (!busy) return
+    // (a reading on this computer reports its own progress: nothing to ask the server)
+    if (!busy || job.device) return
     const id = setInterval(() => { void check() }, 3000)
     return () => clearInterval(id)
-  }, [busy, check])
+  }, [busy, check, job.device])
 
   async function readingDone() {
     const r = await load(true)
@@ -126,8 +137,9 @@ export function SubEditPanel({ clipId, videoUrl, mainVideoId, savedRange, srcMs,
     apply(r.read, choices, false, true)
   }
 
-  /** Read the clip on the worker (credits as the clip board's Sub-edit: asked first when it costs) */
+  /** Read the clip (on this computer, or on the worker): credits as the clip board's Sub-edit, asked first when it costs */
   async function startReading(choices: SubEditOptions, pay = false): Promise<void> {
+    if (ON_DEVICE) return readHere(choices, pay)
     setNotice(null); setStarting(true)
     try {
       const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pay, read_only: true, style: choices.style ?? 'auto' }) })
@@ -145,7 +157,54 @@ export function SubEditPanel({ clipId, videoUrl, mainVideoId, savedRange, srcMs,
       setJob(j => ({ ...j, status: 'failed', error: 'Sub-edit could not start. Check the connection and try again.' }))
     } finally { setStarting(false) }
   }
+  // ── The clip read on this computer (Job 2): the reading only goes to the server, which checks it and plans ──
+  const deviceRef = useRef<AbortController | null>(null)
+  async function readHere(choices: SubEditOptions, pay: boolean): Promise<void> {
+    setNotice(null); setStarting(true)
+    const why = await cantRead(COPY_CODEC, 1920, 1080)
+    if (why) { setStarting(false); setNotice(CANT_READ_MESSAGE[why]); return }
+    let ask: Response
+    try {
+      ask = await fetch(`/api/clips/${clipId}/subedit/reading`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ check: true, pay }) })
+    } catch { setStarting(false); setJob(j => ({ ...j, status: 'failed', error: 'Sub-edit could not start. Check the connection and try again.' })); return }
+    const d = await ask.json().catch(() => ({}))
+    if (ask.status === 402 && d.code === 'subjects_cost') {
+      setStarting(false)
+      if (await askConfirm({ title: 'Sub-edit this clip?', body: d.error, confirmLabel: 'Continue', tone: 'warning' })) await readHere(choices, true)
+      return
+    }
+    if (!ask.ok || !d.video) { setStarting(false); setJob(j => ({ ...j, status: 'failed', error: d.error ?? 'This clip’s video isn’t ready to read yet. Try again in a minute.' })); return }
+    const setup = await fetch('/api/subedit/reader', { cache: 'no-store' }).then(r => (r.ok ? r.json() as Promise<ReaderSetup> : null)).catch(() => null)
+    if (!setup) { setStarting(false); setJob(j => ({ ...j, status: 'failed', error: 'Sub-edit could not start. Check the connection and try again.' })); return }
+    const stop = new AbortController()
+    deviceRef.current = stop
+    setStarting(false)
+    jobRef.current = 'processing'
+    setJob({ status: 'processing', error: null, estimate: null, startedAt: Date.now(), ahead: null, device: { stage: 'models', fraction: 0 } })
+    try {
+      const { cast } = await readOnDevice(setup, { url: d.video.url, size: d.video.size }, d.startMs, d.endMs,
+        p => setJob(j => (j.device ? { ...j, device: { stage: p.stage, fraction: p.fraction } } : j)), stop.signal)
+      setJob(j => ({ ...j, device: { stage: 'sending', fraction: 1 } }))
+      const res = await sendReading(clipId, cast, pay || d.credits === 0)
+      const got = await res.json().catch(() => ({}))
+      if (!res.ok) throw new DeviceReadError(got.error ?? 'Sub-edit didn’t work this time. Try again.')
+      readings.set(clipId, got as Reading)
+      setReading(got as Reading)
+      jobRef.current = 'done'
+      setJob({ status: 'done', error: null, estimate: null, startedAt: null, ahead: null })
+      if (!(got as Reading).read) { setNotice('The clip was read, but its reading couldn’t be loaded. Open Sub-edit again.'); return }
+      apply((got as Reading).read!, choices, false, true)
+    } catch (e) {
+      const cancelled = e instanceof DeviceReadError && e.cancelled
+      jobRef.current = cancelled ? 'stopped' : 'failed'
+      setJob({ status: cancelled ? 'stopped' : 'failed', error: cancelled ? null : (e instanceof DeviceReadError && /people|reading/i.test(e.message) ? e.message : 'Sub-edit didn’t work this time. Try again.'), estimate: null, startedAt: null, ahead: null })
+    } finally {
+      deviceRef.current = null
+    }
+  }
+
   async function stopReading() {
+    if (deviceRef.current) { deviceRef.current.abort(); return }
     planWhenReadRef.current = null
     jobRef.current = 'stopped'
     setJob(j => ({ ...j, status: 'stopped' }))
@@ -471,6 +530,7 @@ function Title() {
 function ReadingProgress({ job, onStop }: { job: Job; onStop: () => void }) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t) }, [])
+  if (job.device) return <DeviceProgress step={job.device} startedAt={job.startedAt ?? now} now={now} onStop={onStop} />
   const total = job.estimate ?? 60_000
   const waiting = job.startedAt === null
   const elapsed = waiting ? 0 : Math.max(0, now - job.startedAt!)
@@ -486,6 +546,29 @@ function ReadingProgress({ job, onStop }: { job: Job; onStop: () => void }) {
       </div>
       <p className="text-[11.5px] tabular-nums" style={{ color: muted }}>
         {waiting ? `Then about ${about(total)}` : left > 3000 ? `About ${about(left)} left` : 'Almost done…'} · you can keep working
+      </p>
+      <div>
+        <button type="button" onClick={onStop} className="h-8 px-3 rounded-lg text-[12px] font-semibold transition-colors hover:bg-[rgba(239,68,68,0.15)]" style={{ color: '#f87171', border: '1px solid rgba(239,68,68,0.35)' }}>Stop</button>
+      </div>
+    </div>
+  )
+}
+
+/** While this computer reads the clip: getting Sub-edit ready (the first time), reading, sending; a bar and Stop */
+function DeviceProgress({ step, startedAt, now, onStop }: { step: DeviceStep; startedAt: number; now: number; onStop: () => void }) {
+  const text = step.stage === 'models' ? 'Getting Sub-edit ready on this computer (once: about 90 MB)'
+    : step.stage === 'reading' ? (step.fraction < 0.8 ? 'Finding everyone in the clip' : 'Working out who talks when') : 'Almost there'
+  // (time left from the reading's own pace, once it has some)
+  const elapsed = Math.max(0, now - startedAt)
+  const left = step.stage === 'reading' && step.fraction > 0.05 ? (elapsed / step.fraction) * (1 - step.fraction) : null
+  return (
+    <div className="flex flex-col gap-2.5" role="status" aria-live="polite">
+      <div className="flex items-center gap-2 text-[13px] font-bold" style={{ color: 'var(--ed-text)' }}><Spinner size={14} /> {text}…</div>
+      <div className="h-1.5 rounded-full overflow-hidden" style={{ background: 'rgb(var(--ed-fg) / 0.12)' }}>
+        <div className="h-full rounded-full transition-[width] duration-500 ease-linear" style={{ width: `${Math.round(Math.min(1, step.fraction) * 100)}%`, background: '#C8FF00' }} />
+      </div>
+      <p className="text-[11.5px] tabular-nums" style={{ color: muted }}>
+        {left !== null && left > 3000 ? `About ${about(left)} left · keep this tab open` : 'Keep this tab open'}
       </p>
       <div>
         <button type="button" onClick={onStop} className="h-8 px-3 rounded-lg text-[12px] font-semibold transition-colors hover:bg-[rgba(239,68,68,0.15)]" style={{ color: '#f87171', border: '1px solid rgba(239,68,68,0.35)' }}>Stop</button>

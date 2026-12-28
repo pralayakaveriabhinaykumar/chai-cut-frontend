@@ -94,7 +94,7 @@ async function ownClip(userId: string, clipId: string) {
 // fails or is stopped gives its credits back and its part is no longer paid for (credits.ts sweep).
 
 let chargesReady: Promise<void> | null = null
-function ensureCharges(): Promise<void> {
+export function ensureCharges(): Promise<void> {
   chargesReady ??= (async () => {
     await ensureCreditsSchema()
     await sql`

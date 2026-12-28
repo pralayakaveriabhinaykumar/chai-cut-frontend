@@ -5,6 +5,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { preloadMascot } from '@/components/ui/mascot'
 import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { useDeviceReadings } from '@/modules/subeditReader/useDeviceReadings'
 import type { CaptionStyle, Overlay, SegmentLocal, TextOverlay, TranscriptWord } from '@chai-cut/shared'
 import { Breadcrumbs } from '@/components/ui/breadcrumbs'
 import { BrandLoaderScreen } from '@/components/ui/brand-loader'
@@ -65,6 +66,8 @@ export function ClipsGallery({ video, videoUrl, videoKey = null, needsProxy, sto
   const copyProgress = useLocalVideoProgress(videoKey || videoUrl)
   const [exportError, setExportError] = useState<string | null>(null)
   const running =job?.status === 'queued' || job?.status === 'running'
+  // Sub-edit reads the clips on this computer while the page is open (with the device reader switched on)
+  const here = useDeviceReadings(video.id, running)
   // One section per Make my clips run, newest first (clips arrive in that order)
   const batches = clips.reduce<Array<{ id: string; at: string; clips: GalleryClip[] }>>((acc, c) => {
     const last = acc[acc.length - 1]
@@ -227,7 +230,9 @@ export function ClipsGallery({ video, videoUrl, videoKey = null, needsProxy, sto
             <Spinner size={16} />
             <div>
               <p className="font-semibold">AI is making your clips</p>
-              <p className="ag-banner-sub">New clips appear here by themselves as soon as they’re ready.</p>
+              <p className="ag-banner-sub">
+                {here.reading ? `Framing the clips on this computer${here.done ? ` · ${here.done} done` : ''}. Keep this tab open for the best framing.` : 'New clips appear here by themselves as soon as they’re ready.'}
+              </p>
             </div>
           </div>
         )}

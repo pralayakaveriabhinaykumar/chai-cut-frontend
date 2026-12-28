@@ -17,3 +17,6 @@ scaling-speed-*.pdf
 FUNCTIONS-AND-APIS.txt
 .vercel
 .env*
+
+# The device reader built for the browser (scripts/build-subedit-reader.mjs)
+/public/subedit-reader/

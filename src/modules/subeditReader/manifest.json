@@ -1,0 +1,122 @@
+[
+ {
+  "name": "face_detection_yunet_2023mar.any.onnx",
+  "sha256": "3f8073f1e88181a3c114082e9d39d95f1285cfc12c113e08c4a10d91bae0b0b0",
+  "bytes": 229726
+ },
+ {
+  "name": "face_recognition_sface_2021dec.w16.onnx",
+  "sha256": "ded5733e879afbd8f05570f05989212afc658504a4f40b6e5229e7f6cc78586b",
+  "bytes": 19379117
+ },
+ {
+  "name": "face_landmarker.task",
+  "sha256": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+  "bytes": 3758596
+ },
+ {
+  "name": "talk_lips.onnx",
+  "sha256": "40428872cae8df1e6c9def55b63217a86e38cb1a4b11ba7c0b1ab4aa5a2659ad",
+  "bytes": 1597623
+ },
+ {
+  "name": "talk_sound.onnx",
+  "sha256": "21dcb584f548d3ca90a037beca0ec5830462e2b7a4e20b80a31cfe8de954aeda",
+  "bytes": 927713
+ },
+ {
+  "name": "talk_match.onnx",
+  "sha256": "1c338f6d7fb8ecd713317cf511015e7502e57486f06e5a0713c4525bb39148ef",
+  "bytes": 830819
+ },
+ {
+  "name": "voxceleb_resnet34_LM.w16.onnx",
+  "sha256": "e2aeae90a70f9a15cfca5c86d4ce934de39098ea698e825e215f11083c6e730a",
+  "bytes": 13276954
+ },
+ {
+  "name": "yolox_nano_8xb8-300e_humanart-40f6f0d0.onnx",
+  "sha256": "1450966de24902b18aada1a78913d7efd8fc8dcd51bd4d0d5591476bd4a38821",
+  "bytes": 3722395
+ },
+ {
+  "name": "rtmo-s_body7_640.w16.onnx",
+  "sha256": "0863808c6ff7c01213886115a2b26a1d164b2d0d44953d6433b0d75b74dee7a2",
+  "bytes": 19870322
+ },
+ {
+  "name": "ch_PP-OCRv4_det_infer.onnx",
+  "sha256": "d2a7720d45a54257208b1e13e36a8479894cb74155a5efe29462512d42f49da9",
+  "bytes": 4745517
+ },
+ {
+  "name": "ch_PP-OCRv4_rec_infer.onnx",
+  "sha256": "48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b",
+  "bytes": 10857958
+ },
+ {
+  "name": "ppocr_rec_characters.json",
+  "sha256": "38a33dd2f1248709fd769a115956e8b9e8e86b6c9af36d4d9cf0120bdac16311",
+  "bytes": 46121
+ },
+ {
+  "name": "yamnet.tflite",
+  "sha256": "4d8b4a53282dc83ef04e3e7dbc4fbc98082e34e44ed798e16c3a0cdd4c584faf",
+  "bytes": 4126810
+ },
+ {
+  "name": "unisal_256x416.w16.onnx",
+  "sha256": "d6f1601bae498c0799ddce4079fdfcd56c45cbcdadcefe2ca98ce135a9f375c7",
+  "bytes": 6465656
+ },
+ {
+  "name": "unisal_288x384.w16.onnx",
+  "sha256": "283a36000b708f1d61609945d9ffeb40165fe712ff4f18f717ebe019a1a79b77",
+  "bytes": 6465912
+ },
+ {
+  "name": "unisal_288x416.w16.onnx",
+  "sha256": "e73fd2ed87a7c5da3d0c06def728ec7ff9f062891cfe1f3f3229d40734950d0a",
+  "bytes": 6466492
+ },
+ {
+  "name": "unisal_320x320.w16.onnx",
+  "sha256": "df670b26816e73ae7bace6d23f6d3b2eb0e5bfc3df33985b7a2b71aa0a63bc85",
+  "bytes": 6465396
+ },
+ {
+  "name": "unisal_320x352.w16.onnx",
+  "sha256": "35ec3b9ae33f5b5ee40aa8ab59f98013421508286b52c6a903a8db47d9abb14e",
+  "bytes": 6466040
+ },
+ {
+  "name": "unisal_320x384.w16.onnx",
+  "sha256": "264ebc6e8c8a03de99f64b3a0e72038b25dbc4ccebf11f775e4f216271f4d473",
+  "bytes": 6466684
+ },
+ {
+  "name": "unisal_352x320.w16.onnx",
+  "sha256": "9aaecb6d696e1058cf14867f1477b14081458da804a802899f2b025024323a43",
+  "bytes": 6466040
+ },
+ {
+  "name": "unisal_384x288.w16.onnx",
+  "sha256": "2a6b724c08e3e959af6b538ec749e86f65597f3a7e11e46ea2fd644644380c94",
+  "bytes": 6465912
+ },
+ {
+  "name": "unisal_384x320.w16.onnx",
+  "sha256": "abdb5f31863de51db0d87d5042e7185d8cbcfca00de59fd6cb8d51a6610c6033",
+  "bytes": 6466684
+ },
+ {
+  "name": "unisal_416x256.w16.onnx",
+  "sha256": "267a7c498caafe19b49533c5e22770e4cd0a921be9f40fdd8864128b8ad16e5c",
+  "bytes": 6465656
+ },
+ {
+  "name": "unisal_416x288.w16.onnx",
+  "sha256": "2c314863b48081ac8bd3fca0a59cd7b5131e825c255b5513cd64809b5c5e5092",
+  "bytes": 6466492
+ }
+]
