@@ -64,6 +64,7 @@ test('storage that cannot be listed does not stop a video from being deleted', o
   const { deleteVideos } = await import('./videos'), { proEditKeys } = await import('./proEditFiles'), u = await user(), v = await video(u), e = await edit(u, [v])
   const { r2: client } = await import('@/lib/r2'), send = client.send.bind(client)
   client.send = (async (c: { constructor: { name: string } }) => { if (c.constructor.name === 'ListObjectsV2Command') throw new Error('down'); return send(c as never) }) as never
-  try { assert.deepEqual((await proEditKeys(u, [v])).keys, [`pro_edit_kept/${e.id}.tar`]); await deleteVideos(u, [v]) } finally { client.send = send as never }
+  try { assert.deepEqual(await proEditKeys(u, [v]), [`pro_edits/${e.id}/`]); await deleteVideos(u, [v]) } finally { client.send = send as never }
+  const { deleteNoted } = await import('./fileDeletions'); assert.equal(await deleteNoted(), 0); assert.deepEqual(e.left(), ['edit/0_main.mp4'], 'written down, and gone when storage can be listed again')
   assert.equal((await sql`SELECT 1 FROM videos WHERE id = ${v}`).length, 0)
 })

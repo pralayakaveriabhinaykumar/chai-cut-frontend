@@ -14,6 +14,8 @@ before(async () => {
   if (!LOCAL) return
   r2 = await startFakeR2(); useLocalTestSettings(r2)
   sql = (await import('@/lib/db')).default; people = await import('./people')
+  // (a file is never deleted while a video uses it: fileDeletions.ts looks there)
+  await sql`CREATE TABLE IF NOT EXISTS videos (id uuid PRIMARY KEY, user_id uuid)`; await sql`ALTER TABLE videos ADD COLUMN IF NOT EXISTS storage_path text`
   if (REAL) return
   await sql`DROP TABLE IF EXISTS footage_people, footage_corrections, pro_edit_briefs, pro_edit_jobs, users CASCADE`; await sql`DROP FUNCTION IF EXISTS footage_forget_people(uuid)`
   await sql`CREATE TABLE users (id uuid PRIMARY KEY)`

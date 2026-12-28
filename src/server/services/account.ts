@@ -1,9 +1,10 @@
-import { GetObjectCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3'
+import { GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
 import { REEL_FOLDER } from '@/lib/reelTemplateRules'
 import sql from '@/lib/db'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import { hashPassword, validatePassword, verifyPassword } from '@/modules/auth/password'
-import { deleteR2Keys, posterKeyFor, proxyKeyFor } from './videos'
+import { deleteWithFiles } from './fileDeletions'
+import { posterKeyFor, proxyKeyFor } from './videos'
 import { getUserPlanConfig } from './quota'
 import { ensureDeletionSchema } from './accountDeletion'
 import { ensureDeletedAccountsSchema, noteDeletedAccount } from './deletedAccounts'
@@ -80,16 +81,14 @@ export async function savePhoto(userId: string, file: File): Promise<string> {
   const key = `avatars/${userId}/${crypto.randomUUID()}.${type.ext}`
   await r2.send(new PutObjectCommand({ Bucket: R2_BUCKET, Key: key, Body: body, ContentType: type.contentType }))
   const [old] = await sql<{ image: string | null }[]>`SELECT image FROM users WHERE id = ${userId}`
-  await sql`UPDATE users SET image = ${key} WHERE id = ${userId}`
-  if (old?.image?.startsWith(`avatars/${userId}/`)) await deleteR2Keys([old.image])
+  await deleteWithFiles(old?.image?.startsWith(`avatars/${userId}/`) ? [old.image] : [], tx => tx`UPDATE users SET image = ${key} WHERE id = ${userId}`)
   return photoUrl(key)!
 }
 
 /** Remove the profile photo */
 export async function removePhoto(userId: string): Promise<void> {
   const [old] = await sql<{ image: string | null }[]>`SELECT image FROM users WHERE id = ${userId}`
-  await sql`UPDATE users SET image = NULL WHERE id = ${userId}`
-  if (old?.image?.startsWith(`avatars/${userId}/`)) await deleteR2Keys([old.image])
+  await deleteWithFiles(old?.image?.startsWith(`avatars/${userId}/`) ? [old.image] : [], tx => tx`UPDATE users SET image = NULL WHERE id = ${userId}`)
 }
 
 /** The profile photo's address as saved now (null: none added) — the profile button checks it against the session's */
@@ -183,11 +182,10 @@ export async function purgeAccount(userId: string): Promise<void> {
   const { thumbnailKeys } = await import('./thumbnails')
   keys.push(...await thumbnailKeys((await sql<{ id: string }[]>`SELECT c.id FROM clips c JOIN videos v ON v.id = c.video_id WHERE v.user_id = ${userId}`).map(r => r.id)))
   const { proEditKeysOf } = await import('./proEditFiles')
-  const pro = await proEditKeysOf(userId)
-  keys.push(...pro.keys)
+  keys.push(...await proEditKeysOf(userId))
   // (REEL_FOLDER: reels uploaded for "Use template", spec 014; their rows go with the user by their foreign key)
-  keys.push(...await listR2Keys(`overlays/${userId}/`), ...await listR2Keys(`avatars/${userId}/`), ...await listR2Keys(`${REEL_FOLDER}${userId}/`))
-  const { deleteNoted, withFiles } = await import('./fileDeletions')
+  // (audio: songs and voiceovers; pro_edit_refs, pro_edit_clips: what was uploaded for a Pro edit. Folders, listed when they are deleted)
+  keys.push(...['overlays/', 'avatars/', REEL_FOLDER, 'audio/', 'pro_edit_refs/', 'pro_edit_clips/'].map(f => `${f}${userId}/`))
 
   // (the tables the note below reads and writes)
   await ensureDeletionSchema()
@@ -195,7 +193,7 @@ export async function purgeAccount(userId: string): Promise<void> {
 
   // Then every row pointing at the user, found from the database's own foreign keys (so a table
   // added later is covered too), then the user. One transaction: all of it or none of it.
-  await withFiles(keys, async tx => {
+  await deleteWithFiles(keys, async tx => {
     // First the note that stays (deletedAccounts.ts): did this account use the Trial, was it blocked — so neither
     // can be had again by deleting the account and signing up with the same email
     const [orders] = await tx<{ t: string | null }[]>`SELECT to_regclass('topup_orders')::text AS t`
@@ -227,20 +225,5 @@ export async function purgeAccount(userId: string): Promise<void> {
     // Sign-in codes are kept by email, not user id
     await tx`DELETE FROM verification_otps WHERE email = ${row.email}`
     await tx`DELETE FROM users WHERE id = ${userId}`
-  }, pro.later)
-  await deleteNoted(keys).catch(e => console.warn('[account] files left for later:', e instanceof Error ? e.message : e))
-}
-
-/** Every stored file under a folder, e.g. the images and logos a user added in the editor (best effort) */
-async function listR2Keys(prefix: string): Promise<string[]> {
-  const keys: string[] = []
-  let token: string | undefined
-  try {
-    do {
-      const page = await r2.send(new ListObjectsV2Command({ Bucket: R2_BUCKET, Prefix: prefix, ContinuationToken: token }))
-      for (const o of page.Contents ?? []) if (o.Key) keys.push(o.Key)
-      token = page.IsTruncated ? page.NextContinuationToken : undefined
-    } while (token)
-  } catch {}
-  return keys
+  })
 }
