@@ -198,6 +198,7 @@ export const REMOVE_REASONS = [
 function sourceName(info: AiBrollInfo) {
   // (its size, when not full screen: the worker's lib/aiBrollPlace.ts)
   const size = info.format === 'half' ? ' · half screen' : info.format === 'attached' ? ' · small, in a corner' : ''
+  if (info.source === 'ai video') return `AI video${size}`
   if (info.source === 'ai picture' || isAiAlt(info.alts[info.at])) return `AI picture${size}`
   if (info.source === 'library photo' || info.alts[info.at]?.kind === 'photo') return `${info.alts[info.at]?.provider === 'wikimedia' ? 'Real photo' : 'Stock photo'}${size}`
   return `Stock video${size}`

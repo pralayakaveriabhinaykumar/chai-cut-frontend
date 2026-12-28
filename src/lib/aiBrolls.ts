@@ -26,7 +26,7 @@ export interface AiBrollInfo {
   idea?: string; feeling?: string; why?: string; shot_kind?: string; options?: string[]; subject?: string
   /** Its size (the worker's lib/aiBrollPlace.ts): full (absent), half (a Split: the shot on top, the speaker below) or attached (a small corner picture, a video overlay) */
   format?: 'half' | 'attached'
-  source?: 'library video' | 'library photo' | 'ai picture'; prompt?: string
+  source?: 'library video' | 'library photo' | 'ai picture' | 'ai video'; prompt?: string
 }
 
 /**
@@ -97,7 +97,7 @@ export function cleanAiBroll(x: unknown): AiBrollInfo | null {
   }
 }
 
-const SOURCES = ['library video', 'library photo', 'ai picture'] as const
+const SOURCES = ['library video', 'library photo', 'ai picture', 'ai video'] as const
 /** An Agentic B-roll's why, made safe (only what is there) */
 function reasons(b: Record<string, unknown>): Partial<AiBrollInfo> {
   const out: Partial<AiBrollInfo> = {}
