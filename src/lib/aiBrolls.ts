@@ -24,6 +24,8 @@ export interface AiBrollInfo {
    *  what kind of shot (it decides the source), the options imagined and why this one — where it came from,
    *  and an AI picture's description */
   idea?: string; feeling?: string; why?: string; shot_kind?: string; options?: string[]; subject?: string
+  /** Its size (the worker's lib/aiBrollPlace.ts): full (absent), half (a Split: the shot on top, the speaker below) or attached (a small corner picture, a video overlay) */
+  format?: 'half' | 'attached'
   source?: 'library video' | 'library photo' | 'ai picture'; prompt?: string
 }
 
@@ -106,6 +108,7 @@ function reasons(b: Record<string, unknown>): Partial<AiBrollInfo> {
   const options = (Array.isArray(b.options) ? b.options : []).flatMap(o => (typeof o === 'string' && o.trim() ? [o.trim().slice(0, 200)] : [])).slice(0, 3)
   if (options.length) out.options = options
   if (SOURCES.includes(b.source as never)) out.source = b.source as AiBrollInfo['source']
+  if (b.format === 'half' || b.format === 'attached') out.format = b.format
   return out
 }
 

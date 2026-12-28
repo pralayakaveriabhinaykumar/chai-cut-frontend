@@ -6895,12 +6895,15 @@ export function EditorShell({
     setAiBusy(b.id)
     try {
       const info: AiBrollInfo = { ...b.info, kind: c.kind === 'photo' ? 'photo' : 'video', at: alt }
+      // (a small corner picture is a video overlay: any swap puts the new one in as a full-screen B-roll instead)
+      const corner = b.info.format === 'attached'
+      if (corner) delete info.format
       if (c.kind !== 'photo' && shot) {
         const videoId = isAiAlt(c) ? c.ref.slice(3) : await importStock(c)
         const box = useEditorStore.getState().segments.find(s => s.id === b.id)?.crop_boxes[0]
         if (box) updateBoxSource(b.id, box.id, videoId, 0)
         setAiBrolls({ ...aiBrollsRef.current, [b.id]: info })
-      } else if (c.kind === 'photo' && !shot) {
+      } else if (c.kind === 'photo' && !shot && !corner) {
         const res = await fetch('/api/stock/photos/reel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ref: c.ref }) })
         const data = await res.json().catch(() => ({}))
         if (!res.ok) throw new Error(data.error ?? 'Could not add that photo')

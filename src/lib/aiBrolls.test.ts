@@ -137,3 +137,12 @@ test('the AI label: put in once, after the text and before the photo credits; ta
   assert.ok(isAiPicture({ source: 'ai picture', alts: [], at: 0 }))
   assert.ok(!isAiPicture({ alts: [{ ref: 'pixabay:1' } as never], at: 0 }))
 })
+
+test('a shot\'s size is kept (half, attached); anything else is full', async () => {
+  const { cleanAiBrolls } = await import('./aiBrolls')
+  const base = { kind: 'video', start_ms: 4000, end_ms: 6500, said: 's', queries: ['q'], alts: [photo(1, 'x')], at: 0 }
+  const id = '11111111-1111-4111-8111-111111111111'
+  assert.equal(cleanAiBrolls({ [id]: { ...base, format: 'half' } })[id]?.format, 'half')
+  assert.equal(cleanAiBrolls({ [id]: { ...base, format: 'attached' } })[id]?.format, 'attached')
+  assert.equal(cleanAiBrolls({ [id]: { ...base, format: 'giant' } })[id]?.format, undefined)
+})
