@@ -14,6 +14,11 @@ const ALL: Step[] = [
   { id: 'read', match: /^Reading your (video|\d+ takes)|^Reading the words/, label: 'Reading your videos', note: 'Downloading every take and reading each word that is said', secs: s => 5 + 0.1 * s },
   { id: 'watch', match: /^Watching/, label: 'Watching the footage', note: 'The light, the framing and the energy of every take', secs: s => 12 + 0.1 * s },
   { id: 'change', match: /^Reading your change/, label: 'Reading your change', note: 'Working out exactly what to change, keeping the rest', secs: () => 20 },
+  // (a reel cut to music: worker src/jobs/montage_edit.ts)
+  { id: 'clips', match: /^Reading your clips/, label: 'Looking through your clips', note: 'What happens in every shot, and how well it is filmed', secs: s => 15 + 0.2 * s },
+  { id: 'best', match: /^Choosing the best moments/, label: 'Choosing the best moments', note: 'The song, the order and the big moment', secs: () => 60 },
+  { id: 'close', match: /^Looking closely/, label: 'Looking closely', note: 'Every chosen shot, picture by picture', secs: () => 40 },
+  { id: 'together', match: /^Putting it together/, label: 'Putting it together', note: 'Colours, titles, speed, sound and the final video', secs: () => 180 },
   { id: 'story', match: /^Picking the best parts/, label: 'Picking the best parts', note: 'The best take of every line, in the order you said them', secs: s => 8 + 0.1 * s },
   { id: 'cut', match: /^Cutting it together/, label: 'Cutting it together', note: 'Joining the pieces and trimming the pauses', secs: () => 8 },
   { id: 'apply', match: /^Applying your edits/, label: 'Putting in your edits', note: 'Exactly what you typed: captions, cards, B-roll, music, end card', secs: () => 5 },
@@ -31,6 +36,9 @@ const FLOWS: Record<'new' | 'change' | 'manual', string[]> = {
   change: ['read', 'change', 'cut', 'visuals', 'render'],
   manual: ['read', 'cut', 'apply', 'visuals', 'render'],
 }
+const REEL = ['read', 'clips', 'best', 'close', 'together'], REEL_CHANGE = ['change', 'best', 'close', 'together']
+/** The steps to show: a reel cut to music has its own, known once it has started one of them */
+export const flowOf = (flow: 'new' | 'change' | 'manual', seen: string[]) => seen.some(s => ['clips', 'best', 'close', 'together'].includes(s)) ? flow === 'change' ? REEL_CHANGE : REEL : FLOWS[flow]
 const byId = new Map(ALL.map(s => [s.id, s]))
 const order = new Map(ALL.map((s, i) => [s.id, i]))
 const stepOf = (text: string) => ALL.find(s => s.match.test(text))?.id ?? null
@@ -50,7 +58,7 @@ export function ProgressCard({ status, stage, history, createdAt, sourceS, flow,
   const src = Math.max(10, sourceS || 60)
   // the steps of this kind of edit, plus any step the edit really went through that the plan did not expect (in order)
   const seen = [...new Set(history.map(h => stepOf(h.text)).filter(Boolean) as string[])]
-  const ids = [...new Set([...FLOWS[flow], ...seen])].sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0))
+  const ids = [...new Set([...flowOf(flow, seen), ...seen])].sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0))
   const typical = (id: string) => byId.get(id)!.secs(src)
   const total = ids.reduce((a, id) => a + typical(id), 0)
   // where it is: the last step started (a step the edit skipped counts as done)

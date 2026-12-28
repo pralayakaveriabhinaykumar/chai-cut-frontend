@@ -1,12 +1,11 @@
-// ── Sub-edit in the editor: plan again from the clip's reading, in the browser ──
+// ── Sub-edit in the editor: a plan made on the server, laid into the clip here ──
 // Sub-edit (the iPhone app's engine, moved to the website) reads a clip once on the worker — faces, lips, voices,
-// hands, the crowd — and keeps the reading (its "cast") with the clip. Raj's planner (src/lib/subedit, a copy of the
-// iPhone's: scripts/sync-subedit.mjs) turns a cast and the person's choices into the edit in milliseconds, so every
-// choice in the editor's Sub-edit panel (components/editor/SubEditPanel.tsx) plans the clip again at once, here.
-//
-// This turns the plan into the editor's parts exactly as the worker does when it saves one (backend
-// src/jobs/subedit_clip.ts toClip / replaceable / fitAround — KEEP IN STEP), so a clip planned here and a clip planned
-// by the worker are the same:
+// hands, the crowd — and keeps the reading (its "cast") with the clip. Raj's planner turns a cast and the person's
+// choices into the edit. It runs on our server only (owner's rule, 27 Dec 2026: only the reader may run on a user's
+// device): every choice in the editor's Sub-edit panel (components/editor/SubEditPanel.tsx) is sent to
+// /api/clips/[clipId]/subedit/plan, which plans from the reading and answers with the finished parts
+// (server/services/subeditPlan.ts, made as the worker makes them). The reading never comes to the page, and nothing
+// here plans: this only lays a finished plan into the clip.
 //
 //   vertical → 'vertical'          one crop on the whole screen
 //   split    → 'split'             two equal rows, the talker on top
@@ -15,12 +14,15 @@
 //
 // Only the main video's own framing is replaced (its four layouts, not locked, not hidden); B-roll and videos on top,
 // photos, a frame with media in it (Screen + face cam), parts the person locked stay where they are, and the plan is
-// cut around them. The parts are laid in one step (Undo takes the whole plan back, with the choices that made it).
+// cut around them (backend src/jobs/subedit_clip.ts replaceable / fitAround — KEEP IN STEP). The parts are laid in one
+// step (Undo takes the whole plan back, with the choices that made it).
 
 import { create } from 'zustand'
-import { DEFAULT_OPTIONS, subEdit, type AutoReason, type Cast, type CheckReport, type PlanSection, type SubEditOptions, type ViewLayout } from '@/lib/subedit'
-import { simplify } from '@/lib/subedit/apply'
-import type { LayoutType, SegmentLocal } from '@chai-cut/shared'
+// (the browser may take only the planner's types and its two defaults: scripts/check-no-planner.mjs)
+import { CUTAWAY_MS, DEFAULT_OPTIONS } from '@/server/subedit/types'
+import type { AutoReason, CastPerson, CheckReport, ManualCutaway, SubEditOptions } from '@/server/subedit/types'
+import type { PlanKey, PlanPart, PlanResult, ReadingSummary, ShotHere, SubEditMark } from '@/lib/subeditPlan'
+import type { SegmentLocal } from '@chai-cut/shared'
 import { trimMap } from '@/lib/trims'
 import type { Range } from '@/lib/cuts'
 import type { SegmentRow } from './loadRows'
@@ -29,35 +31,11 @@ import type { KeyframeMap } from './store'
 import { toSourceState, toTimelineState, type TimedState } from './trimState'
 import { rowsToLocal } from './utils'
 
-export { DEFAULT_OPTIONS, type AutoReason, type Cast, type CheckReport, type SubEditOptions }
+export { CUTAWAY_MS, DEFAULT_OPTIONS }
+export type { AutoReason, CastPerson, CheckReport, PlanResult, ReadingSummary, ShotHere, SubEditMark, SubEditOptions }
 
-/** The reel Sub-edit plans for (the worker plans for the same: backend jobs/subedit_job.ts CANVAS) */
-export const CANVAS_AR = 9 / 16
-/** How far the thinned crop may stray from the planned one (fractions of the source): Raj's toReframe */
-const THIN_TOLERANCE = 0.0015
 /** A part shorter than this (ms) is joined to the one before (a rounding sliver, never a real shot) */
 const MIN_PART_MS = 40
-
-const LAYOUT_OF: Record<ViewLayout, LayoutType> = {
-  vertical: 'vertical',
-  split: 'split',
-  trio: 'trio',
-  wide: 'frame_blur_fill',
-}
-
-/** What a part is to Sub-edit (saved beside it: segments.subedit — backend subedit_clip.ts SubEditMark) */
-export interface SubEditMark {
-  people: number[]
-  around: number[]
-  /** Who each slot follows, top to bottom (null: the whole group, or nobody) */
-  slots: (number | null)[]
-  talker?: number | null
-  cutaway?: { who: number | null; auto?: AutoReason }
-  film?: boolean
-  whole?: 'title' | 'spread'
-  chosen?: boolean
-  srcStartMs: number
-}
 
 /** What Sub-edit keeps with the clip (clips.subedit): the person's choices and where the reading is */
 export interface SubEditSaved {
@@ -79,55 +57,10 @@ export function withDefaults(o: Partial<SubEditOptions> | null | undefined): Sub
   return { ...DEFAULT_OPTIONS, ...(o ?? {}) }
 }
 
-interface Kf { t_ms: number; x: number; y: number; w: number; h: number }
-interface Part { start_ms: number; end_ms: number; layout: LayoutType; slotKfs: Kf[][]; subedit: SubEditMark }
+type Kf = PlanKey
+type Part = PlanPart
 
 const r4 = (v: number) => Math.round(v * 10000) / 10000
-
-/**
- * The plan as parts in source clip time (0 = the clip's start in the video). clipStartMs / clipEndMs: the clip's
- * stretch of the video (the plan's times are the video's). End to end, in order, each at least MIN_PART_MS long.
- */
-export function toParts(sections: PlanSection[], cast: Cast, clipStartMs: number, clipEndMs: number): Part[] {
-  const length = Math.round(clipEndMs - clipStartMs)
-  const toClipMs = (src: number) => Math.min(length, Math.max(0, Math.round(src - clipStartMs)))
-  const parts: Part[] = []
-  for (const s of [...sections].sort((a, b) => a.startMs - b.startMs)) {
-    const start = toClipMs(s.startMs), end = toClipMs(s.endMs)
-    if (end <= start) continue
-    const times = cast.frames.slice(s.from, s.to + 1).map(f => f.t)
-    // Boxes top to bottom (then left to right): the slots' order on the editor's rows
-    const slots = s.slots.map((slot, k) => ({ slot, k })).sort((a, b) => a.slot.rect.y - b.slot.rect.y || a.slot.rect.x - b.slot.rect.x || a.k - b.k)
-    const slotKfs = slots.map(({ slot }) => {
-      const keys = slot.path.map((b, k) => ({ tMs: toClipMs(times[Math.min(k, times.length - 1)] ?? s.startMs), x: b.x, y: b.y, w: b.w, h: b.h }))
-      return simplify(keys, THIN_TOLERANCE).map(k => ({ t_ms: k.tMs, x: r4(k.x), y: r4(k.y), w: r4(k.w), h: r4(k.h) }))
-    })
-    const mark: SubEditMark = {
-      people: s.people, around: s.around, slots: slots.map(({ slot }) => slot.person), srcStartMs: Math.round(s.startMs),
-      ...(s.talker !== undefined ? { talker: s.talker } : {}),
-      ...(s.cutaway ? { cutaway: { who: s.cutaway.who, ...(s.cutaway.auto ? { auto: s.cutaway.auto } : {}) } } : {}),
-      ...(s.film ? { film: true } : {}),
-      ...(s.whole ? { whole: s.whole } : {}),
-      ...(s.chosen ? { chosen: true } : {}),
-    }
-    parts.push({ start_ms: start, end_ms: end, layout: LAYOUT_OF[s.layout], slotKfs, subedit: mark })
-  }
-  const out: Part[] = []
-  for (const p of parts) {
-    const prev = out[out.length - 1]
-    if (prev) p.start_ms = prev.end_ms
-    if (p.end_ms - p.start_ms < MIN_PART_MS) {
-      if (prev) prev.end_ms = Math.max(prev.end_ms, p.end_ms)
-      continue
-    }
-    out.push(p)
-  }
-  if (out.length) {
-    out[0].start_ms = 0
-    out[out.length - 1].end_ms = length
-  }
-  return out
-}
 
 /** The crop a slot shows at clip ms t: linear between keys, held before the first and after the last */
 function viewAt(kfs: Kf[], t: number): Kf {
@@ -175,8 +108,8 @@ export function replaceable(seg: SegmentLocal, mainVideoId: string | null): bool
   return seg.crop_boxes.every(b => (!b.source_video_id || b.source_video_id === mainVideoId) && !b.image_path)
 }
 
-/** Why the clip can't be planned again here (null: it can) */
-export function cantPlan(segments: SegmentLocal[], cast: Cast | null, range: Range): string | null {
+/** Why the clip can't be planned again here (null: it can). read: the stretch of the video its reading covers */
+export function cantPlan(segments: SegmentLocal[], cast: { startMs: number; endMs: number } | null, range: Range): string | null {
   if (!cast) return null
   // (a video put in between moves the clip's time away from the video's: the plan wouldn't line up)
   if (segments.some(s => s.video_offset_ms != null)) return 'This clip has a video put in between, so Sub-edit can’t plan it again here. Take that video out to use Sub-edit.'
@@ -192,8 +125,8 @@ export interface PlanInput {
   trims: Range[]
   range: Range
   mainVideoId: string | null
-  cast: Cast
-  options: SubEditOptions
+  /** The server's plan of the clip for the choices (planFor) */
+  plan: PlanResult
 }
 
 export interface Planned {
@@ -206,9 +139,9 @@ export interface Planned {
   laid: number
 }
 
-/** The clip planned again from its reading with these choices: the editor's new parts and views (timeline time) */
+/** The server's plan laid into the clip: the editor's new parts and views (timeline time) */
 export function planInto(input: PlanInput): Planned {
-  const { cast, options, mainVideoId, range } = input
+  const { plan, mainVideoId, range } = input
   const map = input.trims.length ? trimMap(input.trims, range[0], range[1]) : null
   const timed: TimedState = { segments: input.segments, keyframes: input.keyframes, overlays: [], textOverlays: [], audioTracks: [], transitions: [] }
   // (the plan is in the video's time: the parts as they are saved, with nothing removed)
@@ -217,8 +150,8 @@ export function planInto(input: PlanInput): Planned {
   const goneIds = new Set(gone.map(s => s.id))
   const kept = src.segments.filter(s => !goneIds.has(s.id) && !isShot(s, mainVideoId))
 
-  const { sections, report } = subEdit(cast, options, CANVAS_AR)
-  const fresh = fitAround(toParts(sections, cast, range[0], range[1]), kept)
+  const { report } = plan
+  const fresh = fitAround(plan.parts, kept)
 
   // As saved rows, through the path every loaded clip takes (utils.ts rowsToLocal), so the editor sees them as it
   // sees the worker's
@@ -262,4 +195,87 @@ export function framingKey(segments: SegmentLocal[], keyframes: KeyframeMap, mai
 /** Problems the checker couldn't repair */
 export function problemsLeft(r: CheckReport | null): number {
   return r ? Object.values(r.left).reduce((a, b) => a + b, 0) : 0
+}
+
+/** The shot at a moment of the video (source ms), from the plan's shots (as the planner's shotAt finds it) */
+export function shotIn(shots: readonly ShotHere[], srcMs: number): ShotHere | null {
+  if (!shots.length) return null
+  let k = 0
+  while (k + 1 < shots.length && shots[k + 1].startMs <= srcMs) k++
+  return shots[k]
+}
+
+// ── Asking the server ──
+
+/** The same choices always written the same way (the key plans are kept under) */
+function stable(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`
+  if (v && typeof v === 'object') return `{${Object.keys(v).filter(k => (v as Record<string, unknown>)[k] !== undefined).sort().map(k => `${JSON.stringify(k)}:${stable((v as Record<string, unknown>)[k])}`).join(',')}}`
+  return JSON.stringify(v)
+}
+const planKey = (clipId: string, range: Range, options: SubEditOptions) => `${clipId}|${Math.round(range[0])}|${Math.round(range[1])}|${stable(options)}`
+
+// Plans asked for while the editor is open, by clip, stretch and choices: a choice made again (Undo, back and forth)
+// needs no new request. The finished ones are kept apart so the panel can draw them at once.
+const PLANS_KEPT = 60
+const asking = new Map<string, Promise<PlanResult>>()
+const planned = new Map<string, PlanResult>()
+
+function keep(key: string, r: PlanResult) {
+  planned.delete(key); planned.set(key, r)
+  while (planned.size > PLANS_KEPT) planned.delete(planned.keys().next().value!)
+}
+
+/** A plan already made (null: not yet asked, or still on its way) */
+export function planMade(clipId: string, range: Range, options: SubEditOptions): PlanResult | null {
+  return planned.get(planKey(clipId, range, options)) ?? null
+}
+/** Keeps a plan as if the server had made it (the panel's tests) */
+export function keepPlan(clipId: string, range: Range, options: SubEditOptions, r: PlanResult) { keep(planKey(clipId, range, options), r) }
+
+async function post<T>(clipId: string, body: unknown): Promise<T> {
+  const res = await fetch(`/api/clips/${clipId}/subedit/plan`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store' })
+  const d = await res.json().catch(() => ({})) as T & { error?: string }
+  if (!res.ok) throw Object.assign(new Error(d.error ?? 'Sub-edit couldn’t plan this just now. Try again.'), { status: res.status })
+  return d
+}
+
+/** The server's plan of the clip [range: the video's ms] for these choices (asked once, then kept) */
+export function planFor(clipId: string, range: Range, options: SubEditOptions): Promise<PlanResult> {
+  const key = planKey(clipId, range, options)
+  const done = planned.get(key)
+  if (done) return Promise.resolve(done)
+  let p = asking.get(key)
+  if (!p) {
+    p = post<{ plans: PlanResult[] }>(clipId, { range, options: [options] }).then(d => { keep(key, d.plans[0]); return d.plans[0] })
+    p.finally(() => asking.delete(key)).catch(() => {})
+    asking.set(key, p)
+  }
+  return p
+}
+
+/**
+ * Plans asked for ahead (choices the person is likely to make next: the other footage styles, the other "talks for a
+ * long time"), in one request, so they are laid at once when chosen. Quiet: a failure only means asking later.
+ */
+export function planAhead(clipId: string, range: Range, options: SubEditOptions): void {
+  const next: SubEditOptions[] = []
+  for (const style of ['auto', 'film', 'podcast'] as const) if ((options.style ?? 'auto') !== style) next.push({ ...options, style })
+  next.push({ ...options, follow: options.follow === 'talking' ? 'people' : 'talking' })
+  const wanted = next.filter(o => { const k = planKey(clipId, range, o); return !planned.has(k) && !asking.has(k) })
+  if (!wanted.length) return
+  const p = post<{ plans: PlanResult[] }>(clipId, { range, options: wanted }).then(d => { wanted.forEach((o, i) => keep(planKey(clipId, range, o), d.plans[i])); return d.plans })
+  wanted.forEach((o, i) => {
+    const key = planKey(clipId, range, o)
+    const one = p.then(all => all[i])
+    one.finally(() => asking.delete(key)).catch(() => {})
+    asking.set(key, one)
+  })
+  p.catch(() => {})
+}
+
+/** A click on someone at a moment of the video (source ms), as a cutaway to them (null: not seen clearly there) */
+export async function cutawayFor(clipId: string, range: Range, options: SubEditOptions, person: number, atMs: number): Promise<ManualCutaway | null> {
+  const d = await post<{ cutaway: ManualCutaway | null }>(clipId, { range, options: [options], tap: { person, atMs } })
+  return d.cutaway ?? null
 }

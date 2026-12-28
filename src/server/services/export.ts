@@ -7,7 +7,7 @@ import { charge, ensureCreditsSchema, linkJob, release, RENDER_CANCELLED, type H
 // the worker queues the render once the new transcript is saved.
 export async function queueRender(userId: string, clipId: string, quality: RenderQuality = '1080p', retranscribe = false, removeFillers?: boolean) {
   const [row] = await sql`
-    SELECT c.id, c.status, c.start_ms, c.end_ms, v.storage_path, v.user_id
+    SELECT c.id, c.status, c.start_ms, c.end_ms, v.storage_path, v.user_id, v.status AS video_status
     FROM clips c JOIN videos v ON v.id = c.video_id
     WHERE c.id = ${clipId}
   `
@@ -15,6 +15,10 @@ export async function queueRender(userId: string, clipId: string, quality: Rende
   if (row.user_id !== userId) throw Object.assign(new Error('Forbidden'), { status: 403 })
   if (row.status === 'rendering') throw Object.assign(new Error('Already rendering'), { status: 409 })
   if (!row.storage_path) throw Object.assign(new Error('Video not ready (no storage path)'), { status: 400 })
+  // (spec 015, CLIPS_BEFORE_UPLOAD=on: clips made before the upload ended can't export until the file is in; off: never)
+  const early = await import('./clipsEarly')
+  if (early.exportWaitsForUpload({ status: row.video_status, storage_path: row.storage_path })) throw Object.assign(new Error(early.STILL_UPLOADING), { status: 409, expose: true })
+  await (await import('./spendLimits')).checkBeforePaidJob(userId, 'export')   // (spec 015: SPEND_LIMITS / SPEND_GUARD; off = nothing)
 
   // Credits: per started clip minute, up to 5 minutes (checked only when credits are on, so the site
   // behaves as before until then). Taken before anything changes, given back if the export cannot

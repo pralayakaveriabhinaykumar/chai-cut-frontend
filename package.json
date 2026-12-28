@@ -4,13 +4,15 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "prebuild": "node scripts/check-no-planner.mjs",
     "build": "next build",
     "start": "next start -p ${PORT:-3000}",
     "lint": "next lint",
     "type-check": "tsc --noEmit",
+    "check:migrations": "npx tsx scripts/check-migrations.ts",
     "test:clip-finder": "npx tsx --test src/server/services/clipFinder.test.ts",
     "test:auto-format": "npx tsx --test src/modules/editor/autoFormat.test.ts",
-    "test:subedit": "npx tsx --test src/lib/subedit/__tests__/*.test.ts src/modules/editor/subedit.test.ts src/components/editor/SubEditPanel.test.tsx",
+    "test:subedit": "node scripts/check-no-planner.mjs && npx tsx --test src/server/subedit/__tests__/*.test.ts src/server/services/subeditPlan.test.ts src/server/services/checkNoPlanner.test.ts src/modules/editor/subedit.test.ts src/components/editor/SubEditPanel.test.tsx",
     "sync-subedit": "node scripts/sync-subedit.mjs",
     "test:brand": "npx tsx --test src/lib/shared/brandKit.test.ts src/lib/brandWords.test.ts src/lib/shared/brandTeam.test.ts src/modules/brand/engine.test.ts src/modules/brand/endCard.test.ts src/modules/brand/bookends.test.ts src/modules/brand/kitHistory.test.ts",
     "test:credits": "npx tsx --test src/lib/credits.test.ts src/server/services/credits.test.ts src/server/services/creditsHooks.test.ts src/server/services/subjectsCredits.test.ts src/server/services/readingUsage.test.ts src/server/services/topup.test.ts src/lib/aiLimits.test.ts src/server/services/aiUsage.test.ts src/server/services/aiLimitsHooks.test.ts src/lib/planFeatures.test.ts src/server/services/grantsSummary.test.ts src/server/services/storage.test.ts src/server/services/expiry.test.ts src/lib/expiry.test.ts src/server/services/ledgerNotes.test.ts",
@@ -24,6 +26,8 @@
     "test:analytics": "npx tsx --test src/lib/analytics.test.ts",
     "test:editor-words": "npx tsx --test src/modules/editor/transcriptWindow.test.ts",
     "test:notices": "npx tsx --test src/lib/notices.test.ts src/server/services/notices.test.ts",
+    "test:pro-brief": "npx tsx --test src/server/services/proEditBrief.test.ts",
+    "test:voiceover": "npx tsx --test src/server/services/voiceoverUpload.test.ts",
     "test:gemini": "npx tsx --test src/lib/aiPrices.test.mts src/lib/geminiPriority.test.mts src/lib/geminiVertexModel.test.mts src/lib/geminiWif.test.mts src/lib/geminiUsage.test.ts src/lib/geminiKey.test.ts"
   },
   "dependencies": {
@@ -40,6 +44,7 @@
     "lenis": "^1.3.11",
     "lightningcss": "^1.33.0",
     "lucide-react": "^1.48.0",
+    "mp4box": "2.6.0",
     "next": "^16.4.6",
     "next-auth": "^5.0.0-beta.32",
     "pdf-lib": "^1.17.1",

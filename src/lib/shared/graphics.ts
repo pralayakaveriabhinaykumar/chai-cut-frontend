@@ -127,6 +127,7 @@ export function sceneForPreview(spec: GraphicScene): GraphicScene {
 
 /** A graphic's design by name, as the editor shows it ("Two cards", "Sticker") */
 export const GRAPHIC_NAMES: Record<string, string> = {
+  reel_title: 'Title', reel_end: 'End card', step_title: 'Step', custom: 'Animation',
   card_pair: 'Two cards', side_card: 'Side card', sticker: 'Sticker', meter: 'Meter', cta_bar: 'Call to action', chips: 'Chips',
   list: 'List', steps: 'Steps', counter: 'Counter', title: 'Title', lower_third: 'Name tag', bracket: 'Bracket', checklist: 'Checklist',
   app_pair: 'Two apps', app_row: 'Apps', product_card: 'Product card', type: 'Designed words', doodle: 'Doodle', quote: 'Quote',

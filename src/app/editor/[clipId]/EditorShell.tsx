@@ -97,6 +97,7 @@ import { startHistory, undo, redo, useHistory, editableSnapshot, sameEditable, t
 import { useGroupStore, cleanGroups, joinGroup, splitGroups, groupOf, type Groups } from '@/modules/editor/groups'
 import { usePlayerStore, liveTime, useLiveTimeMs } from '@/modules/player/store'
 import { trackPresentedFrame } from '@/modules/player/presentedFrame'
+import { useCopyPieces } from '@/modules/editor/useCopyPieces'
 import { useVideoSync } from '@/modules/player/useSync'
 import { useCaptionStore } from '@/modules/captions/store'
 import { hookTitleIn, hookTitleLines, type HookTitleScript } from '@/lib/shared/hookTitle'
@@ -137,6 +138,8 @@ import { AccountBanner } from '@/components/notices/AccountBanner'
 import { toast, dismissToast, showOnScreen, watchActivity } from '@/components/notices/store'
 import { TransitionsPanel, TRANSITION_DEFAULT_MS, TRANSITION_KINDS, playedTransitionMs, type TransitionJoin } from '@/components/editor/TransitionsPanel'
 import { transcriptWindowQuery } from '@/modules/editor/transcriptWindow'
+import { liveInterval } from '@/lib/useLiveUpdates'
+import { uploadFetch } from '@/lib/directUpload'
 import { AiBrollPanel, type AiBrollSuggestion, type AiBrollInClip } from '@/components/editor/AiBrollPanel'
 import { cleanAiBrolls, withAiBrolls, aiBrollCredits, brollView, isAiAlt, isAiPicture, hasAiLabel, withAiLabel, type AiBrollInfo } from '@/lib/aiBrolls'
 
@@ -788,7 +791,8 @@ export function EditorShell({
   // First-time tour: opens once the page has settled; the header's "?" replays it
   const [tourOpen, setTourOpen] = useState(false)
   useEffect(() => {
-    if (hasSeenEditorTour() || simple) return   // (Simple Pro mode: straight to the video — the "?" still plays it)
+    // (Simple Pro mode: straight to the video — the "?" still plays it; opened on a cover to adjust: the tour waits for the next clip)
+    if (hasSeenEditorTour() || simple || openTool === 'thumbnail') return
     const t = setTimeout(() => setTourOpen(true), 900)
     return () => clearTimeout(t)
   }, [])
@@ -1259,7 +1263,7 @@ export function EditorShell({
   async function uploadMusicFile(f: File): Promise<{ storage_path: string; url: string }> {
     const form = new FormData()
     form.append('file', f)
-    const res = await fetch('/api/audio/upload', { method: 'POST', body: form })
+    const res = await uploadFetch('/api/audio/upload', { method: 'POST', body: form })
     const data = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error(data.error ?? 'The song could not be uploaded')
     return data
@@ -1769,7 +1773,7 @@ export function EditorShell({
     const startedAt = renderStuckSince ?? Date.now()
     if (!renderStuckSince) setRenderStuckSince(startedAt)
     const tick = setInterval(() => setRenderElapsed(Math.floor((Date.now() - startedAt) / 1000)), 1000)
-    const poll = setInterval(async () => {
+    const poll = liveInterval(async () => {
       const res = await fetch(`/api/clips/${clip.id}/status`)
       if (!res.ok) return
       const data = await res.json()
@@ -1786,9 +1790,9 @@ export function EditorShell({
         // (a failed export gives its credits back: the card says how many — none when it was free or stopped)
         fetch(`/api/notices/refund?clip=${clip.id}`).then(r => (r.ok ? r.json() : null)).then(d => setExportRefund(d?.credits ?? 0)).catch(() => {})
       }
-      if (data.status !== 'rendering') clearInterval(poll)
+      if (data.status !== 'rendering') poll.stop()
     }, 3000)
-    return () => { clearInterval(poll); clearInterval(tick) }
+    return () => { poll.stop(); clearInterval(tick) }
   }, [clip.id, clipStatus])
 
   // ── Auto-save: trigger 2.5 s after any meaningful edit ───────────────────────
@@ -4860,6 +4864,14 @@ export function EditorShell({
     if (untouched) swap()
     else confirm({ title: 'Replace your edited title?', body: 'The title goes back to the hook\u2019s own words in this script. Your edits to it will be lost.', confirmLabel: 'Replace', tone: 'warning' }, swap)
   }
+  /** "Start later" (the Hook panel): the clip's slow start taken off, one undo step like any cut; false when nothing changed */
+  function startClipLater(cutMs: number): boolean {
+    if (hookInClip() || cutMs >= clipLengthMs) return false
+    const before = useEditorStore.getState()
+    removePart(0, cutMs)
+    const after = useEditorStore.getState()
+    return after.trims !== before.trims || after.segments !== before.segments
+  }
   function removeHook() {
     const was = hookInClip()
     if (was) removeInsert(was.id)
@@ -5809,6 +5821,9 @@ export function EditorShell({
     fetch(`/api/videos/${mainVideoId}/proxy`, { method: 'POST' }).catch(() => {})
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Spec 015: the editing copy in pieces (NEXT_PUBLIC_COPY_MODE=range only; unset = nothing happens)
+  useCopyPieces({ videoRef, videoId: mainVideoId, clipStartMs: rawClip.start_ms, clipEndMs: rawClip.end_ms, durationMs: videoDurationMs })
+
   // Borrowed reaction slots look ahead through the parts to start each one on time
   const trackBorrowed = borrowed.track
   useEffect(() => { trackBorrowed(playParts) }, [playParts, trackBorrowed])
@@ -6130,7 +6145,7 @@ export function EditorShell({
   async function uploadPhotoFile(file: File): Promise<{ storage_path: string; preview_url: string }> {
     const form = new FormData()
     form.append('file', file)
-    const res = await fetch('/api/overlays/upload', { method: 'POST', body: form })
+    const res = await uploadFetch('/api/overlays/upload', { method: 'POST', body: form })
     const data = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error(data.error ?? 'Could not upload the photo')
     return data
@@ -9220,7 +9235,7 @@ export function EditorShell({
             {tool === 'hook' && hooksOn && (
               <HookPanel clipId={clip.id} clipMs={rawClip.end_ms - rawClip.start_ms} inClipVideoId={hookInClipVideoId}
                 onCreditsChanged={refreshCredits}
-                onReady={hooksReady} onUse={putHookFirst} onRemove={removeHook} beforeMake={saveBeforeHook}
+                onReady={hooksReady} onUse={putHookFirst} onRemove={removeHook} onStartLater={startClipLater} beforeMake={saveBeforeHook}
                 titleScript={hookTitleScript} onTitleScript={changeHookTitleScript}
                 captionsBusy={transcribing || retranscribing} noCaptions={!clipHasWords(words)}
                 freePlan={isFreePlan} balance={credits ? credits.balance : null} captionPrice={credits ? captionQuote().credits : null}

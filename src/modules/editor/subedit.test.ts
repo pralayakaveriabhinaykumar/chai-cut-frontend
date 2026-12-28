@@ -1,18 +1,19 @@
-// Sub-edit planned again in the editor (subedit.ts): the plan replaces the main video's own framing and nothing else.
+// Sub-edit's plan laid in the editor (subedit.ts): the server's plan replaces the main video's own framing and nothing else.
 // Run: npx tsx --test src/modules/editor/subedit.test.ts
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { SegmentLocal } from '@chai-cut/shared'
-import type { Cast } from '@/lib/subedit'
-import { DEFAULT_OPTIONS, cantPlan, framingKey, planInto, replaceable, toParts, withDefaults, type SubEditMark } from './subedit'
-import { subEdit } from '@/lib/subedit'
+import type { Cast, SubEditOptions } from '@/server/subedit/types'
+import { DEFAULT_OPTIONS, cantPlan, framingKey, planInto, replaceable, shotIn, withDefaults, type SubEditMark } from './subedit'
+import { subEdit } from '@/server/subedit'
+import { planClip, toParts } from '@/server/services/subeditPlan'
 import type { KeyframeMap } from './store'
 
 const MAIN = 'main-video'
 // Raj's recorded test reading (0–40 s of a two-person conversation, 5 people found)
-const cast = JSON.parse(readFileSync(join(process.cwd(), 'src/lib/subedit/__tests__/scene-cast.json'), 'utf8')) as Cast
+const cast = JSON.parse(readFileSync(join(process.cwd(), 'src/server/subedit/__tests__/scene-cast.json'), 'utf8')) as Cast
 const LEN = 40000
 
 const section = (id: string, a: number, b: number, over: Partial<SegmentLocal> = {}): SegmentLocal => ({
@@ -25,9 +26,12 @@ const broll = (id: string, a: number, b: number): SegmentLocal => ({
   crop_boxes: [{ id: `${id}-b`, slot_index: 0, source_video_id: 'stock-video', source_offset_ms: 0, keyframes: [{ t_ms: a, x: 0, y: 0, w: 1, h: 1 }] }],
 } as SegmentLocal)
 const kfsOf = (segs: SegmentLocal[]): KeyframeMap => Object.fromEntries(segs.flatMap(s => s.crop_boxes.map(b => [b.id, b.keyframes.map(k => ({ id: `${b.id}-${k.t_ms}`, box_id: b.id, ...k }))])))
-const plan = (segments: SegmentLocal[], extra: Partial<Parameters<typeof planInto>[0]> = {}) => planInto({
-  segments, keyframes: kfsOf(segments), trims: [], range: [0, LEN], mainVideoId: MAIN, cast, options: withDefaults({}), ...extra,
-})
+// (the server's plan, as the route makes it: server/services/subeditPlan.ts planClip)
+const serverPlan = (options: SubEditOptions = withDefaults({}), range: [number, number] = [0, LEN]) => planClip(cast, options, range)
+const plan = (segments: SegmentLocal[], extra: Partial<Parameters<typeof planInto>[0]> & { options?: SubEditOptions } = {}) => {
+  const { options, ...rest } = extra
+  return planInto({ segments, keyframes: kfsOf(segments), trims: [], range: [0, LEN], mainVideoId: MAIN, plan: serverPlan(options), ...rest })
+}
 const mainRow = (segs: SegmentLocal[]) => segs.filter(s => !s.crop_boxes.some(b => b.source_video_id === 'stock-video')).sort((a, b) => a.start_ms - b.start_ms)
 
 test('the plan covers the clip end to end, each part with its views and what it is to Sub-edit', () => {
@@ -85,7 +89,7 @@ test('with part of the clip removed, the plan lands on the timeline as it plays'
 
 test('planning again with the same choices gives the same framing (so it is not taken for changes by hand)', () => {
   const first = plan([section('a', 0, LEN)])
-  const again = planInto({ segments: first.segments, keyframes: first.keyframes, trims: [], range: [0, LEN], mainVideoId: MAIN, cast, options: withDefaults({}) })
+  const again = planInto({ segments: first.segments, keyframes: first.keyframes, trims: [], range: [0, LEN], mainVideoId: MAIN, plan: serverPlan() })
   assert.equal(framingKey(again.segments, again.keyframes, MAIN), framingKey(first.segments, first.keyframes, MAIN))
   // A view moved by hand is a change
   const moved = { ...first.keyframes }
@@ -108,4 +112,14 @@ test('what Sub-edit may replace, and when it can’t plan here', () => {
   assert.equal(cantPlan([section('a', 0, LEN)], cast, [0, LEN]), null)
   assert.match(cantPlan([section('a', 0, LEN)], cast, [0, 45000]) ?? '', /moved since it was read/)
   assert.match(cantPlan([section('a', 0, LEN, { video_offset_ms: 2000 })], cast, [0, LEN]) ?? '', /put in between/)
+})
+
+test('the shot under the playhead, from the plan’s shots (as the planner finds it)', () => {
+  const { shots } = serverPlan()
+  assert.ok(shots.length > 1)
+  assert.equal(shotIn(shots, -5000), shots[0], 'before the first shot: the first')
+  assert.equal(shotIn(shots, shots[1].startMs), shots[1])
+  assert.equal(shotIn(shots, shots[1].startMs - 1), shots[0])
+  assert.equal(shotIn(shots, 10 ** 9), shots[shots.length - 1], 'after the end: the last')
+  assert.equal(shotIn([], 1000), null)
 })

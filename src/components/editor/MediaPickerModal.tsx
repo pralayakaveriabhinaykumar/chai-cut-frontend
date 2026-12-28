@@ -6,6 +6,7 @@ import { ACCEPTED_VIDEO_EXTENSIONS } from '@chai-cut/shared'
 import { useVideoUpload } from '@/modules/upload/useVideoUpload'
 import { VideoPartChooser, type VideoPart } from './VideoPartChooser'
 import { PhotoCropper, bakePhoto, NO_PHOTO_EDIT, type PhotoEdit } from './PhotoCropper'
+import { uploadFetch } from '@/lib/directUpload'
 
 interface Props {
   clipId: string
@@ -110,7 +111,7 @@ export function MediaPickerModal({ clipId, atMs, onInsertVideo, onInsertImage, o
       const form = new FormData()
       // (a GIF goes in as it is: cropping it would stop it moving)
       form.append('file', imageFile.type === 'image/gif' ? imageFile : await bakePhoto(imageFile, imageEdit))
-      const res = await fetch('/api/overlays/upload', { method: 'POST', body: form })
+      const res = await uploadFetch('/api/overlays/upload', { method: 'POST', body: form })
       if (!res.ok) throw new Error((await res.json()).error ?? 'Upload failed')
       const { storage_path, preview_url } = await res.json()
       onInsertImage(storage_path, preview_url ?? '')

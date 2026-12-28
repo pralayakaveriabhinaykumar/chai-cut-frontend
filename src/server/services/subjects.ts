@@ -3,6 +3,9 @@ import sql from '@/lib/db'
 import { creditsMode, subjectsCredits, subjectsNewMs } from '@/lib/credits'
 import { hasColumn } from './clips'
 import { charge, ensureCreditsSchema, linkJob, sweep } from './credits'
+import { summaryOf } from './subeditPlan'
+import type { ReadingSummary } from '@/lib/subeditPlan'
+import type { Cast } from '@/server/subedit/types'
 
 // ── Subjects: people marked in a clip and followed through it ─────────────────
 // The editor's Subjects tool. The user marks a person (a click on them at a moment of the source
@@ -491,33 +494,57 @@ export async function startSubEdit(userId: string, clipId: string, body: { pay?:
 
 // ── Sub-edit's reading, for the editor's Sub-edit panel ──────────────────────
 // The worker keeps each Sub-edit's reading of the clip (its "cast": who is where, frame by frame, who talks) in
-// storage, and where it is in clips.subedit with the person's choices. The editor plans again from it in the browser
-// (modules/editor/subedit.ts), so a choice there takes a moment, not another reading.
+// storage, and where it is in clips.subedit with the person's choices. The planner runs on our server only (owner's
+// rule, 27 Dec 2026): the editor gets who is in the reading (subEditReading) and asks the server to plan
+// (subeditPlan.ts, the route /api/clips/[clipId]/subedit/plan); the reading itself never goes to the page.
+
+type SavedSubEdit = { options?: Record<string, unknown>; cast?: string; reader?: number; plannedAt?: string } | null
 
 export interface SubEditReading {
   /** clips.subedit: the choices, where the reading is, the reader that made it (null: never Sub-edited) */
-  saved: { options?: Record<string, unknown>; cast?: string; reader?: number; plannedAt?: string } | null
-  /** The reading itself (null: none kept, or it can't be read) */
-  cast: unknown | null
+  saved: SavedSubEdit
+  /** Who is in the reading and the stretch of the video it covers (null: none kept, or it can't be read) */
+  read: ReadingSummary | null
 }
 
-/** The clip's Sub-edit choices and its reading */
-export async function subEditReading(userId: string, clipId: string): Promise<SubEditReading> {
-  await ownClip(userId, clipId)
-  if (!(await hasColumn('clips', 'subedit'))) return { saved: null, cast: null }
-  const [row] = await sql<{ subedit: SubEditReading['saved'] }[]>`SELECT subedit FROM clips WHERE id = ${clipId}`
-  const saved = row?.subedit ?? null
-  // (only this clip's own reading: the worker writes it at subedit/<clip id>/)
-  const key = typeof saved?.cast === 'string' && saved.cast.startsWith(`subedit/${clipId}/`) ? saved.cast : null
-  if (!key) return { saved, cast: null }
+// The readings planned from lately, kept in this server's memory (a change of choice must not fetch the reading from
+// storage again): by the reading's own key, which is new for each reading, so a kept one is never out of date
+const CAST_CACHE = 24
+const casts = new Map<string, Cast>()
+
+async function castAt(key: string): Promise<Cast | null> {
+  const kept = casts.get(key)
+  if (kept) { casts.delete(key); casts.set(key, kept); return kept }
   try {
     const { GetObjectCommand } = await import('@aws-sdk/client-s3')
     const { r2, R2_BUCKET } = await import('@/lib/r2')
     const got = await r2.send(new GetObjectCommand({ Bucket: R2_BUCKET, Key: key }))
     const text = await got.Body?.transformToString('utf-8')
-    return { saved, cast: text ? JSON.parse(text) : null }
+    if (!text) return null
+    const cast = JSON.parse(text) as Cast
+    if (!cast || !Array.isArray(cast.frames) || !Array.isArray(cast.people)) return null
+    casts.set(key, cast)
+    while (casts.size > CAST_CACHE) casts.delete(casts.keys().next().value!)
+    return cast
   } catch (e) {
     console.warn('[subedit] reading not loaded:', e instanceof Error ? e.message : e)
-    return { saved, cast: null }
+    return null
   }
+}
+
+/** The clip's Sub-edit choices and its reading (server only: the planner's input) */
+export async function subEditCast(userId: string, clipId: string): Promise<{ saved: SavedSubEdit; cast: Cast | null }> {
+  await ownClip(userId, clipId)
+  if (!(await hasColumn('clips', 'subedit'))) return { saved: null, cast: null }
+  const [row] = await sql<{ subedit: SavedSubEdit }[]>`SELECT subedit FROM clips WHERE id = ${clipId}`
+  const saved = row?.subedit ?? null
+  // (only this clip's own reading: the worker writes it at subedit/<clip id>/)
+  const key = typeof saved?.cast === 'string' && saved.cast.startsWith(`subedit/${clipId}/`) ? saved.cast : null
+  return { saved, cast: key ? await castAt(key) : null }
+}
+
+/** The clip's Sub-edit choices and who is in its reading (what the editor's panel shows) */
+export async function subEditReading(userId: string, clipId: string): Promise<SubEditReading> {
+  const { saved, cast } = await subEditCast(userId, clipId)
+  return { saved, read: cast ? summaryOf(cast) : null }
 }

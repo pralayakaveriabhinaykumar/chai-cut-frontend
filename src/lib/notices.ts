@@ -182,6 +182,8 @@ export interface FinishedJob {
   made: number | null
   /** Credits given back for it (a failed job, or the clips a run didn't make); 0: none */
   refunded: number
+  /** A reading that failed only because the video has no sound: there are no words to read in it */
+  noSound?: boolean
 }
 
 export interface FinishedNote {
@@ -235,6 +237,9 @@ export function finishedNote(j: FinishedJob): FinishedNote {
     ? { tone: 'ok', text: `${clip} is exported`, action: j.clipId ? { label: 'Download', href: `/api/clips/${j.clipId}/download` } : { label: 'Open', href: board }, title: 'Your reel is ready', body: `${clip} is ready to download.` }
     : { tone: 'error', text: `${clip} didn’t export${back(j.refunded)}`, action: j.clipId ? { label: 'Try again', href: `/editor/${j.clipId}` } : null, title: 'An export didn’t finish', body: `${clip}: open it to try again.` }
 }
+
+/** Pro Edit goes by the pictures too: a clip with no sound is as good as any there, and nothing about it failed */
+export const fineInProEdit = (j: FinishedJob, path: string): boolean => j.kind === 'reading' && !j.ok && !!j.noSound && /^\/pro-edit(\/|$)/.test(path)
 
 /** What a page shows already, so a finished job about it isn't toasted on top (the editor's own export, the board's video) */
 export interface OnScreen { videoIds: string[]; clipIds: string[] }

@@ -6,7 +6,8 @@ import { apiError } from '@/lib/api-error'
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
-// The editor's Sub-edit panel: the clip's Sub-edit choices and its reading (the worker's), to plan again from
+// The editor's Sub-edit panel: the clip's Sub-edit choices and who is in its reading (the reading itself stays on the
+// server: the panel asks ./plan to plan)
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ clipId: string }> }) {
   const user = await requireUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })

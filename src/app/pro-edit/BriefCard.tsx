@@ -1,0 +1,94 @@
+'use client'
+
+// What the worker saw in the clips, the edit it would make, and at most three questions. The edit starts with the button:
+// as proposed, or with what was tapped. The defaults are already in the proposal, so nothing has to be answered.
+import { useState } from 'react'
+import type { ChatBrief } from '@/server/services/proEditChat'
+
+export function BriefCard({ chatId, brief, onStarted }: { chatId: string; brief: ChatBrief | null; onStarted: () => void }) {
+  const [choices, setChoices] = useState<Record<string, number>>({})
+  const [fixes, setFixes] = useState<Record<string, string>>({})
+  const [names, setNames] = useState<Record<string, string>>({})
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const touched = Object.keys(choices).length + Object.keys(fixes).length > 0
+
+  async function go() {
+    setSending(true); setError(null)
+    const body = { choices, names, fixes: Object.entries(fixes).map(([shot, value]) => ({ shot, value, field: brief?.seen.find(s => s.shot === shot)?.doubt?.field })) }
+    const res = await fetch(`/api/pro-edit/${chatId}/brief`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null)
+    if (res?.ok) { onStarted(); return }
+    setError((await res?.json().catch(() => null))?.error ?? 'Could not start. Try again.'); setSending(false)
+  }
+  const button = (label: string) => (
+    <div className="br-go">
+      <button type="button" className="pe-btn pe-btn--main" disabled={sending} onClick={go} data-brief-go>{sending ? 'Starting…' : label}</button>
+      {error && <span className="pe-failed" role="alert">{error}</span>}
+    </div>
+  )
+  if (!brief) return <><p className="pe-reply">I couldn’t look through your clips first. I can still make the edit from what you typed.</p>{button('Make the edit')}</>
+
+  return (
+    <div className="br">
+      <p className="pe-reply">{brief.understood}</p>
+      {brief.seen.length > 0 && (
+        <section aria-label="What I saw">
+          <h2>What I saw</h2>
+          <ul className="br-seen">
+            {brief.seen.map(s => (
+              <li key={s.shot}>
+                {s.url ? <img src={s.url} alt="" loading="lazy" /> : <span className="br-nopic" />}
+                <p>{s.line}</p>
+                {s.doubt && (
+                  <div className="br-doubt" role="group" aria-label={`Not sure about: ${s.line}`}>
+                    <span>{s.doubt.field === 'place' ? 'Not sure where this is' : 'Not sure what happens here'}</span>
+                    {[s.doubt.is, ...s.doubt.near].map(v => (
+                      <button key={v} type="button" aria-pressed={fixes[s.shot] === v} onClick={() => setFixes(f => ({ ...f, [s.shot]: v }))}>{v}</button>
+                    ))}
+                    <select aria-label="Something else" value={fixes[s.shot] && ![s.doubt.is, ...s.doubt.near].includes(fixes[s.shot]) ? fixes[s.shot] : ''}
+                      onChange={e => { const v = e.target.value; if (v) setFixes(f => ({ ...f, [s.shot]: v })) }}>
+                      <option value="">Something else</option>
+                      {s.doubt.options.filter(v => v !== s.doubt!.is && !s.doubt!.near.includes(v)).map(v => <option key={v} value={v}>{v}</option>)}
+                    </select>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+          {brief.more_shots > 0 && <p className="pe-meta">and {brief.more_shots} more {brief.more_shots === 1 ? 'shot' : 'shots'}</p>}
+          {brief.notes.map(n => <p key={n} className="br-note">{n}</p>)}
+        </section>
+      )}
+      {brief.says.length > 0 && <section aria-label="The edit I’d make">
+        <h2>The edit I’d make</h2>
+        <dl className="br-plan">{brief.says.map(s => <div key={s.label}><dt>{s.label}</dt><dd>{s.text}</dd></div>)}</dl>
+      </section>}
+      {brief.questions.map(q => (
+        <fieldset key={q.id} className="br-q" data-brief-question={q.id}>
+          <legend>{q.ask}</legend>
+          {q.why && <p>{q.why}</p>}
+          <div className="br-choices">
+            {q.choices.map((c, i) => {
+              const on = (choices[q.id] ?? q.guess) === i
+              return (
+                <div key={i} className={`br-choice${on ? ' br-choice--on' : ''}`}>
+                  <label>
+                    <input type="radio" name={q.id} checked={on} onClick={() => setChoices(v => ({ ...v, [q.id]: i }))} onChange={() => setChoices(v => ({ ...v, [q.id]: i }))} />
+                    {c.person && c.url && <img src={c.url} alt="" />}
+                    <span>{c.say}{i === q.guess && <em>my pick</em>}{c.does && <small>{c.does}</small>}</span>
+                  </label>
+                  {c.song_url && <audio controls preload="none" src={c.song_url} aria-label={`Listen to ${c.say}`} onPlay={e => { document.querySelectorAll('.br audio').forEach(a => { if (a !== e.currentTarget) (a as HTMLAudioElement).pause() }) }} />}
+                  {c.person && on && choices[q.id] === i && (
+                    <input className="br-name" maxLength={40} placeholder="Their name (optional)" aria-label="Their name, so I know them next time" value={names[c.person] ?? ''}
+                      onChange={e => setNames(v => ({ ...v, [c.person!]: e.target.value }))} />
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </fieldset>
+      ))}
+      {button(touched || !brief.says.length ? 'Make the edit' : 'Go with your plan')}
+    </div>
+  )
+}

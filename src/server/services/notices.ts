@@ -4,6 +4,7 @@ import { creditsMode } from '@/lib/credits'
 import { RENEWAL_FAILED_DAYS, type AccountFacts, type FinishedJob } from '@/lib/notices'
 import { getUserPlan } from './quota'
 import { ensureBillingSchema } from './billingSchema'
+import { proBriefOn } from './proEdit'
 
 // Alerts and notifications (user, 2026-11-26): the facts behind the account banners, the user's work that
 // finished since the page last looked, and the credits a job gave back. The words are made in lib/notices.ts.
@@ -107,7 +108,9 @@ export async function activity(userId: string, since: Date | null, opts: { lookb
       const ok = r.status === 'done' && r.video_status === 'ready'
       // (done but not ready: waiting on the person, e.g. a Drive import's credits OK; or still going on)
       if (r.status === 'done' && !ok && r.video_status !== 'failed') continue
-      finished.push({ ...base(r), kind: 'reading', ok, raw: r })
+      const noSound = proBriefOn() && !ok && /has no sound/i.test(r.error ?? '')
+      if (noSound && await inProEdit(userId, r.video_id)) continue
+      finished.push({ ...base(r), kind: 'reading', ok, ...(noSound ? { noSound } : {}), raw: r })
     } else if (r.type === 'ai_edit') {
       // (the run's own state: its job can be done while it waits on "found fewer: make these?")
       if (r.run_status !== 'done' && r.run_status !== 'failed') continue
@@ -128,6 +131,12 @@ export async function activity(userId: string, since: Date | null, opts: { lookb
     }
   }
   return { cursor: now.toISOString(), running, finished: finished.map(({ raw: _raw, ...f }) => f) }
+}
+
+/** A Pro edit is made from it: that reads its pictures, and the words it has none of are not missed (no table yet: none is) */
+async function inProEdit(userId: string, videoId: string): Promise<boolean> {
+  const [hit] = await sql`SELECT 1 FROM pro_edit_jobs WHERE user_id = ${userId} AND (video_id = ${videoId} OR video_ids @> ${sql.json([videoId])}) LIMIT 1`.catch(e => { if ((e as { code?: string }).code === '42P01') return []; throw e })
+  return !!hit
 }
 
 function base(r: ActivityRow): FinishedJob {

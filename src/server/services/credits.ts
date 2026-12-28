@@ -24,7 +24,7 @@ export interface Hold { id: string; amount: number }
  */
 export const RENDER_CANCELLED = 'Cancelled by the user'
 export interface ReserveArgs {
-  amount: number; refType: 'transcribe' | 'caption' | 'render' | 'search' | 'ai_clips' | 'ask_ai' | 'rewrite' | 'subjects' | 'reading' | 'hook'; refId?: string; jobId?: string | null
+  amount: number; refType: 'transcribe' | 'caption' | 'render' | 'search' | 'ai_clips' | 'ask_ai' | 'rewrite' | 'subjects' | 'reading' | 'hook' | 'reel'; refId?: string; jobId?: string | null
   /** The action in a few words, for the credit history ("Searched “funny moments”", "5 clips", "2 min") */
   note?: string | null
 }
@@ -251,7 +251,9 @@ export async function sweep(userId?: string): Promise<void> {
 /** What became of a hook's hold: its clip_hooks row's status ('gone': no row, the clip was deleted while it was made) */
 async function hookOutcome(holdId: string): Promise<string | null> {
   try {
-    const [row] = await sql<{ status: string }[]>`SELECT status FROM clip_hooks WHERE hold_id = ${holdId}`
+    // ("start later" is advice, no hook was made: nothing is taken)
+    const [row] = await sql<{ status: string }[]>`
+      SELECT CASE WHEN status = 'ready' AND style = 'start_later' THEN 'none' ELSE status END AS status FROM clip_hooks WHERE hold_id = ${holdId}`
     return row?.status ?? 'gone'
   } catch {
     return null // (no clip_hooks table yet: wait, the stale rule still gives them back)

@@ -14,6 +14,9 @@ import { ClipPlayer } from '@/components/clips/ClipPlayer'
 import { useLocalVideo, useLocalVideoProgress } from '@/modules/clips/localVideo'
 import { PostText } from '@/components/clips/PostText'
 import { FilterChip } from '@/components/ui/filter-chip'
+import { EarlyMoments, type EarlyMomentView } from '@/components/clips/EarlyMoments'
+import { useEarlyExport } from '@/modules/clips/useEarlyExport'
+import { liveInterval } from '@/lib/useLiveUpdates'
 
 export interface GalleryClip {
   id: string; title: string | null; start_ms: number; end_ms: number; status: string
@@ -35,7 +38,7 @@ const ACCENT = '#c8ff00'
  * AI edits: every clip "Make my clips" made from the video, a section per run (newest first), each
  * playable in 9:16 here; Edit opens the editor, Export renders one
  */
-export function ClipsGallery({ video, videoUrl, videoKey = null, needsProxy, stockUrls, job, clips: initial }: {
+export function ClipsGallery({ video, videoUrl, videoKey = null, needsProxy, stockUrls, job, clips: initial, early = null, upload }: {
   video: { id: string; title: string | null }
   videoUrl: string
   /** Names the video file across visits (its storage path): the clip board's downloaded copy is the same one */
@@ -45,6 +48,9 @@ export function ClipsGallery({ video, videoUrl, videoKey = null, needsProxy, sto
   stockUrls: Record<string, string>
   job: { status: string; error: string | null } | null
   clips: GalleryClip[]
+  /** Spec 015 (CLIPS_BEFORE_UPLOAD on): the moments the run found while the video uploads; and the upload, for Export */
+  early?: { moments: EarlyMomentView[] } | null
+  upload?: { storageKey: string | null; fileIn: boolean }
 }) {
   // (the loader shown when a clip is opened has the mascot: its picture is fetched now)
   preloadMascot()
@@ -64,6 +70,7 @@ export function ClipsGallery({ video, videoUrl, videoKey = null, needsProxy, sto
   const playUrl = useLocalVideo(videoUrl, videoKey, { download: false })
   const copyProgress = useLocalVideoProgress(videoKey || videoUrl)
   const [exportError, setExportError] = useState<string | null>(null)
+  const earlyExport = useEarlyExport(upload)
   const running =job?.status === 'queued' || job?.status === 'running'
   // One section per Make my clips run, newest first (clips arrive in that order)
   const batches = clips.reduce<Array<{ id: string; at: string; clips: GalleryClip[] }>>((acc, c) => {
@@ -107,18 +114,18 @@ export function ClipsGallery({ video, videoUrl, videoKey = null, needsProxy, sto
   // While the AI is still making clips, or clips are exporting, check every 3 s
   useEffect(() => {
     if (!running && !exporting) return
-    const t = setInterval(async () => {
+    const t = liveInterval(async () => {
       const res = await fetch(`/api/videos/${video.id}/auto-clips`).catch(() => null)
       if (!res?.ok) return
       const data = await res.json() as { job: { status: string } | null; clips: Array<{ id: string; status: string; output_url: string | null }> }
-      if (running && data.job?.status !== job?.status) { router.refresh(); return }
+      if (running && (data.job?.status !== job?.status || ((data as { early?: { moments?: unknown[] } }).early?.moments?.length ?? 0) !== (early?.moments.length ?? 0))) { router.refresh(); return }
       setClips(cs => cs.map(c => {
         const u = data.clips.find(x => x.id === c.id)
         return u ? { ...c, status: u.status, output_url: u.output_url } : c
       }))
     }, 3000)
-    return () => clearInterval(t)
-  }, [running, exporting, video.id, job?.status, router])
+    return () => t.stop()
+  }, [running, exporting, video.id, job?.status, router, early?.moments.length])
 
   // Download: AI's clips are edits, not files yet, so the first Download exports the clip and the
   // file saves by itself once it's ready
@@ -141,7 +148,8 @@ export function ClipsGallery({ video, videoUrl, videoKey = null, needsProxy, sto
     setWantDl(w => w.some(id => clips.some(c => c.id === id && c.status === 'failed')) ? w.filter(id => !clips.some(c => c.id === id && c.status === 'failed')) : w)
   }, [clips])
 
-  async function exportClip(id: string) {
+  async function exportClip(id: string, held = false) {
+    if (!held && earlyExport.hold(id, () => void exportClip(id, true))) return
     setWantDl(w => w.includes(id) ? w : [...w, id])
     setExportError(null)
     const res = await fetch('/api/export', {
@@ -231,6 +239,7 @@ export function ClipsGallery({ video, videoUrl, videoKey = null, needsProxy, sto
             </div>
           </div>
         )}
+        {early && <EarlyMoments storageKey={upload?.storageKey ?? null} fileIn={upload?.fileIn ?? false} serverUrl={playUrl || null} moments={early.moments} />}
         {job?.status === 'failed' && job.error === 'Cancelled by you' && (
           <div className="ag-banner" role="status">You stopped the last run{clips.length ? '. The clips it made are below.' : '.'}</div>
         )}
@@ -345,12 +354,12 @@ export function ClipsGallery({ video, videoUrl, videoKey = null, needsProxy, sto
                         Download
                       </a>
                     ) : (
-                      <button onClick={() => exportClip(c.id)} disabled={c.status === 'rendering'} className="ag-btn ag-btn-dark"
+                      <button onClick={() => exportClip(c.id)} disabled={c.status === 'rendering' || earlyExport.locked} className="ag-btn ag-btn-dark"
                         title={c.status === 'rendering' ? 'It downloads by itself when ready' : 'Export this clip as AI edited it, then download it'}>
                         {c.status === 'rendering'
                           ? <Spinner />
                           : <svg width="13" height="13" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M7 2v7M4 7l3 3 3-3M2 11.5h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>}
-                        {c.status === 'rendering' ? (wantDl.includes(c.id) ? 'Preparing…' : 'Exporting…') : 'Download'}
+                        {c.status === 'rendering' ? (wantDl.includes(c.id) ? 'Preparing…' : 'Exporting…') : earlyExport.label(c.id) ?? 'Download'}
                       </button>
                     )}
                   </div>

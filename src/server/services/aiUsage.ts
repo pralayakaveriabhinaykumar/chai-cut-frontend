@@ -262,6 +262,8 @@ export const AI_PRICES: Record<string, AiPrice & { from2027?: AiPrice }> = {
   'gemini-3.5-flash-lite': { input: 0.30, output: 2.50 },
   // The end check on clips being made (ai_edit): the introductory price to 31 Dec 2026, then double
   'gemini-3.6-flash': { input: 0.75, output: 3.75, from2027: { input: 1.50, output: 7.50 } },
+  // The hook's headline writer: the same price as 3.6 (Google's page, 25 Dec 2026)
+  'gemini-3.8-flash': { input: 0.75, output: 3.75, from2027: { input: 1.50, output: 7.50 } },
   // Captions and readings, audio in (~$0.003 a minute of audio, ~$0.002 a minute of text out)
   'gemini-3.5-transcribe': { input: 2.00, output: 12.00 },
 }

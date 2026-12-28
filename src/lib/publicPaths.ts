@@ -2,8 +2,8 @@
 // Used by the server check (auth.config.ts) and the browser check (app/providers.tsx). Razorpay's
 // website review checks prices and the refund policy signed out too: payments from a site it has not
 // approved are blocked.
-// (/launch: the launch countdown, lib/launchGate.ts)
-export const PUBLIC_PATHS = ['/', '/pricing', '/refunds', '/privacy', '/terms', '/support', '/delete-account', '/launch']
+// (/launch: the launch countdown, lib/launchGate.ts; /credits: the open-source models and their licences)
+export const PUBLIC_PATHS = ['/', '/pricing', '/refunds', '/privacy', '/terms', '/support', '/delete-account', '/launch', '/credits']
 
 // The sign-in pages (a signed-in visitor is sent on to the dashboard from these)
 export const AUTH_PAGES = ['/login', '/signup', '/verify-otp', '/forgot-password', '/reset-password', '/restore-account']

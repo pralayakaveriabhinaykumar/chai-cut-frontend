@@ -6,17 +6,18 @@ import { askConfirm } from '@/components/notices/store'
 import { useFaceAt } from '@/modules/clips/thumbs'
 import { useEditorStore } from '@/modules/editor/store'
 import { useMediaStore } from '@/modules/media/store'
-import { CUTAWAY_MS, shotAt, subEdit, tapAt, type CastPerson } from '@/lib/subedit'
 import {
-  CANVAS_AR, cantPlan, framingKey, label, planInto, problemsLeft, replaceable, useSubEditStore, withDefaults,
-  type AutoReason, type Cast, type CheckReport, type SubEditOptions, type SubEditSaved,
+  CUTAWAY_MS, cantPlan, cutawayFor, framingKey, label, planAhead, planFor, planInto, planMade, problemsLeft, replaceable, shotIn,
+  useSubEditStore, withDefaults,
+  type AutoReason, type CastPerson, type PlanResult, type ReadingSummary, type SubEditOptions, type SubEditSaved,
 } from '@/modules/editor/subedit'
 
 // ── Sub-edit: the iPhone app's Sub-edit, in the editor ────────────────────────
 // Finds everyone in the clip and who is talking, and frames it: one person full screen, two in a split with the
 // talker on top, three in a trio with the talker in the middle, following them as they move, cutting to people as
 // they react. The worker reads the clip once (about a minute per minute of clip) and keeps the reading; every choice
-// here plans the clip again from it at once, in the browser (modules/editor/subedit.ts), and Undo takes it back.
+// here is planned again from it on our server (the planner never runs in the browser: modules/editor/subedit.ts
+// planFor), laid into the clip as one step, and Undo takes it back.
 // The panel and its words are Raj's (mobileR src/editor/panels/SubEditPanel.tsx), for a mouse instead of a finger.
 
 interface Props {
@@ -32,7 +33,7 @@ interface Props {
   pause: () => void
 }
 
-interface Reading { saved: SubEditSaved | null; cast: Cast | null }
+interface Reading { saved: SubEditSaved | null; read: ReadingSummary | null }
 type JobStatus = 'none' | 'queued' | 'processing' | 'done' | 'failed' | 'stopped'
 interface Job { status: JobStatus; error: string | null; estimate: number | null; startedAt: number | null; ahead: number | null }
 
@@ -64,15 +65,20 @@ export function SubEditPanel({ clipId, videoUrl, mainVideoId, savedRange, srcMs,
   const [byHand, setByHand] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
+  // A plan asked of the server and not back yet (the panel says so after a moment)
+  const [planning, setPlanning] = useState(false)
   // The framing as Sub-edit last laid it (a later change by hand is asked about before planning over it)
   const lastKeyRef = useRef<string | null>(null)
-  // Plans already made, by their choices (the check line needs no second plan)
-  const reports = useRef(new WeakMap<SubEditOptions, CheckReport>())
+  // The newest plan asked for: an older answer that comes back later is not laid over it
+  const askRef = useRef(0)
   // A reading asked for here: when it's done, the clip is planned with it, with these choices
   const planWhenReadRef = useRef<SubEditOptions | null>(null)
-  const cast = reading?.cast ?? null
+  const cast = reading?.read ?? null
   const blocked = cantPlan(segments, cast, range)
   const applied = !!options && !!cast
+  // The plan of the choices as they are (the check line, the shot under the playhead): from the server, kept
+  const [plan, setPlan] = useState<{ options: SubEditOptions; range: [number, number]; result: PlanResult } | null>(() =>
+    options && cast ? (r => (r ? { options, range, result: r } : null))(planMade(clipId, range, options)) : null)
   const busy = job.status === 'queued' || job.status === 'processing'
 
   // ── The reading ──
@@ -115,9 +121,9 @@ export function SubEditPanel({ clipId, videoUrl, mainVideoId, savedRange, srcMs,
     const choices = planWhenReadRef.current
     if (!choices) return
     planWhenReadRef.current = null
-    if (!r?.cast) { setNotice('The clip was read, but its reading couldn’t be loaded. Open Sub-edit again.'); return }
+    if (!r?.read) { setNotice('The clip was read, but its reading couldn’t be loaded. Open Sub-edit again.'); return }
     // (asked about hand framing before the reading started)
-    apply(r.cast, choices, false)
+    apply(r.read, choices, false, true)
   }
 
   /** Read the clip on the worker (credits as the clip board's Sub-edit: asked first when it costs) */
@@ -148,7 +154,7 @@ export function SubEditPanel({ clipId, videoUrl, mainVideoId, savedRange, srcMs,
 
   // ── Planning ──
   /** The main video's framing was changed by hand since Sub-edit last laid it (or, before any Sub-edit, it has framing of its own) */
-  function handChanged(c: Cast | null): boolean {
+  async function handChanged(c: ReadingSummary | null): Promise<boolean> {
     const st = useEditorStore.getState()
     const now = framingKey(st.segments, st.keyframes, mainVideoId)
     if (lastKeyRef.current === now) return false
@@ -159,13 +165,18 @@ export function SubEditPanel({ clipId, videoUrl, mainVideoId, savedRange, srcMs,
     }
     if (!c) return false
     // (planned with the choices it has: the same framing means nothing was changed by hand — an Undo, say)
-    const again = planInto({ segments: st.segments, keyframes: st.keyframes, trims: st.trims, range: st.clipRange ?? savedRange, mainVideoId, cast: c, options: opts })
-    const same = framingKey(again.segments, again.keyframes, mainVideoId) === now
+    const r = st.clipRange ?? savedRange
+    if (cantPlan(st.segments, c, r)) return true
+    let p: PlanResult
+    try { p = await planFor(clipId, r, opts) } catch { return true }
+    const later = useEditorStore.getState()
+    const again = planInto({ segments: later.segments, keyframes: later.keyframes, trims: later.trims, range: r, mainVideoId, plan: p })
+    const same = framingKey(again.segments, again.keyframes, mainVideoId) === framingKey(later.segments, later.keyframes, mainVideoId)
     if (same) lastKeyRef.current = now
     return !same
   }
-  async function overHand(c: Cast | null): Promise<boolean> {
-    if (!handChanged(c)) return true
+  async function overHand(c: ReadingSummary | null): Promise<boolean> {
+    if (!(await handChanged(c))) return true
     return askConfirm({
       title: 'Replace your framing?',
       body: useSubEditStore.getState().options
@@ -175,26 +186,44 @@ export function SubEditPanel({ clipId, videoUrl, mainVideoId, savedRange, srcMs,
     })
   }
 
-  /** Plans the clip from the reading with these choices and lays it (one undo step, with the choices) */
-  function apply(c: Cast, opts: SubEditOptions, ask = true): void {
-    const go = () => {
+  /** Has the server plan the clip with these choices and lays the plan (one undo step, with the choices) */
+  function apply(c: ReadingSummary, opts: SubEditOptions, ask = true, ahead = false): void {
+    const go = async () => {
       const st = useEditorStore.getState()
       const r = st.clipRange ?? savedRange
       const why = cantPlan(st.segments, c, r)
       if (why) { setNotice(why); return }
+      const turn = ++askRef.current
+      // (a plan already made is laid at once; a new one says "Planning…" if it takes more than a moment)
+      const slow = setTimeout(() => { if (askRef.current === turn) setPlanning(true) }, 150)
+      let p: PlanResult
+      try { p = await planFor(clipId, r, opts) } catch (e) {
+        if (askRef.current === turn) setNotice(e instanceof Error ? e.message : 'Sub-edit couldn’t plan this just now. Try again.')
+        return
+      } finally {
+        clearTimeout(slow)
+        if (askRef.current === turn) setPlanning(false)
+      }
+      // (a newer choice was made meanwhile: that one is laid, not this)
+      if (askRef.current !== turn) return
+      const now = useEditorStore.getState()
+      const r2 = now.clipRange ?? savedRange
+      if (r2[0] !== r[0] || r2[1] !== r[1]) { void go(); return }
       pause()
-      const out = planInto({ segments: st.segments, keyframes: st.keyframes, trims: st.trims, range: r, mainVideoId, cast: c, options: opts })
+      const out = planInto({ segments: now.segments, keyframes: now.keyframes, trims: now.trims, range: r, mainVideoId, plan: p })
       const gone = new Set(out.gone)
       useEditorStore.setState({ segments: out.segments, keyframes: out.keyframes, activeSegmentId: null, activeBoxId: null })
       const tr = useMediaStore.getState().transitions
       if (tr.some(t => gone.has(t.after_segment_id))) useMediaStore.setState({ transitions: tr.filter(t => !gone.has(t.after_segment_id)) })
       useSubEditStore.setState({ options: opts })
-      reports.current.set(opts, out.report)
+      setPlan({ options: opts, range: r, result: p })
       lastKeyRef.current = framingKey(out.segments, out.keyframes, mainVideoId)
       setNotice(null)
+      // (the first plan: the other footage styles and "talks for a long time" asked for ahead, as they are tried next)
+      if (ahead) planAhead(clipId, r, opts)
     }
-    if (!ask) { go(); return }
-    void overHand(c).then(ok => { if (ok) go() })
+    if (!ask) { void go(); return }
+    void overHand(c).then(ok => { if (ok) void go() })
   }
   /** A changed choice plans again at once (the reading is kept) */
   const change = (next: Partial<SubEditOptions>) => { if (cast && options) apply(cast, { ...options, ...next }) }
@@ -202,7 +231,7 @@ export function SubEditPanel({ clipId, videoUrl, mainVideoId, savedRange, srcMs,
   /** Sub-edit this clip: planned at once from a reading already kept, else read first */
   async function first() {
     // (a reading kept: its choices too; a new reading numbers the people afresh, so only the footage carries over)
-    if (cast && !cantPlan(useEditorStore.getState().segments, cast, range)) { apply(cast, { ...withDefaults(reading?.saved?.options), style }); return }
+    if (cast && !cantPlan(useEditorStore.getState().segments, cast, range)) { apply(cast, { ...withDefaults(reading?.saved?.options), style }, true, true); return }
     if (!(await overHand(cast))) return
     await startReading(withDefaults({ style }))
   }
@@ -215,15 +244,21 @@ export function SubEditPanel({ clipId, videoUrl, mainVideoId, savedRange, srcMs,
   }
 
   // ── What the panel shows ──
-  const report = useMemo(() => {
-    if (!cast || !options) return null
-    const kept = reports.current.get(options)
-    if (kept) return kept
-    try { const r = subEdit(cast, options, CANVAS_AR).report; reports.current.set(options, r); return r } catch { return null }
-  }, [cast, options])
+  // The plan of the choices as they are now (after an Undo, say, they are older ones): kept, or asked of the server
+  useEffect(() => {
+    if (!options || !cast || cantPlan(useEditorStore.getState().segments, cast, range)) return
+    if (plan && plan.options === options && plan.range[0] === range[0] && plan.range[1] === range[1]) return
+    const kept = planMade(clipId, range, options)
+    if (kept) { setPlan({ options, range, result: kept }); return }
+    let gone = false
+    planFor(clipId, range, options).then(result => { if (!gone) setPlan({ options, range, result }) }).catch(() => {})
+    return () => { gone = true }
+  }, [clipId, options, cast, range[0], range[1]]) // eslint-disable-line react-hooks/exhaustive-deps
+  const current = plan && plan.options === options ? plan.result : null
+  const report = current?.report ?? null
   // The shot under the playhead (checked a few times a second, not every frame)
   const at = Math.round(srcMs / 200) * 200
-  const here = useMemo(() => (cast && options ? shotAt(cast, at, options) : null), [cast, options, at])
+  const here = useMemo(() => (current ? shotIn(current.shots, at) : null), [current, at])
 
   const opts = options ?? withDefaults(reading?.saved?.options)
   const merged = new Set(opts.merge.map(([from]) => from))
@@ -264,10 +299,10 @@ export function SubEditPanel({ clipId, videoUrl, mainVideoId, savedRange, srcMs,
           <Segmented value={style} onChange={setStyle} options={STYLES} label="Footage" />
           {hint(style === 'auto' ? 'Works out if it’s a conversation or a film.' : style === 'film' ? 'One person per shot: whoever’s talking, else the main subject.' : 'Split and trio whenever two or more people are in the shot, with the talker in the main box.')}
         </div>
-        <button type="button" onClick={() => { void first() }} disabled={starting}
+        <button type="button" onClick={() => { void first() }} disabled={starting || planning}
           className="h-10 rounded-xl text-[13px] font-bold flex items-center justify-center gap-2 transition-opacity hover:opacity-90 disabled:opacity-50"
           style={{ background: '#C8FF00', color: '#000' }}>
-          {starting && <Spinner size={14} style={{ color: '#000' }} />}
+          {(starting || planning) && <Spinner size={14} style={{ color: '#000' }} />}
           {ready ? 'Sub-edit this clip · ready' : 'Sub-edit this clip'}
         </button>
         {!ready && hint('Our servers read the clip first: about a minute per minute of clip. You can keep working meanwhile.')}
@@ -289,10 +324,11 @@ export function SubEditPanel({ clipId, videoUrl, mainVideoId, savedRange, srcMs,
   const cutsHere = here ? allCuts.filter(c => c.atMs >= here.startMs && c.atMs < here.endMs) : []
   const autoOn = opts.autoCutaways !== false
   const autoHere = here ? (report?.cutaways ?? []).filter(c => c.auto && c.atMs >= here.startMs - 1 && c.atMs < here.endMs) : []
-  function addCutaway(person: number) {
+  async function addCutaway(person: number) {
     if (!here || !cast) return
     if (here.endMs - at < 300) { setNotice('The camera cuts away just after this moment, so a cutaway here would be too short to see. Go back a little and click again.'); return }
-    const tap = tapAt(cast, here, person, at, opts)
+    let tap
+    try { tap = await cutawayFor(clipId, range, opts, person, at) } catch (e) { setNotice(e instanceof Error ? e.message : 'Sub-edit couldn’t plan this just now. Try again.'); return }
     if (!tap) { setNotice(`${label(person)} isn’t seen clearly in this shot, so there’s nothing to cut to.`); return }
     change({ cutaways: [...allCuts.filter(c => Math.abs(c.atMs - tap.atMs) > 100), tap].sort((a, b) => a.atMs - b.atMs) })
   }
@@ -356,7 +392,7 @@ export function SubEditPanel({ clipId, videoUrl, mainVideoId, savedRange, srcMs,
             <div className="flex flex-col gap-2">
               <div className="flex flex-wrap gap-2">
                 {here.people.map(id => (
-                  <FaceButton key={id} videoUrl={videoUrl} person={personOf(id)} id={id} size={40} onClick={() => addCutaway(id)} title={`Cut to ${label(id)} here`} />
+                  <FaceButton key={id} videoUrl={videoUrl} person={personOf(id)} id={id} size={40} onClick={() => { void addCutaway(id) }} title={`Cut to ${label(id)} here`} />
                 ))}
               </div>
               {hint(`Pause where someone reacts and click them: the clip cuts to them for ${(cutLen / 1000).toFixed(1)} s, then back.${allCuts.length > 0 ? ` ${allCuts.length === 1 ? '1 cutaway' : `${allCuts.length} cutaways`} of yours in this clip.` : ''}`)}
@@ -412,7 +448,8 @@ export function SubEditPanel({ clipId, videoUrl, mainVideoId, savedRange, srcMs,
         </div>
       </section>
 
-      {report && hint(left ? `${left} moments couldn’t be framed perfectly. Check them in the preview.` : 'Every frame checked: everyone is in their box, nobody is cut off. ✓', left > 0)}
+      {planning && hint(<span className="inline-flex items-center gap-1.5"><Spinner size={11} /> Planning…</span>)}
+      {report && !planning && hint(left ? `${left} moments couldn’t be framed perfectly. Check them in the preview.` : 'Every frame checked: everyone is in their box, nobody is cut off. ✓', left > 0)}
       {job.status === 'failed' && job.error && hint(job.error, true)}
       <div className="flex flex-wrap gap-2">
         <Chip onClick={() => { void readAgain() }}>Read the clip again</Chip>

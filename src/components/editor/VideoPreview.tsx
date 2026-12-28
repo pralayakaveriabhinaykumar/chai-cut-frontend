@@ -26,6 +26,7 @@ import type { FrameMediaPool } from '@/modules/editor/frameMedia'
 import { useLiveTimeMs, liveTime, usePlayerStore, LIVE_REDRAW_MS } from '@/modules/player/store'
 import { addedVideoBox, isGapPart } from '@/modules/editor/visibility'
 import { trackPresentedFrame } from '@/modules/player/presentedFrame'
+import { exactFrameFor, originalSrcOf } from '@/modules/editor/copySource'
 import { drawWatermark } from './watermark'
 import { isBrandFont } from '@/lib/shared/brandKit'
 import { VIDEO_FONTS } from '@/lib/shared/videoFonts'
@@ -2548,7 +2549,7 @@ export function OutputCanvas({
     const peekReady = (v: HTMLVideoElement) => v.readyState >= 2 && !v.seeking
     const toVideoMs = (t: number) => (timelineToVideoRef.current ? timelineToVideoRef.current(t) : clipStartMsRef.current + t)
     function parkPeek(main: HTMLVideoElement, at: number) {
-      const src = main.currentSrc || main.src
+      const src = originalSrcOf(main)
       if (!src) return
       if (!peek || peek.src !== src) {
         disposePeek()
@@ -2625,7 +2626,7 @@ export function OutputCanvas({
         const ms = (box.source_offset_ms ?? 0) + (t - sg.start_ms)
         return { src, ms: Math.max(0, Math.min(len - 1, ms)), rate: 1, own: true }
       }
-      const src = main.currentSrc || main.src
+      const src = originalSrcOf(main)
       if (!src) return null
       const rate = sg.speed && sg.speed > 0 ? sg.speed : 1
       const ms = side === 'b' ? toVideoMs(at) + (t - at) * rate : toVideoMs(at - 1) + (t - at + 1) * rate
@@ -2715,6 +2716,8 @@ export function OutputCanvas({
       const video  = videoRef.current
 
       if (canvas && video && video.readyState >= 2) {
+        // (paused on a piece of the editing copy: the original's exact frame, once it is ready — spec 015 T034)
+        const picture = exactFrameFor(video) ?? video
         const ctx    = canvas.getContext('2d')
         // Clip time of the frame on screen (removed parts closed up, when there are any)
         const toTimeline = toTimelineRef.current
@@ -2823,7 +2826,7 @@ export function OutputCanvas({
             const live = before ? ca : cb
             const lx = live.getContext('2d')!
             if (seg?.hidden) { lx.fillStyle = '#000'; lx.fillRect(0, 0, live.width, live.height) }
-            else if (!other || other.readyState >= 2) paintSegment(lx, other ?? video, seg, clipRelativeMs, getPositionAtRef.current, frameMediaRef.current, slots)
+            else if (!other || other.readyState >= 2) paintSegment(lx, other ?? picture, seg, clipRelativeMs, getPositionAtRef.current, frameMediaRef.current, slots)
             if (before) st.liveA = true
             // (played into the join with no still of the outgoing part: its last frame played is it)
             else if (!st.aOk && st.liveA) { st.a.getContext('2d')!.drawImage(ca, 0, 0); st.aOk = true }
@@ -2878,7 +2881,7 @@ export function OutputCanvas({
             ctx.fillStyle = '#000'
             ctx.fillRect(0, 0, canvas.width, canvas.height)
           } else if (!other || other.readyState >= 2) {
-            paintSegment(ctx, other ?? video, seg, clipRelativeMs, getPositionAtRef.current, frameMediaRef.current,
+            paintSegment(ctx, other ?? picture, seg, clipRelativeMs, getPositionAtRef.current, frameMediaRef.current,
               slotSourceForRef.current ? (sg, box) => slotSourceForRef.current!(sg, box) : null)
             if (!other) blendSlow(ctx, canvas, video, seg)
           }

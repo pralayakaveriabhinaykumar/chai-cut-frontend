@@ -696,7 +696,8 @@ export async function createAutoClips(userId: string, videoId: string, clipCount
     SELECT id, status, storage_path, duration_ms FROM videos WHERE id = ${videoId} AND user_id = ${userId}
   `
   if (!video) throw Object.assign(new Error('Not found'), { status: 404 })
-  if (video.status !== 'ready' || !video.storage_path) {
+  // (spec 015, CLIPS_BEFORE_UPLOAD=on: or its transcript is complete while the file is still going up — services/clipsEarly.ts)
+  if ((video.status !== 'ready' || !video.storage_path) && !(await (await import('./clipsEarly')).mayStartEarly(videoId, video))) {
     throw Object.assign(new Error('This video is still processing. Try again once it is ready.'), { status: 409 })
   }
   // A low-quality video: the owner's answer (kept for the next run and the editor's Auto format) and its
@@ -752,6 +753,7 @@ export async function createAutoClips(userId: string, videoId: string, clipCount
     SELECT id FROM ai_edit_jobs WHERE video_id = ${videoId} AND status IN ('queued', 'running') LIMIT 1
   `
   if (running) throw Object.assign(new Error('AI is already making clips for this video. Wait for it to finish.'), { status: 409 })
+  await (await import('./spendLimits')).checkBeforePaidJob(userId, 'make_clips')   // (spec 015: SPEND_LIMITS / SPEND_GUARD; off = nothing)
 
   const { charge, linkJob, release } = await import('./credits')
   const hold = price > 0 ? await charge(userId, { amount: price, refType: 'search', refId: videoId }) : null
@@ -884,9 +886,12 @@ export async function getAutoClips(userId: string, videoId: string) {
       ? await getSignedUrl(r2, new GetObjectCommand({ Bucket: R2_BUCKET, Key: r.output_storage_path }), { expiresIn: 43200 }).catch(() => null)
       : null,
   })))
+  // (spec 015, CLIPS_BEFORE_UPLOAD=on: the moments a run found while it waits for the upload; off: not in the answer)
+  const early = job.status === 'running' ? await (await import('./clipsEarly')).earlyMoments(job.id as string) : null
   return {
     // found_count: the good moments a run found before it stopped to ask about making fewer clips ('confirm')
     job: { id: job.id, status: job.status, progress: job.progress, error: job.error, clip_count: job.clip_count, found_count: Number(job.found_count) || 0, stage },
     clips,
+    ...(early ? { early } : {}),
   }
 }

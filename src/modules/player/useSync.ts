@@ -2,6 +2,7 @@
 
 import { useRef, useEffect, useCallback } from 'react'
 import { usePlayerStore, liveTime, resetPlayer } from './store'
+import { originalSrcOf } from '@/modules/editor/copySource'
 
 /**
  * A stretch of the timeline [at, at + ms) (modules/editor/inserts.ts Piece): the main video from
@@ -103,7 +104,7 @@ export function useVideoSync(clipStartMs = 0, clipEndMs?: number, pieces?: Piece
   // finds it there (a ~270 ms stall at each cut drops to ~70 ms on a test connection).
   const warmRef = useRef<{ el: HTMLVideoElement; sec: number } | null>(null)
   function warm(main: HTMLVideoElement, sec: number) {
-    const src = main.currentSrc || main.src
+    const src = originalSrcOf(main)
     if (!src) return
     let w = warmRef.current
     if (!w || w.el.src !== src) {

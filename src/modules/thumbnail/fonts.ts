@@ -21,6 +21,9 @@ const INFO = new Map(FONT_LIST.map(f => [f.name, f]))
 /** A font of the list (not one of the four faces) */
 export const listFont = (v: string | undefined) => (v ? INFO.get(v) : undefined)
 
+/** The font a cover's row came in, for the words on it now: an Indian script's own has only plain English letters, so English typed over it takes the English one */
+export const rowFont = (font: string, was: string, now: string) => (scriptOf(was) !== 'en' && scriptOf(now) === 'en' ? undefined : listFont(font)?.name)
+
 /** A canvas font: the script's, then the English one for letters and signs it lacks. `family`: a font of the list, first */
 export function fontOf(text: string, face: Face, px: number, family?: string): string {
   const [own, weight] = SETS[scriptOf(text)].fonts[face], f = listFont(family)

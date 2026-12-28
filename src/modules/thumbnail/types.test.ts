@@ -97,3 +97,30 @@ test('phase 2: a checklist cover\'s things are lines after its title, each typed
   assert.equal(cleanChoice({ style: DESIGN_BASE, texts: { t0r3: 'mine' } }).texts.t0r3, 'mine')
   assert.ok(MAX_ROWS >= 8)
 })
+
+test('covers v2: five is the ceiling; an older set still shows whole; a set none of which passed says so', async () => {
+  const { noCovers, notRemade } = await import('../../components/thumbnail/shared')
+  const d = { name: 'The question', paint: { rows: [] } } as unknown as Design
+  const p = { ...plan, designs: Array.from({ length: 9 }, () => d) }
+  assert.equal(styleOrder({ ...p, v2: { made: 9, rebuilt: 0, dropped: 0, shown: 9 } }).length, 5)
+  assert.equal(styleOrder(p).length, 9)
+  const t = (note?: ThumbPlan['note']) => ({ plan: { ...plan, designs: [], note } }) as unknown as Parameters<typeof noCovers>[0]
+  assert.match(noCovers(t('none_passed')), /good enough/); assert.doesNotMatch(noCovers(t()), /good enough/)
+  assert.match(noCovers(t('too_long')), /too long/); assert.match(notRemade(t('too_long')), /too long.*as they were/)
+  assert.match(notRemade(t('none_passed')), /good enough.*as they were/); assert.match(notRemade(t()), /as they were/)
+})
+
+test('a Telugu line typed over in English takes the English font, not the plain English letters of the Telugu one', async () => {
+  const { rowFont } = await import('./fonts')
+  assert.equal(rowFont('Ramabhadra', 'సుప్రీంకోర్టు', 'NEW WORDS'), undefined)
+  assert.equal(rowFont('Ramabhadra', 'సుప్రీంకోర్టు', 'కొత్త words'), 'Ramabhadra')
+  assert.equal(rowFont('Bebas Neue', 'OLD', 'NEW'), 'Bebas Neue')
+})
+
+test('fewer than three covers: the user is told so in plain words, once the set is whole', async () => {
+  const { fewCovers } = await import('../../components/thumbnail/shared')
+  const d = { name: 'The question', paint: { rows: [] } } as unknown as Design
+  const t = (n: number, note?: ThumbPlan['note'], more = false) => ({ more, plan: { ...plan, designs: Array.from({ length: n }, () => d), note } }) as unknown as Parameters<typeof fewCovers>[0]
+  assert.match(fewCovers(t(1, 'few'))!, /^Only 1 cover .*Make again/); assert.match(fewCovers(t(2, 'few'))!, /^Only 2 covers /)
+  assert.equal(fewCovers(t(2, 'few', true)), null); assert.equal(fewCovers(t(4)), null)
+})

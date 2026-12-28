@@ -53,18 +53,23 @@ export const styleOf = (t: ThumbReady, c: ThumbChoice) => { const o = styleOrder
 /** Whether a clip made has covers: real moments of it with its title (2026-12-24) */
 export const hasCovers = (t: ThumbReady) => styleOrder(t.plan).length > 0
 /** Why a clip made has no covers: no frame of it made a cover that reads on a phone */
-export const noCovers = (_t: ThumbReady) => 'No moment of this clip made a clear cover this time. Press Make again.'
+const TOO_LONG = 'Your title is too long to read on a phone. Make it shorter, then press Make again.'
+export const noCovers = (t: ThumbReady) => t.plan.note === 'too_long' ? TOO_LONG : t.plan.note === 'none_passed' ? 'None of the covers made for this clip was good enough to show. Press Make again to try once more.' : 'No moment of this clip made a clear cover this time. Press Make again.'
 /** While covers come one group after another: how many are there of those being made (user 2026-12-24: "8 of 20") */
 export const comingText = (t: ThumbReady, shown: number) => (t.plan.coming && t.plan.coming > shown ? `${shown} of ${t.plan.coming} covers, more coming…` : 'Finishing…')
 /** While covers are made again, and when none came */
 export const REMAKING = 'New covers are being made. These stay until the first one is ready.'
-export const NOT_REMADE = 'New covers couldn’t be made this time. Your covers are as they were.'
+export const notRemade = (t: ThumbReady) => t.plan.note === 'too_long' ? `${TOO_LONG} Your covers are as they were.` : t.plan.note === 'none_passed' ? 'None of the new covers was good enough to show, so your covers are as they were.' : 'New covers couldn’t be made this time. Your covers are as they were.'
+/** A thin set, said plainly (the worker's word: it tried once more and these are all that were good enough) */
+export const fewCovers = (t: ThumbReady) => { const n = styleOrder(t.plan).length; return t.plan.note === 'few' && n && !t.more && !t.remaking ? `Only ${n} cover${n === 1 ? '' : 's'} of this clip ${n === 1 ? 'was' : 'were'} good enough to show. Press Make again to try for more.` : null }
+/** The language was changed and some covers' words did not come right in it: those went (all of them: nothing was changed) */
+export const LanguageNote = ({ t }: { t: ThumbReady }) => t.plan.note === 'language_dropped' && !t.remaking ? <p role="status" className="text-[12px] leading-relaxed text-white/75">Some titles did not come out right in the new language, so they were not used. Press Make again for a full set.</p> : null
 export const isCustom = (c: Custom | undefined) => !!c && (c.items.length > 0 || Object.keys(c.o).length > 0)
 /** What the covers are drawn from, as text: a poll gives new links to the same files, which must not redraw them */
 export const drawnFrom = (id: string, t: ThumbReady, c: ThumbChoice, who: string | null | undefined = c.who) => {
   const path = (u: string | null | undefined) => u?.split('?')[0]
   const ps = photosOf(t, who)
-  return JSON.stringify([id, who ?? null, { ...t.plan, designs: t.plan.designs?.map(d => ({ ...d, back: { ...d.back, url: path(d.back.url) }, ...(d.paint ? { paint: { ...d.paint, url: path(d.paint.url) } } : {}) })) }, path((ps[c.photo] ?? ps[0]).url), c.texts, c.sticker, c.photo, path(t.brand?.logo), t.brand?.name, t.brand?.colors,
+  return JSON.stringify([id, who ?? null, { ...t.plan, designs: t.plan.designs?.map(d => ({ ...d, back: { ...d.back, url: path(d.back.url) }, ...(d.paint ? { paint: { ...d.paint, url: path(d.paint.url) } } : {}) })) }, path((ps[c.photo] ?? ps[0])?.url), c.texts, c.sticker, c.photo, path(t.brand?.logo), t.brand?.name, t.brand?.colors,
     Object.values(c.custom ?? {}).flatMap(x => x.items.map(i => [i.key && path(t.uploads[i.key]), i.sticker, i.text]))])
 }
 
