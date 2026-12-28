@@ -204,10 +204,14 @@ function sourceName(info: AiBrollInfo) {
   return `Stock video${size}`
 }
 
-function InClipRow({ b, busy, busyLabel, onSeek, onSwap, onRemove, onFindStock, onRemake, onOwn }: {
+function InClipRow({ b, busy, busyLabel, onSeek, onSwap, onRemove, onFindStock, onRemake, onOwn, onChat }: {
   b: AiBrollInClip; busy: boolean; busyLabel?: string | null; onSeek: () => void; onSwap: (alt: number) => void; onRemove: (reason: string | null) => void
   onFindStock?: () => void; onRemake?: (note: string) => void; onOwn?: (file: File) => void
+  /** Change it by typing: the worker's answer back (null: nothing to say) */
+  onChat?: (message: string) => Promise<string | null>
 }) {
+  const [chat, setChat] = useState('')
+  const [chatReply, setChatReply] = useState<string | null>(null)
   const [swapping, setSwapping] = useState(false)
   const [remaking, setRemaking] = useState(false)
   const [note, setNote] = useState('')
@@ -296,6 +300,21 @@ function InClipRow({ b, busy, busyLabel, onSeek, onSwap, onRemove, onFindStock, 
         )}
         <button type="button" className={btn} style={removing ? accent : plain} disabled={busy} onClick={() => setRemoving(v => !v)}>Remove</button>
       </div>
+      {/* change it by typing ("at night", "a real photo", "a counter of ₹2 lakh"): the answer shows below */}
+      {onChat && (
+        <form className="flex gap-1.5" onSubmit={e => {
+          e.preventDefault()
+          const m = chat.trim()
+          if (!m || busy) return
+          setChatReply(null)
+          void onChat(m).then(r => { setChatReply(r); setChat('') })
+        }}>
+          <input value={chat} onChange={e => setChat(e.target.value)} maxLength={300} placeholder="Change it… e.g. at night, a real photo" aria-label="Change this shot by typing"
+            className="flex-1 min-w-0 h-7 px-2 rounded-md text-[11.5px] bg-transparent" style={{ border: '1px solid rgb(var(--ed-fg) / 0.16)', color: 'var(--ed-text)' }} />
+          <button type="submit" className={btn} style={accent} disabled={busy || !chat.trim()}>Send</button>
+        </form>
+      )}
+      {chatReply && <span className="text-[11px] leading-snug" style={{ color: 'var(--ed-accent-text)' }} role="status">{chatReply}</span>}
     </li>
   )
 }
@@ -345,7 +364,7 @@ function DroppedList({ dropped, onSeek }: { dropped: AiBrollDropped[]; onSeek: (
   )
 }
 
-export function AiBrollPanel({ level, usedLevel, onLevel, inClip, suggestions, finding, error, busyKey, busyLabel, onFind, onAdd, onDismiss, onSeek, onSelect, onSwap, onRemove, onFindStock, onRemake, onOwn, aiLabel, dropped }: {
+export function AiBrollPanel({ level, usedLevel, onLevel, inClip, suggestions, finding, error, busyKey, busyLabel, onFind, onAdd, onDismiss, onSeek, onSelect, onSwap, onRemove, onFindStock, onRemake, onOwn, aiLabel, dropped, onChat }: {
   /** How much B-roll Get B-rolls finds (1 Minimal … 5 Max), and the level the suggestions shown were found at */
   level: number
   usedLevel: number | null
@@ -375,6 +394,8 @@ export function AiBrollPanel({ level, usedLevel, onLevel, inClip, suggestions, f
   aiLabel?: { on: boolean; onToggle: () => void } | null
   /** The shots Make my clips left out of this clip, with why (none: the list is hidden) */
   dropped?: AiBrollDropped[] | null
+  /** Change one shot by typing (NEXT_PUBLIC_AI_BROLL_CHAT=on): the worker's answer back */
+  onChat?: (b: AiBrollInClip, message: string) => Promise<string | null>
 }) {
   const picked = suggestions?.filter(s => s.at !== null).length ?? 0
   return (
@@ -437,7 +458,8 @@ export function AiBrollPanel({ level, usedLevel, onLevel, inClip, suggestions, f
             {inClip.map(b => (
               <InClipRow key={b.id} b={b} busy={busyKey === b.id} busyLabel={busyKey === b.id ? busyLabel : null} onSeek={() => onSelect(b)} onSwap={alt => onSwap(b, alt)}
                 onRemove={reason => onRemove(b, reason)} onFindStock={onFindStock ? () => onFindStock(b) : undefined}
-                onRemake={onRemake ? note => onRemake(b, note) : undefined} onOwn={onOwn ? file => onOwn(b, file) : undefined} />
+                onRemake={onRemake ? note => onRemake(b, note) : undefined} onOwn={onOwn ? file => onOwn(b, file) : undefined}
+                onChat={onChat ? message => onChat(b, message) : undefined} />
             ))}
           </ul>
           : <p className="text-[11.5px]" style={muted}>None yet. Make my clips adds them when its B-roll switch is on, or use Get B-rolls.</p>}

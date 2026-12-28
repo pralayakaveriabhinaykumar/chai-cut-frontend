@@ -15,10 +15,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ clipId:
   const user = await requireUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const { clipId } = await params
-  const body = await req.json().catch(() => null) as { part_id?: unknown; shot?: unknown; note?: unknown } | null
+  const body = await req.json().catch(() => null) as { part_id?: unknown; shot?: unknown; note?: unknown; mode?: unknown } | null
   try {
     const shot = body?.shot && typeof body.shot === 'object' ? body.shot as Record<string, unknown> : {}
-    return NextResponse.json(await startRemake(user.id, clipId, String(body?.part_id ?? ''), shot, typeof body?.note === 'string' ? body.note : ''))
+    // mode 'chat': the note is the creator's message, read by the worker (lib/aiBrollChat.ts)
+    return NextResponse.json(await startRemake(user.id, clipId, String(body?.part_id ?? ''), shot, typeof body?.note === 'string' ? body.note : '', body?.mode === 'chat' ? 'chat' : 'remake'))
   } catch (err) {
     return apiError(err)
   }

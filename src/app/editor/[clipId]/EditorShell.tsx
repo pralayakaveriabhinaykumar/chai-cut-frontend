@@ -7005,6 +7005,59 @@ export function EditorShell({
     await swapAiBroll({ ...b, info }, info.alts.length - 1)
   }
 
+  /**
+   * Change one shot by typing (NEXT_PUBLIC_AI_BROLL_CHAT=on; the worker's lib/aiBrollChat.ts): the message is read, then
+   * a new picture or a graphic is swapped in, or stock is searched with new words, or only an answer comes back.
+   * Returns the worker's answer, shown under the box.
+   */
+  async function chatAiBroll(b: AiBrollInClip, message: string): Promise<string | null> {
+    if (aiBusy) return null
+    const i = b.info
+    setAiBusy(b.id); setAiBusyLabel('Reading your message…')
+    let made: AiBrollInfo['alts'][number] | null = null, reply: string | null = null, queries: string[] | null = null
+    try {
+      const res = await fetch(`/api/clips/${clip.id}/ai-brolls/remake`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          part_id: b.id, note: message, mode: 'chat',
+          shot: { said: i.said, idea: i.idea, feeling: i.feeling, subject: i.subject, shot_kind: i.shot_kind, prompt: i.prompt, length_ms: b.end_ms - b.start_ms },
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error ?? 'Could not change it right now')
+      logAiBroll('remake', b, { note: `chat: ${message}` })
+      for (let k = 0; k < 75; k++) {
+        await new Promise(r => setTimeout(r, 4000))
+        const st = await fetch(`/api/clips/${clip.id}/ai-brolls/remake?id=${data.id}`).then(r => r.json()).catch(() => null)
+        if (st?.status === 'running' && st.message) setAiBusyLabel(st.message)
+        if (st?.status === 'failed') throw new Error(st.message ?? 'Could not change it right now')
+        if (st?.status === 'done') {
+          reply = st.message ?? null
+          if (st.video_id) made = { ref: `ai:${st.video_id}`, provider: 'ai', title: String(st.prompt ?? i.idea ?? '').slice(0, 300), thumb: '', preview: '', url: '', width: 1080, height: 1920, duration: (b.end_ms - b.start_ms) / 1000 }
+          else if (Array.isArray(st.result?.queries) && st.result.queries.length) queries = st.result.queries
+          break
+        }
+      }
+      if (!made && !queries && !reply) throw new Error('It is taking too long. Try again later.')
+    } catch (e) {
+      notifyLocked(e instanceof Error ? e.message : 'Could not change it right now')
+      return null
+    } finally {
+      setAiBusy(null); setAiBusyLabel(null)
+    }
+    if (made) {
+      const now = aiBrollsRef.current[b.id]
+      if (now) {
+        const info: AiBrollInfo = { ...now, alts: [...now.alts, made].slice(-24), source: made.title.endsWith('graphic') ? now.source : 'ai picture', prompt: made.title }
+        setAiBrolls({ ...aiBrollsRef.current, [b.id]: info })
+        await swapAiBroll({ ...b, info }, info.alts.length - 1)
+      }
+    } else if (queries) {
+      await findStockForAiBroll({ ...b, info: { ...b.info, queries } })
+    }
+    return reply
+  }
+
   /** Use my own: a photo of the creator's, full screen over this moment, in place of the shot */
   async function ownAiBroll(b: AiBrollInClip, file: File) {
     if (aiBusy) return
@@ -9726,6 +9779,7 @@ export function EditorShell({
                 onFind={findAiBrolls} onAdd={addAiBroll} onDismiss={i => setAiSuggestions(list => (list ? list.filter((_, k) => k !== i) : list))}
                 onSeek={ms => { pause(); seekToMs(ms) }} onSelect={selectAiBroll} onSwap={swapAiBroll} onRemove={removeAiBroll}
                 busyLabel={aiBusyLabel} onFindStock={findStockForAiBroll} onRemake={remakeAiBroll} onOwn={ownAiBroll}
+                onChat={process.env.NEXT_PUBLIC_AI_BROLL_CHAT === 'on' ? chatAiBroll : undefined}
                 // (a clip with AI-made pictures says so, and offers the AI label line in the post caption)
                 aiLabel={aiInClip.some(b => !b.hidden && isAiPicture(b.info))
                   ? { on: hasAiLabel(postText.post_caption), onToggle: () => setPostText(p => ({ ...p, post_caption: withAiLabel(p.post_caption, !hasAiLabel(p.post_caption)) })) }

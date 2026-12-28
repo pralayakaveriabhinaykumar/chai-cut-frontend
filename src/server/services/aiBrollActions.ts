@@ -54,14 +54,25 @@ export function remakeShot(b: Record<string, unknown>) {
 }
 
 /** Make again: queue a new picture for one shot (a B-roll part of the clip) */
-export async function startRemake(userId: string, clipId: string, partId: string, shot: Record<string, unknown>, note: string): Promise<{ id: string }> {
+/** Chat edits a minute, at most (the daily limit is Make again's: every chat edit counts in it) */
+export const CHATS_A_MINUTE = 10
+
+export async function startRemake(userId: string, clipId: string, partId: string, shot: Record<string, unknown>, note: string, kind: 'remake' | 'chat' = 'remake'): Promise<{ id: string }> {
   const clip = await ownClip(userId, clipId)
   if (!/^[\w-]{1,64}$/.test(partId)) throw fail('Which shot?', 400)
   const s = remakeShot(shot)
   if (!s.said && !s.idea) throw fail('This shot has nothing to make a picture of', 400)
-  if (s.kind === 'named_place') throw fail('A real place is shown only in a real photo: use Find stock.', 400)
-  if (s.kind === 'real_moment') throw fail('A real person, place or event is shown only in a real photo: use Find stock.', 400)
-  if (s.kind === 'graphic') throw fail('A graphic is changed in the Graphic panel, not made again as a picture.', 400)
+  // a chat edit (AI_BROLL_CHAT=on; the worker's lib/aiBrollChat.ts reads the message and keeps real shots real)
+  if (kind === 'chat') {
+    if (process.env.AI_BROLL_CHAT !== 'on') throw fail('Changing a shot by typing is not on yet', 404)
+    if (!text(note, 300)) throw fail('Type what to change', 400)
+    const [{ m }] = await sql<{ m: number }[]>`SELECT count(*)::int AS m FROM ai_broll_remakes WHERE user_id = ${userId} AND kind = 'chat' AND created_at > now() - interval '1 minute'`.catch(() => [{ m: 0 }])
+    if (m >= CHATS_A_MINUTE) throw fail('That is a lot of changes at once: wait a minute and try again.', 429)
+  } else {
+    if (s.kind === 'named_place') throw fail('A real place is shown only in a real photo: use Find stock.', 400)
+    if (s.kind === 'real_moment') throw fail('A real person, place or event is shown only in a real photo: use Find stock.', 400)
+    if (s.kind === 'graphic') throw fail('A graphic is changed in the Graphic panel, not made again as a picture.', 400)
+  }
   const [{ ok }] = await sql<{ ok: boolean }[]>`SELECT to_regclass('ai_broll_remakes') IS NOT NULL AS ok`
   if (!ok) throw fail('Make again needs the latest worker. Try again after it restarts.', 503)
   const [{ n }] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM ai_broll_remakes WHERE user_id = ${userId} AND created_at > now() - interval '24 hours'`
@@ -71,8 +82,7 @@ export async function startRemake(userId: string, clipId: string, partId: string
   try {
     return await sql.begin(async tx => {
       const [row] = await tx<{ id: string }[]>`
-        INSERT INTO ai_broll_remakes (clip_id, user_id, part_id, shot, note)
-        VALUES (${clipId}, ${userId}, ${partId}, ${tx.json(s as never)}, ${text(note, 300) || null}) RETURNING id`
+        INSERT INTO ai_broll_remakes ${tx({ clip_id: clipId, user_id: userId, part_id: partId, shot: tx.json(s as never), note: text(note, 300) || null, ...(kind === 'chat' ? { kind } : {}) })} RETURNING id`
       await tx`INSERT INTO jobs (type, payload, status) VALUES ('ai_broll_shot', ${tx.json({ remake_id: row.id, user_id: userId, clip_id: clipId, video_id: clip.video_id } as never)}, 'queued')`
       return { id: row.id }
     })
@@ -83,15 +93,23 @@ export async function startRemake(userId: string, clipId: string, partId: string
   }
 }
 
-export interface RemakeStatus { status: 'queued' | 'running' | 'done' | 'failed'; video_id: string | null; prompt: string | null; message: string | null }
+export interface RemakeStatus {
+  status: 'queued' | 'running' | 'done' | 'failed'; video_id: string | null; prompt: string | null; message: string | null
+  /** A chat edit's outcome: a reply only, stock searches to look at, a graphic (its video is video_id) or a picture */
+  result?: { action: string; queries?: string[] } | null
+}
 
 /** Where a Make again press is */
 export async function remakeStatus(userId: string, id: string): Promise<RemakeStatus> {
   if (!/^[0-9a-f-]{36}$/.test(id)) throw fail('Not found', 404)
-  const [row] = await sql<{ status: RemakeStatus['status']; video_id: string | null; prompt: string | null; user_message: string | null }[]>`
-    SELECT status, video_id, prompt, user_message FROM ai_broll_remakes WHERE id = ${id} AND user_id = ${userId}`
+  const [row] = await sql<{ status: RemakeStatus['status']; video_id: string | null; prompt: string | null; user_message: string | null; result: { action?: unknown; queries?: unknown } | null }[]>`
+    SELECT status, video_id, prompt, user_message, to_jsonb(r) -> 'result' AS result FROM ai_broll_remakes r WHERE id = ${id} AND user_id = ${userId}`
   if (!row) throw fail('Not found', 404)
-  return { status: row.status, video_id: row.video_id, prompt: row.prompt, message: row.user_message }
+  const r = row.result && typeof row.result === 'object' ? row.result : null
+  return {
+    status: row.status, video_id: row.video_id, prompt: row.prompt, message: row.user_message,
+    ...(r && typeof r.action === 'string' ? { result: { action: r.action, ...(Array.isArray(r.queries) ? { queries: r.queries.filter((q): q is string => typeof q === 'string').slice(0, 3) } : {}) } } : {}),
+  }
 }
 
 let feedbackReady: Promise<void> | null = null
