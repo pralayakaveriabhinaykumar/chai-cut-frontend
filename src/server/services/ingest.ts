@@ -8,6 +8,7 @@ import sql from '@/lib/db'
 import { finishEarlyRow, soundFirstPending, soundKeyFor, uploadJobNeeded } from './soundFirst'
 import { uploadEvent } from './jobEvents'
 import { ACCEPTED_VIDEO_EXTENSIONS, UPLOAD_VIDEO_EXTENSIONS, UPLOAD_FORMATS_TEXT, needsConversion, VOICE_EXTENSIONS, isVoiceFile, notAVideoMessage } from '@chai-cut/shared'
+import { REEL_MAX_BYTES, checkReelFile, isReelKey, ownsUploadKey, reelTemplatesOn, reelUploadKey } from '@/lib/reelTemplateRules'
 
 const err = (message: string, status: number) => Object.assign(new Error(message), { status })
 
@@ -146,6 +147,8 @@ export interface SignUploadRequest {
   asset?: boolean
   /** Sent from the Pro edit chat, which also takes a sound file: somebody's voiceover */
   voice?: boolean
+  /** A downloaded reel for "Use template" (spec 014): its own folder, never one of the user's videos (no quota, storage or reading) */
+  template?: boolean
 }
 
 const UPLOAD_URL_TTL_S = 3600
@@ -173,6 +176,7 @@ export async function signUploadRequest(userId: string, r: SignUploadRequest): P
   const startsUpload = !r.uploadId && (r.method === 'POST' || r.method === 'PUT')
   if (startsUpload) {
     if (!r.file?.name || !(r.file.size > 0)) throw err('File details missing', 400)
+    if (r.template === true) return signReelUpload(userId, r.method, r.file)
     const { proVoiceoverOn } = await import('./proEdit')
     const ext = uploadExtension(r.file.name, r.file.type, r.asset === true, r.voice === true && proVoiceoverOn())
     const { checkFileSizeQuota, checkBrollSize } = await import('./quota')
@@ -196,7 +200,7 @@ export async function signUploadRequest(userId: string, r: SignUploadRequest): P
   }
 
   // Everything else continues an upload: only ever one of this user's own
-  if (typeof r.key !== 'string' || !r.key.startsWith(`raw/${userId}/`) || r.key.includes('..')) throw err('Not your upload', 403)
+  if (!ownsUploadKey(userId, r.key)) throw err('Not your upload', 403)
   const Key = r.key
   if (r.uploadId) {
     const UploadId = r.uploadId
@@ -224,9 +228,30 @@ export async function signUploadRequest(userId: string, r: SignUploadRequest): P
     // step) — never the file behind one of the user's videos
     const [inUse] = await sql`SELECT 1 FROM videos WHERE storage_path = ${Key} LIMIT 1`
     if (inUse) throw err('That upload belongs to a video; delete the video instead.', 409)
+    // (a reel: never one a template still needs; delete the template instead)
+    if (isReelKey(Key)) {
+      const [table] = await sql<{ t: string | null }[]>`SELECT to_regclass('reel_templates')::text AS t`
+      const [needed] = table?.t ? await sql`SELECT 1 FROM reel_templates WHERE source_key = ${Key} LIMIT 1` : []
+      if (needed) throw err('That reel is being used for a template; delete the template instead.', 409)
+    }
     return { url: await getSignedUrl(r2, new DeleteObjectCommand({ Bucket: R2_BUCKET, Key }), { expiresIn: UPLOAD_URL_TTL_S }) }
   }
   throw err('Unsupported upload request', 400)
+}
+
+/** A new reel upload (spec 014): behind its switch, checked as a reel, stored in its folder (REEL_FOLDER/<user id>/). The storage,
+ *  quota and reading checks are skipped: a reel is not one of the user's videos (FR-03) */
+async function signReelUpload(userId: string, method: SignUploadRequest['method'], file: NonNullable<SignUploadRequest['file']>) {
+  if (!reelTemplatesOn()) throw err('Not found', 404)
+  const problem = checkReelFile(file)
+  if (problem) throw err(problem, file.size > REEL_MAX_BYTES ? 413 : 415)
+  const key = reelUploadKey(userId, uploadExtension(file.name, file.type), Date.now(), crypto.randomUUID().slice(0, 8))
+  const contentType = file.type || 'video/mp4'
+  const command = method === 'POST'
+    ? new CreateMultipartUploadCommand({ Bucket: R2_BUCKET, Key: key, ContentType: contentType })
+    : new PutObjectCommand({ Bucket: R2_BUCKET, Key: key, ContentType: contentType })
+  const url = await getSignedUrl(r2, command, { expiresIn: UPLOAD_URL_TTL_S })
+  return { url, key, headers: { 'Content-Type': contentType } }
 }
 
 // Uploads used to go through two older routes (/api/ingest/upload, which held the whole file in

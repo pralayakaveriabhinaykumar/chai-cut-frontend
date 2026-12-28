@@ -1,4 +1,5 @@
 import { GetObjectCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3'
+import { REEL_FOLDER } from '@/lib/reelTemplateRules'
 import sql from '@/lib/db'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import { hashPassword, validatePassword, verifyPassword } from '@/modules/auth/password'
@@ -181,7 +182,8 @@ export async function purgeAccount(userId: string): Promise<void> {
   for (const c of clipOutputs) keys.push(c.output_storage_path)
   const { thumbnailKeys } = await import('./thumbnails')
   keys.push(...await thumbnailKeys((await sql<{ id: string }[]>`SELECT c.id FROM clips c JOIN videos v ON v.id = c.video_id WHERE v.user_id = ${userId}`).map(r => r.id)))
-  keys.push(...await listR2Keys(`overlays/${userId}/`), ...await listR2Keys(`avatars/${userId}/`))
+  // (REEL_FOLDER: reels uploaded for "Use template", spec 014; their rows go with the user by their foreign key)
+  keys.push(...await listR2Keys(`overlays/${userId}/`), ...await listR2Keys(`avatars/${userId}/`), ...await listR2Keys(`${REEL_FOLDER}${userId}/`))
   await deleteR2Keys(keys)
 
   // (the tables the note below reads and writes)

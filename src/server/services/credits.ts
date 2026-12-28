@@ -24,7 +24,7 @@ export interface Hold { id: string; amount: number }
  */
 export const RENDER_CANCELLED = 'Cancelled by the user'
 export interface ReserveArgs {
-  amount: number; refType: 'transcribe' | 'caption' | 'render' | 'search' | 'ai_clips' | 'ask_ai' | 'rewrite' | 'subjects' | 'reading' | 'hook'; refId?: string; jobId?: string | null
+  amount: number; refType: 'transcribe' | 'caption' | 'render' | 'search' | 'ai_clips' | 'ask_ai' | 'rewrite' | 'subjects' | 'reading' | 'hook' | 'reel'; refId?: string; jobId?: string | null
   /** The action in a few words, for the credit history ("Searched “funny moments”", "5 clips", "2 min") */
   note?: string | null
 }
