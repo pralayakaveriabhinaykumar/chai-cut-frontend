@@ -4,7 +4,10 @@
 // on our servers only. The editor's Sub-edit panel sends the person's choices (the route
 // /api/clips/[clipId]/subedit/plan) and gets the finished parts back; the clip's reading never leaves the server.
 //
-// Pure (no database): the route loads the reading (subjects.ts subEditCast) and calls these.
+// Pure (no database): the route loads the reading (subjects.ts subEditCast) and calls these. The worker (the clip
+// board's Sub-edit button, Make my clips) has no planner of its own either: it sends its reading to
+// /api/internal/subedit/plan with a key both share (SUBEDIT_PLAN_KEY) and saves the parts it gets back — one planner,
+// here (the note's "one copy", 28 Dec 2026).
 //
 // The parts are made exactly as the worker makes them when it saves a plan (backend src/jobs/subedit_clip.ts toClip —
 // KEEP IN STEP), so a clip planned here and a clip planned by the worker are the same:
@@ -14,6 +17,8 @@
 //   trio     → 'trio'              three equal rows, the talker in the middle
 //   wide     → 'frame_blur_fill'   the group shown whole on a blurred copy of the shot
 
+import { timingSafeEqual } from 'node:crypto'
+import { gunzipSync } from 'node:zlib'
 import type { LayoutType } from '@chai-cut/shared'
 import { subEdit } from '@/server/subedit'
 import { simplify } from '@/server/subedit/apply'
@@ -90,10 +95,15 @@ export function shotsFor(cast: Cast, opts: SubEditOptions): ShotHere[] {
   return starts.map(t => shotAt(cast, t, opts)).filter((s): s is ShotHere => !!s)
 }
 
-/** The clip [range: the video's ms] planned from its reading with these choices: its parts, the check and the shots */
-export function planClip(cast: Cast, opts: SubEditOptions, range: [number, number]): PlanResult {
+/** The clip [range: the video's ms] planned from its reading with these choices: its parts and the check */
+export function planParts(cast: Cast, opts: SubEditOptions, range: [number, number]): Pick<PlanResult, 'parts' | 'report'> {
   const { sections, report } = subEdit(cast, opts, CANVAS_AR)
-  return { parts: toParts(sections, cast, range[0], range[1]), report, shots: shotsFor(cast, opts) }
+  return { parts: toParts(sections, cast, range[0], range[1]), report }
+}
+
+/** The same, with the clip's shots too (the editor's panel) */
+export function planClip(cast: Cast, opts: SubEditOptions, range: [number, number]): PlanResult {
+  return { ...planParts(cast, opts, range), shots: shotsFor(cast, opts) }
 }
 
 /** A click on someone in the shot at atMs (the video's ms), as a cutaway to them (null: not seen clearly in that shot) */
@@ -202,4 +212,34 @@ export function mayPlan(userId: string, count = 1, now = Date.now()): boolean {
   asked.set(userId, recent)
   if (asked.size > 5000) for (const [k, v] of asked) if (!v.some(t => now - t < WINDOW_MS)) asked.delete(k)
   return true
+}
+
+// ── The worker's requests ──
+
+/** The most a worker's request may hold, unpacked (a reading of a long clip is a few MB) */
+export const MAX_READING_BYTES = 64 * 1024 * 1024
+
+/** The worker's key is the one this server was given (SUBEDIT_PLAN_KEY), compared in constant time. No key set: none is */
+export function planKeyOk(header: string | null, key: string | undefined = process.env.SUBEDIT_PLAN_KEY): boolean {
+  const want = key?.trim()
+  if (!want || want.length < 24 || !header?.startsWith('Bearer ')) return false
+  const got = Buffer.from(header.slice(7).trim()), exp = Buffer.from(want)
+  return got.length === exp.length && timingSafeEqual(got, exp)
+}
+
+/** A worker's request body: JSON, gzipped when it says so; null when it's too large or not JSON */
+export function readWorkerBody(raw: Buffer, encoding: string | null): unknown {
+  try {
+    const text = encoding?.toLowerCase() === 'gzip' ? gunzipSync(raw, { maxOutputLength: MAX_READING_BYTES }) : raw
+    if (text.length > MAX_READING_BYTES) return null
+    return JSON.parse(text.toString('utf8'))
+  } catch { return null }
+}
+
+/** A reading as the worker sent it, if it has the planner's shape (the worker made it: only its shape is checked) */
+export function asCast(v: unknown): Cast | null {
+  const c = v as Partial<Cast> | null
+  if (!c || typeof c !== 'object' || !Array.isArray(c.frames) || !Array.isArray(c.people) || !Array.isArray(c.cuts)) return null
+  if (![c.fps, c.width, c.height, c.startMs, c.endMs].every(n => typeof n === 'number' && Number.isFinite(n))) return null
+  return c as Cast
 }
