@@ -126,3 +126,27 @@ export async function logFeedback(userId: string, clipId: string, f: { action?: 
   await sql`INSERT INTO broll_feedback (user_id, clip_id, action, reason, note, shot)
     VALUES (${userId}, ${clipId}, ${f.action as string}, ${FEEDBACK_REASONS.includes(f.reason as never) ? f.reason as string : null}, ${text(f.note, 300) || null}, ${sql.json(shot as never)})`
 }
+
+/** A shot Make my clips planned but didn't lay, and why (the worker's decision record, ai_broll_runs: 2026-12-28 plan stage 1) */
+export interface DroppedShot { id: string; at_ms?: number; idea: string; step: string; why: string }
+
+/** Cleaned from the stored record (only the fields the editor shows, with lengths capped) */
+export function droppedOf(record: unknown): DroppedShot[] {
+  const shots = (record as { shots?: unknown } | null)?.shots
+  if (!Array.isArray(shots)) return []
+  return shots.flatMap((s): DroppedShot[] => {
+    if (!s || typeof s !== 'object' || (s as { outcome?: unknown }).outcome !== 'dropped') return []
+    const r = s as { id?: unknown; start_ms?: unknown; idea?: unknown; events?: unknown }
+    const events = Array.isArray(r.events) ? r.events : []
+    const last = [...events].reverse().find(e => e && typeof e === 'object' && (e as { action?: unknown }).action === 'drop') as { step?: unknown; why?: unknown } | undefined
+    const at = Number(r.start_ms)
+    return [{ id: text(r.id, 12), ...(Number.isFinite(at) && at >= 0 ? { at_ms: Math.round(at) } : {}), idea: text(r.idea, 200), step: text(last?.step, 20), why: text(last?.why, 240) }]
+  }).slice(0, 30)
+}
+
+/** The shots Make my clips left out of a clip, newest record; none when the worker hasn't made the table yet */
+export async function droppedShots(userId: string, clipId: string): Promise<DroppedShot[]> {
+  await ownClip(userId, clipId)
+  const rows = await sql<{ record: unknown }[]>`SELECT record FROM ai_broll_runs WHERE clip_id = ${clipId} ORDER BY created_at DESC LIMIT 1`.catch(() => [])
+  return rows.length ? droppedOf(rows[0].record) : []
+}

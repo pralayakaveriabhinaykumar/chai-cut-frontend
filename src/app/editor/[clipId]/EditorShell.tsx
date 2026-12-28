@@ -140,7 +140,7 @@ import { TransitionsPanel, TRANSITION_DEFAULT_MS, TRANSITION_KINDS, playedTransi
 import { transcriptWindowQuery } from '@/modules/editor/transcriptWindow'
 import { liveInterval } from '@/lib/useLiveUpdates'
 import { uploadFetch } from '@/lib/directUpload'
-import { AiBrollPanel, type AiBrollSuggestion, type AiBrollInClip } from '@/components/editor/AiBrollPanel'
+import { AiBrollPanel, type AiBrollSuggestion, type AiBrollInClip, type AiBrollDropped } from '@/components/editor/AiBrollPanel'
 import { cleanAiBrolls, withAiBrolls, aiBrollCredits, brollView, isAiAlt, isAiPicture, hasAiLabel, withAiLabel, type AiBrollInfo } from '@/lib/aiBrolls'
 
 type Tool = ToolId
@@ -6772,6 +6772,8 @@ export function EditorShell({
     })
   }
   const [aiSuggestions, setAiSuggestions] = useState<AiBrollSuggestion[] | null>(null)
+  // Make my clips' shots it planned and left out, with why (the worker's decision record), read when the B-rolls tool opens
+  const [aiDropped, setAiDropped] = useState<AiBrollDropped[] | null>(null)
   const [aiFinding, setAiFinding] = useState(false)
   const [aiError, setAiError] = useState<string | null>(null)
   // How much B-roll Get B-rolls finds (1 Minimal … 5 Max; 3 = as Make my clips), kept in this browser
@@ -6804,6 +6806,14 @@ export function EditorShell({
     aiPhotosSeenRef.current = aiPhotosShown
     syncCredits()
   }, [aiPhotosShown]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (tool !== 'brolls' || aiDropped !== null) return
+    let gone = false
+    fetch(`/api/clips/${clip.id}/ai-brolls/dropped`).then(r => (r.ok ? r.json() : { dropped: [] }))
+      .then((j: { dropped?: AiBrollDropped[] }) => { if (!gone) setAiDropped(Array.isArray(j.dropped) ? j.dropped : []) })
+      .catch(() => { if (!gone) setAiDropped([]) })
+    return () => { gone = true }
+  }, [tool, aiDropped, clip.id])
 
   /** Get B-rolls: Make my clips' picking on the clip as it is now (the words where they are heard, so the times are the timeline's) */
   async function findAiBrolls() {
@@ -9709,7 +9719,7 @@ export function EditorShell({
             })()}
 
             {tool === 'brolls' && (
-              <AiBrollPanel level={aiLevel} usedLevel={aiUsedLevel} onLevel={setAiLevel} inClip={aiInClip} suggestions={aiSuggestions} finding={aiFinding} error={aiError} busyKey={aiBusy}
+              <AiBrollPanel dropped={aiDropped} level={aiLevel} usedLevel={aiUsedLevel} onLevel={setAiLevel} inClip={aiInClip} suggestions={aiSuggestions} finding={aiFinding} error={aiError} busyKey={aiBusy}
                 onFind={findAiBrolls} onAdd={addAiBroll} onDismiss={i => setAiSuggestions(list => (list ? list.filter((_, k) => k !== i) : list))}
                 onSeek={ms => { pause(); seekToMs(ms) }} onSelect={selectAiBroll} onSwap={swapAiBroll} onRemove={removeAiBroll}
                 busyLabel={aiBusyLabel} onFindStock={findStockForAiBroll} onRemake={remakeAiBroll} onOwn={ownAiBroll}

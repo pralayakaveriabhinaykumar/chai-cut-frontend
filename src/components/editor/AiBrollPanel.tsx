@@ -292,7 +292,32 @@ function InClipRow({ b, busy, busyLabel, onSeek, onSwap, onRemove, onFindStock, 
   )
 }
 
-export function AiBrollPanel({ level, usedLevel, onLevel, inClip, suggestions, finding, error, busyKey, busyLabel, onFind, onAdd, onDismiss, onSeek, onSelect, onSwap, onRemove, onFindStock, onRemake, onOwn, aiLabel }: {
+/** Make my clips' shots it planned but left out, with why (the worker's decision record) */
+export interface AiBrollDropped { id: string; at_ms?: number; idea: string; step: string; why: string }
+
+function DroppedList({ dropped, onSeek }: { dropped: AiBrollDropped[]; onSeek: (ms: number) => void }) {
+  return (
+    <details className="rounded-lg p-2" style={{ background: 'var(--ed-panel-2, rgb(255 255 255 / 0.03))', border: '1px solid var(--ed-border, rgb(255 255 255 / 0.08))' }}>
+      <summary className="cursor-pointer text-[12px] font-semibold text-[var(--ed-text)]">
+        Not shown <span style={muted}>({dropped.length})</span>
+      </summary>
+      <p className="mt-1 text-[11px] leading-snug" style={muted}>Moments Make my clips thought about and left on the speaker, and why.</p>
+      <ul className="mt-1.5 flex flex-col gap-1.5">
+        {dropped.map(d => (
+          <li key={d.id} className="text-[11.5px] leading-snug">
+            {d.at_ms !== undefined
+              ? <button type="button" className="font-semibold underline-offset-2 hover:underline text-[var(--ed-text)]" onClick={() => onSeek(d.at_ms!)}>{(d.at_ms / 1000).toFixed(1)} s</button>
+              : <span className="font-semibold text-[var(--ed-text)]">—</span>}
+            {d.idea ? <span className="text-[var(--ed-text)]"> · {d.idea}</span> : null}
+            <span className="block" style={muted}>{d.why}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
+}
+
+export function AiBrollPanel({ level, usedLevel, onLevel, inClip, suggestions, finding, error, busyKey, busyLabel, onFind, onAdd, onDismiss, onSeek, onSelect, onSwap, onRemove, onFindStock, onRemake, onOwn, aiLabel, dropped }: {
   /** How much B-roll Get B-rolls finds (1 Minimal … 5 Max), and the level the suggestions shown were found at */
   level: number
   usedLevel: number | null
@@ -320,6 +345,8 @@ export function AiBrollPanel({ level, usedLevel, onLevel, inClip, suggestions, f
   onOwn?: (b: AiBrollInClip, file: File) => void
   /** The clip shows AI-made pictures: the AI label in the post caption (on), and its switch; null: none shown */
   aiLabel?: { on: boolean; onToggle: () => void } | null
+  /** The shots Make my clips left out of this clip, with why (none: the list is hidden) */
+  dropped?: AiBrollDropped[] | null
 }) {
   const picked = suggestions?.filter(s => s.at !== null).length ?? 0
   return (
@@ -386,6 +413,7 @@ export function AiBrollPanel({ level, usedLevel, onLevel, inClip, suggestions, f
             ))}
           </ul>
           : <p className="text-[11.5px]" style={muted}>None yet. Make my clips adds them when its B-roll switch is on, or use Get B-rolls.</p>}
+        {dropped && dropped.length > 0 && <DroppedList dropped={dropped} onSeek={onSeek} />}
       </section>
     </div>
   )
