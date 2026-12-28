@@ -1,27 +1,30 @@
 #!/usr/bin/env node
 /**
- * Sub-edit's planner is Raj's, from the iPhone app (github.com/rajkumar115/mobileR, src/editor/subedit). The editor's
- * Sub-edit panel plans again in the browser from the clip's saved reading (components/editor/SubEditPanel.tsx), with
- * this copy of it in src/lib/subedit — the same planner the worker runs (backend src/subedit, its own copy made by
- * its src/scripts/sync-subedit.ts), so a choice made in the editor frames the clip as the worker would.
+ * Sub-edit's planner is Raj's, from the iPhone app (github.com/rajkumar115/mobileR, src/editor/subedit). The website
+ * plans on its own server only (owner's rule, 27 Dec 2026: only the reader may ever run on a user's device): this copy
+ * lives in src/server/subedit, and only server code may load it (src/server/services/subeditPlan.ts, behind the route
+ * /api/clips/[clipId]/subedit/plan). scripts/check-no-planner.mjs fails the build if browser code imports it; browser
+ * code may take only the types and the two defaults from src/server/subedit/types.ts. It is the same planner the
+ * worker runs (backend src/subedit, its own copy made by its src/scripts/sync-subedit.ts), so a choice made in the
+ * editor frames the clip as the worker would.
  *
  * It is copied exactly, changing only:
- *   • the phone's clip doc (src/editor/doc.ts, needed for its types) becomes src/lib/subedit/phoneDoc.ts, with
+ *   • the phone's clip doc (src/editor/doc.ts, needed for its types) becomes src/server/subedit/phoneDoc.ts, with
  *     expo-crypto → node:crypto and the Shape type written in (only the tests use it at run time);
  *   • Raj's tests come too (npm run test:subedit).
  * Every file starts with the mobileR commit it came from. KEEP IN STEP: change the planner in mobileR, then copy it
- * again here and in the backend; never edit src/lib/subedit by hand, and put nothing else in it (the editor's own
+ * again here and in the backend; never edit src/server/subedit by hand, and put nothing else in it (the editor's own
  * Sub-edit code is modules/editor/subedit.ts: the copy removes, and --check reports, any file mobileR doesn't have).
  *
  *   node scripts/sync-subedit.mjs <path to a mobileR checkout>          copy
- *   node scripts/sync-subedit.mjs <path to a mobileR checkout> --check  fail if src/lib/subedit differs
+ *   node scripts/sync-subedit.mjs <path to a mobileR checkout> --check  fail if src/server/subedit differs
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const OUT = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'lib', 'subedit')
+const OUT = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'server', 'subedit')
 /** The phone's own files: they talk to the iPhone's reader and the app's store, not to the planner */
 const PHONE_ONLY = new Set(['useSubEdit.ts', 'run.ts'])
 
@@ -30,7 +33,7 @@ function fail(msg) {
   process.exit(1)
 }
 
-/** Every file the copy is made of: where it lands in src/lib/subedit, and its text */
+/** Every file the copy is made of: where it lands in src/server/subedit, and its text */
 function build(app, commit) {
   const from = join(app, 'src', 'editor', 'subedit')
   if (!existsSync(join(from, 'index.ts'))) fail(`No Sub-edit planner at ${from}: give the path to a mobileR checkout.`)
@@ -89,8 +92,8 @@ if (check) {
     if (!existsSync(at) || readFileSync(at, 'utf8').replace(/\r\n/g, '\n') !== text.replace(/\r\n/g, '\n')) wrong.push(target)
   }
   wrong.push(...extra.map((f) => `${f} (not in mobileR)`))
-  if (wrong.length) fail(`src/lib/subedit differs from mobileR @ ${commit} in: ${wrong.join(', ')}\nRun the copy again (without --check).`)
-  console.log(`src/lib/subedit matches mobileR @ ${commit} (${files.size} files).`)
+  if (wrong.length) fail(`src/server/subedit differs from mobileR @ ${commit} in: ${wrong.join(', ')}\nRun the copy again (without --check).`)
+  console.log(`src/server/subedit matches mobileR @ ${commit} (${files.size} files).`)
 } else {
   for (const [target, text] of files) {
     const at = join(OUT, target)
