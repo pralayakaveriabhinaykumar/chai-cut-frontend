@@ -690,7 +690,9 @@ async function searchCoverr(query: string): Promise<StockCandidate[]> {
 // on every request, pictures served in its standard widths (500, 1280 … px). Photos only (JPEG: no maps,
 // diagrams or drawings), big enough to fill the reel, under a free licence that allows commercial use.
 
-export const COMMONS_HEADERS = { 'User-Agent': 'Shortcut/1.0 (reel editor B-roll; stock photo search)' }
+// (2026-12-28 paid test: from the Railway worker every Commons call came back "too busy" while the same call
+// from a PC worked: Wikimedia's User-Agent policy asks for a way to reach the app — its site — or it limits cloud servers)
+export const COMMONS_HEADERS = { 'User-Agent': 'Shortcut/1.0 (https://shortcutapp.in; reel editor B-roll stock photo search)' }
 const COMMONS_W = 1280, COMMONS_THUMB_W = 500
 /** The picture's short side at least this (cropped to the 9:16 reel) */
 const COMMONS_MIN_PX = 900
@@ -745,11 +747,41 @@ const IMAGE_INFO = { prop: 'imageinfo', iiprop: 'url|size|mime|extmetadata', iiu
 
 /** A Wikimedia API answer (null: it failed, or "too busy" — its search often is) */
 async function wikiGet<T>(base: string, params: Record<string, string>): Promise<T | null> {
-  const res = await fetch(`${base}?${new URLSearchParams({ format: 'json', formatversion: '2', ...params })}`, { headers: COMMONS_HEADERS, signal: AbortSignal.timeout(15_000) }).catch(() => null)
-  if (!res?.ok) return null
+  let why = ''
+  const res = await fetch(`${base}?${new URLSearchParams({ format: 'json', formatversion: '2', ...params })}`, { headers: COMMONS_HEADERS, signal: AbortSignal.timeout(15_000) })
+    .catch((e: unknown) => { why = e instanceof Error ? `${e.name}: ${e.message}` : String(e); return null })
+  if (!res?.ok) {
+    wikiFailed(base, res ? `HTTP ${res.status} ${(await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 160)}` : why)
+    return null
+  }
   const data = await res.json().catch(() => null) as (T & { error?: unknown }) | null
+  if (data?.error) wikiFailed(base, `API error ${JSON.stringify(data.error).slice(0, 160)}`)
   return data && !data.error ? data : null
 }
+
+// Why a Wikimedia call failed, at most once a minute (2026-12-28: every call from the Railway worker failed,
+// the same calls from a PC worked, and the reason was thrown away)
+let wikiLogged = 0
+function wikiFailed(base: string, why: string) {
+  if (Date.now() - wikiLogged < 60_000) return
+  wikiLogged = Date.now()
+  console.warn(`[broll] Wikimedia call failed (${new URL(base).host}): ${why}`)
+}
+
+/** Once, when a Railway service starts: whether Wikipedia and Commons answer it (free: two small lookups) */
+export async function probeWikimedia(): Promise<void> {
+  for (const [name, base, params] of [
+    ['wikipedia', wikipediaApi(), { action: 'query', titles: 'Charminar', prop: 'pageimages', piprop: 'name' }],
+    ['commons', commonsApi(), { action: 'query', list: 'search', srnamespace: '6', srsearch: 'Charminar', srlimit: '1' }],
+  ] as const) {
+    const t0 = Date.now()
+    const res = await fetch(`${base}?${new URLSearchParams({ format: 'json', formatversion: '2', ...params })}`, { headers: COMMONS_HEADERS, signal: AbortSignal.timeout(15_000) })
+      .catch((e: unknown) => e instanceof Error ? `${e.name}: ${e.message}` : String(e))
+    const said = typeof res === 'string' ? res : `HTTP ${res.status} ${(await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 160)}`
+    console.log(`[broll] Wikimedia check: ${name} ${said} (${Date.now() - t0} ms)`)
+  }
+}
+if (process.env.RAILWAY_ENVIRONMENT_NAME && !process.env.NODE_TEST_CONTEXT) setTimeout(() => { void probeWikimedia().catch(() => {}) }, 5_000).unref?.()
 
 /**
  * The photos of the English Wikipedia article about the thing ("Charminar", "Hyderabadi biryani"; the
@@ -758,16 +790,17 @@ async function wikiGet<T>(base: string, params: Record<string, string>): Promise
  * Files only Wikipedia has (film posters and other non-free pictures) are not on Commons, so never come.
  * No article by that name: the first word's ("Sankranti kites" → "Sankranti").
  */
-async function articlePhotos(query: string): Promise<StockCandidate[]> {
+async function articlePhotos(query: string, seen?: { article?: string; files: number }): Promise<StockCandidate[]> {
   const words = query.trim().split(/\s+/)
   for (const title of [...new Set([query.trim(), ...(words.length > 1 ? [words[0]] : [])])]) {
     const d = await wikiGet<{ query?: { pages?: Array<{ missing?: boolean; pageimage?: string; images?: Array<{ title: string }> }> } }>(wikipediaApi(), {
       action: 'query', titles: title, redirects: '1', prop: 'images|pageimages', imlimit: '50', piprop: 'name',
     })
-    const page = d?.query?.pages?.[0]
+    const page = d?.query?.pages?.[0] as { missing?: boolean; title?: string; pageimage?: string; images?: Array<{ title: string }> } | undefined
     if (!page || page.missing) continue
     const files = [...new Set([...(page.pageimage ? [`File:${page.pageimage.replace(/_/g, ' ')}`] : []), ...(page.images ?? []).map(i => i.title)])]
       .filter(t => /\.jpe?g$/i.test(t)).slice(0, 40)
+    if (seen) { seen.article ??= page.title ?? title; seen.files += files.length }
     if (!files.length) continue
     const c = await wikiGet<{ query?: { pages?: CommonsPage[] } }>(commonsApi(), { action: 'query', titles: files.join('|'), ...IMAGE_INFO })
     const byTitle = new Map((c?.query?.pages ?? []).map(p => [p.title, p]))
@@ -797,12 +830,15 @@ export async function searchCommonsPhotos(query: string): Promise<StockCandidate
   const key = query.toLowerCase()
   const hit = commonsCache.get(key)
   if (hit && Date.now() - hit.at < 24 * 3600_000) return hit.items
-  const article = await articlePhotos(query).catch(() => [])
+  const seen = { article: undefined as string | undefined, files: 0 }
+  const article = await articlePhotos(query, seen).catch(() => [])
   let items = article
   if (article.length < PHOTO_CANDIDATES) {
     const found = await commonsSearch(query).catch(() => null)
     if (found === null && !article.length) {
-      console.log(`[broll] Wikimedia: no article for "${query}" and Commons search too busy: no photos this time`)
+      // (2026-12-28: "no article" was said when the article had photos, all CC BY-SA, which are not used)
+      const art = !seen.article ? 'no Wikipedia article' : !seen.files ? `the article "${seen.article}" has no photos` : `the article "${seen.article}" has ${seen.files} photos, none free enough (CC BY-SA and others are not used)`
+      console.log(`[broll] Wikimedia "${query}": ${art}, and Commons search too busy: no photos this time`)
       return []   // (not kept: asked again next time)
     }
     items = [...article, ...(found ?? []).filter(f => !article.some(a => a.ref === f.ref))]
