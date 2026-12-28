@@ -157,16 +157,17 @@ export async function read(movie: Movie, src: Source, startMs: number, endMs: nu
     const close = t < closeUntil || tracker.movingFast(t)
     if (!(onGrid || (close && t - lastVision >= denseStep - 1))) continue
     if (onGrid) while (nextGrid <= t + frameStep / 2) nextGrid += step
-    const v1 = performance.now()
-    let faces = await finder.detect(frame, onGrid)
-    visionMs += performance.now() - v1
-    const b0 = performance.now()
-    const bodies: Box[] = await bodyReader.bodies(frame)
-    bodyMs += performance.now() - b0
+    // Faces, bodies and (every few grid frames) where the eye goes don't depend on each other: started together, as
+    // the server runs them side by side (a model on the graphics chip then works while another runs on the CPU)
+    const timed = async <T>(fn: () => Promise<T>, add: (ms: number) => void): Promise<T> => { const t1 = performance.now(); try { return await fn() } finally { add(performance.now() - t1) } }
     // (where the eye goes: counted before this frame joins the grid)
-    const a0 = performance.now()
-    const sal = onGrid && gridTimes.length % attentionEvery === 0 ? await attention.map(frame) : null
-    attentionMs += performance.now() - a0
+    const wantSal = onGrid && gridTimes.length % attentionEvery === 0
+    const [found, bodies, sal] = await Promise.all([
+      timed(() => finder.detect(frame, onGrid), ms => { visionMs += ms }),
+      timed(() => bodyReader.bodies(frame), ms => { bodyMs += ms }),
+      wantSal ? timed(() => attention.map(frame), ms => { attentionMs += ms }) : Promise.resolve(null),
+    ])
+    let faces = found
     const m0 = performance.now()
     let lit: Pixels | null = null
     for (const f of faces) {

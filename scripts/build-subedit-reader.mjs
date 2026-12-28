@@ -23,7 +23,7 @@ const copy = (from, to, files) => {
   mkdirSync(join(out, to), { recursive: true })
   for (const f of files) { const src = join(root, 'node_modules', from, f); if (existsSync(src)) cpSync(src, join(out, to, f)) }
 }
-copy('onnxruntime-web/dist', 'ort', ['ort-wasm-simd-threaded.wasm', 'ort-wasm-simd-threaded.mjs'])
+copy('onnxruntime-web/dist', 'ort', ['ort-wasm-simd-threaded.jsep.wasm', 'ort-wasm-simd-threaded.jsep.mjs'])
 copy('mediapipe-tasks-vision-1/wasm', 'vision', ['vision_wasm_internal.js', 'vision_wasm_internal.wasm', 'vision_wasm_nosimd_internal.js', 'vision_wasm_nosimd_internal.wasm'])
 copy('@mediapipe/tasks-audio/wasm', 'audio', ['audio_wasm_internal.js', 'audio_wasm_internal.wasm', 'audio_wasm_nosimd_internal.js', 'audio_wasm_nosimd_internal.wasm'])
 console.log('device reader built into public/subedit-reader/')
