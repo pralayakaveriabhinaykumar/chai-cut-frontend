@@ -3,7 +3,7 @@
 //                     importScripts, which module workers lack)
 //  ort/, vision/, audio/ — the runtimes' own files (onnxruntime-web wasm, MediaPipe for the web 1.0.0) from node_modules
 // The model files are not here: they're in storage (api/subedit/reader/models). Runs before build and dev.
-import { cpSync, existsSync, mkdirSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -23,7 +23,8 @@ const copy = (from, to, files) => {
   mkdirSync(join(out, to), { recursive: true })
   for (const f of files) { const src = join(root, 'node_modules', from, f); if (existsSync(src)) cpSync(src, join(out, to, f)) }
 }
-copy('onnxruntime-web/dist', 'ort', ['ort-wasm-simd-threaded.jsep.wasm', 'ort-wasm-simd-threaded.jsep.mjs'])
+// (every onnxruntime-web runtime variant: the build in use picks one — plain, jsep, asyncify, jspi — and only it downloads)
+copy('onnxruntime-web/dist', 'ort', readdirSync(join(root, 'node_modules/onnxruntime-web/dist')).filter(f => /^ort-wasm.*\.(wasm|mjs)$/.test(f)))
 copy('mediapipe-tasks-vision-1/wasm', 'vision', ['vision_wasm_internal.js', 'vision_wasm_internal.wasm', 'vision_wasm_nosimd_internal.js', 'vision_wasm_nosimd_internal.wasm'])
 copy('@mediapipe/tasks-audio/wasm', 'audio', ['audio_wasm_internal.js', 'audio_wasm_internal.wasm', 'audio_wasm_nosimd_internal.js', 'audio_wasm_nosimd_internal.wasm'])
 console.log('device reader built into public/subedit-reader/')
