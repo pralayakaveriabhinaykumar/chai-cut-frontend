@@ -45,6 +45,7 @@ import { useQualityChoice } from '@/components/clips/useQualityChoice'
 import { askConfirm, showOnScreen, watchActivity } from '@/components/notices/store'
 import { AlertCard } from '@/components/notices/Notices'
 import { AccountBanner } from '@/components/notices/AccountBanner'
+import { BrollFilesPicker, filesShown } from './BrollFilesPicker'
 
 interface VideoData {
   id: string
@@ -537,6 +538,9 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
     })
   }
   const [brollAmount, setBrollAmount] = useState<BrollAmount>('normal')
+  // the creator's own files for the AI B-roll (NEXT_PUBLIC_AI_BROLL_FILES=on; BrollFilesPicker): for this run only
+  const [brollFiles, setBrollFiles] = useState<string[]>([])
+  const [pickingFiles, setPickingFiles] = useState(false)
   useEffect(() => {
     try {
       const v = localStorage.getItem(AUTO_BROLL_AMOUNT_KEY)
@@ -1295,6 +1299,7 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
         body: JSON.stringify({
           clip_count: count, add_broll: autoBroll && !BROLL_SOON, broll_ai: autoBroll && !BROLL_SOON && AI_BROLL_SHOWN && brollAi, ...autoOpts, motion: true,
           ...(autoBroll && !BROLL_SOON && AI_BROLL_SHOWN && brollAi ? { broll_amount: brollAmount } : {}),
+          ...(autoBroll && !BROLL_SOON && AI_BROLL_SHOWN && brollAi && filesShown() && brollFiles.length ? { broll_files: brollFiles } : {}),
           // (a kit bringing its captions / title: they're on, in its look — the own picks aren't sent)
           ...(capFromKit ? { captions: true } : {}), ...(titleFromKit ? { title: true } : {}),
           // (today's worker reads layouts as Split screen on / off: on when Split or Three may be used)
@@ -2231,6 +2236,14 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
                                   style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', color: 'inherit', font: 'inherit' }}>
                                   {BROLL_AMOUNT_NAME[brollAmount]} ⇄
                                 </button>
+                                {filesShown() && <>
+                                  <span aria-hidden="true">·</span>
+                                  <button type="button" onClick={() => setPickingFiles(true)}
+                                    title="Your own photos and videos, put in where they fit (1 credit a file)" aria-label={`Your files for B-roll: ${brollFiles.length}`}
+                                    style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', color: 'inherit', font: 'inherit' }}>
+                                    {brollFiles.length ? `${brollFiles.length} file${brollFiles.length === 1 ? '' : 's'}` : 'Your files'} +
+                                  </button>
+                                </>}
                               </>}
                             </span>
                           : <span className="mmc-li-value">Stock footage</span>}
@@ -2238,6 +2251,7 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
                     {!BROLL_SOON && sw(autoBroll, 'B-rolls on the clips', toggleBroll)}
                   </div>
                 </div>
+                {pickingFiles && <BrollFilesPicker picked={brollFiles} onClose={() => setPickingFiles(false)} onDone={ids => { setBrollFiles(ids); setPickingFiles(false) }} />}
               </div>
               {/* Look: the brand kit the clips get (user, 2026-11-16: Layout and Frame taken out — only Brand here,
                   so the part shows only once the account has a kit) */}

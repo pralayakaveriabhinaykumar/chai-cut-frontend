@@ -179,7 +179,7 @@ export function findTopupPack(key: unknown, { test }: { test: boolean }): TopupP
 
 const SPENT_ON: Record<string, string> = {
   render: 'Export', caption: 'Captions', transcribe: 'Captions', subjects: 'Subjects (follow people)', ask_ai: 'Ask AI', rewrite: 'Rewrite',
-  search: 'New moment search', ai_clips: 'AI clips (Make my clips)', reading: 'Reading a video', hook: 'Hook', reel: 'Template from a reel',
+  search: 'New moment search', ai_clips: 'AI clips (Make my clips)', reading: 'Reading a video', hook: 'Hook', reel: 'Template from a reel', broll_files: 'Your files read for B-roll',
 }
 
 /** A length in words for the credit history: "40 s", "3 min", "1 hr 20 min" */

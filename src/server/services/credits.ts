@@ -24,14 +24,14 @@ export interface Hold { id: string; amount: number }
  */
 export const RENDER_CANCELLED = 'Cancelled by the user'
 export interface ReserveArgs {
-  amount: number; refType: 'transcribe' | 'caption' | 'render' | 'search' | 'ai_clips' | 'ask_ai' | 'rewrite' | 'subjects' | 'reading' | 'hook' | 'reel'; refId?: string; jobId?: string | null
+  amount: number; refType: 'transcribe' | 'caption' | 'render' | 'search' | 'ai_clips' | 'ask_ai' | 'rewrite' | 'subjects' | 'reading' | 'hook' | 'reel' | 'broll_files'; refId?: string; jobId?: string | null
   /** The action in a few words, for the credit history ("Searched “funny moments”", "5 clips", "2 min") */
   note?: string | null
 }
 
 /** Spends whose ref_id is a clip; the rest name a video */
 const CLIP_REFS = new Set(['render', 'caption', 'transcribe', 'subjects', 'hook'])
-const VIDEO_REFS = new Set(['reading', 'search', 'ai_clips', 'ask_ai', 'rewrite'])
+const VIDEO_REFS = new Set(['reading', 'search', 'ai_clips', 'ask_ai', 'rewrite', 'broll_files'])
 /** What a spend was for, by name, as it is now: a clip's own title, else its video's; a video's title */
 function refName(db: postgres.Sql | postgres.TransactionSql, refType: string, refId: string | null | undefined) {
   if (!refId) return db`NULL::text`
