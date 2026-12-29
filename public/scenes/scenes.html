@@ -455,6 +455,8 @@ T.versus = (d, dur) => {
     const win = d.winner === s
     if (win) { col.style.borderColor = 'var(--accent)'; col.style.borderWidth = px(4) }
     const lab = el('div', 'head', sd.label || ''); lab.style.fontSize = px(54 * big()); lab.style.color = win ? 'var(--accent)' : 'var(--text)'
+    // (a mix of parts: the label stays clear of the VS between the two)
+    if (look.kit) { col.style[i ? 'paddingLeft' : 'paddingRight'] = px(64); lab.style.fontSize = px(46 * big()) }
     col.append(lab)
     const items = (sd.items || []).slice(0, 4).map(x => { const e = el('div', 'body', typeof x === 'string' ? x : x.text); Object.assign(e.style, { fontSize: px(34 * big()), color: 'var(--mute)', textAlign: 'center' }); col.append(e); return e })
     return [col, sd.at_ms ?? (i ? dur * 0.4 : 150), items]
@@ -733,7 +735,8 @@ T.big_word = (d, dur) => {
   // (a giant serif numeral — "3 things", "step 2" — behind the head, the reference reels' counting device, 11 Dec 2026)
   if (d.style === 'numeral' && words.length) {
     const e = el('div', null, String(words[0].text).slice(0, 3))
-    Object.assign(e.style, { fontFamily: "'NumSerif', serif", fontSize: px(behind ? 900 : 560), lineHeight: '0.8', color: 'var(--accent)',
+    const heavy = !!look.kit && look.kit.number === 'heavy'
+    Object.assign(e.style, { fontFamily: heavy ? "'Head', sans-serif" : "'NumSerif', serif", fontSize: px((behind ? 900 : 560) * (heavy ? 0.82 : 1)), lineHeight: '0.8', color: 'var(--accent)',
       textShadow: `0 ${px(20)} ${px(60)} rgba(0,0,0,0.35)`, opacity: 0.92 })
     if (behind) { r.style.paddingTop = px(H * Math.max(0.02, (Number(d.top) || 0.12) - 0.06) / U) }
     // (its label above it: under it, it sat on the forehead)
@@ -1586,12 +1589,14 @@ function lightUnder(under) {
 // in the accent — the emphasis changes FONT, not only colour (the user's reference reels, spec 006b)
 function capWord(w, size, ink, acc, accOn, plated) {
   // (hero_solid: the word that matters in the same heavy face and in the accent: a thin italic in Telugu or Hindi is lost over moving footage)
-  const mark = !!w.hero && !!look.hero_solid && NON_LATIN.test(w.text), hero = !!w.hero && !mark && VOICE.S && VOICE.S !== VOICE.H[0]
-  const e = tyWord(w.text, hero ? 'S' : 'H', hero ? Math.round(size * 1.22) : mark ? Math.round(size * 1.08) : size, mark || (hero && accOn) ? acc : ink)
+  const way = w.hero && accOn && look.kit ? look.kit.hero : '', swipe = way === 'marker'
+  const mark = !!w.hero && (swipe || way === 'colour' || (!!look.hero_solid && NON_LATIN.test(w.text))), hero = !!w.hero && !mark && VOICE.S && VOICE.S !== VOICE.H[0]
+  const e = tyWord(w.text, hero ? 'S' : 'H', hero ? Math.round(size * (way === 'big' ? 1.7 : 1.22)) : mark ? Math.round(size * 1.08) : size, mark || (hero && accOn) ? acc : ink)
   Object.assign(e.style, { textTransform: 'none', letterSpacing: '0' })
   if (!hero) e.style.fontWeight = 760
   e.dataset.base = e.style.color   // (kept while it is said: no moving karaoke colour — the AI-caption cliché)
   e.style.textShadow = plated ? 'none' : `0 ${px(3)} ${px(14)} rgba(0,0,0,0.8), 0 0 ${px(3)} rgba(0,0,0,0.55)`
+  if (swipe) { const on = onAccentFor((look.palette || {}).accent_on_video || (look.palette || {}).accent); e.dataset.base = on; Object.assign(e.style, { color: on, background: acc, textShadow: 'none', padding: `0 ${px(16)}`, borderRadius: px(8), transform: 'rotate(-1deg)', boxDecorationBreak: 'clone' }) }
   return e
 }
 function tyWord(text, role, size, colour) {
@@ -2023,6 +2028,9 @@ const light = h => { const [r, g, b] = hexRgb(h); return (0.299 * r + 0.587 * g 
 function applyLook(lk, fontDir) {
   look = lk || {}
   const pal = Object.assign({ bg: '#0B0B0E', surface: '#16161C', text: '#F4F4F6', accent: '#C8FF00', accent2: '#7CC7FF' }, look.palette || {})
+  // (a mix of parts, lib/talkKit.ts: over the footage the words outside a card are light, whatever the page is)
+  const kit = look.kit || null
+  if (kit && scene && scene.transparent && !scene.card) Object.assign(pal, { text: kit.ink || '#FAF7F1', accent: pal.accent_on_video || pal.accent })
   const css = document.documentElement.style
   css.setProperty('--bg', pal.bg); css.setProperty('--card', pal.surface); css.setProperty('--text', pal.text)
   css.setProperty('--mute', rgba(pal.text, 0.6)); css.setProperty('--accent', pal.accent); css.setProperty('--accent2', pal.accent2)
@@ -2041,7 +2049,8 @@ function applyLook(lk, fontDir) {
   }[shape] || [34, 'var(--card)', `${px(2)} solid var(--line)`, 'none']
   // (a card laid over the footage: a see-through skin is a dark tint of the look's ground, so its white words read on a
   // light wall — the name card and "BACKEND API" vanished on a cream wall at 9 %, 11 Dec 2026)
-  if (scene && scene.transparent && !scene.card && (shape === 'glass' || shape === 'outline')) S[1] = rgba(pal.bg || '#0B0B0E', 0.74)
+  if (kit) { const k = KIT_CARDS[kit.card]; if (k) Object.assign(S, k(kit, pal)) }
+  else if (scene && scene.transparent && !scene.card && (shape === 'glass' || shape === 'outline')) S[1] = rgba(pal.bg || '#0B0B0E', 0.74)
   css.setProperty('--radius', px(S[0])); css.setProperty('--cardBg', S[1]); css.setProperty('--cardBorder', S[2]); css.setProperty('--cardShadow', S[3])
   if (shape === 'glass') document.querySelectorAll('.card').forEach(e => e.classList.add('glass'))
   F = FEELS[look.motion] || FEELS.bouncy
@@ -2053,7 +2062,41 @@ function applyLook(lk, fontDir) {
     face('NumSerif', 'DMSerifDisplay-Italic'), face('Paper', 'InstrumentSerif-Regular'),
     ...SCRIPTS.map(([s, rg]) => face('IndicH', `NotoSans${s}-ExtraBold`, rg + ', U+200C-200D, U+25CC')),
     ...SCRIPTS.map(([s, rg]) => face('IndicB', `NotoSans${s}-Bold`, rg + ', U+200C-200D, U+25CC')),
-    typeFaces(fontDir, ((scene || {}).data || {}).voice || look.type_voice)].join('\n')
+    typeFaces(fontDir, ((scene || {}).data || {}).voice || look.type_voice),
+    // (a card has its own colours: a white card on a dark page, over a dark shirt)
+    kit && kit.card_text ? `.card { --text: ${kit.card_text}; --mute: ${rgba(kit.card_text, 0.62)}; --line: ${rgba(kit.card_text, 0.13)}; --accent: ${kit.card_accent}; --onAccent: ${onAccentFor(kit.card_accent)}; color: var(--text); }` : ''].join('\n')
+}
+
+// ── a mix of parts (look.kit, lib/talkKit.ts): cards, pages and headings as the reference reels have them ──────────
+// radius, ground, edge, shadow
+const KIT_CARDS = {
+  white: k => [32, k.card_bg, 'none', `0 ${px(18)} ${px(56)} rgba(20,14,6,0.20), 0 ${px(2)} ${px(6)} rgba(20,14,6,0.10)`],
+  note:  k => [6, k.card_bg, 'none', `0 ${px(10)} ${px(30)} rgba(20,14,6,0.26)`],
+  smoke: k => [34, rgba(k.card_bg, 0.8), `${px(1.5)} solid ${rgba(k.card_text, 0.16)}`, `0 ${px(20)} ${px(60)} rgba(0,0,0,0.3)`],
+  panel: k => [20, k.card_bg, `${px(1.5)} solid ${rgba(k.card_text, 0.18)}`, `0 ${px(20)} ${px(60)} rgba(0,0,0,0.35)`],
+}
+const KIT_PAGES = {
+  beige:  b => `radial-gradient(ellipse 90% 70% at 50% 42%, rgba(255,255,255,0.55), transparent 70%), radial-gradient(ellipse 120% 100% at 50% 50%, transparent 55%, rgba(120,92,52,0.16)), ${b}`,
+  studio: b => `linear-gradient(to bottom, rgba(255,255,255,0.5) 0%, transparent 45%, rgba(40,40,46,0.07) 78%, rgba(40,40,46,0.12) 100%), ${b}`,
+  night:  b => `radial-gradient(ellipse 100% 70% at 50% 30%, rgba(255,255,255,0.05), transparent 70%), ${b}`,
+}
+/** The scene's own heading set as the mix has it: which words are quiet, which one speaks */
+function kitHeading(r, d, tpl) {
+  const way = (look.kit || {}).heading, said = String(d.title || d.heading || (['endcard', 'title'].includes(tpl) ? d.text : '') || '').trim(), ws = said.split(/\s+/)
+  if (!way || way === 'plain' || ws.length < 2 || ws.length > 7) return
+  const h = [...r.querySelectorAll('.head')].find(e => e.textContent.trim() === said && !e.children.length)
+  if (!h) return
+  const cut = way === 'two_tone' ? ws.length - 1 : Math.max(1, Math.floor(ws.length / 2)), own = scene.transparent && !scene.card, ind = h.classList.contains('indic')
+  const a = el('span', null, ws.slice(0, cut).join(' ')), b = el('span', null, ws.slice(cut).join(' '))
+  h.textContent = ''; h.append(a, document.createTextNode(' '), b)
+  if (tpl === 'endcard') h.style.color = 'var(--text)'
+  if (way === 'two_tone') { b.style.color = 'var(--accent)'; return }
+  // (a card over the speaker keeps its one line: its size is the layout brain's)
+  if (!own) for (const e of [a, b]) e.style.display = 'block'
+  if (way === 'duo') {
+    Object.assign(a.style, { fontFamily: "'Body', 'IndicB'", fontSize: '0.74em', lineHeight: '1.15' })
+    Object.assign(b.style, { fontFamily: "'TyS', 'TySi', serif", fontWeight: 400, color: 'var(--accent)', fontSize: own ? '1.12em' : ind ? '1.15em' : '1.34em', lineHeight: ind ? '1.35' : '1.04', letterSpacing: '0', textTransform: 'none' })
+  } else Object.assign(a.style, { fontFamily: "'Body', 'IndicB'", fontWeight: 400, color: 'var(--mute)', fontSize: own ? '0.8em' : '0.56em', lineHeight: '1.3' })
 }
 
 // the ground: the look's background, moving slowly (never in a see-through scene)
@@ -2064,7 +2107,7 @@ function ground(t) {
   const gx = 50 + Math.sin(t / 2300) * 18, gy = 40 + Math.cos(t / 2900) * 14
   const glow = `radial-gradient(circle at ${gx}% ${gy}%, ${rgba(a, 0.16)}, transparent 42%), radial-gradient(circle at ${100 - gx}% ${100 - gy}%, ${rgba(a2, 0.12)}, transparent 45%)`
   const lineC = rgba(look.palette?.text || '#ffffff', 0.08), g = 90 * U
-  const mode = look.background || 'glow'
+  const mode = look.background || 'glow', page = look.kit && KIT_PAGES[look.kit.page]
   bg.style.background = {
     solid: base,
     glow: `${glow}, ${base}`,
@@ -2093,6 +2136,7 @@ function ground(t) {
     // slow diagonal bands of colour
     aurora: `linear-gradient(${115 + Math.sin(t / 4000) * 10}deg, transparent 20%, ${rgba(a, 0.22)} 38%, transparent 52%, ${rgba(a2, 0.2)} 66%, transparent 80%), ${glow}, ${base}`,
   }[mode] || `${glow}, ${base}`
+  if (page) bg.style.background = page(base)
   const photo = document.getElementById('photo')
   if (scene.bg_image && mode === 'world') {
     // (Nano Banana's designed world: shown nearly as it is, a light veil so the graphics read, drifting slowly)
@@ -2104,7 +2148,7 @@ function ground(t) {
     photo.style.transform = `scale(${(mode === 'footage' ? 1.25 : 1.06) + 0.04 * Math.sin(t / 4000)})`
     photo.style.filter = `blur(${(mode === 'footage' ? 10 : 4) * U}px) saturate(${mode === 'footage' ? 1.35 : 1})`   // (the speaker's own room: only its colours, no shapes)
   } else photo.style.background = 'none'
-  const texture = look.texture || 'grain'
+  const texture = look.kit ? 'none' : look.texture || 'grain'
   if (texture === 'waves') { waves(t, tex); return }
   if (tex.firstChild) tex.innerHTML = ''
   tex.style.mixBlendMode = 'overlay'
@@ -2186,7 +2230,7 @@ window.setup = (sc, w, h, fontDir) => {
   // W and H are the box's while the template is built)
   const fullW = W, fullH = H, ib = sc.content_box ? inner(sc) : null
   if (ib) { W = ib[2] * fullW; H = ib[3] * fullH }
-  try { draw = (T[sc.template] || T.title)(sc.data || {}, sc.duration_ms) } finally { W = fullW; H = fullH }
+  try { draw = (T[sc.template] || T.title)(sc.data || {}, sc.duration_ms); if (look.kit) kitHeading(r, sc.data || {}, sc.template) } finally { W = fullW; H = fullH }
   // presenter mode: the speaker sits in a window in the lower part of the frame — the graphic keeps to the top 60 %
   // (set after the template, whose own padding would undo it)
   // the layout brain's shape (layout.SHAPES): the graphic kept inside its content box — the part of the frame the
