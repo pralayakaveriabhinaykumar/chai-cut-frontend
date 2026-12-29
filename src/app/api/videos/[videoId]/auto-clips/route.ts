@@ -34,6 +34,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ vid
       search: body?.search === 'new' ? 'new' : 'more', pay: body?.pay === true,
       // AI-enhanced B-roll (only with add_broll; the worker also checks its own AI_BROLL switch)
       brollAi: body?.broll_ai === true && aiBrollAllowed(process.env, user),
+      // how much of it: 'light' | 'normal' | 'more' (anything else = normal)
+      brollAmount: body?.broll_amount === 'light' || body?.broll_amount === 'more' || body?.broll_amount === 'auto' ? body.broll_amount : 'normal',
+      // the creator's own files for it (AI_BROLL_FILES=on on both services): checked as theirs in createAutoClips
+      brollFiles: process.env.AI_BROLL_FILES === 'on' && Array.isArray(body?.broll_files)
+        ? (body.broll_files as unknown[]).filter((f): f is string => typeof f === 'string').slice(0, 10) : undefined,
     }))
   } catch (err: unknown) {
     // (apiError keeps the 402 "this search costs N credits" details the page asks with)

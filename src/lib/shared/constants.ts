@@ -32,6 +32,10 @@ export function needsConversion(filename: string): boolean {
   const ext = '.' + (filename.split('.').pop() ?? '').toLowerCase()
   return !filename.includes('.') || !ACCEPTED_VIDEO_EXTENSIONS.includes(ext)
 }
+/** A voiceover sent to Pro edit with its clips (only there, and only while the server's VOICEOVER is on). Stored under its own
+ *  ending; the worker makes it an MP4 with only sound in it (jobs/normalise.ts) */
+export const VOICE_EXTENSIONS = ['.mp3', '.m4a', '.wav', '.aac', '.ogg', '.opus', '.flac', '.amr']
+export const isVoiceFile = (name: string, type = '') => type.toLowerCase().startsWith('audio/') || VOICE_EXTENSIONS.includes('.' + (name.split('.').pop() ?? '').toLowerCase())
 /** Not a video, though picked as one: a camera's notes file (Sony writes C0001M01.XML beside C0001.MP4), an edit
  *  list from Premiere / Final Cut / DaVinci, a streaming playlist. Said plainly what to upload instead (user, 2026-12-02) */
 export function notAVideoMessage(filename: string): string | null {

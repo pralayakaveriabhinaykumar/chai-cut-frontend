@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { accountBanners, pickBanner, finishedNote, shownAlready, readyTitle, plainTitle, quoted, type AccountFacts, type FinishedJob } from './notices'
+import { accountBanners, pickBanner, finishedNote, fineInProEdit, shownAlready, readyTitle, plainTitle, quoted, type AccountFacts, type FinishedJob } from './notices'
 
 const NOW = Date.parse('2026-11-26T06:00:00Z')
 const DAY = 86_400_000
@@ -124,6 +124,15 @@ test('a page that shows it already is not toasted on top', () => {
   assert.equal(shownAlready(ex, { videoIds: [], clipIds: ['c1'] }), true)
   assert.equal(shownAlready(ex, { videoIds: ['v1'], clipIds: [] }), true)
   assert.equal(shownAlready(ex, { videoIds: ['v2'], clipIds: ['c2'] }), false)
+})
+
+test('a clip with no sound is no failure on Pro Edit; anything else that failed is, and so is that clip on any other page', () => {
+  const silent = job({ ok: false, noSound: true })
+  assert.deepEqual(['/pro-edit', '/pro-edit/5e0c'].map(p => fineInProEdit(silent, p)), [true, true])
+  assert.deepEqual(['/dashboard', '/videos/v1', '/videos/v1/pro-edit-old', '/pro-editing'].map(p => fineInProEdit(silent, p)), [false, false, false, false])
+  assert.equal(fineInProEdit(job({ ok: false }), '/pro-edit'), false); assert.equal(fineInProEdit(job({}), '/pro-edit'), false)
+  assert.equal(fineInProEdit(job({ kind: 'export', ok: false, noSound: true }), '/pro-edit'), false)
+  assert.match(finishedNote(silent).text, /^Couldn’t read/)
 })
 
 test('the tab name gets “✓ Ready” once, and loses it', () => {

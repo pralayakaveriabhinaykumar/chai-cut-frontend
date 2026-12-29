@@ -9,6 +9,7 @@
     "start": "next start -p ${PORT:-3000}",
     "lint": "next lint",
     "type-check": "tsc --noEmit",
+    "check:migrations": "npx tsx scripts/check-migrations.ts",
     "test:clip-finder": "npx tsx --test src/server/services/clipFinder.test.ts",
     "test:auto-format": "npx tsx --test src/modules/editor/autoFormat.test.ts",
     "test:subedit": "node scripts/check-no-planner.mjs && npx tsx --test src/server/subedit/__tests__/*.test.ts src/server/services/subeditPlan.test.ts src/server/services/checkNoPlanner.test.ts src/modules/editor/subedit.test.ts src/components/editor/SubEditPanel.test.tsx src/modules/subeditReader/reader.test.ts src/server/services/deviceReading.test.ts",
@@ -25,6 +26,8 @@
     "test:analytics": "npx tsx --test src/lib/analytics.test.ts",
     "test:editor-words": "npx tsx --test src/modules/editor/transcriptWindow.test.ts",
     "test:notices": "npx tsx --test src/lib/notices.test.ts src/server/services/notices.test.ts",
+    "test:pro-brief": "npx tsx --test src/server/services/proEditBrief.test.ts",
+    "test:voiceover": "npx tsx --test src/server/services/voiceoverUpload.test.ts",
     "test:gemini": "npx tsx --test src/lib/aiPrices.test.mts src/lib/geminiPriority.test.mts src/lib/geminiVertexModel.test.mts src/lib/geminiWif.test.mts src/lib/geminiUsage.test.ts src/lib/geminiKey.test.ts",
     "predev": "node scripts/build-subedit-reader.mjs"
   },

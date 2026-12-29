@@ -11,6 +11,25 @@ import { GetObjectCommand } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 
 export const proEditOn = () => (process.env.PRO_EDIT ?? '').trim().toLowerCase() === 'on'
+/** The chat says what it saw and asks first (proEditChat.ts). The worker's own PRO_BRIEF goes on before this one */
+export const proBriefOn = () => proEditOn() && (process.env.PRO_BRIEF ?? '').trim().toLowerCase() === 'on'
+/** Voiceover edits: tens of clips and a sound file (the worker's jobs/voiceover_edit.ts). The worker's own VOICEOVER goes on before this
+ *  one. Only with the brief on: "Is this your voiceover?" is one of its questions, and a creator's face is not taken away on a guess */
+export const proVoiceoverOn = () => proBriefOn() && (process.env.VOICEOVER ?? '').trim().toLowerCase() === 'on'
+/** READ_AHEAD=on (here and on the worker): the clips of a chat being written are read as they come in, before it is sent */
+export const readAheadOn = () => proBriefOn() && (process.env.READ_AHEAD ?? '').trim().toLowerCase() === 'on'
+/** A finished upload handed to the worker to read: the creator's own, once. False: not read ahead */
+export async function readAhead(userId: string, videoId: string): Promise<boolean> {
+  if (!readAheadOn() || !/^[0-9a-f-]{36}$/i.test(videoId)) return false
+  const made = await sql`
+    INSERT INTO jobs (type, payload, status)
+    SELECT 'pro_edit', jsonb_build_object('ahead', true, 'video_id', id::text, 'user_id', user_id::text), 'queued' FROM videos
+    WHERE id = ${videoId} AND user_id = ${userId} AND NOT EXISTS (SELECT 1 FROM jobs WHERE type = 'pro_edit' AND payload->>'ahead' = 'true' AND payload->>'video_id' = ${videoId})
+    RETURNING 1`
+  return made.length > 0
+}
+/** Clips one edit takes (the worker's OTHER_CLIPS and VOICEOVER_CLIPS: keep them in step) */
+export const mostTakes = () => proVoiceoverOn() ? 60 : 12
 
 const LANGUAGES: Record<string, string> = {
   te: 'Telugu', hi: 'Hindi', ta: 'Tamil', kn: 'Kannada', ml: 'Malayalam', bn: 'Bengali', mr: 'Marathi',
@@ -76,7 +95,7 @@ export async function startProEdit(userId: string, videoId: string, prompt?: str
     for (const t of reading) await ensureVideoTranscript(t).catch(() => null)
     throw Object.assign(new Error(`Reading the words of ${reading.length} take${reading.length > 1 ? 's' : ''} first (about a minute). Press Start again when they are ready.`), { status: 409 })
   }
-  const [running] = await sql`SELECT id FROM pro_edit_jobs WHERE video_id = ${videoId} AND status IN ('queued', 'running') LIMIT 1`
+  const [running] = await sql`SELECT id FROM pro_edit_jobs WHERE video_id = ${videoId} AND status IN ('queued', 'running') AND stage->>'waiting' IS NULL LIMIT 1`
   if (running) throw Object.assign(new Error('A Pro edit of this video is already being made.'), { status: 409 })
 
   const [t] = await sql`SELECT language FROM transcripts WHERE video_id = ${videoId} ORDER BY created_at DESC LIMIT 1`
@@ -85,6 +104,7 @@ export async function startProEdit(userId: string, videoId: string, prompt?: str
   const style = (prompt ?? '').replace(/\s+/g, ' ').trim().slice(0, PROMPT_MAX)
   const about = `${language}, one speaker talking to camera${extra.length ? ` (${extra.length + 1} takes)` : ''}${video.title ? `: ${video.title}` : ''}`
 
+  await (await import('./spendLimits')).checkBeforePaidJob(userId, 'pro_edit')   // (spec 015: SPEND_LIMITS / SPEND_GUARD; off = nothing)
   const [job] = await sql`INSERT INTO pro_edit_jobs (video_id, user_id) VALUES (${videoId}, ${userId}) RETURNING id`
   const payload: Record<string, unknown> = { pro_edit_job_id: job.id, video_id: videoId, user_id: userId, language, about }
   if (style) payload.style = style

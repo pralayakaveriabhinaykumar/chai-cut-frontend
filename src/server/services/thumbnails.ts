@@ -139,7 +139,7 @@ async function statesOf(userId: string, clips: Clip[]): Promise<ThumbState[]> {
     if (designsDue(r.plan!, r.more && !r.stopped)) return { clip_id: c.id, status: 'running', lang }
     return {
       clip_id: c.id, status: 'done', more: r.more && !r.stopped, set: coverSet(r.photos, r.plan?.designs as never), ...(r.remaking ? { remaking: true } : {}), plan: await signedPlan(r.plan!), choice: r.choice, brand: brands.get(c.kit) ?? null, lang,
-      photos: await signed(r.photos!),
+      photos: await signed(r.photos ?? []),   // (none yet: the covers come first)
       // (only those who cut out cleanly, and the one talking; more may come while the others are tried)
       people: await Promise.all(offered(r.people).map(async p => ({ id: p.id, face: await sign(p.face_key), auto: p.auto, share: typeof p.share === 'number' ? p.share : null }))),
       finding: r.more && !r.stopped && !r.remaking && (r.people ?? []).some(p => !p.auto && p.cut === null),

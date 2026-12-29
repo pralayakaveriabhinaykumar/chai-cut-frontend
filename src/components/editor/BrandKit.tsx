@@ -14,6 +14,7 @@ import type { KitInviteIn } from '@/lib/shared/brandTeam'
 import { PLANS, isTopPlan, type PlanKey } from '@/lib/plans'
 import * as kitHistory from '@/modules/brand/kitHistory'
 import { templateOf, templateFontFamily } from '@/modules/captions/templates'
+import { uploadFetch } from '@/lib/directUpload'
 import {
   MAX_BRAND_FONTS,
   brandCaptionStyle, captionCaseOf, logoBox, showHandle, brandTextStyle, DEFAULT_BRAND_KIT, type LinkBrand,
@@ -333,7 +334,7 @@ export function useBrandKits(initial?: BrandKitsLoad): BrandKits {
     const ratio = await pictureRatio(file)
     const form = new FormData()
     form.append('file', file)
-    const d = await fetch('/api/brand-kits/logo', { method: 'POST', body: form }).then(r => json<{ path: string; url: string | null; colors?: { main: string; accent: string | null; palette?: string[] } | null }>(r))
+    const d = await uploadFetch('/api/brand-kits/logo', { method: 'POST', body: form }).then(r => json<{ path: string; url: string | null; colors?: { main: string; accent: string | null; palette?: string[] } | null }>(r))
     const c = d.colors
     return { ...d, colors: c ? { main: c.main, accent: c.accent, palette: c.palette?.length ? c.palette : [c.main, ...(c.accent ? [c.accent] : [])] } : null, ratio }
   }, [])
@@ -901,7 +902,7 @@ function BrandFonts({ fonts, onChange }: { fonts: Array<{ family: string; name: 
     try {
       const form = new FormData()
       form.append('file', file)
-      const res = await fetch('/api/brand-kits/font', { method: 'POST', body: form })
+      const res = await uploadFetch('/api/brand-kits/font', { method: 'POST', body: form })
       const body = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(body.error ?? 'The font could not be uploaded')
       await ensureBrandFont(body.family)

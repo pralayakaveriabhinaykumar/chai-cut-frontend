@@ -22,6 +22,9 @@ export interface ThumbPlan {
   lang?: ThumbLang
   /** The covers: real moments of the clip (shortcut-b lib/frameCover.ts); none: none made yet */
   designs?: Design[]
+  /** Covers v2 (the worker's jobs/coversV2.ts): at most 5, each checked; `note`: the last run made none good enough */
+  v2?: { made: number; rebuilt: number; dropped: number; shown: number }
+  note?: 'none_passed' | 'few' | 'too_long' | 'language_dropped'
   /** How many covers the run is making (user 2026-12-24: "8 of 20" while they come) */
   coming?: number
 }
@@ -53,7 +56,7 @@ export interface Painted {
   /** The title: each row's words in their colours, the row's size and font (of the list) */
   rows: Array<{ words: Array<{ t: string; c: string }>; size: 'big' | 'mid' | 'small'; font: string }>
   /** What we draw behind it; none on a blank paper, tag or screen that is in the picture */
-  holder: 'none' | 'torn' | 'note' | 'tag' | 'bubble' | 'box' | 'banner'; holderColor: string
+  holder: 'none' | 'torn' | 'note' | 'tag' | 'bubble' | 'box' | 'banner' | 'bars'; holderColor: string
   edge: string
   /** Degrees */
   tilt: number
@@ -70,6 +73,10 @@ export interface Painted {
   /** More words in places of their own (a checklist's things, phase 2): drawn left-aligned, each row typed over as a line
    *  after the title's */
   blocks?: Array<{ zone: { cx: number; cy: number; w: number; h: number }; rows: Painted['rows'] }>
+  /** Covers v2: letters as they are, no outline and no shadow (what they are on is checked by the worker), from the left or
+   *  in the middle; holder 'bars': each line on a strip of holderColor */
+  plain?: boolean
+  align?: 'left' | 'center'
   /** Its layout in the rule book (L1–L12) */
   layout?: string
   /** Phase 3 (redone 25 Dec): one big icon (our 3D emoji, public/thumbnail/stickers; size % of the width) set as a sticker
@@ -97,6 +104,8 @@ export const MAX_ROWS = 10
 /** The first design's style id; the designs are 100, 101… (at most MAX_DESIGNS) */
 export const DESIGN_BASE = 100
 export const MAX_DESIGNS = 32
+/** Covers v2: five is the ceiling (older sets, up to 24 and the cut-outs, still show whole) */
+export const MAX_V2 = 5
 export const isDesign = (style: number) => style >= DESIGN_BASE && style < DESIGN_BASE + MAX_DESIGNS
 export const designOf = (plan: ThumbPlan, style: number): Design | undefined => (isDesign(style) ? plan.designs?.[style - DESIGN_BASE] : undefined)
 /**
@@ -214,7 +223,7 @@ export const designsDue = (plan: ThumbPlan, more: boolean) => more && !plan.desi
  * designs are on the branch bokka-thumbnails). Covers of another kind made before are not shown. None: no frame of the
  * clip passed the phone test (Make again)
  */
-export const styleOrder = (plan: ThumbPlan): number[] => (plan.designs ?? []).slice(0, MAX_DESIGNS).flatMap((d, i) => (d.paint ? [DESIGN_BASE + i] : []))
+export const styleOrder = (plan: ThumbPlan): number[] => (plan.designs ?? []).slice(0, plan.v2 ? MAX_V2 : MAX_DESIGNS).flatMap((d, i) => (d.paint ? [DESIGN_BASE + i] : []))
 
 /**
  * The words on the cover: typed, else the AI's. A style whose own words are missing (no question, no number in

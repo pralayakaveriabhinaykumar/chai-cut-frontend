@@ -6,6 +6,7 @@ import { charge, ensureCreditsSchema, linkJob, sweep } from './credits'
 import { summaryOf } from './subeditPlan'
 import type { ReadingSummary } from '@/lib/subeditPlan'
 import type { Cast } from '@/server/subedit/types'
+import { subEditStateOf, STOPPED, type SubEditState, type SubEditJobRow } from '@/lib/subEditState'
 
 // ── Subjects: people marked in a clip and followed through it ─────────────────
 // The editor's Subjects tool. The user marks a person (a click on them at a moment of the source
@@ -397,20 +398,7 @@ export async function stopSubjects(userId: string, clipId: string): Promise<{ su
 // One press: the worker finds the people in the clip by itself, marks and tracks them, and frames
 // the clip on whoever is talking — written into the clip (jobs/track_subjects.ts, payload auto).
 
-export interface SubEditState {
-  /** stopped: the user pressed Stop */
-  status: 'none' | 'queued' | 'processing' | 'done' | 'failed' | 'stopped'
-  error: string | null
-  /** While it works: how long since the worker started on it (ms) */
-  elapsed_ms: number | null
-  /** While it waits for the worker: how many jobs are ahead of it */
-  ahead: number | null
-  /** About how long the work itself takes for this clip (ms), not counting waiting for the worker */
-  estimate_ms: number
-}
-
-/** What the worker writes on a stopped Sub-edit (track_subjects.ts STOPPED) */
-const STOPPED = 'Stopped by the user'
+export type { SubEditState }
 
 /**
  * About how long the worker takes on a clip this long. Sub-edit v2 (the iPhone app's engine, backend
@@ -426,8 +414,8 @@ const estimateMs = (clipMs: number) => Math.round(10000 + 1.8 * clipMs)
 export async function subEditStatus(userId: string, clipId: string): Promise<SubEditState> {
   const clip = await ownClip(userId, clipId)
   const estimate_ms = estimateMs(Number(clip.end_ms) - Number(clip.start_ms))
-  const [job] = await sql<{ status: string; error: string | null; working: number; ahead: number }[]>`
-    SELECT j.status, j.error,
+  const [job] = await sql<SubEditJobRow[]>`
+    SELECT j.status, j.error, j.payload->>'from_mmc' AS from_mmc,
       -- the claim (status → processing) sets updated_at (the jobs_updated_at trigger)
       EXTRACT(EPOCH FROM (now() - j.updated_at)) * 1000 AS working,
       (SELECT count(*) FROM jobs o WHERE o.status IN ('queued', 'processing') AND o.type <> 'proxy'
@@ -436,16 +424,8 @@ export async function subEditStatus(userId: string, clipId: string): Promise<Sub
     WHERE j.type = 'track_subjects' AND j.payload->>'clip_id' = ${clipId} AND j.payload->>'auto' = 'true'
     ORDER BY j.created_at DESC LIMIT 1
   `.catch(() => [])
-  if (!job) return { status: 'none', error: null, elapsed_ms: null, ahead: null, estimate_ms }
-  if (job.status === 'failed' && job.error === STOPPED) return { status: 'stopped', error: null, elapsed_ms: null, ahead: null, estimate_ms }
-  const status = job.status as SubEditState['status']
-  // The worker's error is for the logs; the user gets the reason in plain words when there is one
-  const error = status === 'failed' ? plainError(job.error) : null
-  return {
-    status, error, estimate_ms,
-    elapsed_ms: status === 'processing' ? Math.round(Number(job.working)) : null,
-    ahead: status === 'queued' ? Number(job.ahead) : null,
-  }
+  // (origin, and a Make my clips Sub-edit's failure kept quiet: lib/subEditState.ts)
+  return subEditStateOf(job, estimate_ms)
 }
 
 /** Stop the clip's Sub-edit: one waiting never starts; one running stops within a couple of seconds */
@@ -457,11 +437,6 @@ export async function stopSubEdit(userId: string, clipId: string): Promise<SubEd
       AND status IN ('queued', 'processing')
   `
   return subEditStatus(userId, clipId)
-}
-
-function plainError(e: string | null): string {
-  if (e && /No people could be found|No one could be followed/.test(e)) return 'No people could be found in this clip.'
-  return 'Sub-edit didn\u2019t work this time. Try again.'
 }
 
 /** The footage kinds Sub-edit plans for (Raj's SubEditOptions.style) */

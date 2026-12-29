@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react'
 import type { BrollAlt } from '@chai-cut/shared'
-import { isAiAlt, type AiBrollInfo } from '@/lib/aiBrolls'
+import { isAiAlt, licenceLink, creditsToCopy, type AiBrollInfo } from '@/lib/aiBrolls'
 
 /**
  * The editor's AI B-rolls tool (user, 2026-12-14: "make an section naming ai brolls … a button get
@@ -196,15 +196,25 @@ export const REMOVE_REASONS = [
 
 /** Where a shot came from, in words */
 function sourceName(info: AiBrollInfo) {
-  if (info.source === 'ai picture' || isAiAlt(info.alts[info.at])) return 'AI picture'
-  if (info.source === 'library photo' || info.alts[info.at]?.kind === 'photo') return info.alts[info.at]?.provider === 'wikimedia' ? 'Real photo' : 'Stock photo'
-  return 'Stock video'
+  // (its size, when not full screen: the worker's lib/aiBrollPlace.ts)
+  const size = info.format === 'half' ? ' · half screen' : info.format === 'attached' ? ' · small, in a corner' : ''
+  // (a graphic: a card drawn from what was said — over the speaker, or full screen)
+  if (info.source === 'graphic') return info.format === 'pop' ? 'Graphic · over the speaker' : 'Graphic · full screen'
+  if (info.source === 'upload') return `Your file${size}`
+  if (info.source === 'ai video') return `AI video${size}`
+  if (info.source === 'ai picture' || isAiAlt(info.alts[info.at])) return `AI picture${size}`
+  if (info.source === 'library photo' || info.alts[info.at]?.kind === 'photo') return `${info.alts[info.at]?.provider === 'wikimedia' ? 'Real photo' : 'Stock photo'}${size}`
+  return `Stock video${size}`
 }
 
-function InClipRow({ b, busy, busyLabel, onSeek, onSwap, onRemove, onFindStock, onRemake, onOwn }: {
+function InClipRow({ b, busy, busyLabel, onSeek, onSwap, onRemove, onFindStock, onRemake, onOwn, onChat }: {
   b: AiBrollInClip; busy: boolean; busyLabel?: string | null; onSeek: () => void; onSwap: (alt: number) => void; onRemove: (reason: string | null) => void
   onFindStock?: () => void; onRemake?: (note: string) => void; onOwn?: (file: File) => void
+  /** Change it by typing: the worker's answer back (null: nothing to say) */
+  onChat?: (message: string) => Promise<string | null>
 }) {
+  const [chat, setChat] = useState('')
+  const [chatReply, setChatReply] = useState<string | null>(null)
   const [swapping, setSwapping] = useState(false)
   const [remaking, setRemaking] = useState(false)
   const [note, setNote] = useState('')
@@ -213,7 +223,10 @@ function InClipRow({ b, busy, busyLabel, onSeek, onSwap, onRemove, onFindStock, 
   const own = useRef<HTMLInputElement>(null)
   const a = b.info.alts[b.info.at]
   const i = b.info
-  const canRemake = !!onRemake && i.shot_kind !== 'named_place' && !!(i.idea || i.said)
+  const canRemake = !!onRemake && i.shot_kind !== 'named_place' && i.shot_kind !== 'real_moment' && i.shot_kind !== 'graphic' && !!(i.idea || i.said)
+  // (a graphic is changed in the Graphic panel — its words and colours — not swapped for a picture)
+  const isGraphic = i.source === 'graphic'
+  const findStock = isGraphic ? undefined : onFindStock, ownFile = isGraphic ? undefined : onOwn, chatTo = isGraphic ? undefined : onChat
   return (
     <li className="rounded-lg p-2 flex flex-col gap-2" style={{ background: 'rgb(var(--ed-fg) / 0.04)', border: '1px solid rgb(var(--ed-fg) / 0.08)', opacity: b.hidden ? 0.6 : 1 }}>
       <div className="flex gap-2">
@@ -229,8 +242,15 @@ function InClipRow({ b, busy, busyLabel, onSeek, onSwap, onRemove, onFindStock, 
               <b className="font-semibold" style={{ color: 'var(--ed-accent-text)' }}>Shows: </b>{i.idea}{i.feeling ? <span style={muted}> · {i.feeling}</span> : null}
             </span>
           )}
-          <Why said={i.said} queries={i.queries} photo={i.photo} />
-          {a?.credit && <span className="text-[10px] truncate" style={{ color: 'rgb(var(--ed-fg) / 0.4)' }} title={a.credit}>{a.credit}</span>}
+          {isGraphic
+            ? <span className="text-[10.5px] leading-snug" style={muted}>Said: {quote(i.said)} · to change its words or colours, select it and open Graphic</span>
+            : <Why said={i.said} queries={i.queries} photo={i.photo} />}
+          {a?.credit && (
+            <span className="text-[10px] truncate" style={{ color: 'rgb(var(--ed-fg) / 0.4)' }} title={a.credit}>
+              {a.credit}
+              {licenceLink(a.credit) && <> · <a href={licenceLink(a.credit)!} target="_blank" rel="noopener noreferrer" className="underline hover:opacity-80">licence</a></>}
+            </span>
+          )}
           {(i.why || i.options?.length || i.prompt) && (
             <button type="button" onClick={() => setWhyOpen(v => !v)} className="self-start text-[10.5px] font-semibold hover:underline" style={muted} aria-expanded={whyOpen}>
               {whyOpen ? 'Hide why' : 'Why this shot'}
@@ -271,28 +291,88 @@ function InClipRow({ b, busy, busyLabel, onSeek, onSwap, onRemove, onFindStock, 
           <button type="button" className={btn} style={swapping ? accent : plain} disabled={busy} onClick={() => setSwapping(v => !v)}
             title="Pick another picture found for this moment">Swap</button>
         )}
-        {onFindStock && (
-          <button type="button" className={btn} style={plain} disabled={busy} onClick={() => { setSwapping(true); onFindStock() }}
+        {findStock && (
+          <button type="button" className={btn} style={plain} disabled={busy} onClick={() => { setSwapping(true); findStock() }}
             title="Search our free stock videos and photos for this moment">Find stock</button>
         )}
         {canRemake && (
           <button type="button" className={btn} style={remaking ? accent : plain} disabled={busy} onClick={() => setRemaking(v => !v)}
             title="Make a new AI picture for this moment">Make again</button>
         )}
-        {onOwn && (
+        {ownFile && (
           <>
             <button type="button" className={btn} style={plain} disabled={busy} onClick={() => own.current?.click()}
               title="Put a photo of your own here (for a video of your own, drag it from Media onto the B-roll lane)">Use my own</button>
-            <input ref={own} type="file" accept="image/*" className="hidden" onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onOwn(f) }} />
+            <input ref={own} type="file" accept="image/*" className="hidden" onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) ownFile(f) }} />
           </>
         )}
         <button type="button" className={btn} style={removing ? accent : plain} disabled={busy} onClick={() => setRemoving(v => !v)}>Remove</button>
       </div>
+      {/* change it by typing ("at night", "a real photo", "a counter of ₹2 lakh"): the answer shows below */}
+      {chatTo && (
+        <form className="flex gap-1.5" onSubmit={e => {
+          e.preventDefault()
+          const m = chat.trim()
+          if (!m || busy) return
+          setChatReply(null)
+          void chatTo(m).then(r => { setChatReply(r); setChat('') })
+        }}>
+          <input value={chat} onChange={e => setChat(e.target.value)} maxLength={300} placeholder="Change it… e.g. at night, a real photo" aria-label="Change this shot by typing"
+            className="flex-1 min-w-0 h-7 px-2 rounded-md text-[11.5px] bg-transparent" style={{ border: '1px solid rgb(var(--ed-fg) / 0.16)', color: 'var(--ed-text)' }} />
+          <button type="submit" className={btn} style={accent} disabled={busy || !chat.trim()}>Send</button>
+        </form>
+      )}
+      {chatReply && <span className="text-[11px] leading-snug" style={{ color: 'var(--ed-accent-text)' }} role="status">{chatReply}</span>}
     </li>
   )
 }
 
-export function AiBrollPanel({ level, usedLevel, onLevel, inClip, suggestions, finding, error, busyKey, busyLabel, onFind, onAdd, onDismiss, onSeek, onSelect, onSwap, onRemove, onFindStock, onRemake, onOwn, aiLabel }: {
+/** Make my clips' shots it planned but left out, with why (the worker's decision record) */
+export interface AiBrollDropped { id: string; at_ms?: number; idea: string; step: string; why: string }
+
+/** The photos' credits, for the post (they are in its caption already): each once with its licence, and a button to copy them */
+function CreditsBox({ credits }: { credits: string[] }) {
+  const [copied, setCopied] = useState(false)
+  const text = creditsToCopy(credits)
+  if (!text) return null
+  return (
+    <div className="rounded-lg p-2 flex flex-col gap-1.5" style={{ background: 'rgb(var(--ed-fg) / 0.04)', border: '1px solid rgb(var(--ed-fg) / 0.08)' }}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[12px] font-semibold text-[var(--ed-text)]">Photo credits</span>
+        <button type="button" className={btn} style={plain}
+          onClick={() => { void navigator.clipboard?.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500) }).catch(() => {}) }}>
+          {copied ? 'Copied ✓' : 'Copy credits'}
+        </button>
+      </div>
+      <p className="text-[10.5px] leading-snug" style={muted}>Already at the end of the post caption. Keep them when you post: the photos&apos; licences ask for it.</p>
+      <pre className="text-[10px] leading-snug whitespace-pre-wrap break-words" style={{ color: 'rgb(var(--ed-fg) / 0.55)' }}>{text}</pre>
+    </div>
+  )
+}
+
+function DroppedList({ dropped, onSeek }: { dropped: AiBrollDropped[]; onSeek: (ms: number) => void }) {
+  return (
+    <details className="rounded-lg p-2" style={{ background: 'var(--ed-panel-2, rgb(255 255 255 / 0.03))', border: '1px solid var(--ed-border, rgb(255 255 255 / 0.08))' }}>
+      <summary className="cursor-pointer text-[12px] font-semibold text-[var(--ed-text)]">
+        Not shown <span style={muted}>({dropped.length})</span>
+      </summary>
+      <p className="mt-1 text-[11px] leading-snug" style={muted}>Moments Make my clips thought about and left on the speaker, and why.</p>
+      <ul className="mt-1.5 flex flex-col gap-1.5">
+        {dropped.map(d => (
+          <li key={d.id} className="text-[11.5px] leading-snug">
+            {d.at_ms !== undefined
+              ? <button type="button" className="font-semibold underline-offset-2 hover:underline text-[var(--ed-text)]" onClick={() => onSeek(d.at_ms!)}>{(d.at_ms / 1000).toFixed(1)} s</button>
+              : <span className="font-semibold text-[var(--ed-text)]">—</span>}
+            {d.idea ? <span className="text-[var(--ed-text)]"> · {d.idea}</span> : null}
+            <span className="block" style={muted}>{d.why}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
+}
+
+export function AiBrollPanel({ level, usedLevel, onLevel, inClip, suggestions, finding, error, busyKey, busyLabel, onFind, onAdd, onDismiss, onSeek, onSelect, onSwap, onRemove, onFindStock, onRemake, onOwn, aiLabel, dropped, onChat }: {
   /** How much B-roll Get B-rolls finds (1 Minimal … 5 Max), and the level the suggestions shown were found at */
   level: number
   usedLevel: number | null
@@ -320,6 +400,10 @@ export function AiBrollPanel({ level, usedLevel, onLevel, inClip, suggestions, f
   onOwn?: (b: AiBrollInClip, file: File) => void
   /** The clip shows AI-made pictures: the AI label in the post caption (on), and its switch; null: none shown */
   aiLabel?: { on: boolean; onToggle: () => void } | null
+  /** The shots Make my clips left out of this clip, with why (none: the list is hidden) */
+  dropped?: AiBrollDropped[] | null
+  /** Change one shot by typing (NEXT_PUBLIC_AI_BROLL_CHAT=on): the worker's answer back */
+  onChat?: (b: AiBrollInClip, message: string) => Promise<string | null>
 }) {
   const picked = suggestions?.filter(s => s.at !== null).length ?? 0
   return (
@@ -382,10 +466,13 @@ export function AiBrollPanel({ level, usedLevel, onLevel, inClip, suggestions, f
             {inClip.map(b => (
               <InClipRow key={b.id} b={b} busy={busyKey === b.id} busyLabel={busyKey === b.id ? busyLabel : null} onSeek={() => onSelect(b)} onSwap={alt => onSwap(b, alt)}
                 onRemove={reason => onRemove(b, reason)} onFindStock={onFindStock ? () => onFindStock(b) : undefined}
-                onRemake={onRemake ? note => onRemake(b, note) : undefined} onOwn={onOwn ? file => onOwn(b, file) : undefined} />
+                onRemake={onRemake ? note => onRemake(b, note) : undefined} onOwn={onOwn ? file => onOwn(b, file) : undefined}
+                onChat={onChat ? message => onChat(b, message) : undefined} />
             ))}
           </ul>
           : <p className="text-[11.5px]" style={muted}>None yet. Make my clips adds them when its B-roll switch is on, or use Get B-rolls.</p>}
+        {dropped && dropped.length > 0 && <DroppedList dropped={dropped} onSeek={onSeek} />}
+        <CreditsBox credits={inClip.filter(b => !b.hidden).flatMap(b => { const c = b.info.alts[b.info.at]?.credit; return c ? [c] : [] })} />
       </section>
     </div>
   )

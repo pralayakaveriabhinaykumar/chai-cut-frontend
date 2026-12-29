@@ -58,6 +58,12 @@ export async function createClip(userId: string, input: CreateClipInput) {
     return made
   })
   if (!clip) throw Object.assign(new Error('Failed to create clip'), { status: 500 })
+  // What happens in the clip is measured now, so its hook is quick later (HOOK_SIGNALS=on, off by default; the worker's
+  // lib/hookSignals.ts queueSignals does the same for the clips it makes)
+  if ((process.env.HOOK_SIGNALS ?? '').trim().toLowerCase() === 'on') {
+    await sql`INSERT INTO jobs (type, payload, status) VALUES ('make_hook', ${sql.json({ signals_clip_id: clip.id } as never)}, 'queued')`
+      .catch(e => console.warn('[hook] signals of a new clip not queued:', e instanceof Error ? e.message : e))
+  }
 
   // No captions yet: they cost money, so the clip opens with captions off and they're made when
   // switched on in the editor (for this clip only). The account's default brand kit goes on it

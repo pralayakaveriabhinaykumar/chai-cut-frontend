@@ -24,7 +24,11 @@ export interface AiBrollInfo {
    *  what kind of shot (it decides the source), the options imagined and why this one — where it came from,
    *  and an AI picture's description */
   idea?: string; feeling?: string; why?: string; shot_kind?: string; options?: string[]; subject?: string
-  source?: 'library video' | 'library photo' | 'ai picture'; prompt?: string
+  /** Its size (the worker's lib/aiBrollPlace.ts): full (absent), half (a Split: the shot on top, the speaker below), attached
+   *  (a small corner picture, a video overlay) or pop (a graphic over the speaker, lib/aiBrollPops.ts: a see-through overlay) */
+  format?: 'half' | 'attached' | 'pop'
+  /** (graphic: a card drawn from what was said — a full-screen B-roll part or a pop over the speaker; it has no other options) */
+  source?: 'library video' | 'library photo' | 'ai picture' | 'ai video' | 'graphic' | 'upload'; prompt?: string
 }
 
 /**
@@ -85,7 +89,9 @@ export function cleanAiBroll(x: unknown): AiBrollInfo | null {
   if (!b || typeof b !== 'object') return null
   const alts = (Array.isArray(b.alts) ? b.alts : []).slice(0, 24).flatMap(a => cleanAlt(a) ?? [])
   const at = NUM(b.at), start = NUM(b.start_ms), end = NUM(b.end_ms)
-  if (!alts.length || at === null || at < 0 || at >= alts.length || start === null || end === null) return null
+  // (a graphic is drawn, not picked: no candidates to swap to — 2026-12-29, graphics over the speaker)
+  const graphic = b.source === 'graphic' && !alts.length && at === 0
+  if ((!alts.length && !graphic) || at === null || at < 0 || (!graphic && at >= alts.length) || start === null || end === null) return null
   return {
     kind: b.kind === 'photo' ? 'photo' : 'video', start_ms: Math.round(start), end_ms: Math.round(end),
     said: STR(b.said, 400), queries: (Array.isArray(b.queries) ? b.queries : []).flatMap(q => (typeof q === 'string' ? [q.slice(0, 60)] : [])).slice(0, 4),
@@ -95,7 +101,7 @@ export function cleanAiBroll(x: unknown): AiBrollInfo | null {
   }
 }
 
-const SOURCES = ['library video', 'library photo', 'ai picture'] as const
+const SOURCES = ['library video', 'library photo', 'ai picture', 'ai video', 'graphic', 'upload'] as const
 /** An Agentic B-roll's why, made safe (only what is there) */
 function reasons(b: Record<string, unknown>): Partial<AiBrollInfo> {
   const out: Partial<AiBrollInfo> = {}
@@ -106,6 +112,7 @@ function reasons(b: Record<string, unknown>): Partial<AiBrollInfo> {
   const options = (Array.isArray(b.options) ? b.options : []).flatMap(o => (typeof o === 'string' && o.trim() ? [o.trim().slice(0, 200)] : [])).slice(0, 3)
   if (options.length) out.options = options
   if (SOURCES.includes(b.source as never)) out.source = b.source as AiBrollInfo['source']
+  if (b.format === 'half' || b.format === 'attached' || b.format === 'pop') out.format = b.format
   return out
 }
 
@@ -152,4 +159,25 @@ export function brollView(width: number, height: number, focusX: number | null |
   const fx = Number.isFinite(focusX) ? Math.max(0, Math.min(1, focusX as number)) : 0.5
   const x = Math.max(0, Math.min(1 - w, fx - w / 2))
   return { x: Math.round(x * 10000) / 10000, y: 0, w: Math.round(w * 10000) / 10000, h: 1 }
+}
+
+/**
+ * The licence page of a Commons photo's credit ("Author · CC BY 4.0 · Wikimedia Commons" → its Creative Commons page),
+ * for the editor's credit line and the copied credits (2026-12-28 plan, stage 10); null: no licence named in it
+ */
+export function licenceLink(credit: string): string | null {
+  const part = credit.split(' · ').map(p => p.trim()).find(p => /^(cc[ -]by|cc0|public domain|pdm?\b)/i.test(p))
+  if (!part) return null
+  const l = part.toLowerCase()
+  if (l.startsWith('cc0')) return 'https://creativecommons.org/publicdomain/zero/1.0/'
+  if (l.startsWith('public domain') || l.startsWith('pd')) return 'https://creativecommons.org/publicdomain/mark/1.0/'
+  const m = /^cc[ -]by(-sa)?(?:[ -](\d(?:\.\d)?))?/.exec(l)
+  if (!m) return null
+  const v = m[2] ? (m[2].includes('.') ? m[2] : `${m[2]}.0`) : '4.0'
+  return `https://creativecommons.org/licenses/${m[1] ? 'by-sa' : 'by'}/${v}/`
+}
+
+/** The credits to copy into a post: each photo's line once, with its licence page */
+export function creditsToCopy(credits: string[]): string {
+  return [...new Set(credits)].map(c => { const l = licenceLink(c); return `Photo: ${c}${l ? ` (${l})` : ''}` }).join('\n')
 }

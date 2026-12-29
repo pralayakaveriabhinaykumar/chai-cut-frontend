@@ -30,6 +30,7 @@ import { watchActivity } from '@/components/notices/store'
 import { friendlyError } from '@/lib/friendlyError'
 import { Clapperboard } from 'lucide-react'
 import type { Currency } from '@/lib/currency'
+import { newUploadId, uploadIdHeaders } from '@/lib/uploadId'
 
 const RAWEDIT_URL = `${process.env.NEXT_PUBLIC_B2B_URL || 'https://b2b.shortcutapp.in'}/rawedit`
 
@@ -1217,7 +1218,7 @@ function UploadChooser({ maxFileSizeGb, onClose, onDevice, onFile, onImported }:
     try {
       const res = await fetch('/api/ingest/link', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...uploadIdHeaders(newUploadId()) },
         body: JSON.stringify({ url }),
       })
       const data = await res.json().catch(() => ({}))

@@ -106,6 +106,9 @@ export function graphicForSave(g: GraphicLayer | null | undefined): GraphicLayer
     const pic = spec[k]
     if (pic && typeof pic === 'object') spec[k] = (pic as GraphicPicture).r2 ? { r2: (pic as GraphicPicture).r2 } : null
   }
+  // (an object sticker's cut-out: by its key only, as the pictures above)
+  const dataPic = (spec.data as { picture?: unknown } | undefined)?.picture
+  if (dataPic && typeof dataPic === 'object') spec.data = { ...spec.data, picture: (dataPic as GraphicPicture).r2 ? { r2: (dataPic as GraphicPicture).r2 } : null }
   const box = Array.isArray(g.box) && g.box.length === 4 && g.box.every(n => typeof n === 'number' && isFinite(n) && n >= -1 && n <= 2)
     ? g.box.map(n => Math.round(n * 10000) / 10000) as [number, number, number, number] : null
   return { v: Number(g.v) || 1, spec, edited: !!g.edited, ...(g.renderer ? { renderer: String(g.renderer) } : {}),
@@ -122,15 +125,18 @@ export function sceneForPreview(spec: GraphicScene): GraphicScene {
       else delete out[k]
     }
   }
+  const dataPic = (spec.data as { picture?: unknown } | undefined)?.picture
+  if (dataPic && typeof dataPic === 'object') out.data = { ...spec.data, picture: (dataPic as GraphicPicture).url ?? null }
   return out
 }
 
 /** A graphic's design by name, as the editor shows it ("Two cards", "Sticker") */
 export const GRAPHIC_NAMES: Record<string, string> = {
+  reel_title: 'Title', reel_end: 'End card', step_title: 'Step', custom: 'Animation',
   card_pair: 'Two cards', side_card: 'Side card', sticker: 'Sticker', meter: 'Meter', cta_bar: 'Call to action', chips: 'Chips',
   list: 'List', steps: 'Steps', counter: 'Counter', title: 'Title', lower_third: 'Name tag', bracket: 'Bracket', checklist: 'Checklist',
   app_pair: 'Two apps', app_row: 'Apps', product_card: 'Product card', type: 'Designed words', doodle: 'Doodle', quote: 'Quote',
-  big_word: 'Big word', marker: 'Numbered point', prompt_box: 'Prompt box', viewfinder: 'REC frame', logo_pop: 'Logo', spotlight: 'Spotlight',
+  big_word: 'Big word', marker: 'Numbered point', prompt_box: 'Prompt box', viewfinder: 'REC frame', logo_pop: 'Logo', object_pop: 'Object sticker', progress: 'Progress bar', spotlight: 'Spotlight',
   headline_wall: 'Headlines', cover: 'Cover', diagram: 'Diagram', gauge: 'Gauge',
   bars: 'Bar chart', before_after: 'Before and after', cards3d: 'Cards', code: 'Code', countdown: 'Countdown', endcard: 'End card',
   fan: 'Card fan', headline: 'Headline', kinetic: 'Moving words', leak: 'Light leak', logos: 'Logos', mosaic: 'Mosaic', phone: 'Phone',

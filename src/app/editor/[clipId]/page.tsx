@@ -13,7 +13,7 @@ import { balance, ensureFreeGrant, sweep } from '@/server/services/credits'
 import { listBrandKits } from '@/server/services/brandKits'
 import { toolGuides } from '@/server/services/toolGuides'
 import { freeExports } from '@/server/services/export'
-import { getHooks, hooksOn } from '@/server/services/hooks'
+import { burstOn, getHooks, hooksOn } from '@/server/services/hooks'
 import { cleanBrandOn } from '@/lib/shared/brandOn'
 import { brandCaptionWords } from '@/lib/brandWords'
 import { transcriptWindow } from '@/modules/editor/transcriptWindow'
@@ -21,6 +21,8 @@ import { r2, R2_BUCKET } from '@/lib/r2'
 import { GetObjectCommand } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import type { TranscriptWord, CaptionStyle, TextOverlay, AudioTrack, Transition, Overlay } from '@chai-cut/shared'
+import { copyRangeOn } from '@/server/services/copyPieces'
+import { copyMode } from '@/modules/editor/copyPieces'
 
 export const dynamic = 'force-dynamic'
 
@@ -84,6 +86,10 @@ export default async function EditorPage({
       : Promise.resolve(undefined),
   ])
 
+  // Spec 015 COPY_MODE=range (both switches): the editor plays the original and asks for copies in pieces
+  // (useCopyPieces), not one whole-video copy. Unset = today
+  const copyRange = copyRangeOn() && copyMode(process.env.NEXT_PUBLIC_COPY_MODE) === 'range'
+
   // Fire all independent queries in parallel — one round-trip after the clip fetch
   const [
     signedUrl,
@@ -98,7 +104,7 @@ export default async function EditorPage({
     // The editor plays the video's editing copy when it has one (the worker's jobs/proxy.ts:
     // keyframes every half second, so dragging through it is quick); the export uses the original
     clip.storage_path
-      ? getSignedUrl(r2, new GetObjectCommand({ Bucket: R2_BUCKET, Key: clip.proxy_path || clip.storage_path }), { expiresIn: 43200 })
+      ? getSignedUrl(r2, new GetObjectCommand({ Bucket: R2_BUCKET, Key: (copyRange ? null : clip.proxy_path) || clip.storage_path }), { expiresIn: 43200 })
       : Promise.resolve(''),
     // Prefer newest transcript that has words; fall back to newest empty if none
     sql`
@@ -241,6 +247,9 @@ export default async function EditorPage({
         const pic = spec[k]
         if (pic && typeof pic === 'object' && pic.r2) spec[k] = { r2: pic.r2, url: await sign(pic.r2) }
       }
+      // (an object sticker's cut-out, Make my clips' graphics over the speaker: data.picture)
+      const dataPic = (spec.data as { picture?: { r2?: string } | null } | undefined)?.picture
+      if (dataPic && typeof dataPic === 'object' && dataPic.r2) spec.data = { ...spec.data, picture: { r2: dataPic.r2, url: await sign(dataPic.r2) } }
       ov = { ...ov, graphic: { ...ov.graphic, spec } }
     }
     if (ov.type === 'image' && ov.storage_path) {
@@ -273,7 +282,7 @@ export default async function EditorPage({
     clip: {
       ...clip, output_url: outputUrl, captions_pending: !!pendingJob,
       // No editing copy yet (a video from before they were made): the editor asks for one
-      needs_proxy: !clip.proxy_path && clip.video_status === 'ready' && !!clip.storage_path,
+      needs_proxy: !copyRange && !clip.proxy_path && clip.video_status === 'ready' && !!clip.storage_path,
     } as unknown as Parameters<typeof EditorShell>[0]['clip'],
     videoUrl: signedUrl,
     words,
@@ -294,6 +303,6 @@ export default async function EditorPage({
 
   const [initialCredits, initialBrandKits, toolGuideLoops, exportIncluded, initialHooks] = await headStart
   const proChat = await proChatStart
-  return isMobile ? <EditorShellMobile {...shellProps} />
+  return isMobile ? <EditorShellMobile {...shellProps} addedPlay={burstOn()} />
     : <EditorShell {...shellProps} backStart={backStart} aiMade={aiMade} initialCredits={initialCredits} initialBrandKits={initialBrandKits} toolGuideLoops={toolGuideLoops} toolGuideWho={user.id} exportIncluded={exportIncluded} openTool={tool === 'thumbnail' ? 'thumbnail' : undefined} hooksEnabled={hooksOn()} initialHooks={initialHooks} proChat={proChat} />
 }

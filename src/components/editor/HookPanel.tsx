@@ -37,6 +37,14 @@ export interface HookItem {
   looks?: HookLook[]
   /** The clip was trimmed so this hook's moment isn't in it any more (a new hook is free) */
   stale?: boolean
+  /** What it says about a real person: shown so the user can decide before keeping it */
+  risks?: string[]
+  /** Nothing was made: few exciting moments, so the user is asked ("Make it anyway") */
+  asks?: boolean
+  /** The clip should simply start later */
+  start_later?: { cut_ms: number; first_words: string; done?: boolean } | null
+  /** The looks a burst can still be made in */
+  more_looks?: string[]
   /** Its title (14 Dec): put over the hook as an ordinary text the user can edit or delete. Never an emoji */
   title?: { text: string; roman: string | null } | null
   /** (spec 013) the look's sound effects as separate files: put on the timeline as sounds when the hook goes in */
@@ -57,11 +65,11 @@ const looksOf = (h: HookItem): HookLook[] => h.looks?.length ? h.looks
 /** The hook as one of its looks (what the editor puts first) */
 const withLook = (h: HookItem, l: HookLook): HookItem => ({ ...h, hook_video_id: l.video_id, url: l.url, duration_ms: l.duration_ms, transition: l.transition, sounds: l.sounds })
 /** A look's name, in words (the engine's look names: hook_style.py LOOKS) */
-const LOOK_NAMES: Record<string, string> = { funny_freeze: 'Freeze', funny_laugh: 'Laugh' }
+const LOOK_NAMES: Record<string, string> = { funny_freeze: 'Freeze', funny_laugh: 'Laugh', pop: 'Bright', soft: 'Soft', film: 'Black and white' }
 const lookName = (look: string) => LOOK_NAMES[look]
   ?? look.replace(/^(heated|shocking|emotional|funny|advice|story|inspiring|suspense|hot_take|savage|mass|prank|reaction|challenge|banter)_/, '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase())
 
-interface HooksState { enabled: boolean; hooks: HookItem[]; prices: { make: number; redo: number }; captions?: 'ok' | 'none' | 'no_speech' }
+interface HooksState { enabled: boolean; hooks: HookItem[]; prices: { make: number; redo: number }; captions?: 'ok' | 'none' | 'no_speech'; min_ms?: number; silent_ok?: boolean }
 
 /** The looks a hook can be changed to, in words (the engine's moods) */
 const STYLES: Array<{ mood: string; name: string }> = [
@@ -80,6 +88,9 @@ const styleName = (mood: string | null) => STYLES.find(s => s.mood === mood)?.na
 const fg = (a: number) => `rgb(var(--ed-fg) / ${a})`
 
 const SFX_KEY = 'hook-sfx'
+/** The questions answered "Leave my clip as it is" (hook ids, in this browser) */
+const LEFT_KEY = 'hook-left'
+const leftOnes = (): string[] => { try { const v = JSON.parse(localStorage.getItem(LEFT_KEY) ?? '[]'); return Array.isArray(v) ? v : [] } catch { return [] } }
 
 // The panel closes when another tool opens. What it knew is kept per clip, so it opens on that at once (it showed
 // "Loading…" each time, user's recording 2026-12-09) and is refreshed behind it; and a hook asked for here is
@@ -88,7 +99,7 @@ const lastState = new Map<string, HooksState>()
 const waitingFor = new Set<string>()
 const making = (h: HookItem | undefined) => !!h && (h.status === 'queued' || h.status === 'running')
 
-export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onReady, onUse, onRemove, beforeMake, titleScript = 'native', onTitleScript, captionsBusy = false, noCaptions = false,
+export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onReady, onUse, onRemove, onStartLater, beforeMake, titleScript = 'native', onTitleScript, captionsBusy = false, noCaptions = false,
   freePlan = false, balance = null, captionPrice = null, hookAfterCaptions = false, captionsError = null, onCaptionsThenHook, startToken = 0, onStarted, captionsJustMade = false,
   sounds = [], soundsChanged = false, onChangeSound, onRemoveSound, onOwnSounds, onListen }: {
   clipId: string
@@ -102,6 +113,8 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
   /** Put this hook first in the clip (in place of the one there) */
   onUse: (hook: HookItem) => void
   onRemove: () => void
+  /** Start later: takes this much off the clip's start (ms, as it plays now); false when it can't be */
+  onStartLater?: (cutMs: number) => boolean
   /** Waits for the editor's unsaved trim to be saved, so the hook is made from the clip as the user sees it */
   beforeMake?: () => Promise<void>
   /** The title's script (Native / Hybrid) and the switch (14 Dec); no switch without onTitleScript */
@@ -154,6 +167,11 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
   const waitingRef = useRef(waitingFor.has(clipId))
   useEffect(() => { if (waitingRef.current) waitingFor.add(clipId) })   // (kept for the next opening)
   const url = `/api/clips/${clipId}/hook`
+  // The question "few exciting moments", put away once it is answered with "Leave my clip as it is"
+  const [left, setLeft] = useState<string[]>([])
+  useEffect(() => { setLeft(leftOnes()) }, [])
+  const leave = (id: string) => { const v = [...leftOnes().slice(-49), id]; try { localStorage.setItem(LEFT_KEY, JSON.stringify(v)) } catch { /* */ } setLeft(v) }
+  const [startedLater, setStartedLater] = useState<string | null>(null)
 
   // (the editor's handlers are new on each of its redraws: read through a ref, so loading doesn't start again)
   const on = useRef({ onReady, onUse, onCreditsChanged })
@@ -167,7 +185,7 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
       waitingRef.current = false
       waitingFor.delete(clipId)
       on.current.onCreditsChanged()
-      if (latest.status === 'ready') on.current.onUse(latest)
+      if (latest.status === 'ready' && latest.hook_video_id) on.current.onUse(latest)
     }
   }, [clipId])
 
@@ -237,15 +255,20 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
   }
   const prices = state.prices
   // (spec 012, R3) no words in the clip, and its speech was already read: no card, nothing to pay, just say why
-  const noSpeech = !!noCaptions && (state.captions === 'no_speech' || captionsError === NO_SPEECH_MESSAGE)
+  // (the new hook is made from the picture when nobody speaks: no captions to wait for)
+  const silentOk = !!state.silent_ok && !!noCaptions && state.captions === 'no_speech'
+  const noSpeech = !silentOk && !!noCaptions && (state.captions === 'no_speech' || captionsError === NO_SPEECH_MESSAGE)
   const ready = state.hooks.filter(h => h.status === 'ready' && h.url)
   const current = ready.find(h => looksOf(h).some(l => l.video_id === inClipVideoId)) ?? null
   const shown = current ?? ready[0] ?? null
   // The look on show: the one in the clip, else the best
   const shownLooks = shown ? looksOf(shown) : []
   const shownLook = shownLooks.find(l => l.video_id === inClipVideoId) ?? shownLooks[0] ?? null
-  const tooShort = clipMs < 15_000
-  const lastNone = latest && (latest.status === 'none' || latest.status === 'failed') ? latest : null
+  const tooShort = clipMs < (state.min_ms ?? 15_000)
+  const question = latest?.asks ? latest : null
+  const asking = !!question && !left.includes(question.id)      // (its two buttons are the way on: no Make hook beside them)
+  const lastNone = latest && !question && (latest.status === 'none' || latest.status === 'failed') ? latest : null
+  const later = latest?.status === 'ready' && latest.start_later ? latest : null
 
   const mainBtn = 'w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg text-[13px] font-semibold transition-opacity disabled:opacity-50'
   const quietBtn = 'flex-1 flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-[12px] font-semibold transition-colors disabled:opacity-50'
@@ -266,7 +289,39 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
           <div className="h-1 rounded-full overflow-hidden" style={{ background: fg(0.1) }}>
             <div className="h-full rounded-full transition-[width] duration-500" style={{ width: `${Math.max(3, latest.progress)}%`, background: 'var(--accent)' }} />
           </div>
-          <p className="text-[11px]" style={{ color: fg(0.45) }}>This takes a few minutes. You can keep editing.</p>
+          <p className="text-[11px]" style={{ color: fg(0.45) }}>{state.silent_ok ? 'This takes about two minutes.' : 'This takes a few minutes.'} You can keep editing.</p>
+        </div>
+      )}
+
+      {!isMaking && question && asking && (
+        <div className="flex flex-col gap-3 p-3 rounded-xl text-[13px] leading-snug" style={{ background: fg(0.04), border: `1px solid ${fg(0.14)}`, color: fg(0.85) }} role="status">
+          <p>{question.user_message}</p>
+          <div className="flex flex-col gap-2">
+            <button type="button" disabled={busy} className={mainBtn} style={{ background: 'var(--accent)', color: '#0b0b0b' }} onClick={() => void ask('', { anyway: true })}>
+              {busy && <Spinner size={14} />} Make it anyway <span style={{ opacity: 0.7 }}>· {prices.make} credits</span>
+            </button>
+            <button type="button" disabled={busy} className={quietBtn} style={{ color: fg(0.85), border: `1px solid ${fg(0.14)}` }} onClick={() => leave(question.id)}>
+              Leave my clip as it is
+            </button>
+          </div>
+          <p className="text-[11px]" style={{ color: fg(0.5) }}>No credits were used.</p>
+        </div>
+      )}
+
+      {!isMaking && later && (
+        <div className="flex flex-col gap-3 p-3 rounded-xl text-[13px] leading-snug" style={{ background: fg(0.04), border: `1px solid ${fg(0.14)}`, color: fg(0.85) }} role="status">
+          {startedLater === later.id || later.start_later!.done
+            ? <p>Done. Your clip now starts there. Undo brings the start back.</p>
+            : <>
+              <p>This clip opens slowly. The best hook is to start it {(later.start_later!.cut_ms / 1000).toFixed(1)} s later{later.start_later!.first_words ? <>, on “{later.start_later!.first_words}”</> : null}.</p>
+              <button type="button" className={mainBtn} style={{ background: 'var(--accent)', color: '#0b0b0b' }}
+                onClick={() => { if (onStartLater?.(later.start_later!.cut_ms)) setStartedLater(later.id); else setError('The start could not be trimmed. Trim it on the timeline.') }}>
+                Start the clip there
+              </button>
+              <button type="button" disabled={busy} className={quietBtn} style={{ color: fg(0.85), border: `1px solid ${fg(0.14)}` }} onClick={() => void ask('', { anyway: true })}>
+                {busy && <Spinner size={14} />} Make a hook anyway <span style={{ opacity: 0.7 }}>· {prices.make} credits</span>
+              </button>
+            </>}
         </div>
       )}
 
@@ -286,6 +341,11 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
               <span className="text-[11px]" style={{ color: fg(0.5) }}>
                 {shownLook?.duration_ms ? `${(shownLook.duration_ms / 1000).toFixed(1)} s` : ''}{current ? ' · at the start of your clip' : ' · not in your clip'}
               </span>
+              {!!shown.risks?.length && (
+                <span role="note" className="text-[11px] leading-snug break-words" style={{ color: '#fbbf24' }}>
+                  Check before you keep it: {shown.risks.join('. ')}
+                </span>
+              )}
               {shown.title?.text && (
                 // (14 Dec: the title goes over the hook as a normal text; edit or delete it there, like any text)
                 <span className="text-[12px] leading-snug break-words" style={{ color: fg(0.75) }} title="Shown over the hook as a text you can edit or delete">
@@ -338,6 +398,21 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
                     </button>
                   )
                 })}
+              </div>
+            </div>
+          )}
+
+          {/* (a burst is made in one look; another only when it is asked for) */}
+          {!shown.stale && !!shown.more_looks?.length && (
+            <div className="flex flex-col gap-1.5">
+              <span className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: fg(0.45) }}>More looks · {prices.redo} credit</span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {shown.more_looks.map(l => (
+                  <button key={l} type="button" disabled={busy} onClick={() => void ask('/restyle', { look: l })}
+                    className="px-2 py-1.5 rounded-md text-[12px] font-semibold transition-colors disabled:cursor-default" style={{ color: fg(0.7), border: `1px solid ${fg(0.12)}` }}>
+                    {lookName(l)}
+                  </button>
+                ))}
               </div>
             </div>
           )}
@@ -401,9 +476,9 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
       {!shown && !isMaking && capAsk && noCaptions && !noSpeech && !captionsBusy && (
         <CaptionsFirstDialog ask={capAsk} onGo={() => onCaptionsThenHook?.()} onClose={() => setCapAsk(null)} />
       )}
-      {!shown && !isMaking && !(capAsk && noCaptions && !noSpeech && !captionsBusy) && (
+      {!shown && !isMaking && !asking && !(later && startedLater !== later.id && !later.start_later!.done) && !(capAsk && noCaptions && !noSpeech && !captionsBusy) && (
         <button type="button" disabled={busy || tooShort || captionsBusy || noSpeech} className={mainBtn} style={{ background: 'var(--accent)', color: '#0b0b0b' }}
-          onClick={() => (noCaptions ? captionsFirst(prices.make) : void ask(''))}>
+          onClick={() => (noCaptions && !silentOk ? captionsFirst(prices.make) : void ask(''))}>
           {busy && <Spinner size={14} />} Make hook <span style={{ opacity: 0.7 }}>· {prices.make} credits</span>
         </button>
       )}
@@ -418,7 +493,7 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
       {!shown && !isMaking && !tooShort && !captionsBusy && noSpeech && (
         <p className="text-[11px] leading-snug" style={{ color: fg(0.55) }}>{NO_SPEECH_MESSAGE} Hooks are picked from what is said.</p>
       )}
-      {!shown && !isMaking && !captionsBusy && captionsError && !noSpeech && (
+      {!shown && !isMaking && !captionsBusy && captionsError && !noSpeech && !silentOk && (
         <p className="text-[11px] leading-snug" style={{ color: '#f87171' }}>{captionsError} No hook was made, and no hook credits were taken.</p>
       )}
       {tooShort && !shown && <p className="text-[11px]" style={{ color: fg(0.5) }}>The clip needs to be at least 15 seconds long for a hook.</p>}

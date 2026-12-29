@@ -44,7 +44,8 @@ export async function stockForShot(userId: string, clipId: string, b: { queries?
 /** The shot as Make again gets it (what the worker's remakeWindow takes) */
 export function remakeShot(b: Record<string, unknown>) {
   const len = Number(b.length_ms)
-  const kind = b.shot_kind === 'concrete' || b.shot_kind === 'named_place' || b.shot_kind === 'person_situation' ? b.shot_kind : 'person_situation'
+  // (a real moment — a real person, place or event — stays one: never read as a person to make by AI)
+  const kind = b.shot_kind === 'concrete' || b.shot_kind === 'named_place' || b.shot_kind === 'person_situation' || b.shot_kind === 'real_moment' || b.shot_kind === 'graphic' ? b.shot_kind : 'person_situation'
   return {
     said: text(b.said, 400), idea: text(b.idea, 200), feeling: text(b.feeling, 60), subject: text(b.subject, 40), kind,
     indian: b.indian !== false, prompt: text(b.prompt, 600), length_ms: Number.isFinite(len) ? Math.max(1500, Math.min(3500, Math.round(len))) : 2500,
@@ -53,12 +54,25 @@ export function remakeShot(b: Record<string, unknown>) {
 }
 
 /** Make again: queue a new picture for one shot (a B-roll part of the clip) */
-export async function startRemake(userId: string, clipId: string, partId: string, shot: Record<string, unknown>, note: string): Promise<{ id: string }> {
+/** Chat edits a minute, at most (the daily limit is Make again's: every chat edit counts in it) */
+export const CHATS_A_MINUTE = 10
+
+export async function startRemake(userId: string, clipId: string, partId: string, shot: Record<string, unknown>, note: string, kind: 'remake' | 'chat' = 'remake'): Promise<{ id: string }> {
   const clip = await ownClip(userId, clipId)
   if (!/^[\w-]{1,64}$/.test(partId)) throw fail('Which shot?', 400)
   const s = remakeShot(shot)
   if (!s.said && !s.idea) throw fail('This shot has nothing to make a picture of', 400)
-  if (s.kind === 'named_place') throw fail('A real place is shown only in a real photo: use Find stock.', 400)
+  // a chat edit (AI_BROLL_CHAT=on; the worker's lib/aiBrollChat.ts reads the message and keeps real shots real)
+  if (kind === 'chat') {
+    if (process.env.AI_BROLL_CHAT !== 'on') throw fail('Changing a shot by typing is not on yet', 404)
+    if (!text(note, 300)) throw fail('Type what to change', 400)
+    const [{ m }] = await sql<{ m: number }[]>`SELECT count(*)::int AS m FROM ai_broll_remakes WHERE user_id = ${userId} AND kind = 'chat' AND created_at > now() - interval '1 minute'`.catch(() => [{ m: 0 }])
+    if (m >= CHATS_A_MINUTE) throw fail('That is a lot of changes at once: wait a minute and try again.', 429)
+  } else {
+    if (s.kind === 'named_place') throw fail('A real place is shown only in a real photo: use Find stock.', 400)
+    if (s.kind === 'real_moment') throw fail('A real person, place or event is shown only in a real photo: use Find stock.', 400)
+    if (s.kind === 'graphic') throw fail('A graphic is changed in the Graphic panel, not made again as a picture.', 400)
+  }
   const [{ ok }] = await sql<{ ok: boolean }[]>`SELECT to_regclass('ai_broll_remakes') IS NOT NULL AS ok`
   if (!ok) throw fail('Make again needs the latest worker. Try again after it restarts.', 503)
   const [{ n }] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM ai_broll_remakes WHERE user_id = ${userId} AND created_at > now() - interval '24 hours'`
@@ -68,8 +82,7 @@ export async function startRemake(userId: string, clipId: string, partId: string
   try {
     return await sql.begin(async tx => {
       const [row] = await tx<{ id: string }[]>`
-        INSERT INTO ai_broll_remakes (clip_id, user_id, part_id, shot, note)
-        VALUES (${clipId}, ${userId}, ${partId}, ${tx.json(s as never)}, ${text(note, 300) || null}) RETURNING id`
+        INSERT INTO ai_broll_remakes ${tx({ clip_id: clipId, user_id: userId, part_id: partId, shot: tx.json(s as never), note: text(note, 300) || null, ...(kind === 'chat' ? { kind } : {}) })} RETURNING id`
       await tx`INSERT INTO jobs (type, payload, status) VALUES ('ai_broll_shot', ${tx.json({ remake_id: row.id, user_id: userId, clip_id: clipId, video_id: clip.video_id } as never)}, 'queued')`
       return { id: row.id }
     })
@@ -80,15 +93,23 @@ export async function startRemake(userId: string, clipId: string, partId: string
   }
 }
 
-export interface RemakeStatus { status: 'queued' | 'running' | 'done' | 'failed'; video_id: string | null; prompt: string | null; message: string | null }
+export interface RemakeStatus {
+  status: 'queued' | 'running' | 'done' | 'failed'; video_id: string | null; prompt: string | null; message: string | null
+  /** A chat edit's outcome: a reply only, stock searches to look at, a graphic (its video is video_id) or a picture */
+  result?: { action: string; queries?: string[] } | null
+}
 
 /** Where a Make again press is */
 export async function remakeStatus(userId: string, id: string): Promise<RemakeStatus> {
   if (!/^[0-9a-f-]{36}$/.test(id)) throw fail('Not found', 404)
-  const [row] = await sql<{ status: RemakeStatus['status']; video_id: string | null; prompt: string | null; user_message: string | null }[]>`
-    SELECT status, video_id, prompt, user_message FROM ai_broll_remakes WHERE id = ${id} AND user_id = ${userId}`
+  const [row] = await sql<{ status: RemakeStatus['status']; video_id: string | null; prompt: string | null; user_message: string | null; result: { action?: unknown; queries?: unknown } | null }[]>`
+    SELECT status, video_id, prompt, user_message, to_jsonb(r) -> 'result' AS result FROM ai_broll_remakes r WHERE id = ${id} AND user_id = ${userId}`
   if (!row) throw fail('Not found', 404)
-  return { status: row.status, video_id: row.video_id, prompt: row.prompt, message: row.user_message }
+  const r = row.result && typeof row.result === 'object' ? row.result : null
+  return {
+    status: row.status, video_id: row.video_id, prompt: row.prompt, message: row.user_message,
+    ...(r && typeof r.action === 'string' ? { result: { action: r.action, ...(Array.isArray(r.queries) ? { queries: r.queries.filter((q): q is string => typeof q === 'string').slice(0, 3) } : {}) } } : {}),
+  }
 }
 
 let feedbackReady: Promise<void> | null = null
@@ -125,4 +146,28 @@ export async function logFeedback(userId: string, clipId: string, f: { action?: 
   await ensureFeedback()
   await sql`INSERT INTO broll_feedback (user_id, clip_id, action, reason, note, shot)
     VALUES (${userId}, ${clipId}, ${f.action as string}, ${FEEDBACK_REASONS.includes(f.reason as never) ? f.reason as string : null}, ${text(f.note, 300) || null}, ${sql.json(shot as never)})`
+}
+
+/** A shot Make my clips planned but didn't lay, and why (the worker's decision record, ai_broll_runs: 2026-12-28 plan stage 1) */
+export interface DroppedShot { id: string; at_ms?: number; idea: string; step: string; why: string }
+
+/** Cleaned from the stored record (only the fields the editor shows, with lengths capped) */
+export function droppedOf(record: unknown): DroppedShot[] {
+  const shots = (record as { shots?: unknown } | null)?.shots
+  if (!Array.isArray(shots)) return []
+  return shots.flatMap((s): DroppedShot[] => {
+    if (!s || typeof s !== 'object' || (s as { outcome?: unknown }).outcome !== 'dropped') return []
+    const r = s as { id?: unknown; start_ms?: unknown; idea?: unknown; events?: unknown }
+    const events = Array.isArray(r.events) ? r.events : []
+    const last = [...events].reverse().find(e => e && typeof e === 'object' && (e as { action?: unknown }).action === 'drop') as { step?: unknown; why?: unknown } | undefined
+    const at = Number(r.start_ms)
+    return [{ id: text(r.id, 12), ...(Number.isFinite(at) && at >= 0 ? { at_ms: Math.round(at) } : {}), idea: text(r.idea, 200), step: text(last?.step, 20), why: text(last?.why, 240) }]
+  }).slice(0, 30)
+}
+
+/** The shots Make my clips left out of a clip, newest record; none when the worker hasn't made the table yet */
+export async function droppedShots(userId: string, clipId: string): Promise<DroppedShot[]> {
+  await ownClip(userId, clipId)
+  const rows = await sql<{ record: unknown }[]>`SELECT record FROM ai_broll_runs WHERE clip_id = ${clipId} ORDER BY created_at DESC LIMIT 1`.catch(() => [])
+  return rows.length ? droppedOf(rows[0].record) : []
 }

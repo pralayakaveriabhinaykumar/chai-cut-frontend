@@ -676,6 +676,23 @@ export interface MakeClipsOptions extends AutoClipOptions {
   pay?: boolean
   /** AI-enhanced B-roll (pictures made per moment + real photos); only counts with add_broll */
   brollAi?: boolean
+  /** With brollAi: how much, at most 3 / 6 / 8 shots a minute (the worker's perMinuteFor) */
+  brollAmount?: 'light' | 'normal' | 'more' | 'auto'
+  /** With brollAi: the creator's own files for it — their video ids and photo keys (overlays/<user>/…), up to 10 */
+  brollFiles?: string[]
+}
+
+/** Each of the creator's own files read for AI B-roll (2026-12-28 plan, stage 11: Khusheel's estimate; a launch decision) */
+export const BROLL_FILE_CREDITS = 1
+
+/** The creator's own files that may go to the worker: their ready media videos and their own photos, each once, up to 10 */
+export async function ownBrollFiles(userId: string, files: string[] | undefined): Promise<string[]> {
+  const list = [...new Set((files ?? []).filter(f => typeof f === 'string'))].slice(0, 10)
+  const ids = list.filter(f => /^[0-9a-f-]{36}$/i.test(f))
+  const photos = list.filter(f => f.startsWith(`overlays/${userId}/`) && !f.includes('..') && /\.(jpe?g|png|webp)$/i.test(f))
+  const mine = ids.length ? await sql<{ id: string }[]>`SELECT id FROM videos WHERE id = ANY(${ids}) AND user_id = ${userId} AND status = 'ready' AND storage_path IS NOT NULL` : []
+  const ok = new Set([...mine.map(r => r.id), ...photos])
+  return list.filter(f => ok.has(f))
 }
 
 /**
@@ -694,7 +711,8 @@ export async function createAutoClips(userId: string, videoId: string, clipCount
     SELECT id, status, storage_path, duration_ms FROM videos WHERE id = ${videoId} AND user_id = ${userId}
   `
   if (!video) throw Object.assign(new Error('Not found'), { status: 404 })
-  if (video.status !== 'ready' || !video.storage_path) {
+  // (spec 015, CLIPS_BEFORE_UPLOAD=on: or its transcript is complete while the file is still going up — services/clipsEarly.ts)
+  if ((video.status !== 'ready' || !video.storage_path) && !(await (await import('./clipsEarly')).mayStartEarly(videoId, video))) {
     throw Object.assign(new Error('This video is still processing. Try again once it is ready.'), { status: 409 })
   }
   // A low-quality video: the owner's answer (kept for the next run and the editor's Auto format) and its
@@ -750,12 +768,18 @@ export async function createAutoClips(userId: string, videoId: string, clipCount
     SELECT id FROM ai_edit_jobs WHERE video_id = ${videoId} AND status IN ('queued', 'running') LIMIT 1
   `
   if (running) throw Object.assign(new Error('AI is already making clips for this video. Wait for it to finish.'), { status: 409 })
+  await (await import('./spendLimits')).checkBeforePaidJob(userId, 'make_clips')   // (spec 015: SPEND_LIMITS / SPEND_GUARD; off = nothing)
 
   const { charge, linkJob, release } = await import('./credits')
+  // the creator's own files for AI B-roll: only theirs, 1 credit each (paid when the run finishes, back when it fails)
+  const files = addBroll && options.brollAi === true ? await ownBrollFiles(userId, options.brollFiles) : []
+  const filesCost = mode === 'on' ? files.length * BROLL_FILE_CREDITS : 0
   const hold = price > 0 ? await charge(userId, { amount: price, refType: 'search', refId: videoId }) : null
   let clipHold: Awaited<ReturnType<typeof charge>> | null = null
+  let filesHold: Awaited<ReturnType<typeof charge>> | null = null
   try {
     clipHold = clipCost > 0 ? await charge(userId, { amount: clipCost, refType: 'ai_clips', refId: videoId, note: `${count} clip${count === 1 ? '' : 's'}` }) : null
+    filesHold = filesCost > 0 ? await charge(userId, { amount: filesCost, refType: 'broll_files', refId: videoId, note: `${files.length} file${files.length === 1 ? '' : 's'} for B-roll` }) : null
     const [aiJob] = await sql`
       INSERT INTO ai_edit_jobs (video_id, clip_count, status) VALUES (${videoId}, ${count}, 'queued') RETURNING id
     `
@@ -764,6 +788,8 @@ export async function createAutoClips(userId: string, videoId: string, clipCount
     const payload = {
       ai_edit_job_id: aiJob.id, video_id: videoId, clip_count: count, add_broll: addBroll,
       broll_ai: addBroll && options.brollAi === true,
+      ...(addBroll && options.brollAi === true ? { broll_amount: options.brollAmount === 'light' || options.brollAmount === 'more' || options.brollAmount === 'auto' ? options.brollAmount : 'normal' } : {}),
+      ...(files.length ? { broll_files: files } : {}),
       captions: options.captions !== false, title: options.title !== false,
       motion: options.motion !== false, layouts: options.layouts !== false,
       ...(splitsAnyway ? { splits_anyway: true } : {}),
@@ -779,14 +805,16 @@ export async function createAutoClips(userId: string, videoId: string, clipCount
     // The credits follow the job: a run that fails gives them back, and one that makes fewer clips the difference (credits.sweep)
     if (hold) await linkJob(hold.id, job.id)
     if (clipHold) await linkJob(clipHold.id, job.id)
+    if (filesHold) await linkJob(filesHold.id, job.id)
     if (!fromSaved) await aiUsage.recordSearch(userId, videoId, 'make_clips', aiJob.id, hold ? price : 0)
     return {
       ai_edit_job_id: aiJob.id as string, clip_count: count, limited_by: limitedBy, search: fromSaved ? 'saved' as const : 'new' as const,
-      credits: (hold ? price : 0) + (clipHold ? clipCost : 0),
+      credits: (hold ? price : 0) + (clipHold ? clipCost : 0) + (filesHold ? filesCost : 0),
     }
   } catch (err) {
     if (hold) await release(hold.id).catch(() => {})
     if (clipHold) await release(clipHold.id).catch(() => {})
+    if (filesHold) await release(filesHold.id).catch(() => {})
     throw err
   }
 }
@@ -881,9 +909,12 @@ export async function getAutoClips(userId: string, videoId: string) {
       ? await getSignedUrl(r2, new GetObjectCommand({ Bucket: R2_BUCKET, Key: r.output_storage_path }), { expiresIn: 43200 }).catch(() => null)
       : null,
   })))
+  // (spec 015, CLIPS_BEFORE_UPLOAD=on: the moments a run found while it waits for the upload; off: not in the answer)
+  const early = job.status === 'running' ? await (await import('./clipsEarly')).earlyMoments(job.id as string) : null
   return {
     // found_count: the good moments a run found before it stopped to ask about making fewer clips ('confirm')
     job: { id: job.id, status: job.status, progress: job.progress, error: job.error, clip_count: job.clip_count, found_count: Number(job.found_count) || 0, stage },
     clips,
+    ...(early ? { early } : {}),
   }
 }

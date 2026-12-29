@@ -97,6 +97,7 @@ import { startHistory, undo, redo, useHistory, editableSnapshot, sameEditable, t
 import { useGroupStore, cleanGroups, joinGroup, splitGroups, groupOf, type Groups } from '@/modules/editor/groups'
 import { usePlayerStore, liveTime, useLiveTimeMs } from '@/modules/player/store'
 import { trackPresentedFrame } from '@/modules/player/presentedFrame'
+import { useCopyPieces } from '@/modules/editor/useCopyPieces'
 import { useVideoSync } from '@/modules/player/useSync'
 import { useCaptionStore } from '@/modules/captions/store'
 import { hookTitleIn, hookTitleLines, type HookTitleScript } from '@/lib/shared/hookTitle'
@@ -137,7 +138,9 @@ import { AccountBanner } from '@/components/notices/AccountBanner'
 import { toast, dismissToast, showOnScreen, watchActivity } from '@/components/notices/store'
 import { TransitionsPanel, TRANSITION_DEFAULT_MS, TRANSITION_KINDS, playedTransitionMs, type TransitionJoin } from '@/components/editor/TransitionsPanel'
 import { transcriptWindowQuery } from '@/modules/editor/transcriptWindow'
-import { AiBrollPanel, type AiBrollSuggestion, type AiBrollInClip } from '@/components/editor/AiBrollPanel'
+import { liveInterval } from '@/lib/useLiveUpdates'
+import { uploadFetch } from '@/lib/directUpload'
+import { AiBrollPanel, type AiBrollSuggestion, type AiBrollInClip, type AiBrollDropped } from '@/components/editor/AiBrollPanel'
 import { cleanAiBrolls, withAiBrolls, aiBrollCredits, brollView, isAiAlt, isAiPicture, hasAiLabel, withAiLabel, type AiBrollInfo } from '@/lib/aiBrolls'
 
 type Tool = ToolId
@@ -788,7 +791,8 @@ export function EditorShell({
   // First-time tour: opens once the page has settled; the header's "?" replays it
   const [tourOpen, setTourOpen] = useState(false)
   useEffect(() => {
-    if (hasSeenEditorTour() || simple) return   // (Simple Pro mode: straight to the video — the "?" still plays it)
+    // (Simple Pro mode: straight to the video — the "?" still plays it; opened on a cover to adjust: the tour waits for the next clip)
+    if (hasSeenEditorTour() || simple || openTool === 'thumbnail') return
     const t = setTimeout(() => setTourOpen(true), 900)
     return () => clearTimeout(t)
   }, [])
@@ -1259,7 +1263,7 @@ export function EditorShell({
   async function uploadMusicFile(f: File): Promise<{ storage_path: string; url: string }> {
     const form = new FormData()
     form.append('file', f)
-    const res = await fetch('/api/audio/upload', { method: 'POST', body: form })
+    const res = await uploadFetch('/api/audio/upload', { method: 'POST', body: form })
     const data = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error(data.error ?? 'The song could not be uploaded')
     return data
@@ -1769,7 +1773,7 @@ export function EditorShell({
     const startedAt = renderStuckSince ?? Date.now()
     if (!renderStuckSince) setRenderStuckSince(startedAt)
     const tick = setInterval(() => setRenderElapsed(Math.floor((Date.now() - startedAt) / 1000)), 1000)
-    const poll = setInterval(async () => {
+    const poll = liveInterval(async () => {
       const res = await fetch(`/api/clips/${clip.id}/status`)
       if (!res.ok) return
       const data = await res.json()
@@ -1786,9 +1790,9 @@ export function EditorShell({
         // (a failed export gives its credits back: the card says how many — none when it was free or stopped)
         fetch(`/api/notices/refund?clip=${clip.id}`).then(r => (r.ok ? r.json() : null)).then(d => setExportRefund(d?.credits ?? 0)).catch(() => {})
       }
-      if (data.status !== 'rendering') clearInterval(poll)
+      if (data.status !== 'rendering') poll.stop()
     }, 3000)
-    return () => { clearInterval(poll); clearInterval(tick) }
+    return () => { poll.stop(); clearInterval(tick) }
   }, [clip.id, clipStatus])
 
   // ── Auto-save: trigger 2.5 s after any meaningful edit ───────────────────────
@@ -4860,6 +4864,14 @@ export function EditorShell({
     if (untouched) swap()
     else confirm({ title: 'Replace your edited title?', body: 'The title goes back to the hook\u2019s own words in this script. Your edits to it will be lost.', confirmLabel: 'Replace', tone: 'warning' }, swap)
   }
+  /** "Start later" (the Hook panel): the clip's slow start taken off, one undo step like any cut; false when nothing changed */
+  function startClipLater(cutMs: number): boolean {
+    if (hookInClip() || cutMs >= clipLengthMs) return false
+    const before = useEditorStore.getState()
+    removePart(0, cutMs)
+    const after = useEditorStore.getState()
+    return after.trims !== before.trims || after.segments !== before.segments
+  }
   function removeHook() {
     const was = hookInClip()
     if (was) removeInsert(was.id)
@@ -5809,6 +5821,9 @@ export function EditorShell({
     fetch(`/api/videos/${mainVideoId}/proxy`, { method: 'POST' }).catch(() => {})
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Spec 015: the editing copy in pieces (NEXT_PUBLIC_COPY_MODE=range only; unset = nothing happens)
+  useCopyPieces({ videoRef, videoId: mainVideoId, clipStartMs: rawClip.start_ms, clipEndMs: rawClip.end_ms, durationMs: videoDurationMs })
+
   // Borrowed reaction slots look ahead through the parts to start each one on time
   const trackBorrowed = borrowed.track
   useEffect(() => { trackBorrowed(playParts) }, [playParts, trackBorrowed])
@@ -6130,7 +6145,7 @@ export function EditorShell({
   async function uploadPhotoFile(file: File): Promise<{ storage_path: string; preview_url: string }> {
     const form = new FormData()
     form.append('file', file)
-    const res = await fetch('/api/overlays/upload', { method: 'POST', body: form })
+    const res = await uploadFetch('/api/overlays/upload', { method: 'POST', body: form })
     const data = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error(data.error ?? 'Could not upload the photo')
     return data
@@ -6757,6 +6772,8 @@ export function EditorShell({
     })
   }
   const [aiSuggestions, setAiSuggestions] = useState<AiBrollSuggestion[] | null>(null)
+  // Make my clips' shots it planned and left out, with why (the worker's decision record), read when the B-rolls tool opens
+  const [aiDropped, setAiDropped] = useState<AiBrollDropped[] | null>(null)
   const [aiFinding, setAiFinding] = useState(false)
   const [aiError, setAiError] = useState<string | null>(null)
   // How much B-roll Get B-rolls finds (1 Minimal … 5 Max; 3 = as Make my clips), kept in this browser
@@ -6789,6 +6806,14 @@ export function EditorShell({
     aiPhotosSeenRef.current = aiPhotosShown
     syncCredits()
   }, [aiPhotosShown]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (tool !== 'brolls' || aiDropped !== null) return
+    let gone = false
+    fetch(`/api/clips/${clip.id}/ai-brolls/dropped`).then(r => (r.ok ? r.json() : { dropped: [] }))
+      .then((j: { dropped?: AiBrollDropped[] }) => { if (!gone) setAiDropped(Array.isArray(j.dropped) ? j.dropped : []) })
+      .catch(() => { if (!gone) setAiDropped([]) })
+    return () => { gone = true }
+  }, [tool, aiDropped, clip.id])
 
   /** Get B-rolls: Make my clips' picking on the clip as it is now (the words where they are heard, so the times are the timeline's) */
   async function findAiBrolls() {
@@ -6870,12 +6895,15 @@ export function EditorShell({
     setAiBusy(b.id)
     try {
       const info: AiBrollInfo = { ...b.info, kind: c.kind === 'photo' ? 'photo' : 'video', at: alt }
+      // (a small corner picture is a video overlay: any swap puts the new one in as a full-screen B-roll instead)
+      const corner = b.info.format === 'attached'
+      if (corner) delete info.format
       if (c.kind !== 'photo' && shot) {
         const videoId = isAiAlt(c) ? c.ref.slice(3) : await importStock(c)
         const box = useEditorStore.getState().segments.find(s => s.id === b.id)?.crop_boxes[0]
         if (box) updateBoxSource(b.id, box.id, videoId, 0)
         setAiBrolls({ ...aiBrollsRef.current, [b.id]: info })
-      } else if (c.kind === 'photo' && !shot) {
+      } else if (c.kind === 'photo' && !shot && !corner) {
         const res = await fetch('/api/stock/photos/reel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ref: c.ref }) })
         const data = await res.json().catch(() => ({}))
         if (!res.ok) throw new Error(data.error ?? 'Could not add that photo')
@@ -6975,6 +7003,59 @@ export function EditorShell({
     const info: AiBrollInfo = { ...now, alts: [...now.alts, made].slice(-24), source: 'ai picture', prompt: made.title }
     setAiBrolls({ ...aiBrollsRef.current, [b.id]: info })
     await swapAiBroll({ ...b, info }, info.alts.length - 1)
+  }
+
+  /**
+   * Change one shot by typing (NEXT_PUBLIC_AI_BROLL_CHAT=on; the worker's lib/aiBrollChat.ts): the message is read, then
+   * a new picture or a graphic is swapped in, or stock is searched with new words, or only an answer comes back.
+   * Returns the worker's answer, shown under the box.
+   */
+  async function chatAiBroll(b: AiBrollInClip, message: string): Promise<string | null> {
+    if (aiBusy) return null
+    const i = b.info
+    setAiBusy(b.id); setAiBusyLabel('Reading your message…')
+    let made: AiBrollInfo['alts'][number] | null = null, reply: string | null = null, queries: string[] | null = null
+    try {
+      const res = await fetch(`/api/clips/${clip.id}/ai-brolls/remake`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          part_id: b.id, note: message, mode: 'chat',
+          shot: { said: i.said, idea: i.idea, feeling: i.feeling, subject: i.subject, shot_kind: i.shot_kind, prompt: i.prompt, length_ms: b.end_ms - b.start_ms },
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error ?? 'Could not change it right now')
+      logAiBroll('remake', b, { note: `chat: ${message}` })
+      for (let k = 0; k < 75; k++) {
+        await new Promise(r => setTimeout(r, 4000))
+        const st = await fetch(`/api/clips/${clip.id}/ai-brolls/remake?id=${data.id}`).then(r => r.json()).catch(() => null)
+        if (st?.status === 'running' && st.message) setAiBusyLabel(st.message)
+        if (st?.status === 'failed') throw new Error(st.message ?? 'Could not change it right now')
+        if (st?.status === 'done') {
+          reply = st.message ?? null
+          if (st.video_id) made = { ref: `ai:${st.video_id}`, provider: 'ai', title: String(st.prompt ?? i.idea ?? '').slice(0, 300), thumb: '', preview: '', url: '', width: 1080, height: 1920, duration: (b.end_ms - b.start_ms) / 1000 }
+          else if (Array.isArray(st.result?.queries) && st.result.queries.length) queries = st.result.queries
+          break
+        }
+      }
+      if (!made && !queries && !reply) throw new Error('It is taking too long. Try again later.')
+    } catch (e) {
+      notifyLocked(e instanceof Error ? e.message : 'Could not change it right now')
+      return null
+    } finally {
+      setAiBusy(null); setAiBusyLabel(null)
+    }
+    if (made) {
+      const now = aiBrollsRef.current[b.id]
+      if (now) {
+        const info: AiBrollInfo = { ...now, alts: [...now.alts, made].slice(-24), source: made.title.endsWith('graphic') ? now.source : 'ai picture', prompt: made.title }
+        setAiBrolls({ ...aiBrollsRef.current, [b.id]: info })
+        await swapAiBroll({ ...b, info }, info.alts.length - 1)
+      }
+    } else if (queries) {
+      await findStockForAiBroll({ ...b, info: { ...b.info, queries } })
+    }
+    return reply
   }
 
   /** Use my own: a photo of the creator's, full screen over this moment, in place of the shot */
@@ -9220,7 +9301,7 @@ export function EditorShell({
             {tool === 'hook' && hooksOn && (
               <HookPanel clipId={clip.id} clipMs={rawClip.end_ms - rawClip.start_ms} inClipVideoId={hookInClipVideoId}
                 onCreditsChanged={refreshCredits}
-                onReady={hooksReady} onUse={putHookFirst} onRemove={removeHook} beforeMake={saveBeforeHook}
+                onReady={hooksReady} onUse={putHookFirst} onRemove={removeHook} onStartLater={startClipLater} beforeMake={saveBeforeHook}
                 titleScript={hookTitleScript} onTitleScript={changeHookTitleScript}
                 captionsBusy={transcribing || retranscribing} noCaptions={!clipHasWords(words)}
                 freePlan={isFreePlan} balance={credits ? credits.balance : null} captionPrice={credits ? captionQuote().credits : null}
@@ -9694,10 +9775,11 @@ export function EditorShell({
             })()}
 
             {tool === 'brolls' && (
-              <AiBrollPanel level={aiLevel} usedLevel={aiUsedLevel} onLevel={setAiLevel} inClip={aiInClip} suggestions={aiSuggestions} finding={aiFinding} error={aiError} busyKey={aiBusy}
+              <AiBrollPanel dropped={aiDropped} level={aiLevel} usedLevel={aiUsedLevel} onLevel={setAiLevel} inClip={aiInClip} suggestions={aiSuggestions} finding={aiFinding} error={aiError} busyKey={aiBusy}
                 onFind={findAiBrolls} onAdd={addAiBroll} onDismiss={i => setAiSuggestions(list => (list ? list.filter((_, k) => k !== i) : list))}
                 onSeek={ms => { pause(); seekToMs(ms) }} onSelect={selectAiBroll} onSwap={swapAiBroll} onRemove={removeAiBroll}
                 busyLabel={aiBusyLabel} onFindStock={findStockForAiBroll} onRemake={remakeAiBroll} onOwn={ownAiBroll}
+                onChat={process.env.NEXT_PUBLIC_AI_BROLL_CHAT === 'on' ? chatAiBroll : undefined}
                 // (a clip with AI-made pictures says so, and offers the AI label line in the post caption)
                 aiLabel={aiInClip.some(b => !b.hidden && isAiPicture(b.info))
                   ? { on: hasAiLabel(postText.post_caption), onToggle: () => setPostText(p => ({ ...p, post_caption: withAiLabel(p.post_caption, !hasAiLabel(p.post_caption)) })) }

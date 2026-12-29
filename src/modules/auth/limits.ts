@@ -1,4 +1,5 @@
 import sql from '@/lib/db'
+import { visitorIp } from '@/lib/cloudflareIp'
 
 // Limits on guessing passwords and on sending login codes, kept in the database so every copy of
 // the website counts the same. A wrong password locks that email for LOCK_MINUTES after
@@ -37,7 +38,8 @@ export function ensureLimitsSchema(): Promise<void> {
  * X-Forwarded-For). The limits per email never depend on it.
  */
 export function clientIp(headers: Headers | null | undefined): string {
-  return headers?.get('x-real-ip')?.trim() || headers?.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown'
+  // (BEHIND_CLOUDFLARE=on: the visitor's own address from Cloudflare, lib/cloudflareIp.ts; unset: as before)
+  return visitorIp(headers)
 }
 
 const norm = (email: string) => email.toLowerCase().trim()

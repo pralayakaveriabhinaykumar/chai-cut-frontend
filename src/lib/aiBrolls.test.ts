@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cleanAiBrolls, withAiBrolls, aiBrollCredits, isAiAlt, AI_LABEL, withAiLabel, hasAiLabel, isAiPicture } from './aiBrolls'
+import { cleanAiBroll, cleanAiBrolls, withAiBrolls, aiBrollCredits, isAiAlt, AI_LABEL, withAiLabel, hasAiLabel, isAiPicture } from './aiBrolls'
 
 const photo = (n: number, credit: string) => ({
   ref: `wikimedia:${n}`, provider: 'wikimedia', kind: 'photo', title: `Charminar ${n}`, preview: '',
@@ -136,4 +136,37 @@ test('the AI label: put in once, after the text and before the photo credits; ta
   assert.equal(withAiLabel(null, false), '')
   assert.ok(isAiPicture({ source: 'ai picture', alts: [], at: 0 }))
   assert.ok(!isAiPicture({ alts: [{ ref: 'pixabay:1' } as never], at: 0 }))
+})
+
+test('a shot\'s size is kept (half, attached); anything else is full', async () => {
+  const { cleanAiBrolls } = await import('./aiBrolls')
+  const base = { kind: 'video', start_ms: 4000, end_ms: 6500, said: 's', queries: ['q'], alts: [photo(1, 'x')], at: 0 }
+  const id = '11111111-1111-4111-8111-111111111111'
+  assert.equal(cleanAiBrolls({ [id]: { ...base, format: 'half' } })[id]?.format, 'half')
+  assert.equal(cleanAiBrolls({ [id]: { ...base, format: 'attached' } })[id]?.format, 'attached')
+  assert.equal(cleanAiBrolls({ [id]: { ...base, format: 'giant' } })[id]?.format, undefined)
+})
+
+test('a credit\'s licence page; the credits to copy, each once with its licence', async () => {
+  const { licenceLink, creditsToCopy } = await import('./aiBrolls')
+  assert.equal(licenceLink('Ravi · CC BY 4.0 · Wikimedia Commons'), 'https://creativecommons.org/licenses/by/4.0/')
+  assert.equal(licenceLink('Ravi · CC BY-SA 3.0 · Wikimedia Commons'), 'https://creativecommons.org/licenses/by-sa/3.0/')
+  assert.equal(licenceLink('Ravi · CC BY 2 · Wikimedia Commons'), 'https://creativecommons.org/licenses/by/2.0/')
+  assert.equal(licenceLink('Ravi · CC0 · Wikimedia Commons'), 'https://creativecommons.org/publicdomain/zero/1.0/')
+  assert.equal(licenceLink('Public domain · Wikimedia Commons'), 'https://creativecommons.org/publicdomain/mark/1.0/')
+  assert.equal(licenceLink('Ravi Kumar · Unsplash'), null)
+  assert.equal(creditsToCopy(['Ravi · CC BY 4.0 · Wikimedia Commons', 'Ravi · CC BY 4.0 · Wikimedia Commons', 'Sita · Unsplash']),
+    'Photo: Ravi · CC BY 4.0 · Wikimedia Commons (https://creativecommons.org/licenses/by/4.0/)\nPhoto: Sita · Unsplash')
+})
+
+test('a graphic row (drawn, not picked) is kept with no options; any other row still needs them', () => {
+  const pop = { kind: 'video', start_ms: 4000, end_ms: 6500, said: 'నెలకి 50,000', queries: ['counter'], alts: [], at: 0, source: 'graphic', format: 'pop', shot_kind: 'graphic' }
+  const g = cleanAiBroll(pop)
+  assert.ok(g)
+  assert.equal(g!.format, 'pop')
+  assert.equal(g!.source, 'graphic')
+  assert.deepEqual(g!.alts, [])
+  assert.equal(cleanAiBroll({ ...pop, source: 'ai picture' }), null, 'a picture row with no options is not kept')
+  assert.equal(cleanAiBroll({ ...pop, at: 1 }), null)
+  assert.equal(cleanAiBroll({ ...pop, format: 'giant' })!.format, undefined)
 })

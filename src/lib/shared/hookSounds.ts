@@ -32,7 +32,7 @@ export const LIBRARY_LUFS = -16
 const LABELS: Record<string, string> = {
   bright_hit: 'Hit', boom: 'Boom', riser_hit: 'Riser', whoosh_light: 'Whoosh', swish: 'Swish', pop: 'Pop',
   click: 'Click', tick_clean: 'Tick', shutter: 'Camera shutter', drone: 'Background drone', dark_crash: 'Crash',
-  rewind: 'Rewind sound', swell: 'Air swell', heartbeat: 'Heartbeat', glitch: 'Glitch', scan: 'Scan', flash: 'Flash',
+  rewind: 'Rewind sound', low_hit: 'Low hit', rise: 'Rise', swell: 'Air swell', heartbeat: 'Heartbeat', glitch: 'Glitch', scan: 'Scan', flash: 'Flash',
 }
 
 /** The name the user sees: "Hit", "Rewind sound"; a new one → its words, first letter capital */
@@ -99,7 +99,7 @@ export function savedHookSounds(layers: unknown): Record<string, HookSoundTag> {
 export function isHookSoundFile(path: string, userId: string): boolean {
   if (!userId || path.includes('..')) return false
   const esc = userId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return new RegExp(`^hooks/${esc}/[^/]+/[^/]+_fx[0-3]\\.wav$`).test(path)
+  return new RegExp(`^hooks/${esc}/[^/]+/[^/]+_fx[0-7]\\.wav$`).test(path)
 }
 
 /** Saving: only the tags of pieces still in the clip */

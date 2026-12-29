@@ -167,3 +167,15 @@ test('the account facts: a failed renewal (not a cancel, not a deleted account),
   assert.equal(fs.credits?.expiring?.amount, 12)
   assert.equal(fs.storage?.totalBytes, 15 * 1024 ** 3)
 })
+
+test('a clip with no sound: told as such; not told at all once a Pro edit is made from it; a real failure always is', opts, async () => {
+  const u = await user(), [silent, used, broken] = [await video(u, 'Waves'), await video(u, 'Boat'), await video(u, 'Broken')], none = 'This video has no sound, so there is nothing to caption or to pick clips from. '
+  await sql`CREATE TABLE IF NOT EXISTS pro_edit_jobs (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), video_id uuid, user_id uuid, video_ids jsonb)`
+  await sql`INSERT INTO pro_edit_jobs (video_id, user_id, video_ids) VALUES (${broken}, ${u}, ${sql.json([broken, used])})`
+  for (const v of [silent, used]) await job('transcribe', { video_id: v }, 'failed', none)
+  await job('transcribe', { video_id: broken }, 'failed', 'The file is damaged')
+  const told = async () => (await svc.activity(u, since(60_000))).finished.map(j => [j.videoTitle, j.ok, !!j.noSound]).sort()
+  assert.deepEqual(await told(), [['Boat', false, false], ['Broken', false, false], ['Waves', false, false]], 'with the switch off, as it always was')
+  Object.assign(process.env, { PRO_EDIT: 'on', PRO_BRIEF: 'on' })
+  try { assert.deepEqual(await told(), [['Broken', false, false], ['Waves', false, true]]) } finally { delete process.env.PRO_BRIEF; delete process.env.PRO_EDIT }
+})

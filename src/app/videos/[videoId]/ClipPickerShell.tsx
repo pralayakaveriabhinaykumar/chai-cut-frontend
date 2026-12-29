@@ -15,6 +15,10 @@ import { ScrubPlayer } from '@/components/clips/ScrubPlayer'
 import { useLocalVideo } from '@/modules/clips/localVideo'
 import { ThumbnailDialog, ThumbnailIcon, type ThumbClip } from '@/components/thumbnail/ThumbnailDialog'
 import { usePolling } from '@/lib/usePolling'
+import { subEditLook, mmcSubEditAfterOn } from '@/lib/subEditState'
+
+/** The site's switch for Make my clips' Sub-edit after the clips (PeopleFraming; default off) */
+const MMC_SUBEDIT_AFTER = mmcSubEditAfterOn(process.env.NEXT_PUBLIC_MMC_SUBEDIT_AFTER)
 import { useCredits } from '@/lib/useCredits'
 import { exportCredits, MAX_CLIP_MS } from '@/lib/credits'
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useSyncExternalStore } from 'react'
@@ -41,6 +45,7 @@ import { useQualityChoice } from '@/components/clips/useQualityChoice'
 import { askConfirm, showOnScreen, watchActivity } from '@/components/notices/store'
 import { AlertCard } from '@/components/notices/Notices'
 import { AccountBanner } from '@/components/notices/AccountBanner'
+import { BrollFilesPicker, filesShown } from './BrollFilesPicker'
 
 interface VideoData {
   id: string
@@ -231,6 +236,18 @@ const AUTO_BROLL_KEY = 'clipboard.makeBroll'
 // AI-enhanced B-roll (2026-12-16): pictures made for the clip (people, situations) + real photos for named things,
 // with zoom. Shown only to creators lib/aiBrollAccess.ts allows (NEXT_PUBLIC_AI_BROLL=on, AI_BROLL_USERS; the worker also needs AI_BROLL=on).
 const AUTO_BROLL_AI_KEY = 'clipboard.makeBrollAi'
+// How much AI-enhanced B-roll (user 2026-12-28): Light / Normal / More = at most 3 / 6 / 8 shots a minute
+// (the worker's perMinuteFor); one tap moves to the next; remembered per browser
+const AUTO_BROLL_AMOUNT_KEY = 'clipboard.makeBrollAmount'
+const BROLL_AMOUNTS = ['light', 'normal', 'more', 'auto'] as const
+type BrollAmount = (typeof BROLL_AMOUNTS)[number]
+const BROLL_AMOUNT_NAME: Record<BrollAmount, string> = { light: 'Light', normal: 'Normal', more: 'More', auto: 'Auto' }
+const BROLL_AMOUNT_TIP: Record<BrollAmount, string> = {
+  light: 'Light: a few B-rolls, about 3 a minute at most',
+  normal: 'Normal: about 6 a minute at most',
+  more: 'More: about 8 a minute at most',
+  auto: 'Auto: the AI picks from the clip — more for tips and explainers, fewer for stories',
+}
 // true: Make my clips' B-rolls show "Coming soon" with no switch, and are never asked for (user, 2026-11-29).
 // false = the switch is back as before (the remembered choice too) — switched on again 2026-12-14 (user: test on QA)
 const BROLL_SOON = false
@@ -519,6 +536,23 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
     setBrollAi(on => {
       try { localStorage.setItem(AUTO_BROLL_AI_KEY, on ? 'off' : 'on') } catch { /* storage blocked */ }
       return !on
+    })
+  }
+  const [brollAmount, setBrollAmount] = useState<BrollAmount>('normal')
+  // the creator's own files for the AI B-roll (NEXT_PUBLIC_AI_BROLL_FILES=on; BrollFilesPicker): for this run only
+  const [brollFiles, setBrollFiles] = useState<string[]>([])
+  const [pickingFiles, setPickingFiles] = useState(false)
+  useEffect(() => {
+    try {
+      const v = localStorage.getItem(AUTO_BROLL_AMOUNT_KEY)
+      if ((BROLL_AMOUNTS as readonly string[]).includes(v ?? '')) setBrollAmount(v as BrollAmount)
+    } catch { /* storage blocked */ }
+  }, [])
+  function nextBrollAmount() {
+    setBrollAmount(a => {
+      const next = BROLL_AMOUNTS[(BROLL_AMOUNTS.indexOf(a) + 1) % BROLL_AMOUNTS.length]
+      try { localStorage.setItem(AUTO_BROLL_AMOUNT_KEY, next) } catch { /* storage blocked */ }
+      return next
     })
   }
   function toggleBroll() {
@@ -1202,6 +1236,15 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
     else if (wasRunningRef.current && autoJob?.status === 'done') router.push(`/videos/${video.id}/clips`)
   }, [autoRunning, autoJob?.status, router, video.id])
   const autoRendering = autoClips.some(c => c.status === 'rendering')
+  // Make my clips queues each clip's Sub-edit as the run ends (the worker's MMC_SUBEDIT_AFTER), after the cards
+  // first looked: when the run ends, every card looks once more (and follows it while it works)
+  const [mmcEnded, setMmcEnded] = useState(0)
+  const mmcWasRunning = useRef(false)
+  useEffect(() => {
+    if (!MMC_SUBEDIT_AFTER) return
+    if (autoRunning) mmcWasRunning.current = true
+    else if (mmcWasRunning.current) { mmcWasRunning.current = false; if (autoJob?.status === 'done') setMmcEnded(Date.now()) }
+  }, [autoRunning, autoJob?.status])
   // The AI column's panel that's working gets the room, the other is a slim bar (user, 2026-11-13): the one
   // started last; when it's done the other one (still working) takes over, and with neither the usual split
   // is back. A click on a bar opens that one instead
@@ -1256,6 +1299,8 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           clip_count: count, add_broll: autoBroll && !BROLL_SOON, broll_ai: autoBroll && !BROLL_SOON && AI_BROLL_SHOWN && brollAi, ...autoOpts, motion: true,
+          ...(autoBroll && !BROLL_SOON && AI_BROLL_SHOWN && brollAi ? { broll_amount: brollAmount } : {}),
+          ...(autoBroll && !BROLL_SOON && AI_BROLL_SHOWN && brollAi && filesShown() && brollFiles.length ? { broll_files: brollFiles } : {}),
           // (a kit bringing its captions / title: they're on, in its look — the own picks aren't sent)
           ...(capFromKit ? { captions: true } : {}), ...(titleFromKit ? { title: true } : {}),
           // (today's worker reads layouts as Split screen on / off: on when Split or Three may be used)
@@ -2177,17 +2222,37 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
                         : !autoBroll ? <span className="mmc-li-value">Off</span>
                         : AI_BROLL_SHOWN
                           // (one tap swaps the kind: stock footage only, or AI-enhanced)
-                          ? <button type="button" className="mmc-li-value" onClick={flipBrollAi}
-                              title={brollAi ? 'Pictures made for each moment + real photos, with zoom. Tap for stock footage only'
-                                : 'Stock videos and photos. Tap for AI-enhanced'}
-                              style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', color: 'inherit', font: 'inherit' }}>
-                              {brollAi ? 'AI-enhanced ⇄' : 'Stock footage ⇄'}
-                            </button>
+                          ? <span className="mmc-li-value" style={{ display: 'inline-flex', gap: 6 }}>
+                              <button type="button" onClick={flipBrollAi}
+                                title={brollAi ? 'Pictures made for each moment + real photos, with zoom. Tap for stock footage only'
+                                  : 'Stock videos and photos. Tap for AI-enhanced'}
+                                style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', color: 'inherit', font: 'inherit' }}>
+                                {brollAi ? 'AI-enhanced ⇄' : 'Stock footage ⇄'}
+                              </button>
+                              {/* (how much: AI-enhanced only) */}
+                              {brollAi && <>
+                                <span aria-hidden="true">·</span>
+                                <button type="button" onClick={nextBrollAmount}
+                                  title={`${BROLL_AMOUNT_TIP[brollAmount]}. Tap to change`} aria-label={`B-roll amount: ${BROLL_AMOUNT_NAME[brollAmount]}. Tap to change`}
+                                  style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', color: 'inherit', font: 'inherit' }}>
+                                  {BROLL_AMOUNT_NAME[brollAmount]} ⇄
+                                </button>
+                                {filesShown() && <>
+                                  <span aria-hidden="true">·</span>
+                                  <button type="button" onClick={() => setPickingFiles(true)}
+                                    title="Your own photos and videos, put in where they fit (1 credit a file)" aria-label={`Your files for B-roll: ${brollFiles.length}`}
+                                    style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', color: 'inherit', font: 'inherit' }}>
+                                    {brollFiles.length ? `${brollFiles.length} file${brollFiles.length === 1 ? '' : 's'}` : 'Your files'} +
+                                  </button>
+                                </>}
+                              </>}
+                            </span>
                           : <span className="mmc-li-value">Stock footage</span>}
                     </span>
                     {!BROLL_SOON && sw(autoBroll, 'B-rolls on the clips', toggleBroll)}
                   </div>
                 </div>
+                {pickingFiles && <BrollFilesPicker picked={brollFiles} onClose={() => setPickingFiles(false)} onDone={ids => { setBrollFiles(ids); setPickingFiles(false) }} />}
               </div>
               {/* Look: the brand kit the clips get (user, 2026-11-16: Layout and Frame taken out — only Brand here,
                   so the part shows only once the account has a kit) */}
@@ -2938,6 +3003,7 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
                 onRename={t => renameClip(clip.id, t)} defaultTitle={`Clip ${clip.index}`}
                 onDelete={() => deleteOne(clip.id)}
                 onSubEdited={() => router.refresh()}
+                subEditNudge={mmcEnded}
                 title={clip.title ?? `Clip ${clip.index}`}
                 startMs={clip.start_ms}
                 endMs={clip.end_ms}
@@ -3677,7 +3743,7 @@ function ResultCard({ s, videoUrl, busy: busyOne, inClips, open, onOpen, onClose
  * Sub-edit of one clip: start it, and follow it until the worker is done (every few seconds).
  * A Sub-edit already running when the board opens is picked up.
  */
-function useSubEdit(clipId: string, onDone?: () => void) {
+function useSubEdit(clipId: string, onDone?: () => void, nudge = 0) {
   const [state, setState] = useState<'none' | 'queued' | 'processing' | 'done' | 'failed' | 'stopped'>('none')
   const [error, setError] = useState<string | null>(null)
   // About how long the work takes, when the worker started on it (this browser's clock, from the
@@ -3685,6 +3751,8 @@ function useSubEdit(clipId: string, onDone?: () => void) {
   const [estimate, setEstimate] = useState<number | null>(null)
   const [startedAt, setStartedAt] = useState<number | null>(null)
   const [ahead, setAhead] = useState<number | null>(null)
+  // Who started the latest one: Make my clips after the clips were made ('mmc'), or a press of Sub-edit
+  const [origin, setOrigin] = useState<'mmc' | 'button'>('button')
   const busy = state === 'queued' || state === 'processing'
   const url = `/api/clips/${clipId}/subjects/auto`
   const doneRef = useRef(onDone)
@@ -3697,8 +3765,9 @@ function useSubEdit(clipId: string, onDone?: () => void) {
     try {
       const res = await fetch(url)
       if (!res.ok) return
-      const data = await res.json() as { status: typeof state; error: string | null; elapsed_ms: number | null; ahead: number | null; estimate_ms: number }
+      const data = await res.json() as { status: typeof state; origin?: 'mmc' | 'button'; error: string | null; elapsed_ms: number | null; ahead: number | null; estimate_ms: number }
       const was = stateRef.current
+      setOrigin(data.origin === 'mmc' ? 'mmc' : 'button')
       stateRef.current = data.status
       setState(data.status)
       if ((was === 'queued' || was === 'processing') && data.status === 'done') doneRef.current?.()
@@ -3709,6 +3778,8 @@ function useSubEdit(clipId: string, onDone?: () => void) {
     } catch { /* offline for a moment: the next check */ }
   }, [url])
   useEffect(() => { check() }, [check])
+  // (asked to look again: a Make my clips run ended; nothing on 0, the first look above)
+  useEffect(() => { if (nudge) check() }, [nudge, check])
   usePolling(check, busy)
   async function start(pay = false) {
     setError(null)
@@ -3725,6 +3796,8 @@ function useSubEdit(clipId: string, onDone?: () => void) {
         return
       }
       if (!res.ok) { setState('failed'); setError(data.error ?? 'Sub-edit could not start. Try again.'); return }
+      // (one already running is reported back: Make my clips' own, when it is still on the clip)
+      setOrigin(data.origin === 'mmc' ? 'mmc' : 'button')
       setState(data.status ?? 'queued')
       if (data.estimate_ms) setEstimate(data.estimate_ms)
       setAhead(typeof data.ahead === 'number' ? data.ahead : null)
@@ -3746,7 +3819,7 @@ function useSubEdit(clipId: string, onDone?: () => void) {
       setError('Sub-edit could not be stopped. Try again.')
     }
   }
-  return { state, busy, error, start, stop, estimate, startedAt, ahead }
+  return { state, busy, error, start, stop, estimate, startedAt, ahead, origin }
 }
 
 /** "about 45 s" / "about 1 min 20 s" */
@@ -3760,6 +3833,22 @@ function aboutMinutes(ms: number) {
 function aboutLabel(ms: number) {
   const s = ms < 30_000 ? Math.max(1, Math.round(ms / 1000)) : Math.round(ms / 5000) * 5
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`
+}
+
+/**
+ * Make my clips frames each clip on its people after the clips are made (the worker's MMC_SUBEDIT_AFTER; the site's
+ * NEXT_PUBLIC_MMC_SUBEDIT_AFTER=on shows it, default off): a calm line on the card, which stays usable — the clip
+ * already has its first framing. When it's done the board refreshes (useSubEdit's onDone); when it can't, nothing shows.
+ */
+function PeopleFraming({ onStop }: { onStop: () => void }) {
+  return (
+    <span className="inline-flex items-center gap-1" role="status" aria-live="polite" style={{ color: 'rgb(var(--cb-fg) / 0.6)' }}
+      title="Framing the clip on whoever is talking. You can keep working.">
+      <Spinner /> People framing…
+      <button type="button" onClick={e => { e.stopPropagation(); onStop() }} aria-label="Stop framing the people"
+        className="ml-0.5 px-1.5 rounded text-[10.5px] font-semibold hover:bg-white/10" style={{ color: 'rgb(var(--cb-fg) / 0.55)' }}>Stop</button>
+    </span>
+  )
 }
 
 /** The slim card's line while Sub-edit runs: "Sub-editing · about 40 s left" */
@@ -3834,7 +3923,7 @@ function clipState(status: string, outputUrl: string | null, edited: boolean, ch
   return { key: 'unseen', label: 'Unseen', color: 'rgb(var(--cb-fg) / 0.45)' }
 }
 
-function ClipCard({ id, focused, origin, title, startMs, endMs, status, outputUrl, playing, onSeek, onEdit, onPreview, previewing, open, onClose, disabled, selecting, selected, onToggle, videoUrl, favorite, reason, onFavorite, onDelete, onDownload, onStopDownload, onThumbnail, download, downloadError, onSubEdited, manual, edited, changed, opened, brandTag, onRename, defaultTitle }: {
+function ClipCard({ id, focused, origin, title, startMs, endMs, status, outputUrl, playing, onSeek, onEdit, onPreview, previewing, open, onClose, disabled, selecting, selected, onToggle, videoUrl, favorite, reason, onFavorite, onDelete, onDownload, onStopDownload, onThumbnail, download, downloadError, onSubEdited, subEditNudge, manual, edited, changed, opened, brandTag, onRename, defaultTitle }: {
   id: string
   /** Renamed from its card (✎ or a double-click on the name): the new name, or null for `defaultTitle` again */
   onRename?: (title: string | null) => void
@@ -3852,6 +3941,8 @@ function ClipCard({ id, focused, origin, title, startMs, endMs, status, outputUr
   opened?: boolean
   /** Sub-edit finished: the clip's framing changed (the board reloads it) */
   onSubEdited?: () => void
+  /** Changes when the board wants the card to look at its Sub-edit again (a Make my clips run just ended) */
+  subEditNudge?: number
   /** Download: saves the file, exporting it first if it isn't exported yet (e.g. AI's clips) */
   onDownload: () => void
   /** Stop, in the Download button's place while it exports */
@@ -3933,7 +4024,9 @@ function ClipCard({ id, focused, origin, title, startMs, endMs, status, outputUr
   )
   const tapDownload = (e: React.MouseEvent) => { e.stopPropagation(); if (download === 'preparing') onStopDownload(); else onDownload() }
   const stopIcon = (size: number) => <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2.5" /></svg>
-  const sub = useSubEdit(id, onSubEdited)
+  const sub = useSubEdit(id, onSubEdited, subEditNudge)
+  // 'working': the Sub-editing overlay; 'framing': Make my clips' own Sub-edit, a calm line (PeopleFraming)
+  const subLook = subEditLook(sub, MMC_SUBEDIT_AFTER)
   // Opened: a click anywhere outside the card closes it again (not while picking clips, nor in its
   // own pop-ups, nor on the centre panel where it is being previewed: data-keep-clip-open)
   // (on the click, not the press — user 2026-11-19: closing on the press shrank this card while the button was
@@ -4006,7 +4099,8 @@ function ClipCard({ id, focused, origin, title, startMs, endMs, status, outputUr
               {stateTag}
               {/* Which brand kit is on it, at a glance (user, 2026-11-10: the slim cards didn't say) */}
               {brandTag}
-              {sub.busy && <SubEditInline startedAt={sub.startedAt} estimate={sub.estimate} ahead={sub.ahead} onStop={sub.stop} />}
+              {subLook === 'working' && <SubEditInline startedAt={sub.startedAt} estimate={sub.estimate} ahead={sub.ahead} onStop={sub.stop} />}
+              {subLook === 'framing' && <>· <PeopleFraming onStop={sub.stop} /></>}
             </span>
             {/* Why the download didn't work (user, 2026-11-12: it only turned into Retry) — out of credits, with
                 the way to get more */}
@@ -4074,7 +4168,7 @@ function ClipCard({ id, focused, origin, title, startMs, endMs, status, outputUr
           if (open && onClose) onClose(); else onPreview()
         },
       })}>
-      {sub.busy && !selecting && <SubEditOverlay startedAt={sub.startedAt} estimate={sub.estimate} ahead={sub.ahead} onStop={sub.stop} />}
+      {subLook === 'working' && !selecting && <SubEditOverlay startedAt={sub.startedAt} estimate={sub.estimate} ahead={sub.ahead} onStop={sub.stop} />}
       <div className="flex items-start gap-3">
         {selecting ? (
           <span aria-hidden="true" className="shrink-0 mt-1 w-6 h-6 rounded-full flex items-center justify-center transition-colors"
@@ -4127,6 +4221,7 @@ function ClipCard({ id, focused, origin, title, startMs, endMs, status, outputUr
             )}
             {stateTag}
             {!selecting && brandTag}
+            {subLook === 'framing' && !selecting && <span className="text-[11px]"><PeopleFraming onStop={sub.stop} /></span>}
           </div>
         </div>
       </div>

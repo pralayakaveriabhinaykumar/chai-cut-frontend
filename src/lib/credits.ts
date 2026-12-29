@@ -65,6 +65,8 @@ export const SUBJECTS_CREDITS_PER_MINUTE = 2
  */
 export const HOOK_CREDITS = 3
 export const HOOK_REDO_CREDITS = 1
+/** "Use template" (spec 014; owner, 2026-12-28): reading one reel into a template, once. About ₹2-3 to run. Using it again is free */
+export const REEL_TEMPLATE_CREDITS = 5
 export const subjectsCredits = (newMs: number) => (newMs > 0 ? SUBJECTS_CREDITS_PER_MINUTE * minutesStarted(newMs) : 0)
 /**
  * How much of [startMs, endMs] no earlier payment covers. Once per clip: only a clip made longer
@@ -177,7 +179,7 @@ export function findTopupPack(key: unknown, { test }: { test: boolean }): TopupP
 
 const SPENT_ON: Record<string, string> = {
   render: 'Export', caption: 'Captions', transcribe: 'Captions', subjects: 'Subjects (follow people)', ask_ai: 'Ask AI', rewrite: 'Rewrite',
-  search: 'New moment search', ai_clips: 'AI clips (Make my clips)', reading: 'Reading a video', hook: 'Hook',
+  search: 'New moment search', ai_clips: 'AI clips (Make my clips)', reading: 'Reading a video', hook: 'Hook', reel: 'Template from a reel', broll_files: 'Your files read for B-roll',
 }
 
 /** A length in words for the credit history: "40 s", "3 min", "1 hr 20 min" */
