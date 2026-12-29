@@ -1,7 +1,7 @@
 /** Sub-edit's device reading: the server's checks before it trusts one (deviceReading.ts checkReading) */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { checkReading, DEVICE_READER, hasPeople, maySend } from './deviceReading'
+import { BACKUP_AFTER, checkReading, countTries, DEVICE_READER, hasPeople, maySend, timeBoxMs } from './deviceReading'
 
 const clip = { start_ms: 10_000, end_ms: 20_000 }
 
@@ -78,4 +78,24 @@ test('who reads on their device: everyone with SUBEDIT_READER=device, else only 
   assert.equal(readsOnDevice('Developer@ShortcutApp.in', { SUBEDIT_READER_USERS: 'developer@shortcutapp.in, b@x.com' }), true)
   assert.equal(readsOnDevice('c@x.com', { SUBEDIT_READER_USERS: 'developer@shortcutapp.in' }), false)
   assert.equal(readsOnDevice(null, { SUBEDIT_READER_USERS: 'developer@shortcutapp.in' }), false)
+})
+
+test('tries that didn’t work: can’t read and failed count, Stop doesn’t, a kept reading starts again', () => {
+  const now = Date.parse('2026-12-29T12:00:00Z')
+  const at = (minAgo: number) => new Date(now - minAgo * 60_000)
+  const clipMs = 40_000
+  assert.equal(countTries([], now, clipMs), 0)
+  assert.equal(countTries([{ outcome: 'cant', started_at: at(9) }, { outcome: 'failed', started_at: at(8) }, { outcome: 'stopped', started_at: at(7) }], now, clipMs), 2)
+  assert.equal(countTries([{ outcome: 'cant', started_at: at(9) }, { outcome: 'failed', started_at: at(8) }, { outcome: 'kept', started_at: at(7) }, { outcome: 'failed', started_at: at(6) }], now, clipMs), 1)
+  assert.equal(BACKUP_AFTER, 3)
+})
+
+test('a reading started and never finished counts once its time box has passed (a closed tab)', () => {
+  const now = Date.parse('2026-12-29T12:00:00Z')
+  // (at least 3 minutes; else 10 × the clip's length)
+  assert.equal(timeBoxMs(10_000), 180_000)
+  assert.equal(timeBoxMs(40_000), 400_000)
+  assert.equal(countTries([{ outcome: 'running', started_at: new Date(now - 200_000) }], now, 10_000), 1)
+  assert.equal(countTries([{ outcome: 'running', started_at: new Date(now - 200_000) }], now, 40_000), 0)
+  assert.equal(countTries([{ outcome: 'running', started_at: new Date(now - 450_000).toISOString() }], now, 40_000), 1)
 })

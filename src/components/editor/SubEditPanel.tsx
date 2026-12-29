@@ -11,8 +11,8 @@ import {
   useSubEditStore, withDefaults,
   type AutoReason, type CastPerson, type PlanResult, type ReadingSummary, type SubEditOptions, type SubEditSaved,
 } from '@/modules/editor/subedit'
-import { CANT_READ_MESSAGE, cantRead } from '@/modules/subeditReader/probe'
-import { DeviceReadError, readOnDevice, readerSetup, sendReading, type ReaderSetup } from '@/modules/subeditReader/client'
+import { readerSetup, type ReaderSetup } from '@/modules/subeditReader/client'
+import { deviceSubEdit } from '@/modules/subeditReader/deviceSubEdit'
 
 // ── Sub-edit: the iPhone app's Sub-edit, in the editor ────────────────────────
 // Finds everyone in the clip and who is talking, and frames it: one person full screen, two in a split with the
@@ -41,10 +41,9 @@ interface Job { status: JobStatus; error: string | null; estimate: number | null
 /** The clip read on this computer (Job 2): getting the reader ready (the first time), reading, sending */
 interface DeviceStep { stage: 'models' | 'reading' | 'sending'; fraction: number }
 
-// Where Sub-edit reads the clip: this computer (owner's decision 28 Dec 2026), when the server says so for this
-// person (SUBEDIT_READER / SUBEDIT_READER_USERS: GET /api/subedit/reader), else the worker as before
-/** The editing copy's codec as the worker makes it (backend proxyArgs: H.264 High), for the device check */
-const COPY_CODEC = 'avc1.640028'
+// Where Sub-edit reads the clip: this computer, when the server says so for this person (SUBEDIT_READER /
+// SUBEDIT_READER_USERS: GET /api/subedit/reader), else the worker as before. On this computer only: after 3 tries
+// that didn't work, the backup reader (the worker) is offered (user, 29 Dec 2026: deviceSubEdit.ts)
 
 // The reading of each clip opened, kept while the editor is open (reopening the panel needs no new download)
 const readings = new Map<string, Reading>()
@@ -137,8 +136,9 @@ export function SubEditPanel({ clipId, videoUrl, mainVideoId, savedRange, srcMs,
   }
 
   /** Read the clip (on this computer, or on the worker): credits as the clip board's Sub-edit, asked first when it costs */
-  async function startReading(choices: SubEditOptions, pay = false): Promise<void> {
-    const setup = await readerSetup()
+  // backup: the person chose the backup reader after 3 tries on the device didn't work (the server reads it)
+  async function startReading(choices: SubEditOptions, pay = false, backup = false): Promise<void> {
+    const setup = backup ? null : await readerSetup()
     if (setup) return readHere(choices, pay, setup)
     setNotice(null); setStarting(true)
     try {
@@ -146,7 +146,7 @@ export function SubEditPanel({ clipId, videoUrl, mainVideoId, savedRange, srcMs,
       const d = await res.json().catch(() => ({}))
       if (res.status === 402 && d.code === 'subjects_cost') {
         setStarting(false)
-        if (await askConfirm({ title: 'Sub-edit this clip?', body: d.error, confirmLabel: 'Continue', tone: 'warning' })) await startReading(choices, true)
+        if (await askConfirm({ title: 'Sub-edit this clip?', body: d.error, confirmLabel: 'Continue', tone: 'warning' })) await startReading(choices, true, backup)
         return
       }
       if (!res.ok) { setJob(j => ({ ...j, status: 'failed', error: d.error ?? 'Sub-edit could not start. Try again.' })); return }
@@ -161,43 +161,40 @@ export function SubEditPanel({ clipId, videoUrl, mainVideoId, savedRange, srcMs,
   const deviceRef = useRef<AbortController | null>(null)
   async function readHere(choices: SubEditOptions, pay: boolean, setup: ReaderSetup): Promise<void> {
     setNotice(null); setStarting(true)
-    const why = await cantRead(COPY_CODEC, 1920, 1080)
-    if (why) { setStarting(false); setNotice(CANT_READ_MESSAGE[why]); return }
-    let ask: Response
-    try {
-      ask = await fetch(`/api/clips/${clipId}/subedit/reading`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ check: true, pay }) })
-    } catch { setStarting(false); setJob(j => ({ ...j, status: 'failed', error: 'Sub-edit could not start. Check the connection and try again.' })); return }
-    const d = await ask.json().catch(() => ({}))
-    if (ask.status === 402 && d.code === 'subjects_cost') {
-      setStarting(false)
-      if (await askConfirm({ title: 'Sub-edit this clip?', body: d.error, confirmLabel: 'Continue', tone: 'warning' })) await readHere(choices, true, setup)
-      return
-    }
-    if (!ask.ok || !d.video) { setStarting(false); setJob(j => ({ ...j, status: 'failed', error: d.error ?? 'This clip’s video isn’t ready to read yet. Try again in a minute.' })); return }
     const stop = new AbortController()
     deviceRef.current = stop
-    setStarting(false)
-    jobRef.current = 'processing'
-    setJob({ status: 'processing', error: null, estimate: null, startedAt: Date.now(), ahead: null, device: { stage: 'models', fraction: 0 } })
     try {
-      const { cast } = await readOnDevice(setup, { url: d.video.url, size: d.video.size }, d.startMs, d.endMs,
+      const out = await deviceSubEdit({
+        clipId, setup, pay, signal: stop.signal,
+        askPay: async body => { setStarting(false); return askConfirm({ title: 'Sub-edit this clip?', body, confirmLabel: 'Continue', tone: 'warning' }) },
+        onReading: () => {
+          setStarting(false)
+          jobRef.current = 'processing'
+          setJob({ status: 'processing', error: null, estimate: null, startedAt: Date.now(), ahead: null, device: { stage: 'models', fraction: 0 } })
+        },
         // (the time left is judged from the reading's own pace: its clock starts when the reading does, not the setup)
-        p => setJob(j => (j.device ? { ...j, device: { stage: p.stage, fraction: p.fraction }, startedAt: p.stage === 'reading' && j.device.stage !== 'reading' ? Date.now() : j.startedAt } : j)), stop.signal)
-      setJob(j => ({ ...j, device: { stage: 'sending', fraction: 1 } }))
-      const res = await sendReading(clipId, cast, pay || d.credits === 0)
-      const got = await res.json().catch(() => ({}))
-      if (!res.ok) throw new DeviceReadError(got.error ?? 'Sub-edit didn’t work this time. Try again.')
-      readings.set(clipId, got as Reading)
-      setReading(got as Reading)
+        onProgress: p => setJob(j => (j.device ? { ...j, device: { stage: p.stage, fraction: p.fraction }, startedAt: p.stage === 'reading' && j.device.stage !== 'reading' ? Date.now() : j.startedAt } : j)),
+      })
+      setStarting(false)
+      if (out.kind === 'backup') { await startReading(choices, pay, true); return }
+      if (out.kind === 'declined') return
+      if (out.kind === 'stopped') { jobRef.current = 'stopped'; setJob({ status: 'stopped', error: null, estimate: null, startedAt: null, ahead: null }); return }
+      if (out.kind === 'failed') {
+        // (a device that can't read at all: a note, as before; else the reading failed)
+        if (out.cant) { setNotice(out.message); return }
+        jobRef.current = 'failed'
+        setJob({ status: 'failed', error: out.message, estimate: null, startedAt: null, ahead: null })
+        return
+      }
+      const got = out.answer as Reading
+      readings.set(clipId, got)
+      setReading(got)
       jobRef.current = 'done'
       setJob({ status: 'done', error: null, estimate: null, startedAt: null, ahead: null })
-      if (!(got as Reading).read) { setNotice('The clip was read, but its reading couldn’t be loaded. Open Sub-edit again.'); return }
-      apply((got as Reading).read!, choices, false, true)
-    } catch (e) {
-      const cancelled = e instanceof DeviceReadError && e.cancelled
-      jobRef.current = cancelled ? 'stopped' : 'failed'
-      setJob({ status: cancelled ? 'stopped' : 'failed', error: cancelled ? null : (e instanceof DeviceReadError && /people|reading/i.test(e.message) ? e.message : 'Sub-edit didn’t work this time. Try again.'), estimate: null, startedAt: null, ahead: null })
+      if (!got.read) { setNotice('The clip was read, but its reading couldn’t be loaded. Open Sub-edit again.'); return }
+      apply(got.read, choices, false, true)
     } finally {
+      setStarting(false)
       deviceRef.current = null
     }
   }

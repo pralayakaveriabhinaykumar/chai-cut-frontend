@@ -15,7 +15,7 @@ import type postgres from 'postgres'
 import sql from '@/lib/db'
 import { creditsMode, subjectsCredits, subjectsNewMs } from '@/lib/credits'
 import { charge, ensureCreditsSchema, settle, sweep } from './credits'
-import { ensureCharges } from './subjects'
+import { ensureCharges, queueSubjectsJob, subEditStatus } from './subjects'
 import type { Cast } from '@/server/subedit/types'
 
 /** Does this person's Sub-edit read on their device? SUBEDIT_READER=device: everyone; SUBEDIT_READER_USERS: these
@@ -164,7 +164,15 @@ export async function readingPrice(userId: string, clip: DeviceClip, pay: unknow
 /** Asked before the device starts reading: may it, what will it cost (402 when the person must agree first), and
  * the video to read: the editing copy (the same file the server reader reads: H.264, a keyframe every half second),
  * by a signed link that answers Range requests, with its size. `copy` false: no editing copy yet (the original). */
-export async function mayRead(userId: string, clipId: string, pay: unknown): Promise<{ credits: number; startMs: number; endMs: number; video: { url: string; size: number; copy: boolean } | null }> {
+export async function mayRead(userId: string, clipId: string, pay: unknown): Promise<{ credits: number; startMs: number; endMs: number; video: { url: string; size: number; copy: boolean } | null } & TryState & { tryId: string | null }> {
+  const out = await videoToRead(userId, clipId, pay)
+  // (a try starts here: the page says how it ended; one it never ends counts once its time box has passed)
+  const tryId = out.video ? await startTry(userId, clipId) : null
+  const clip = await ownClip(userId, clipId)
+  return { ...out, ...(await tryState(userId, clip)), tryId }
+}
+
+async function videoToRead(userId: string, clipId: string, pay: unknown): Promise<{ credits: number; startMs: number; endMs: number; video: { url: string; size: number; copy: boolean } | null }> {
   const clip = await ownClip(userId, clipId)
   const credits = await readingPrice(userId, clip, pay)
   const [v] = await sql<{ storage_path: string | null; proxy_path: string | null }[]>`
@@ -183,6 +191,94 @@ export async function mayRead(userId: string, clipId: string, pay: unknown): Pro
     }
   }
   return { credits, startMs: Number(clip.start_ms), endMs: Number(clip.end_ms), video }
+}
+
+// ── Tries on the device, and the backup reader (user, 29 Dec 2026) ─────────────
+// The reader runs on the person's device only. After 3 tries of a clip that didn't work, the person is asked "Use the
+// backup reader?", and only then may the server read it (POST subjects/auto refuses a device account before that).
+// A try that counts: a press on a device that can't read ('cant'), a reading that failed or was refused ('failed'),
+// a reading started and never finished within its time box (a closed tab, a crash). Not counted: Stop, a reading
+// still inside its time box. A kept reading starts the count again.
+
+/** Tries that didn't work, after which the backup reader is offered */
+export const BACKUP_AFTER = 3
+export type TryOutcome = 'running' | 'kept' | 'failed' | 'cant' | 'stopped'
+export interface TryRow { outcome: TryOutcome | string; started_at: Date | string }
+
+/** How long a reading of a clip this long may take before a running one counts as not having worked (the worker's
+ * budgetMs for Make my clips: backend jobs/device_reading.ts) */
+export const timeBoxMs = (clipMs: number) => Math.max(180_000, 10 * clipMs)
+
+/** The tries that didn't work since the last kept reading (rows oldest first) */
+export function countTries(rows: TryRow[], now: number, clipMs: number): number {
+  let n = 0
+  for (const r of rows) {
+    if (r.outcome === 'kept') n = 0
+    else if (r.outcome === 'failed' || r.outcome === 'cant') n++
+    else if (r.outcome === 'running' && now - new Date(r.started_at).getTime() > timeBoxMs(clipMs)) n++
+  }
+  return n
+}
+
+let triesReady: Promise<void> | null = null
+function ensureTries(): Promise<void> {
+  triesReady ??= (async () => {
+    await sql`
+      CREATE TABLE IF NOT EXISTS subedit_device_tries (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        clip_id UUID NOT NULL REFERENCES clips(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL,
+        started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        outcome TEXT NOT NULL DEFAULT 'running',
+        reason TEXT
+      )`
+    await sql`CREATE INDEX IF NOT EXISTS subedit_device_tries_clip_idx ON subedit_device_tries (clip_id, user_id, started_at)`
+  })().catch(e => { triesReady = null; throw e })
+  return triesReady
+}
+
+export interface TryState { tries: number; backup: boolean }
+
+async function tryState(userId: string, clip: DeviceClip): Promise<TryState> {
+  await ensureTries()
+  const rows = await sql<TryRow[]>`
+    SELECT outcome, started_at FROM (
+      SELECT outcome, started_at FROM subedit_device_tries WHERE clip_id = ${clip.id} AND user_id = ${userId}
+      ORDER BY started_at DESC LIMIT 50) t
+    ORDER BY started_at`
+  const tries = countTries(rows, Date.now(), Number(clip.end_ms) - Number(clip.start_ms))
+  return { tries, backup: tries >= BACKUP_AFTER }
+}
+
+/** May the server read this clip for this person: 3 tries on their device didn't work */
+export async function backupAllowed(userId: string, clipId: string): Promise<boolean> {
+  return (await tryState(userId, await ownClip(userId, clipId))).backup
+}
+
+async function startTry(userId: string, clipId: string, outcome: TryOutcome = 'running', reason: string | null = null): Promise<string> {
+  await ensureTries()
+  const [row] = await sql<{ id: string }[]>`
+    INSERT INTO subedit_device_tries (clip_id, user_id, outcome, reason) VALUES (${clipId}, ${userId}, ${outcome}, ${reason}) RETURNING id`
+  return row.id
+}
+
+/** How a started try ended (only a running try of this person and clip changes) */
+async function endTry(userId: string, clipId: string, tryId: unknown, outcome: Exclude<TryOutcome, 'running' | 'cant'>, reason: string | null = null): Promise<void> {
+  if (typeof tryId !== 'string' || !/^[0-9a-f-]{36}$/i.test(tryId)) return
+  await ensureTries()
+  await sql`UPDATE subedit_device_tries SET outcome = ${outcome}, reason = ${reason?.slice(0, 300) ?? null}
+    WHERE id = ${tryId} AND clip_id = ${clipId} AND user_id = ${userId} AND outcome = 'running'`
+}
+
+/** The page's word on a try: this device can't read ('cant': phone, weak device, old browser), the reading failed,
+ * or the person stopped it. Answers how many tries haven't worked and whether the backup reader may be offered. */
+export async function noteTry(userId: string, clipId: string, body: { cant?: unknown; failed?: unknown; stopped?: unknown; reason?: unknown }): Promise<TryState> {
+  const clip = await ownClip(userId, clipId)
+  const reason = typeof body.reason === 'string' ? body.reason.slice(0, 300) : null
+  if (typeof body.cant === 'string') await startTry(userId, clipId, 'cant', body.cant.slice(0, 40))
+  else if (body.failed !== undefined) await endTry(userId, clipId, body.failed, 'failed', reason)
+  else if (body.stopped !== undefined) await endTry(userId, clipId, body.stopped, 'stopped')
+  return tryState(userId, clip)
 }
 
 export type PutObject = (key: string, body: string) => Promise<void>
@@ -205,15 +301,23 @@ async function r2Delete(key: string): Promise<void> {
  * when it fails a check, 422 when nobody real is in it (the server reader's 'No people could be found').
  */
 export async function keepDeviceReading(userId: string, clipId: string, cast: unknown, pay: unknown,
-  io: { put: PutObject; remove: DeleteObject } = { put: r2Put, remove: r2Delete }): Promise<{ people: number; key: string }> {
+  io: { put: PutObject; remove: DeleteObject } = { put: r2Put, remove: r2Delete },
+  /** tryId: the try this reading ends (mayRead's); frame: the clip board's Sub-edit — the worker frames the clip
+   * from this reading (no reading of its own, no second charge) */
+  opts: { tryId?: unknown; frame?: boolean } = {}): Promise<{ people: number; key: string }> {
   const clip = await ownClip(userId, clipId)
   const why = checkReading(cast, clip)
   if (why) {
     console.warn(`[subedit] device reading refused for clip ${clipId}: ${why}`)
+    await endTry(userId, clipId, opts.tryId, 'failed', `refused: ${why}`).catch(() => {})
     throw Object.assign(new Error(`This reading can’t be used (${why}). Try Sub-edit again.`), { status: 400, expose: true, code: 'reading_refused' })
   }
   const reading = cast as Cast
-  if (!hasPeople(reading)) throw Object.assign(new Error('No people could be found in this clip.'), { status: 422, expose: true, code: 'no_people' })
+  // (nobody in the clip: the reading worked, there's just no one to frame — the server would find no one either)
+  if (!hasPeople(reading)) {
+    await endTry(userId, clipId, opts.tryId, 'kept', 'no people').catch(() => {})
+    throw Object.assign(new Error('No people could be found in this clip.'), { status: 422, expose: true, code: 'no_people' })
+  }
   const price = await readingPrice(userId, clip, pay)
   const key = `subedit/${clipId}/cast-${Date.now().toString(36)}.json`
   await io.put(key, JSON.stringify(reading))
@@ -238,6 +342,16 @@ export async function keepDeviceReading(userId: string, clipId: string, cast: un
   const old = before?.subedit?.cast
   if (typeof old === 'string' && old !== key && old.startsWith(`subedit/${clipId}/`)) await io.remove(old).catch(() => {})
   console.log(`[subedit] clip ${clipId}: read on the device, ${reading.people.length} people (${people} listed)`)
+  if (typeof opts.tryId === 'string') await endTry(userId, clipId, opts.tryId, 'kept').catch(() => {})
+  else await startTry(userId, clipId, 'kept').catch(() => {})
+  // The clip board's Sub-edit: the worker plans from this reading and lays the clip's parts (backend subedit_job.ts
+  // subEditV2 with device_cast), as when it reads the clip itself; already charged above
+  if (opts.frame) {
+    const now = await subEditStatus(userId, clipId)
+    if (now.status !== 'queued' && now.status !== 'processing') {
+      await sql.begin(tx => queueSubjectsJob(tx, userId, clipId, { start_ms: Number(clip.start_ms), end_ms: Number(clip.end_ms), auto: true, device_cast: key }, 0))
+    }
+  }
   // The trial (SUBEDIT_SHADOW=on, QA): the worker reads the same clip with the server reader and keeps it beside this
   // one, to be scored against it (backend subedit_job.ts readShadow); nothing the person sees changes, nothing charged
   if (process.env.SUBEDIT_SHADOW === 'on') {
