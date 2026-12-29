@@ -52,7 +52,7 @@ export function readOnDevice(setup: ReaderSetup, source: { url: string; size: nu
 }
 
 /** The reading sent to the server (gzip: a 10-minute clip's reading is a few MB as text) */
-export async function sendReading(clipId: string, cast: unknown, pay: boolean, extra: { tryId?: string | null; frame?: boolean } = {}): Promise<Response> {
+export async function sendReading(clipId: string, cast: unknown, pay: boolean, extra: { tryId?: string | null } = {}): Promise<Response> {
   const text = JSON.stringify({ cast, pay, ...extra })
   if (typeof CompressionStream !== 'undefined') {
     const gz = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()

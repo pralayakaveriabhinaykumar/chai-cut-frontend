@@ -15,7 +15,7 @@ import type postgres from 'postgres'
 import sql from '@/lib/db'
 import { creditsMode, subjectsCredits, subjectsNewMs } from '@/lib/credits'
 import { charge, ensureCreditsSchema, settle, sweep } from './credits'
-import { ensureCharges, queueSubjectsJob, subEditStatus } from './subjects'
+import { ensureCharges } from './subjects'
 import type { Cast } from '@/server/subedit/types'
 
 /** Does this person's Sub-edit read on their device? SUBEDIT_READER=device: everyone; SUBEDIT_READER_USERS: these
@@ -302,9 +302,8 @@ async function r2Delete(key: string): Promise<void> {
  */
 export async function keepDeviceReading(userId: string, clipId: string, cast: unknown, pay: unknown,
   io: { put: PutObject; remove: DeleteObject } = { put: r2Put, remove: r2Delete },
-  /** tryId: the try this reading ends (mayRead's); frame: the clip board's Sub-edit — the worker frames the clip
-   * from this reading (no reading of its own, no second charge) */
-  opts: { tryId?: unknown; frame?: boolean } = {}): Promise<{ people: number; key: string }> {
+  /** tryId: the try this reading ends (mayRead's) */
+  opts: { tryId?: unknown } = {}): Promise<{ people: number; key: string }> {
   const clip = await ownClip(userId, clipId)
   const why = checkReading(cast, clip)
   if (why) {
@@ -344,14 +343,6 @@ export async function keepDeviceReading(userId: string, clipId: string, cast: un
   console.log(`[subedit] clip ${clipId}: read on the device, ${reading.people.length} people (${people} listed)`)
   if (typeof opts.tryId === 'string') await endTry(userId, clipId, opts.tryId, 'kept').catch(() => {})
   else await startTry(userId, clipId, 'kept').catch(() => {})
-  // The clip board's Sub-edit: the worker plans from this reading and lays the clip's parts (backend subedit_job.ts
-  // subEditV2 with device_cast), as when it reads the clip itself; already charged above
-  if (opts.frame) {
-    const now = await subEditStatus(userId, clipId)
-    if (now.status !== 'queued' && now.status !== 'processing') {
-      await sql.begin(tx => queueSubjectsJob(tx, userId, clipId, { start_ms: Number(clip.start_ms), end_ms: Number(clip.end_ms), auto: true, device_cast: key }, 0))
-    }
-  }
   // The trial (SUBEDIT_SHADOW=on, QA): the worker reads the same clip with the server reader and keeps it beside this
   // one, to be scored against it (backend subedit_job.ts readShadow); nothing the person sees changes, nothing charged
   if (process.env.SUBEDIT_SHADOW === 'on') {

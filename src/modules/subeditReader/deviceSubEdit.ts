@@ -1,6 +1,6 @@
 /**
- * Sub-edit's reading of one clip on this device, for the editor's Sub-edit panel and the clip board's Sub-edit
- * button alike: is this device able to, may it (the price), read it here, send the reading. The reader runs on the
+ * Sub-edit's reading of one clip on this device, for the editor's Sub-edit panel: is this device able to, may it
+ * (the price), read it here, send the reading. The reader runs on the
  * person's device only; after 3 tries of the clip that didn't work (the server counts them: deviceReading.ts), the
  * person is asked "Use the backup reader?" and, if they choose it, the server reads the clip instead (the caller
  * starts that: outcome 'backup').
@@ -13,7 +13,7 @@ import { DeviceReadError, readOnDevice, sendReading, type ReaderSetup, type Read
 export const COPY_CODEC = 'avc1.640028'
 
 export type DeviceOutcome =
-  /** Read here, checked and kept: the server's answer (the panel: the reading's summary; frame: the Sub-edit's status) */
+  /** Read here, checked and kept: the server's answer (the reading's summary, as GET /subedit gives it) */
   | { kind: 'kept'; answer: unknown }
   /** The person stopped it */
   | { kind: 'stopped' }
@@ -30,8 +30,6 @@ export interface DeviceSubEditOptions {
   clipId: string
   setup: ReaderSetup
   pay?: boolean
-  /** The clip board's Sub-edit: the worker frames the clip from this reading */
-  frame?: boolean
   signal?: AbortSignal
   /** Asked when the reading costs credits (the 402 subjects_cost question's text): true to go on */
   askPay: (body: string) => Promise<boolean>
@@ -100,7 +98,7 @@ export async function deviceSubEdit(o: DeviceSubEditOptions): Promise<DeviceOutc
   }
   o.onProgress?.({ stage: 'sending', fraction: 1 })
   let res: Response
-  try { res = await sendReading(o.clipId, cast, !!o.pay || d.credits === 0, { tryId, frame: !!o.frame }) } catch {
+  try { res = await sendReading(o.clipId, cast, !!o.pay || d.credits === 0, { tryId }) } catch {
     const state = await note(o.clipId, { failed: tryId, reason: 'could not send the reading' })
     if (state.backup && await chooseBackup(false)) return { kind: 'backup' }
     return { kind: 'failed', message: 'The reading couldn’t be sent. Check the connection and try again.' }

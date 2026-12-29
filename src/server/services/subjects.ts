@@ -129,7 +129,7 @@ async function subjectsPrice(userId: string, clip: { id: string; ai_edit_job_id:
 }
 
 /** Queues the worker's job and takes its credits together, so a clip that cannot be paid for queues nothing */
-export async function queueSubjectsJob(tx: postgres.TransactionSql, userId: string, clipId: string, payload: { start_ms: number; end_ms: number; [k: string]: unknown }, price: number) {
+async function queueSubjectsJob(tx: postgres.TransactionSql, userId: string, clipId: string, payload: { start_ms: number; end_ms: number; [k: string]: unknown }, price: number) {
   const hold = price > 0 ? await charge(userId, { amount: price, refType: 'subjects', refId: clipId }, tx) : null
   const [job] = await tx<{ id: string }[]>`INSERT INTO jobs (type, payload, status) VALUES ('track_subjects', ${tx.json({ clip_id: clipId, ...payload, user_id: userId } as never)}, 'queued') RETURNING id`
   if (hold) {

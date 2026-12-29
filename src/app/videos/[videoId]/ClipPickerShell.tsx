@@ -43,8 +43,6 @@ import { insidePicture, pictureOrWhole, type PictureBox } from '@/modules/editor
 import { qualityChoiceWords } from '@/lib/clipQuality'
 import { useQualityChoice } from '@/components/clips/useQualityChoice'
 import { askConfirm, showOnScreen, watchActivity } from '@/components/notices/store'
-import { readerSetup, type ReaderSetup } from '@/modules/subeditReader/client'
-import { deviceSubEdit, type DeviceProgress } from '@/modules/subeditReader/deviceSubEdit'
 import { AlertCard } from '@/components/notices/Notices'
 import { AccountBanner } from '@/components/notices/AccountBanner'
 import { BrollFilesPicker, filesShown } from './BrollFilesPicker'
@@ -3763,12 +3761,7 @@ function useSubEdit(clipId: string, onDone?: () => void, nudge = 0) {
   // must never run while React is rendering)
   const stateRef = useRef(state)
   stateRef.current = state
-  // Being read on this computer (readHere below): its progress, and how to stop it
-  const [device, setDevice] = useState<DeviceProgress | null>(null)
-  const deviceStop = useRef<AbortController | null>(null)
   const check = useCallback(async () => {
-    // (while this computer reads the clip, the server has nothing to report yet)
-    if (deviceStop.current) return
     try {
       const res = await fetch(url)
       if (!res.ok) return
@@ -3788,54 +3781,7 @@ function useSubEdit(clipId: string, onDone?: () => void, nudge = 0) {
   // (asked to look again: a Make my clips run ended; nothing on 0, the first look above)
   useEffect(() => { if (nudge) check() }, [nudge, check])
   usePolling(check, busy)
-  // The clip read on this computer (the reader runs on the person's device: user, 29 Dec 2026), the page staying
-  // here; then the worker frames the clip from that reading. After 3 tries that didn't work, the backup reader
-  // (the worker reads it) is offered: deviceSubEdit.ts
-  async function readHere(setup: ReaderSetup, pay: boolean) {
-    setError(null)
-    const stopper = new AbortController()
-    deviceStop.current = stopper
-    let readFrom = 0
-    try {
-      const out = await deviceSubEdit({
-        clipId, setup, pay, frame: true, signal: stopper.signal,
-        askPay: body => askConfirm({ title: 'Follow the people in this clip?', body, confirmLabel: 'Continue', tone: 'warning' }),
-        onReading: () => {
-          stateRef.current = 'processing'
-          setState('processing'); setOrigin('button'); setAhead(null); setEstimate(null); setStartedAt(null)
-          setDevice({ stage: 'models', fraction: 0 })
-        },
-        onProgress: p => {
-          setDevice(p)
-          // (the time left from the reading's own pace, once it's under way)
-          if (p.stage === 'reading') {
-            if (!readFrom) { readFrom = Date.now(); setStartedAt(readFrom) }
-            if (p.fraction > 0.03) setEstimate((Date.now() - readFrom) / p.fraction)
-          }
-        },
-      })
-      if (out.kind === 'backup') { setDevice(null); await start(pay, true); return }
-      if (out.kind === 'declined') { stateRef.current = 'none'; setState('none'); return }
-      if (out.kind === 'stopped') { stateRef.current = 'stopped'; setState('stopped'); return }
-      if (out.kind === 'failed') { stateRef.current = 'failed'; setState('failed'); setError(out.message); return }
-      // Kept: the worker frames the clip now (its job followed as any Sub-edit's)
-      const data = out.answer as { status?: typeof state; estimate_ms?: number; elapsed_ms?: number | null; ahead?: number | null }
-      stateRef.current = data.status ?? 'queued'
-      setState(data.status ?? 'queued')
-      setEstimate(data.estimate_ms ?? null)
-      setAhead(typeof data.ahead === 'number' ? data.ahead : null)
-      setStartedAt(typeof data.elapsed_ms === 'number' ? Date.now() - data.elapsed_ms : null)
-    } finally {
-      deviceStop.current = null
-      setDevice(null)
-    }
-  }
-  // backup: the person chose the backup reader (the worker reads the clip)
-  async function start(pay = false, backup = false) {
-    if (!backup) {
-      const setup = await readerSetup()
-      if (setup) return readHere(setup, pay)
-    }
+  async function start(pay = false) {
     setError(null)
     setState('queued')
     setStartedAt(null)
@@ -3844,7 +3790,7 @@ function useSubEdit(clipId: string, onDone?: () => void, nudge = 0) {
       const data = await res.json().catch(() => ({}))
       // Subjects costs credits once per clip: the price is asked about first
       if (res.status === 402 && data.code === 'subjects_cost') {
-        if (await askConfirm({ title: 'Follow the people in this clip?', body: data.error, confirmLabel: 'Continue', tone: 'warning' })) { await start(true, backup); return }
+        if (await askConfirm({ title: 'Follow the people in this clip?', body: data.error, confirmLabel: 'Continue', tone: 'warning' })) { await start(true); return }
         stateRef.current = 'none'
         setState('none')
         return
@@ -3860,8 +3806,6 @@ function useSubEdit(clipId: string, onDone?: () => void, nudge = 0) {
   }
   /** Stop it: one waiting never starts, one running stops within a couple of seconds */
   async function stop() {
-    // (being read on this computer: stopped here; nothing was sent)
-    if (deviceStop.current) { deviceStop.current.abort(); return }
     const was = stateRef.current
     stateRef.current = 'stopped'
     setState('stopped')
@@ -3875,7 +3819,7 @@ function useSubEdit(clipId: string, onDone?: () => void, nudge = 0) {
       setError('Sub-edit could not be stopped. Try again.')
     }
   }
-  return { state, busy, error, start, stop, estimate, startedAt, ahead, origin, device }
+  return { state, busy, error, start, stop, estimate, startedAt, ahead, origin }
 }
 
 /** "about 45 s" / "about 1 min 20 s" */
@@ -3908,17 +3852,13 @@ function PeopleFraming({ onStop }: { onStop: () => void }) {
 }
 
 /** The slim card's line while Sub-edit runs: "Sub-editing · about 40 s left" */
-function SubEditInline({ startedAt, estimate, ahead, onStop, device }: { startedAt: number | null; estimate: number | null; ahead: number | null; onStop: () => void; device?: DeviceProgress | null }) {
+function SubEditInline({ startedAt, estimate, ahead, onStop }: { startedAt: number | null; estimate: number | null; ahead: number | null; onStop: () => void }) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t) }, [])
   const left = (estimate ?? 30_000) - (startedAt === null ? 0 : Math.max(0, now - startedAt))
   return (
     <span className="flex items-center gap-1" style={{ color: 'rgb(var(--cb-fg) / 0.8)' }}>
-      · <Spinner /> {device
-        ? device.stage === 'models' ? `Getting the reader ready · ${Math.round(device.fraction * 100)}%`
-          : device.stage === 'sending' ? 'Sending the reading'
-          : `Reading on this computer${estimate !== null && left > 3000 ? ` · about ${aboutLabel(left)} left` : ''}`
-        : startedAt === null
+      · <Spinner /> {startedAt === null
         ? `Waiting for the worker${ahead ? ` · ${ahead} ahead` : ''}`
         : `Sub-editing${left > 3000 ? ` · about ${aboutLabel(left)} left` : ' · almost done'}`}
       <button type="button" onClick={e => { e.stopPropagation(); onStop() }} aria-label="Stop the Sub-edit"
@@ -3931,21 +3871,16 @@ function SubEditInline({ startedAt, estimate, ahead, onStop, device }: { started
  * Over the clip card while Sub-edit runs: what it's doing, the time left (from the estimate) and a
  * bar that fills with it. Past the estimate it says it's nearly there.
  */
-function SubEditOverlay({ startedAt, estimate, ahead, onStop, device }: { startedAt: number | null; estimate: number | null; ahead: number | null; onStop: () => void; device?: DeviceProgress | null }) {
+function SubEditOverlay({ startedAt, estimate, ahead, onStop }: { startedAt: number | null; estimate: number | null; ahead: number | null; onStop: () => void }) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t) }, [])
   const total = estimate ?? 30_000
   // Waiting for the worker (other jobs ahead): no countdown until it starts on this one
-  const waiting = !device && startedAt === null
-  const elapsed = startedAt === null ? 0 : Math.max(0, now - startedAt)
-  // (read on this computer: the bar is the reading's own progress)
-  const share = device ? Math.min(0.97, device.stage === 'reading' ? device.fraction : device.stage === 'sending' ? 0.97 : 0)
-    : waiting ? 0 : Math.min(0.97, elapsed / total)
+  const waiting = startedAt === null
+  const elapsed = waiting ? 0 : Math.max(0, now - startedAt)
+  const share = waiting ? 0 : Math.min(0.97, elapsed / total)
   const left = total - elapsed
-  const step = device
-    ? device.stage === 'models' ? `Getting the reader ready on this computer · ${Math.round(device.fraction * 100)}%`
-      : device.stage === 'sending' ? 'Sending the reading' : 'Reading the clip on this computer'
-    : waiting ? `Waiting for the worker${ahead ? ` · ${ahead} job${ahead === 1 ? '' : 's'} ahead` : ''}`
+  const step = waiting ? `Waiting for the worker${ahead ? ` · ${ahead} job${ahead === 1 ? '' : 's'} ahead` : ''}`
     : share < 0.3 ? 'Reading the video' : share < 0.75 ? 'Finding the people and who talks when' : 'Framing the clip on whoever is talking'
   return (
     <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 rounded-[inherit] px-4 text-center"
@@ -3959,9 +3894,7 @@ function SubEditOverlay({ startedAt, estimate, ahead, onStop, device }: { starte
         <div className="h-full rounded-full transition-[width] duration-1000 ease-linear" style={{ width: `${Math.round(share * 100)}%`, background: ACCENT }} />
       </div>
       <p className="text-[11px] tabular-nums" style={{ color: 'rgb(var(--cb-fg) / 0.55)' }}>
-        {device
-          ? `${device.stage === 'reading' && estimate !== null && left > 3000 ? `About ${aboutLabel(left)} left · ` : ''}keep this page open`
-          : `${waiting ? `Then about ${aboutLabel(total)}` : left > 3000 ? `About ${aboutLabel(left)} left` : 'Almost done…'} · you can keep working`}
+        {waiting ? `Then about ${aboutLabel(total)}` : left > 3000 ? `About ${aboutLabel(left)} left` : 'Almost done…'} · you can keep working
       </p>
       <button type="button" onClick={e => { e.stopPropagation(); onStop() }}
         className="mt-1 h-7 px-3 rounded-lg text-[11.5px] font-semibold transition-colors hover:bg-[rgba(239,68,68,0.15)]"
@@ -4166,7 +4099,7 @@ function ClipCard({ id, focused, origin, title, startMs, endMs, status, outputUr
               {stateTag}
               {/* Which brand kit is on it, at a glance (user, 2026-11-10: the slim cards didn't say) */}
               {brandTag}
-              {subLook === 'working' && <SubEditInline startedAt={sub.startedAt} estimate={sub.estimate} ahead={sub.ahead} onStop={sub.stop} device={sub.device} />}
+              {subLook === 'working' && <SubEditInline startedAt={sub.startedAt} estimate={sub.estimate} ahead={sub.ahead} onStop={sub.stop} />}
               {subLook === 'framing' && <>· <PeopleFraming onStop={sub.stop} /></>}
             </span>
             {/* Why the download didn't work (user, 2026-11-12: it only turned into Retry) — out of credits, with
@@ -4235,7 +4168,7 @@ function ClipCard({ id, focused, origin, title, startMs, endMs, status, outputUr
           if (open && onClose) onClose(); else onPreview()
         },
       })}>
-      {subLook === 'working' && !selecting && <SubEditOverlay startedAt={sub.startedAt} estimate={sub.estimate} ahead={sub.ahead} onStop={sub.stop} device={sub.device} />}
+      {subLook === 'working' && !selecting && <SubEditOverlay startedAt={sub.startedAt} estimate={sub.estimate} ahead={sub.ahead} onStop={sub.stop} />}
       <div className="flex items-start gap-3">
         {selecting ? (
           <span aria-hidden="true" className="shrink-0 mt-1 w-6 h-6 rounded-full flex items-center justify-center transition-colors"
