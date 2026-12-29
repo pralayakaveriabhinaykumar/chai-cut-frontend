@@ -131,7 +131,8 @@ export async function openMovie(src: Source): Promise<Movie> {
   }
   const video = track(vt)
   const entry = iso.getTrackById(vt.id).mdia.minf.stbl.stsd.entries[0]
-  const colr = entry.colr
+  // (the colour box: mp4box reads it, its types don't list it)
+  const colr = (entry as { colr?: { transfer_characteristics?: number; matrix_coefficients?: number } }).colr
   const transfer = colr?.transfer_characteristics === 18 ? 'hlg' : colr?.transfer_characteristics === 16 ? 'pq' : 'sdr'
   const matrix = colr?.matrix_coefficients === 9 ? 'bt2020' : colr?.matrix_coefficients === 5 || colr?.matrix_coefficients === 6 ? 'bt601' : 'bt709'
   const durS = info.duration / info.timescale
