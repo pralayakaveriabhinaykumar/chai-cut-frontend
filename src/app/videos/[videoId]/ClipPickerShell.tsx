@@ -287,6 +287,16 @@ const CLIPS_RANGE: [number, number] = [280, 720]
 const CENTRE_MIN = 420
 // The AI column's split: the least Make my clips and Ask AI keep
 const MMC_MIN = 120, ASK_MIN_EMPTY = 170
+/** Phones (user 2026-12-26): one column — the video on top, then Clips · Make clips · Ask AI as tabs (styles: .cb-page[data-phone] in globals.css) */
+const PHONE_QUERY = '(max-width: 599px)'
+function usePhoneLayout() {
+  return useSyncExternalStore(
+    cb => { const mq = window.matchMedia(PHONE_QUERY); mq.addEventListener('change', cb); return () => mq.removeEventListener('change', cb) },
+    () => window.matchMedia(PHONE_QUERY).matches,
+    () => false,
+  )
+}
+
 function useWide() {
   return useSyncExternalStore(
     cb => { const mq = window.matchMedia(WIDE_QUERY); mq.addEventListener('change', cb); return () => mq.removeEventListener('change', cb) },
@@ -1527,6 +1537,8 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
   }, [startWith])
 
   const wide = useWide()
+  const phone = usePhoneLayout()
+  const [phoneTab, setPhoneTab] = useState<'clips' | 'make' | 'ask'>('clips')
   // Widths of the two side columns, dragged at the bars between the three (user, 2026-11-09: as the
   // editor's); null = the usual width. This visit only, as in the editor
   const [aiW, setAiW] = useState<number | null>(null)
@@ -2311,7 +2323,7 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
 
       {/* Ask AI (Best moments: removed 2026-11-09 (user), kept commented: it shared this card through a switch at the top, commented below) */}
       {wide && openPanel === 'mmc' ? askBar : (
-      <section ref={askRef} className="flex-1 p-3.5 flex flex-col gap-2.5 rounded-2xl overflow-y-auto cb-noscroll" style={{ ...CARD, minHeight: 120 }}
+      <section ref={askRef} className="cb-ask flex-1 p-3.5 flex flex-col gap-2.5 rounded-2xl overflow-y-auto cb-noscroll" style={{ ...CARD, minHeight: 120 }}
         onClickCapture={openOnClick('ask')}>
         {/* (a click on the title row pops Ask AI up) */}
         <div className="shrink-0 flex items-center gap-2" data-popup={wide || undefined} onClick={popUp('ask')}>
@@ -2660,7 +2672,8 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
   const scanMode = !autoRunning && reading?.status !== 'running' && loadingAi ? 'find' as const : 'read' as const
 
   return (
-    <div className="cb-page h-screen flex flex-col overflow-hidden">
+    <div className="cb-page h-screen flex flex-col overflow-hidden" data-phone={phone || undefined}
+      data-phone-tab={phone ? (isReady && !manualOnly ? phoneTab : 'clips') : undefined}>
       {/* Opening a clip: covers the page while the clip is created and the editor loads */}
       {confirmDialog}
       {busy && !busyAdding && <BrandLoaderScreen mascot overlay label="Getting your clip ready, please wait…" />}
@@ -2737,7 +2750,17 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
 
           {isReady && (manualOnly || editingPreviewed || editingMoment) && <div className="shrink-0 rounded-2xl" data-start-target="manual">{newClipBar}</div>}
 
-          {!wide && isReady && !manualOnly && <div className="grid grid-cols-1 md:grid-cols-2 gap-4" style={{ height: 420 }}>{aiTools}</div>}
+          {/* phones: the three things as tabs under the video (user 2026-12-26) */}
+          {phone && isReady && !manualOnly && (
+            <div role="tablist" aria-label="Clip board" className="cb-phone-tabs">
+              {([['clips', `Clips`, badgeCount], ['make', 'Make clips', null], ['ask', 'Ask AI', null]] as const).map(([id, label, n]) => (
+                <button key={id} type="button" role="tab" aria-selected={phoneTab === id} className="cb-phone-tab" onClick={() => setPhoneTab(id)}>
+                  {label}{n !== null && <span className="cb-phone-tab-n">{n}</span>}
+                </button>
+              ))}
+            </div>
+          )}
+          {!wide && isReady && !manualOnly && <div className="cb-ai-grid grid grid-cols-1 md:grid-cols-2 gap-4" style={{ height: 420 }}>{aiTools}</div>}
         </main>
 
         <div role="separator" aria-orientation="vertical" aria-label="Resize the clipboard"

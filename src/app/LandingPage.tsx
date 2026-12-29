@@ -15,6 +15,7 @@ import { SectionTransition } from '@/components/ui/section-transition'
 import { FaqSection, type FaqItem } from '@/components/ui/faq-section'
 import { HeroEditor } from '@/components/landing/hero-editor'
 import { FeatureShowcase } from '@/components/landing/feature-showcase'
+import { StageArt } from '@/components/landing/feature-stage-art'
 import { FlyIn } from '@/components/landing/fly-in'
 import { FooterWordmark } from '@/components/landing/footer-wordmark'
 import type Lenis from 'lenis'
@@ -432,7 +433,13 @@ function HeroLead() {
   return (
     <>
       <span className="sr-only">{LEAD_BASE}10× faster.</span>
-      <span aria-hidden="true">
+      {/* phones: an invisible copy of the finished line holds its full height from the start, so the buttons below
+          don't drop when the typing wraps to the second line (user 2026-12-18; desktop: display none, landing.css) */}
+      <span className="lead-ghost" aria-hidden="true">
+        {LEAD_BASE.slice(0, keepAt)}<span className="lead-keep">{LEAD_KEEP}</span>{LEAD_BASE.slice(keepEnd)}
+        <strong className="faster" data-hi data-done><span className="faster-num">10×</span><span className="faster-word">faster.</span></strong>
+      </span>
+      <span className="lead-live" aria-hidden="true">
         {base.slice(0, keepAt)}
         {typed > keepAt && <span className="lead-keep">{base.slice(keepAt, keepEnd)}</span>}
         {base.slice(keepEnd)}
@@ -765,7 +772,8 @@ export function LandingPage() {
             <h2 className="section-title two-line-title"><span>Everything You Need.</span> <span>Without the Editing Hassle.</span></h2>
           </div>
           <div data-fit className="reveal">
-            <CircularCarousel items={FEATURES} />
+            {/* (user 2026-12-23: phones + tablets — each card shows the feature's animated scene, the laptop's own) */}
+            <CircularCarousel items={FEATURES} renderArt={it => <StageArt id={it.id} />} />
           </div>
         </section>
       </SectionTransition>
@@ -800,7 +808,7 @@ export function LandingPage() {
         <FaqSection
           eyebrow="FAQ"
           title="Questions"
-          description="Everything you need to know about clipping and earning with Shortcut."
+          description="Everything you need to know about Shortcut."
           items={FAQS}
         />
       </div>
@@ -936,13 +944,13 @@ export function LandingPage() {
  * OFF since 2026-12-02 (user): set DESIGN_GUIDE_ON to true to see it again while designing. Even then it shows only on
  * the dev server: a built site (QA, live) never draws it, whatever this switch says.
  */
-const DESIGN_GUIDE_ON = false
+const DESIGN_GUIDE_ON = false  // (on 2026-12-18 for the mobile pass; OFF for the push 2026-12-29, user)
 const DESIGN_GUIDE = DESIGN_GUIDE_ON && process.env.NODE_ENV === 'development'
-const GUIDE_SECTIONS = [
+const GUIDE_SECTIONS: { sel: string; name: string; color: string; done?: boolean }[] = [
   { sel: '.lp-nav', name: 'Top bar', color: '#ff3b30' },
-  { sel: '.hero', name: '1 · Hero', color: '#ff9500', done: true },   // (finished: no outline, no pill — user 2026-11-28)
-  { sel: '#problem', name: '2 · The Problem', color: '#ffd60a', done: true },
-  { sel: '#intro', name: '3 · Introducing Shortcut', color: '#34c759', done: true },
+  { sel: '.hero', name: '1 · Hero', color: '#ff9500' },   // (outline back on 2026-12-18: tablet pass — user)
+  { sel: '#problem', name: '2 · The Problem', color: '#ffd60a' },
+  { sel: '#intro', name: '3 · Introducing Shortcut', color: '#34c759' },
   { sel: '#process', name: '4 · How it works', color: '#00c7be' },
   { sel: '#features', name: '5 · Features', color: '#0a84ff' },
   { sel: '#trends', name: '6 · Why Shortcut?', color: '#5e5ce6' },
@@ -954,10 +962,14 @@ const GUIDE_SECTIONS = [
 ]
 function SectionGuide() {
   const [at, setAt] = useState(-1)
+  // (user 2026-12-18: the screen's size as the page sees it — width × visible height — so the VS Code browser can be set
+  // to exactly what the phone shows)
+  const [size, setSize] = useState('')
   useEffect(() => {
     let raf = 0
     const check = () => {
       raf = 0
+      setSize(`${window.innerWidth}×${window.innerHeight}`)
       const mid = window.innerHeight / 2
       // the last section whose box holds the middle of the screen (the bar only when nothing else does)
       let found = -1
@@ -975,8 +987,10 @@ function SectionGuide() {
     return () => { cancelAnimationFrame(raf); window.removeEventListener('scroll', on); window.removeEventListener('resize', on) }
   }, [])
   const s = GUIDE_SECTIONS[at]
-  if (!s || s.done) return null
-  return <div className="lp-guide-pill" style={{ '--c': s.color } as React.CSSProperties} aria-hidden="true">{s.name}</div>
+  // (finished sections: no name, only the size, in grey)
+  const label = s && !s.done ? `${s.name} · ${size}` : size
+  if (!size) return null
+  return <div className="lp-guide-pill" style={{ '--c': s && !s.done ? s.color : '#8e8e93' } as React.CSSProperties} aria-hidden="true">{label}</div>
 }
 
 // Footer columns drift down out of a blur as the footer scrolls into view, one after another

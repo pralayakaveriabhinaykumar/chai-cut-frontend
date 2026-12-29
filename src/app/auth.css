@@ -406,7 +406,7 @@ a.auth-back, a.auth-submit { text-decoration: none; }
    The lime kept to a minimum (user, 2026-11-03): the logo's mark, the picked moment, the main
    button. No lime haze round the card or behind the form. (Phones keep their lime header: these
    rules are for wide windows only.) */
-@media (min-width: 900px) {
+@media (min-width: 900px), (min-width: 600px) and (min-height: 700px) {
   /* The page in three rows (user, 2026-11-03: "decrease the size of the card so that I can add nav
      bar and footer"): the slim bar, the card in the middle (smaller: up to 880 × 560), the footer.
      Still exactly the window's height — nothing to scroll. */
@@ -701,13 +701,13 @@ a.auth-back, a.auth-submit { text-decoration: none; }
   @container auth-card (max-height: 400px) { .auth-edit { display: none; } }
 }
 /* short laptop windows: the card sits closer to the bar and packs a little tighter */
-@media (min-width: 900px) and (max-height: 760px) {
+@media (min-width: 900px) and (max-height: 760px), (min-width: 600px) and (min-height: 700px) and (max-height: 760px) {
   .auth-card { margin-top: 8px; max-height: calc(100% - 18px); }
   .auth-root { --auth-gap: 7px; --auth-box-h: 40px; }
   .auth-tabs { margin-bottom: 10px; }
   .auth-side { padding-block: 18px; }
 }
-@media (min-width: 900px) {
+@media (min-width: 900px), (min-width: 600px) and (min-height: 700px) {
   @container (max-width: 299px) { .auth-short { display: none; } }
 }
 
@@ -717,7 +717,7 @@ a.auth-back, a.auth-submit { text-decoration: none; }
    reactions are gone. The panda's clips are on black and its side of the card is black, their edges
    fading out — no box round it. Phones: the card alone, as before (no panda). */
 .ap-stage, .ap-dust { display: none; }
-@media (min-width: 900px) {
+@media (min-width: 900px), (min-width: 600px) and (min-height: 700px) {
   .auth-root[data-panda] {
     /* the panda's height (follows the window's, up to 470 px, so the card fits without scrolling) and its side's width */
     --ap-h: clamp(287px, (100vh - 330px) * .957, 450px);   /* (8% smaller, then 4% back: user 2026-11-28) */
@@ -856,7 +856,7 @@ a.auth-back, a.auth-submit { text-decoration: none; }
 }
 
 /* ── phones and narrow windows: the brand side is a header, the page scrolls ── */
-@media (max-width: 899px) {
+@media (max-width: 599px), (max-width: 899px) and (max-height: 699px) {
   .auth-root { display: block; height: auto; min-height: 100svh; overflow: visible; padding: 12px; }
   .auth-card { display: block; width: 100%; height: auto; border-radius: 22px; container-type: normal; }
   .auth-brand { padding: 20px 20px 22px; }
@@ -877,7 +877,7 @@ a.auth-back, a.auth-submit { text-decoration: none; }
    readers); the form below is as before. The lime glow stays round the logo, now on the card, so it runs on
    behind the panda; the panda's black background blends into the dark (lighten), so there's no box. Its
    height follows the screen's, so the Sign in button stays in view on a normal phone. */
-@media (max-width: 899px) {
+@media (max-width: 599px), (max-width: 899px) and (max-height: 699px) {
   .auth-root[data-panda] .auth-card {
     background:
       radial-gradient(ellipse 260px 190px at 0% 0%, var(--auth-lime) 0%, #B4E600 16%, rgba(154,204,0,0.45) 38%, rgba(20,20,20,0) 72%) no-repeat,
@@ -993,7 +993,7 @@ a.auth-back, a.auth-submit { text-decoration: none; }
 .auth-root[data-simple] .rc-alt a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
 
 /* wide windows: the bar and footer stay; the column sits in the middle of the window */
-@media (min-width: 900px) {
+@media (min-width: 900px), (min-width: 600px) and (min-height: 700px) {
   .auth-root[data-simple] {
     background: radial-gradient(ellipse 50% 45% at 50% 42%, rgb(255 255 255 / 0.035), transparent 70%), var(--bg);
     --auth-gap: 14px; --auth-box-h: 46px;
@@ -1009,7 +1009,7 @@ a.auth-back, a.auth-submit { text-decoration: none; }
 
 /* phones: no lime header and no card — the logo small at the top left, then the same centred column a little way
    down the screen; the boxes keep their phone size (16px text, so the phone doesn't zoom in) */
-@media (max-width: 899px) {
+@media (max-width: 599px), (max-width: 899px) and (max-height: 699px) {
   .auth-root[data-simple] {
     display: flex; flex-direction: column; padding: 18px 20px 28px;
     background: radial-gradient(ellipse 90% 40% at 50% 36%, rgb(255 255 255 / 0.04), transparent 70%), var(--bg);
@@ -1027,4 +1027,33 @@ a.auth-back, a.auth-submit { text-decoration: none; }
   .auth-root[data-simple] .auth-form > h1 { font-size: 26px; }
   /* (16px in the boxes: an iPhone zooms the page in when a box's text is smaller) */
   .auth-root[data-simple] .auth-form :is(input, textarea) { font-size: 16px; }
+}
+
+/* (user 2026-12-26) The wide layout — the bar, the card with the panda beside the form, the footer — now starts at
+   600px wide on tall screens (standing tablets), not 900; phones and phones turned sideways keep the phone card.
+   Phones: 16px text in the boxes (an iPhone zooms the page in on smaller text) and 44px to tap. */
+@media (max-width: 599px), (max-width: 899px) and (max-height: 699px) {
+  .auth-root { --auth-box-h: 46px; }
+  .auth-form .auth-box input, .auth-root .auth-form :is(input, textarea) { font-size: 16px; }
+  .auth-tabs button { min-height: 44px; }
+  .auth-eye { width: 44px; height: 44px; }
+  .auth-forgot { display: inline-flex; align-items: center; min-height: 44px; margin-block: -12px; }
+}
+/* standing tablets (user 2026-12-26): the card in the middle of the room between the bar and the footer, the panda a
+   little smaller so the form side gets the 340px fields */
+@media (min-width: 600px) and (max-width: 899px) and (min-height: 700px) {
+  .auth-root[data-panda] { --ap-h: clamp(300px, (100vw - 48px - 400px) * 720 / 640 - 50px, 420px); }
+  .auth-card, .auth-root[data-panda] .auth-card { align-self: center; margin-top: 0; }
+}
+/* phones: the bigger boxes still fit one screen — the panda a little shorter; short phones (≤700 tall, e.g.
+   360 × 640) pack tighter and leave out the small line under the heading */
+@media (max-width: 599px), (max-width: 899px) and (max-height: 699px) {
+  .auth-root[data-panda] .ap-stage { height: clamp(96px, 79svh - 422px, 166px); }
+}
+@media (max-width: 599px) and (max-height: 700px) {
+  .auth-root { padding: 8px; --auth-box-h: 44px; --auth-gap: 9px; }
+  .auth-root[data-panda] .ap-stage { height: clamp(80px, 79svh - 430px, 112px); }
+  .auth-side { padding: 16px 18px 18px; }
+  .auth-tabs { margin-bottom: 12px; }
+  .auth-form .auth-sub { display: none; }
 }

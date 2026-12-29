@@ -21,10 +21,10 @@ import {
  * Each clip is its own small video; one plays at a time and the next fades in over it as it starts
  * (a few frames), so the joins don't jump. Motion turned down: a still panda, the card just there.
  */
-/** Where the panda shows (and moves): wide windows, motion not turned down */
-const SHOW_MEDIA = '(min-width: 900px) and (prefers-reduced-motion: no-preference)'
+/** Where the panda shows (and moves): wide windows and standing tablets (user 2026-12-26), motion not turned down */
+const SHOW_MEDIA = '(min-width: 900px) and (prefers-reduced-motion: no-preference), (min-width: 600px) and (min-height: 700px) and (prefers-reduced-motion: no-preference)'
 /** Phones (the panda in the header), motion not turned down */
-const PHONE_MEDIA = '(max-width: 899px) and (prefers-reduced-motion: no-preference)'
+const PHONE_MEDIA = '(max-width: 599px) and (prefers-reduced-motion: no-preference), (max-width: 899px) and (max-height: 699px) and (prefers-reduced-motion: no-preference)'
 
 export function PandaStage({ intro }: { intro: boolean }) {
   const ref = useRef<HTMLDivElement>(null)
