@@ -38,6 +38,7 @@
     "@pdf-lib/fontkit": "^1.1.1",
     "canvas-confetti": "^1.9.4",
     "clsx": "^2.1.1",
+    "esbuild": "0.25.12",
     "framer-motion": "^13.0.0",
     "jose": "^6.2.12",
     "lenis": "^1.3.11",
@@ -67,7 +68,6 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "babel-plugin-react-compiler": "^1.0.0",
-    "esbuild": "0.25.12",
     "tailwindcss": "^4.1.8",
     "typescript": "^5.4.0"
   }
