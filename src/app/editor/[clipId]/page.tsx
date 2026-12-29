@@ -42,7 +42,7 @@ export default async function EditorPage({
   const ua = (await headers()).get('user-agent') ?? ''
   // (user 2026-12-26: phones open the FULL editor too, laid out for a phone in globals.css — every tool; the older
   // separate phone editor, EditorShellMobile, is kept but no longer shown. false = back to the old phone editor)
-  const PHONES_GET_FULL_EDITOR = false   // (off until the phone layout is finished — user 2026-12-29)
+  const PHONES_GET_FULL_EDITOR = true   // (ON 2026-12-29, user: "turn it on" — phones get the full editor, laid out for a phone)
   const isMobile = !PHONES_GET_FULL_EDITOR && /Mobi|Android|iPhone|iPad|iPod|IEMobile|Opera Mini/i.test(ua)
 
   const user = await requireUser()
