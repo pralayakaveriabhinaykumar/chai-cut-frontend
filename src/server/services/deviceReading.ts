@@ -238,6 +238,12 @@ export async function keepDeviceReading(userId: string, clipId: string, cast: un
   const old = before?.subedit?.cast
   if (typeof old === 'string' && old !== key && old.startsWith(`subedit/${clipId}/`)) await io.remove(old).catch(() => {})
   console.log(`[subedit] clip ${clipId}: read on the device, ${reading.people.length} people (${people} listed)`)
+  // The trial (SUBEDIT_SHADOW=on, QA): the worker reads the same clip with the server reader and keeps it beside this
+  // one, to be scored against it (backend subedit_job.ts readShadow); nothing the person sees changes, nothing charged
+  if (process.env.SUBEDIT_SHADOW === 'on') {
+    await sql`INSERT INTO jobs (type, payload, status) VALUES ('track_subjects', ${sql.json({ clip_id: clipId, start_ms: Number(clip.start_ms), end_ms: Number(clip.end_ms), shadow_of: key, user_id: userId } as never)}, 'queued')`
+      .catch(e => console.warn('[subedit] shadow reading not queued:', e instanceof Error ? e.message : e))
+  }
   return { people, key }
 }
 
