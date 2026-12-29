@@ -40,7 +40,10 @@ export default async function EditorPage({
   const initialLayout = layoutParam === 'horizontal' ? 'horizontal' : 'vertical'
 
   const ua = (await headers()).get('user-agent') ?? ''
-  const isMobile = /Mobi|Android|iPhone|iPad|iPod|IEMobile|Opera Mini/i.test(ua)
+  // (user 2026-12-26: phones open the FULL editor too, laid out for a phone in globals.css — every tool; the older
+  // separate phone editor, EditorShellMobile, is kept but no longer shown. false = back to the old phone editor)
+  const PHONES_GET_FULL_EDITOR = false   // (off until the phone layout is finished — user 2026-12-29)
+  const isMobile = !PHONES_GET_FULL_EDITOR && /Mobi|Android|iPhone|iPad|iPod|IEMobile|Opera Mini/i.test(ua)
 
   const user = await requireUser()
   if (!user) redirect('/login')

@@ -70,11 +70,11 @@ interface Props {
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
-const LAYOUTS: { id: LayoutType; label: string }[] = [
-  { id: 'vertical', label: 'V' },
-  { id: 'split', label: 'S' },
-  { id: 'trio', label: 'T' },
-  { id: 'horizontal', label: 'H' },
+const LAYOUTS: { id: LayoutType; label: string; name: string }[] = [
+  { id: 'vertical', label: 'V', name: 'Vertical' },
+  { id: 'split', label: 'S', name: 'Split' },
+  { id: 'trio', label: 'T', name: 'Trio' },
+  { id: 'horizontal', label: 'H', name: 'Horizontal' },
 ]
 
 const TABS: { id: MobileTab; icon: string; label: string }[] = [
@@ -787,16 +787,16 @@ export function EditorShellMobile({
 
   // Shared header JSX reused in both orientations
   const headerJSX = (
-    <header style={{ height: 44, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, paddingLeft: 12, paddingRight: 12, background: '#111', borderBottom: '1px solid rgba(255,255,255,0.07)', zIndex: 20 }}>
-      <a href="/dashboard" style={{ width: 36, height: 36, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(255,255,255,0.06)', borderRadius: 10, flexShrink: 0 }}>
+    <header style={{ height: 52, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, paddingLeft: 10, paddingRight: 10, background: '#111', borderBottom: '1px solid rgba(255,255,255,0.07)', zIndex: 20 }}>
+      <a href="/dashboard" aria-label="Back to the dashboard" style={{ width: 40, height: 40, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(255,255,255,0.06)', borderRadius: 10, flexShrink: 0 }}>
         <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
           <path d="M9 2.5L4.5 7 9 11.5" stroke="rgba(255,255,255,0.7)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/>
         </svg>
       </a>
       <div style={{ display: 'flex', gap: 2, background: 'rgba(0,0,0,0.4)', borderRadius: 10, padding: 3, flexShrink: 0 }}>
         {LAYOUTS.map(l => (
-          <button key={l.id} onClick={() => handleLayoutChange(l.id)}
-            style={{ padding: '4px 8px', borderRadius: 7, fontSize: 11, fontWeight: 600, border: 'none', cursor: 'pointer', background: activeSegment?.layout === l.id ? '#c8ff00' : 'transparent', color: activeSegment?.layout === l.id ? '#000' : 'rgba(255,255,255,0.4)' }}>
+          <button key={l.id} onClick={() => handleLayoutChange(l.id)} aria-label={l.name} title={l.name}
+            style={{ minWidth: 36, height: 34, padding: '0 8px', borderRadius: 7, fontSize: 13, fontWeight: 700, border: 'none', cursor: 'pointer', background: activeSegment?.layout === l.id ? '#c8ff00' : 'transparent', color: activeSegment?.layout === l.id ? '#000' : 'rgba(255,255,255,0.4)' }}>
             {l.label}
           </button>
         ))}
@@ -806,6 +806,13 @@ export function EditorShellMobile({
         {saveState === 'saving' ? '●' : saveState === 'saved' ? '✓ Saved' : saveState === 'error' ? '! Not saved' : saveState === 'retrying' ? 'Offline · retrying' : '·'}
       </span>
       {exportError && <span style={{ fontSize: 10, color: '#f87171', maxWidth: 80, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{exportError}</span>}
+      {/* (user 2026-12-26: Export always in reach at the top — it was the last tab, off the screen's edge) */}
+      <button type="button" className="chai-hdr-export" onClick={() => setActiveTab('export')}
+        style={{ height: 38, padding: '0 14px', borderRadius: 10, border: 'none', cursor: 'pointer', flexShrink: 0, alignItems: 'center', gap: 6,
+          background: activeTab === 'export' ? '#fff' : '#c8ff00', color: '#000', fontSize: 13, fontWeight: 700 }}>
+        <svg width="13" height="13" viewBox="0 0 15 15" fill="none" aria-hidden="true"><path d="M7.5 2v8M4 7l3.5 3.5L11 7M2 13h11" stroke="black" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
+        Export
+      </button>
     </header>
   )
 
@@ -1084,17 +1091,6 @@ export function EditorShellMobile({
 
           {playbackJSX(false)}
 
-          {/* Tab bar */}
-          <div style={{ flexShrink: 0, height: 52, display: 'flex', alignItems: 'stretch', overflowX: 'auto', overflowY: 'hidden', background: '#0d0d0d', borderBottom: '1px solid rgba(255,255,255,0.07)', scrollbarWidth: 'none' }}>
-            {TABS.map(tab => (
-              <button key={tab.id} onClick={() => setActiveTab(tab.id)}
-                style={{ flexShrink: 0, minWidth: 68, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 3, background: 'transparent', border: 'none', cursor: 'pointer', borderBottom: activeTab === tab.id ? '2px solid #c8ff00' : '2px solid transparent', paddingTop: 2 }}>
-                <span style={{ fontSize: 15, lineHeight: 1, color: activeTab === tab.id ? '#c8ff00' : 'rgba(255,255,255,0.4)' }}>{tab.icon}</span>
-                <span style={{ fontSize: 10, fontWeight: 600, color: activeTab === tab.id ? '#fff' : 'rgba(255,255,255,0.35)', letterSpacing: 0.2 }}>{tab.label}</span>
-              </button>
-            ))}
-          </div>
-
           {/* Active tab panels */}
           <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden' }}>
 
@@ -1118,7 +1114,7 @@ export function EditorShellMobile({
                         <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.6)', fontVariantNumeric: 'tabular-nums' }}>{msToLabel(seg.start_ms)} — {msToLabel(seg.end_ms)}</span>
                         <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.3)', textTransform: 'capitalize' }}>{seg.layout}</span>
                         <div style={{ flex: 1 }} />
-                        {segments.length > 1 && <button onClick={e => { e.stopPropagation(); askDeleteSegment(seg.id) }} style={{ width: 28, height: 28, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(239,68,68,0.1)', borderRadius: 7, border: 'none', cursor: 'pointer', color: '#f87171', fontSize: 14 }}>×</button>}
+                        {segments.length > 1 && <button onClick={e => { e.stopPropagation(); askDeleteSegment(seg.id) }} aria-label="Delete this part" style={{ width: 40, height: 40, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(239,68,68,0.1)', borderRadius: 7, border: 'none', cursor: 'pointer', color: '#f87171', fontSize: 14 }}>×</button>}
                       </div>
                     )
                   })}
@@ -1309,14 +1305,32 @@ export function EditorShellMobile({
             )}
 
           </div>
+
+          {/* The tools: a bar at the foot of the screen, within the thumb's reach (user 2026-12-26: "bottom tool bar";
+              Export lives at the top now) */}
+          <nav aria-label="Editing tools" style={{ flexShrink: 0, display: 'flex', alignItems: 'stretch', background: '#111', borderTop: '1px solid rgba(255,255,255,0.08)', paddingBottom: 'env(safe-area-inset-bottom)' }}>
+            {TABS.filter(t => t.id !== 'export').map(tab => {
+              const on = activeTab === tab.id
+              return (
+                <button key={tab.id} type="button" onClick={() => setActiveTab(tab.id)} aria-pressed={on}
+                  style={{ flex: '1 1 0', minWidth: 0, height: 58, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, background: 'transparent', border: 'none', cursor: 'pointer', position: 'relative' }}>
+                  {on && <span aria-hidden="true" style={{ position: 'absolute', top: 0, left: '22%', right: '22%', height: 2, borderRadius: 2, background: '#c8ff00' }} />}
+                  <span style={{ fontSize: 17, lineHeight: 1, color: on ? '#c8ff00' : 'rgba(255,255,255,0.5)' }}>{tab.icon}</span>
+                  <span style={{ fontSize: 10.5, fontWeight: 650, color: on ? '#fff' : 'rgba(255,255,255,0.45)', whiteSpace: 'nowrap' }}>{tab.label}</span>
+                </button>
+              )
+            })}
+          </nav>
         </div>
 
       <style>{`
         .chai-landscape { display: none; }
         .chai-portrait  { display: flex; }
+        .chai-hdr-export { display: inline-flex; }
         @media (orientation: landscape) {
           .chai-landscape { display: flex; }
           .chai-portrait  { display: none; }
+          .chai-hdr-export { display: none; }
         }
         @keyframes spin { to { transform: rotate(360deg); } }
       `}</style>

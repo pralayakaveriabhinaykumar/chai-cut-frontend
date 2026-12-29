@@ -4859,6 +4859,14 @@ html.lenis, html.lenis body { height: auto; }
 @media (max-width: 480px) {
   .lp-root .lp-nav .nav-login { display: inline-flex; }
 }
+/* the typing line keeps its finished height from the start (an invisible copy under it), so the buttons below sit
+   in place instead of dropping when the words wrap to line 2 (user 2026-12-18). Desktop: the copy is hidden. */
+.lp-root .hero-lead .lead-ghost { display: none; }
+@media (max-width: 960px) {
+  .lp-root .hero-lead { display: grid; }
+  .lp-root .hero-lead .lead-ghost { display: block; visibility: hidden; }
+  .lp-root .hero-lead :is(.lead-ghost, .lead-live) { grid-area: 1 / 1; }
+}
 /* short phone screens (the browser's bars showing): a little less room around the video, so the buttons still end
    inside the first screen */
 @media (max-width: 960px) and (max-height: 720px) {
@@ -4882,7 +4890,7 @@ html.lenis, html.lenis body { height: auto; }
 .lp-root.lp-sections #faq          { --c: #ac8e68; }
 .lp-root.lp-sections .cta-section  { --c: #ffffff; }
 .lp-root.lp-sections .lp-footer    { --c: #8e8e93; }
-.lp-root.lp-sections :is(.lp-nav, #process, #features, #trends, #proof, #pricing, #faq, .cta-section, .lp-footer) {
+.lp-root.lp-sections :is(.lp-nav, .hero, #problem, #intro, #process, #features, #trends, #proof, #pricing, #faq, .cta-section, .lp-footer) {
   outline: 3px solid var(--c); outline-offset: -3px;
 }
 .lp-root .lp-guide-pill {
@@ -4910,6 +4918,44 @@ html.lenis, html.lenis body { height: auto; }
   .lp-root .nav-menu .nav-menu-cta:hover, .lp-root .nav-menu .nav-menu-cta:focus-visible { background: var(--btn-bg); opacity: .9; }
   .lp-root .nav-menu .nav-menu-cta:active { transform: scale(.98); }
 }
+
+/* ── Tablets: the bar (user 2026-12-18) ── 600–960 wide get the phone layout, but the bar has room: logo · Sign in ·
+   Get Started · ☰ (Get Started back, as on desktop), and the ☰ menu is a small card under the ☰ button, not a
+   full-width panel (Get Started is in the bar, so it is left out of the card). Phones (<600) unchanged. */
+@media (min-width: 600px) and (max-width: 960px) {
+  .lp-root .lp-nav .btn-nav-primary { display: inline-flex; height: 42px; padding: 0 20px; }
+  .lp-root .nav-menu {
+    left: auto; right: 20px; width: 300px; margin-top: 6px;
+    transform-origin: top right; animation: nav-card-in .18s ease-out;
+  }
+  .lp-root .nav-menu .nav-menu-cta { display: none; }
+}
+/* ── Tablets: 1 · Hero (user 2026-12-18) ── same order as phones, sized for the wider screen: the headline ~1.5×,
+   the editor video wider, the line and buttons a step up; the gaps above and below shrink on their own.
+   (min-height 700: a phone turned sideways, ~890 × 410, keeps the phone sizes) */
+@media (min-width: 600px) and (max-width: 960px) and (min-height: 700px) {
+  .lp-root .hero-headline { font-size: 84px; }
+  .lp-root .hero-visual { padding: 36px 0; }
+  .lp-root .hero-visual .hl-fit.he-fit { max-width: 720px; }
+  .lp-root .hero-lead { font-size: 22px; }
+  .lp-root .hero-ctas { margin-top: 48px; gap: 14px; }
+}
+/* ── Phones + tablets: the bar's buttons 44px tall, the comfortable size for a finger (user 2026-12-23; they were
+   40–42). The logo's tap area grows to 44 too (its look doesn't change). Sideways tablets: the range used for them
+   elsewhere (961–1279 wide, ≤860 tall); laptops from 1280 wide are untouched. */
+@media (max-width: 960px) {
+  .lp-root .lp-nav .logo { min-height: 44px; }
+  .lp-root .lp-nav .nav-login { min-height: 44px; box-sizing: border-box; --fill-r: 22px; }
+  .lp-root .nav-menu-btn { width: 44px; height: 44px; }
+  .lp-root .lp-nav .btn-nav-primary { height: 44px; }
+}
+@media (min-width: 961px) and (max-width: 1279px) and (max-height: 860px) {
+  .lp-root .lp-nav .logo { min-height: 44px; }
+  .lp-root .lp-nav .nav-right .nav-login-text { min-height: 44px; box-sizing: border-box; }
+  .lp-root .lp-nav .btn-nav-primary { min-height: 44px; box-sizing: border-box; display: inline-flex; align-items: center; }
+}
+@keyframes nav-card-in { from { opacity: 0; transform: translateY(-6px) scale(.97); } }
+@media (prefers-reduced-motion: reduce) { .lp-root .nav-menu { animation: none; } }
 
 /* ── Phones: 2 · The Problem in one screen (user 2026-11-28) ─────────────────────────────────────────────────────
    Phones read it as: the label, the headline, the time card and the closing question — the three numbered steps
@@ -5561,3 +5607,565 @@ html.lenis, html.lenis body { height: auto; }
             mask-composite: intersect;
   }
 }
+
+/* ── Tablets standing: 2 · The Problem (user 2026-12-18) ── one centred column (the phone grid's column shrank to its
+   content, leaving everything on the left), sizes a step up from phones, and the three numbered steps back (phones
+   hide them; a tablet has the room): label · headline · steps · card · question, one screen with the bar. */
+@media (min-width: 600px) and (max-width: 960px) and (min-height: 700px) {
+  .lp-root #problem .section-inner.lx-pb { grid-template-columns: minmax(0, 1fr); padding-inline: 40px; }
+  .lp-root #problem .lx-pb-main { grid-template-columns: minmax(0, 1fr); }
+  .lp-root #problem .lx-pb-eyebrow { font-size: 13.5px; padding: 6px 14px 6px 12px; }
+  .lp-root #problem .lx-pb-title { font-size: clamp(40px, 6vw, 50px); }
+  .lp-root #problem .lx-pb-mask { white-space: nowrap; }
+  .lp-root #problem .lx-pb-body { display: flex; flex-direction: column; align-items: center; gap: clamp(26px, 3.4vh, 44px); }
+  .lp-root #problem .lx-pb-steps { display: flex; width: 100%; max-width: 560px; gap: clamp(14px, 2vh, 22px); }
+  .lp-root #problem .lx-pb-steps li { grid-template-columns: 36px minmax(0, 1fr); gap: 16px; }
+  .lp-root #problem .lx-pb-num { width: 36px; height: 36px; font-size: 12px; }
+  .lp-root #problem .lx-pb-steps p { padding-top: 5px; font-size: 16.5px; line-height: 1.55; }
+  /* the card: wider, the phone's text sizes back up towards the laptop's */
+  .lp-root #problem .lx-pb-card { max-width: 500px; width: 100%; }
+  .lp-root #problem .lx-pb-card .lx-grind { padding: 18px 22px; border-radius: 18px; }
+  .lp-root #problem .lx-pb-card .lx-grind-head { margin-bottom: 10px; font-size: 14px; }
+  .lp-root #problem .lx-pb-card .lx-grind-head em { font-size: 11px; padding: 2px 8px; }
+  .lp-root #problem .lx-grind-legend { margin: -1px 0 12px; font-size: 11.5px; }
+  .lp-root #problem .lx-pb-card .lx-grind-rows { gap: 9px; }
+  .lp-root #problem .lx-pb-card .lx-grind-rows li { font-size: 13.5px; gap: 12px; }
+  .lp-root #problem .lx-pb-card .lx-grind-bar { height: 6px; }
+  .lp-root #problem .lx-pb-card .lx-grind-total { margin-top: 13px; padding-top: 11px; }
+  .lp-root #problem .lx-grind .lx-grind-total span { font-size: 12.5px; }
+  .lp-root #problem .lx-pb-card .lx-grind-total b { font-size: 30px; }
+  .lp-root #problem .lx-grind-total-bar { height: 7px; margin: 8px 0 6px; }
+  .lp-root #problem .lx-grind .lx-grind-total-foot span { font-size: 11.5px; }
+  /* the question: two centred lines */
+  .lp-root #problem .lx-pb-close { font-size: clamp(28px, 4.2vw, 36px); max-width: 620px; margin-inline: auto; }
+}
+
+/* ── Tablets sideways: 2 · The Problem in one screen (user 2026-12-18) ── the laptop design (headline centred, steps
+   beside the card) but all of it — question included — inside one screen with the bar. Only 961–1279 wide and up to
+   860 tall (a tablet on its side, or a laptop window that small); laptops from 1280 wide are untouched. */
+@media (min-width: 961px) and (max-width: 1279px) and (max-height: 860px) {
+  .lp-root #problem .section-inner.lx-pb {
+    min-height: calc(100svh - 60px); box-sizing: border-box; padding: 16px 48px 20px;
+    display: flex; flex-direction: column; justify-content: space-evenly; gap: 0;
+  }
+  .lp-root #problem .lx-pb-main { min-height: 0; padding-top: 0; gap: clamp(22px, 4vh, 36px); }
+  .lp-root #problem .lx-pb-eyebrow { margin-bottom: 12px; }
+  .lp-root #problem .lx-pb-title { font-size: clamp(40px, min(4.4vw, 7vh), 56px); }
+  .lp-root #problem .lx-pb-body { gap: clamp(32px, 4vw, 64px); }
+  .lp-root #problem .lx-pb-steps { gap: clamp(12px, 2.2vh, 20px); }
+  .lp-root #problem .lx-pb-steps p { font-size: 16px; line-height: 1.5; padding-top: 8px; }
+  .lp-root #problem .lx-pb-card { max-width: 410px; }
+  .lp-root #problem .lx-pb-card .lx-grind { padding: 16px 20px; }
+  .lp-root #problem .lx-pb-card .lx-grind-head { margin-bottom: 10px; }
+  .lp-root #problem .lx-pb-card .lx-grind-rows { gap: 8px; }
+  .lp-root #problem .lx-pb-card .lx-grind-total { margin-top: 12px; padding-top: 10px; }
+  .lp-root #problem .lx-pb-card .lx-grind-total b { font-size: 30px; }
+  .lp-root #problem .lx-pb-turn { padding: 0; }
+  .lp-root #problem .lx-pb-close { font-size: clamp(26px, min(2.9vw, 5vh), 36px); }
+}
+
+/* ── Tablets standing: 3 · Introducing Shortcut (user 2026-12-23) ── the phone design (label · headline · panda +
+   feature card · struck-out lines, one screen with the bar), sized up for the wider screen: headline ~48px, the
+   panda + card as one centred group with equal side margins, bigger chips and lines. Phones unchanged. */
+@media (min-width: 600px) and (max-width: 960px) and (min-height: 700px) {
+  .lp-root #intro .section-inner.lx-in { padding-inline: 40px; }
+  .lp-root #intro .lx-in-eyebrow { font-size: 13.5px; padding: 6px 14px 6px 12px; }
+  .lp-root #intro .lx-in-title { font-size: clamp(40px, 6vw, 50px); }
+  .lp-root #intro .lx-in-split {
+    width: 100%; max-width: 700px; margin-inline: auto;
+    grid-template-columns: minmax(0, .8fr) minmax(0, 1.55fr); gap: 26px;
+  }
+  .lp-root #intro .lx-in-panda-cap { font-size: 15px; }
+  .lp-root #intro .lx-in-sc { padding: 14px; border-radius: 20px; }
+  .lp-root #intro .lx-in-sc ul.lx-in-feats { gap: 8px; }
+  .lp-root #intro .lx-in-sc ul.lx-in-feats li { padding: 9px 10px; gap: 8px; font-size: 14px; border-radius: 11px; }
+  .lp-root #intro .lx-in-feats li > svg:first-child { width: 16px; height: 16px; }
+  .lp-root #intro .lx-in-sc ul.lx-in-feats .lx-in-feats-export { padding: 10px 11px; gap: 9px; }
+  .lp-root #intro .lx-in-feats-bar { height: 6px; }
+  .lp-root #intro .lx-in-feats-export b { font-size: 13px; }
+  .lp-root #intro .lx-in-feats-tick { width: 15px; height: 15px; }
+  .lp-root #intro .lx-in-gone { gap: 8px 26px; font-size: 17px; }
+}
+
+/* ── Tablets sideways: 3 · Introducing Shortcut in one screen (user 2026-12-23) ── the laptop design (label, headline,
+   two sentences, struck-out lines, Your part | Shortcut's part) tightened into one screen with the bar: no big room
+   above the label, a slightly smaller headline, compact lists. 961–1279 wide, ≤860 tall; laptops ≥1280 untouched. */
+@media (min-width: 961px) and (max-width: 1279px) and (max-height: 860px) {
+  .lp-root #intro .section-inner.lx-in {
+    min-height: calc(100svh - 60px); box-sizing: border-box; padding: 18px 48px 22px;
+    justify-content: space-evenly; gap: 0;
+  }
+  .lp-root #intro .lx-in-eyebrow { margin-bottom: 10px; }
+  .lp-root #intro .lx-in-title { font-size: clamp(40px, min(4.6vw, 7vh), 56px); }
+  .lp-root #intro .lx-in-lede { gap: 4px; }
+  .lp-root #intro .lx-in-lede-1 { font-size: 16.5px; }
+  .lp-root #intro .lx-in-lede-2 { font-size: 15px; line-height: 1.5; }
+  .lp-root #intro .lx-in-gone { font-size: 14.5px; }
+  .lp-root #intro .lx-in-card { gap: 8px; padding-block: 4px; }
+  .lp-root #intro .lx-in-card h3 { font-size: 19px; }
+  .lp-root #intro .lx-in-card ul { gap: 6px; }
+  .lp-root #intro .lx-in-card li { font-size: 14.5px; }
+  .lp-root #intro .lx-in-you .lx-in-ico { width: 26px; height: 26px; }
+}
+
+/* ── Phones + tablets standing: 4 · How it works as a vertical timeline (user 2026-12-23 chose it) ── one screen with
+   the bar: the label at the top, the headline, the five steps down a rail, the loop line at the foot (equal gaps).
+   Each step = a short clip (number + icon, the desktop's colours, the last one lime) with its title and text beside
+   it. A playhead (knob on the rail + a line across the clip) walks down the rail on the desktop's 10 s loop, so each
+   clip lights as it passes (same 2 s slot per step). Desktop and sideways tablets keep the horizontal track. */
+@media (max-width: 960px) {
+  .lp-root #process .section-inner {
+    min-height: calc(100svh - 60px); box-sizing: border-box; padding: 18px 20px 20px;
+    display: flex; flex-direction: column;
+  }
+  .lp-root #process .section-head { display: contents; }
+  .lp-root #process .section-eyebrow { align-self: center; margin: 0; }
+  .lp-root #process .hiw-title { margin: auto 0 0; font-size: clamp(22px, 6.6vw, 30px); line-height: 1.08; }
+  .lp-root #process .hiw-title > span { display: block; }
+  .lp-root #process .hiw-track {
+    --rail: 22px; --clip: 84px; --cg: 12px;
+    margin: auto 0 0; width: 100%; grid-template-columns: minmax(0, 1fr); grid-auto-rows: 1fr; gap: 12px;
+  }
+  /* the rail, down the left */
+  .lp-root #process .hiw-track::before {
+    content: ""; position: absolute; left: calc(var(--rail) / 2 - 1px); top: 4px; bottom: 4px; width: 2px; border-radius: 2px;
+    background: linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.22) 15%, rgba(255,255,255,.22) 85%, rgba(255,255,255,.06));
+  }
+  .lp-root #process .hiw-step {
+    display: grid; grid-template-columns: var(--rail) var(--clip) minmax(0, 1fr); grid-template-rows: auto auto;
+    column-gap: var(--cg); align-content: center;
+  }
+  .lp-root #process .hiw-seg {
+    grid-column: 2; grid-row: 1 / 3; align-self: center; height: 40px; padding: 0 8px; gap: 6px;
+    border: 0; border-radius: 10px; justify-content: flex-start;
+  }
+  .lp-root #process .hiw-num { padding: 2px 6px; font-size: 12px; }
+  .lp-root #process .hiw-ico { width: 22px; height: 22px; border-radius: 6px; }
+  .lp-root #process .hiw-ico svg { width: 12px; height: 12px; }
+  .lp-root #process .hiw-stem, .lp-root #process .hiw-join { display: none; }
+  .lp-root #process .hiw-step-title { grid-column: 3; grid-row: 1; align-self: end; margin: 0 0 3px; padding: 0; font-size: 16px; }
+  .lp-root #process .hiw-desc { grid-column: 3; grid-row: 2; align-self: start; padding: 0; font-size: 13.5px; line-height: 1.42; }
+  /* the playhead: a knob on the rail and a line across the clips, walking down */
+  .lp-root #process .hiw-head {
+    display: block; top: 0; left: 0; width: calc(var(--rail) + var(--cg) + var(--clip) + 4px); height: 2px; margin: -1px 0 0;
+    animation-name: hiw-play-down;
+  }
+  .lp-root #process .hiw-head::before { top: -6px; left: calc(var(--rail) / 2 - 7px); }
+  .lp-root #process .lx-loop { margin: auto 0; font-size: 14px; }
+}
+@keyframes hiw-play-down { from { top: 0%; } to { top: 100%; } }
+@media (max-width: 960px) and (prefers-reduced-motion: reduce) { .lp-root #process .hiw-head { display: none; } }
+/* short phone screens: a little tighter */
+@media (max-width: 960px) and (max-height: 700px) {
+  .lp-root #process .section-inner { padding-block: 14px; }
+  .lp-root #process .hiw-track { gap: 8px; }
+  .lp-root #process .hiw-desc { font-size: 13px; line-height: 1.35; }
+}
+/* tablets standing: the same timeline, bigger and centred */
+@media (min-width: 600px) and (max-width: 960px) and (min-height: 700px) {
+  .lp-root #process .section-inner { padding-inline: 40px; }
+  .lp-root #process .section-eyebrow { font-size: 13.5px; padding: 6px 14px 6px 12px; }
+  .lp-root #process .hiw-title { font-size: clamp(40px, 6vw, 50px); }
+  .lp-root #process .hiw-track { --rail: 28px; --clip: 118px; --cg: 20px; max-width: 640px; margin-inline: auto; gap: 18px; }
+  .lp-root #process .hiw-seg { height: 52px; padding: 0 11px; gap: 9px; border-radius: 12px; }
+  .lp-root #process .hiw-num { padding: 3px 8px; font-size: 14px; }
+  .lp-root #process .hiw-ico { width: 28px; height: 28px; border-radius: 7px; }
+  .lp-root #process .hiw-ico svg { width: 15px; height: 15px; }
+  .lp-root #process .hiw-step-title { font-size: 21px; margin-bottom: 4px; }
+  .lp-root #process .hiw-desc { font-size: 16px; line-height: 1.5; }
+  .lp-root #process .lx-loop { font-size: 16px; }
+}
+/* (user 2026-12-23) phones: the explanation under each step is left out — the clip + the step's title only, a size
+   bigger; tablets keep the text */
+@media (max-width: 599px) {
+  .lp-root #process .hiw-desc { display: none; }
+  .lp-root #process .hiw-step-title { grid-row: 1 / 3; align-self: center; margin: 0; font-size: 18px; }
+  .lp-root #process .hiw-seg { height: 46px; padding: 0 10px; gap: 8px; }
+  .lp-root #process .hiw-num { font-size: 13px; }
+  .lp-root #process .hiw-ico { width: 26px; height: 26px; }
+  .lp-root #process .hiw-ico svg { width: 14px; height: 14px; }
+  .lp-root #process .hiw-track { --clip: 96px; --cg: 14px; gap: 14px; }
+}
+@media (max-width: 380px) {
+  .lp-root #process .hiw-step-title { font-size: 16.5px; }
+  .lp-root #process .lx-loop { font-size: 13px; text-align: center; }
+}
+/* (user 2026-12-23) tablets standing: the clips a bit longer — there's room */
+@media (min-width: 600px) and (max-width: 960px) and (min-height: 700px) {
+  .lp-root #process .hiw-track { --clip: 170px; max-width: 700px; }
+}
+
+/* ── 5 · Features carousel with pictures (user 2026-12-23: "add the pictures") ── each card = the feature's animated
+   scene (feature-stage-art.tsx, the laptop showcase's own) on top, then tag, title and line. Sizes by screen below;
+   only the card in front animates. Used wherever the carousel shows (phones, tablets, laptops without the showcase). */
+.lp-root .cc-card-art {
+  --cc-w: 380px; --cc-art: 214px; --cc-h: 352px;
+  width: var(--cc-w); height: var(--cc-h); margin: calc(var(--cc-h) / -2) 0 0 calc(var(--cc-w) / -2); padding: 0; gap: 0;
+}
+.lp-root .cc-track-art { height: calc(var(--cc-track-h, 352px) + 120px); }
+.lp-root .cc-card-art .cc-art { flex: none; width: calc(100% - 16px); height: var(--cc-art); margin: 8px 8px 0; border-radius: 12px; }
+.lp-root .cc-card-art .cc-meta { padding: 12px 16px 0; }
+.lp-root .cc-card-art .cc-text { padding: 8px 16px 14px; }
+.lp-root .cc-card-art:not([aria-current="true"]) .cc-art *, .lp-root .cc-card-art:not([aria-current="true"]) .cc-art *::before,
+.lp-root .cc-card-art:not([aria-current="true"]) .cc-art *::after { animation-play-state: paused !important; }
+/* phones + tablets standing: the section is one screen with the bar — label at the top, then equal gaps */
+@media (max-width: 960px) {
+  .lp-root #features .section-inner {
+    min-height: calc(100svh - 60px); box-sizing: border-box; padding: 18px 20px 20px; display: flex; flex-direction: column;
+  }
+  .lp-root #features .section-head { display: contents; }
+  .lp-root #features .section-eyebrow { align-self: center; margin: 0; }
+  .lp-root #features .two-line-title { margin: auto 0 0; font-size: clamp(22px, 6.6vw, 30px); line-height: 1.08; }
+  .lp-root #features .two-line-title > span { display: block; white-space: nowrap; }
+  .lp-root #features [data-fit] { margin: auto 0; }
+  .lp-root #features .cc-card-art { --cc-w: min(300px, 78vw); --cc-art: 168px; --cc-h: 318px; }
+  .lp-root #features .cc-track-art { --cc-track-h: 318px; height: calc(var(--cc-track-h) - 20px); }
+  /* dots + arrows: 44px to tap (the dots look the same — the tap area is invisible padding) */
+  .lp-root #features [aria-roledescription="carousel"] > div:last-child > button { width: 44px; height: 44px; }
+  .lp-root #features [aria-roledescription="carousel"] > div:last-child > div { gap: 0; }
+  .lp-root #features [aria-roledescription="carousel"] > div:last-child > div > button {
+    position: relative; background-clip: content-box; padding: 19px 7px; box-sizing: content-box;
+  }
+}
+@media (max-width: 960px) and (max-height: 700px) {
+  .lp-root #features .section-inner { padding-block: 14px; }
+  .lp-root #features .cc-card-art { --cc-art: 140px; --cc-h: 286px; }
+  .lp-root #features .cc-track-art { --cc-track-h: 286px; }
+}
+@media (min-width: 600px) and (max-width: 960px) and (min-height: 700px) {
+  .lp-root #features .section-inner { padding-inline: 40px; }
+  .lp-root #features .section-eyebrow { font-size: 13.5px; padding: 6px 14px 6px 12px; }
+  .lp-root #features .two-line-title { font-size: clamp(40px, 6vw, 50px); }
+  .lp-root #features .cc-card-art { --cc-w: 430px; --cc-art: 250px; --cc-h: 400px; }
+  .lp-root #features .cc-track-art { --cc-track-h: 400px; height: calc(var(--cc-track-h) + 130px); }
+  .lp-root #features .cc-card-art h3 { font-size: 20px !important; }
+  .lp-root #features .cc-card-art p { font-size: 15px !important; }
+}
+/* sideways tablets: a little smaller, so the whole section is one screen */
+@media (min-width: 961px) and (max-width: 1279px) and (max-height: 860px) {
+  .lp-root #features .cc-card-art { --cc-w: 360px; --cc-art: 190px; --cc-h: 324px; }
+  .lp-root #features .cc-track-art { --cc-track-h: 324px; height: calc(var(--cc-track-h) + 110px); }
+}
+@media (min-width: 961px) and (max-width: 1279px) and (max-height: 860px) {
+  .lp-root #features:not(.fs-wrap) .section-inner {
+    min-height: calc(100svh - 60px); box-sizing: border-box; padding: 16px 48px 18px; display: flex; flex-direction: column; justify-content: space-evenly;
+  }
+  .lp-root #features:not(.fs-wrap) .section-head { margin: 0; }
+  .lp-root #features:not(.fs-wrap) .two-line-title { font-size: clamp(40px, min(4.4vw, 7vh), 56px); }
+  .lp-root #features:not(.fs-wrap) [data-fit] { margin: 0; }
+}
+/* (the arc lifts the front card ~100px: the track leaves that room above it, so the card never rides over the
+   headline; the cards a size smaller so it all stays one screen) */
+@media (min-width: 961px) and (max-width: 1279px) and (max-height: 860px) {
+  .lp-root #features .cc-card-art { --cc-w: 340px; --cc-art: 172px; --cc-h: 300px; }
+  .lp-root #features .cc-track-art { --cc-track-h: 300px; height: calc(var(--cc-track-h) + 200px); }
+}
+@media (min-width: 961px) and (max-width: 1279px) and (max-height: 860px) {
+  .lp-root #features:not(.fs-wrap) .section-inner { padding-block: 12px; }
+}
+/* (the dots' tap area 44 wide too; narrow phones a little less so the row fits) */
+@media (max-width: 960px) {
+  .lp-root #features [aria-roledescription="carousel"] > div:last-child > div > button { padding: 19px; }
+}
+@media (max-width: 380px) {
+  .lp-root #features [aria-roledescription="carousel"] > div:last-child > div > button { padding: 19px 12px; }
+}
+
+/* ── 6 · Why Shortcut? on phones + tablets (user 2026-12-23) ── one screen with the bar: label at the top, then the
+   headline, the three cards and "Built for speed. Made for control." with equal gaps. Phones (user chose "bars only,
+   Shortcut keeps its line"): Traditional Editing and AI Clipping Tools show their name + the two bars — the bars tell
+   it — and Shortcut's lime card keeps its sentence. Tablets keep every sentence. The pieces fade in place (no slide),
+   so the last line at the foot shows while you're in the section. */
+@media (max-width: 960px) {
+  .lp-root #trends .lx-why {
+    min-height: calc(100svh - 60px); box-sizing: border-box; padding: 18px 20px 20px; gap: 0; justify-content: flex-start;
+  }
+  .lp-root #trends .lx-why-head { display: contents; }
+  .lp-root #trends .lx-why-eyebrow { margin: 0; }
+  .lp-root #trends .lx-why-title { margin-top: auto; font-size: clamp(22px, 6.6vw, 30px); line-height: 1.08; }
+  .lp-root #trends .lx-why-cols { margin-top: auto; gap: 12px; }
+  .lp-root #trends .lx-why-close { margin-block: auto; font-size: clamp(20px, 5.8vw, 24px); }
+  .lp-root #trends .lx-why [data-anim] { transform: none; }
+}
+@media (max-width: 599px) {
+  .lp-root #trends .lx-why-col { gap: 12px; padding: 14px 16px 16px; border-radius: 16px; }
+  .lp-root #trends .lx-why-col:not(.lx-why-sc) .lx-why-line { display: none; }
+  .lp-root #trends .lx-why-col:not(.lx-why-sc) .lx-why-meters { padding-top: 0; border-top: 0; }
+  .lp-root #trends .lx-why-top { min-height: 24px; }
+  .lp-root #trends .lx-why-tag { font-size: 15px; }
+  .lp-root #trends .lx-why-line { font-size: 14.5px; line-height: 1.45; }
+  .lp-root #trends .lx-why-meters { gap: 8px; padding-top: 12px; }
+}
+@media (max-width: 960px) and (max-height: 700px) {
+  .lp-root #trends .lx-why { padding-block: 14px; }
+  .lp-root #trends .lx-why-cols { gap: 8px; }
+  .lp-root #trends .lx-why-col { padding: 11px 14px 13px; gap: 10px; }
+}
+@media (min-width: 600px) and (max-width: 960px) and (min-height: 700px) {
+  .lp-root #trends .lx-why { padding-inline: 40px; }
+  .lp-root #trends .lx-why-title { font-size: clamp(40px, 6vw, 50px); }
+  .lp-root #trends .lx-why-title .lx-why-em { display: block; }
+  .lp-root #trends .lx-why-cols { max-width: 640px; gap: 16px; }
+  .lp-root #trends .lx-why-close { font-size: clamp(28px, 4.2vw, 36px); }
+}
+/* sideways tablets: one screen with the bar, pieces spread evenly */
+@media (min-width: 961px) and (max-width: 1279px) and (max-height: 860px) {
+  .lp-root #trends .lx-why { min-height: calc(100svh - 60px); box-sizing: border-box; padding-block: 16px; justify-content: space-evenly; gap: 0; }
+}
+
+/* ── 7 · Who is it for? on phones + tablets (user 2026-12-23: 2-column grid, "icon + name + short line") ── one screen
+   with the bar: label at the top, the headline, the six cards in 3 rows of 2 (icon beside the name, the line under
+   them), equal gaps. Tablets: the same grid, roomier. Pieces fade in place. */
+@media (max-width: 960px) {
+  .lp-root #proof .lx-who {
+    min-height: calc(100svh - 60px); box-sizing: border-box; padding: 18px 16px 20px; gap: 0; justify-content: flex-start;
+  }
+  .lp-root #proof .lx-who-head { display: contents; }
+  .lp-root #proof .lx-why-eyebrow { margin: 0; }
+  .lp-root #proof .lx-who-title { margin-block: auto; font-size: clamp(22px, 6.6vw, 30px); line-height: 1.08; }
+  .lp-root #proof .lx-who-grid { margin-bottom: auto; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .lp-root #proof .lx-who-card {
+    display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 9px; row-gap: 7px;
+    padding: 13px 13px 14px; border-radius: 16px;
+  }
+  .lp-root #proof .lx-who-ico { width: 30px; height: 30px; margin: 0; border-radius: 9px; }
+  .lp-root #proof .lx-who-ico svg { width: 15px; height: 15px; }
+  .lp-root #proof .lx-who-card h3 { font-size: 14.5px; line-height: 1.2; }
+  .lp-root #proof .lx-who-card p { grid-column: 1 / -1; font-size: 13px; line-height: 1.42; }
+  .lp-root #proof .lx-who [data-anim] { transform: none; }
+}
+@media (max-width: 960px) and (max-height: 700px) {
+  .lp-root #proof .lx-who { padding-block: 14px; }
+  .lp-root #proof .lx-who-grid { gap: 8px; }
+  .lp-root #proof .lx-who-card { padding: 10px 11px 11px; row-gap: 5px; }
+  .lp-root #proof .lx-who-card p { font-size: 12.5px; line-height: 1.35; }
+}
+@media (min-width: 600px) and (max-width: 960px) and (min-height: 700px) {
+  .lp-root #proof .lx-who { padding-inline: 40px; }
+  .lp-root #proof .lx-who-title { font-size: clamp(40px, 6vw, 50px); }
+  .lp-root #proof .lx-who-title > span { white-space: nowrap; }
+  .lp-root #proof .lx-who-grid { max-width: 680px; gap: 16px; }
+  .lp-root #proof .lx-who-card { column-gap: 12px; row-gap: 10px; padding: 20px 20px 22px; border-radius: 20px; }
+  .lp-root #proof .lx-who-ico { width: 40px; height: 40px; border-radius: 11px; }
+  .lp-root #proof .lx-who-ico svg { width: 19px; height: 19px; }
+  .lp-root #proof .lx-who-card h3 { font-size: 19px; }
+  .lp-root #proof .lx-who-card p { font-size: 15.5px; line-height: 1.5; }
+}
+/* sideways tablets: one screen with the bar, pieces spread evenly */
+@media (min-width: 961px) and (max-width: 1279px) and (max-height: 860px) {
+  .lp-root #proof .lx-who { min-height: calc(100svh - 60px); box-sizing: border-box; padding-block: 16px; justify-content: space-evenly; gap: 0; }
+}
+
+/* ── 8 · Pricing on phones + tablets (user 2026-12-23 chose "plan tabs") ──
+   Phones: a switch (Trial · Starter · Pro · Agency, Pro first) and one plan card at a time. Phones + tablets + sideways
+   tablets: each card lists its 5 key features; "See all features" opens the rest (the not-included lines too).
+   Tablets standing: all four cards, 2 × 2. Sideways tablets: all four in a row. Each is one screen with the bar
+   until a card is opened. Laptops (≥1280) unchanged: no switch, full lists. */
+.lp-root .pp-tabs, .lp-root .pp-all { display: none; }
+@media (max-width: 1279px) {
+  .lp-root #pricing .pp-card:not([data-open]) .pp-more { display: none; }
+  .lp-root #pricing .pp-all {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 44px; margin-top: 4px;
+    font-size: 13.5px; font-weight: 650; color: var(--muted); background: none; border: 0; cursor: pointer;
+  }
+  .lp-root #pricing .pp-all:hover { color: var(--text); }
+  .lp-root #pricing .pp-all-chev { width: 16px; height: 16px; transition: transform .25s ease; }
+  .lp-root #pricing .pp-card[data-open] .pp-all-chev { transform: rotate(180deg); }
+  .lp-root #pricing .pp-card .mt-auto.pt-6 { padding-top: 16px; }
+}
+@media (max-width: 960px) {
+  .lp-root #pricing .pp-root {
+    min-height: calc(100svh - 60px); box-sizing: border-box; padding-block: 18px 20px; display: flex; flex-direction: column; justify-content: center;
+  }
+  .lp-root #pricing .pp-root > .relative.z-10 { width: 100%; padding-inline: 20px; display: flex; flex-direction: column; flex: 1; }
+  .lp-root #pricing .lp-label { margin-bottom: 0; }
+  .lp-root #pricing .section-title { margin-top: 14px; font-size: clamp(22px, 6.6vw, 30px); line-height: 1.08; }
+  .lp-root #pricing .section-title + p { margin-top: 10px; font-size: 15px; }
+  .lp-root #pricing .max-w-5xl { margin-bottom: 0; }
+  .lp-root #pricing .lp-plans { margin-top: 16px; }
+  .lp-root #pricing .lp-plans + p { margin-top: 12px; }
+}
+/* phones: the switch + one card */
+@media (max-width: 767px) {
+  .lp-root #pricing .pp-tabs {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin: 16px auto 0; padding: 4px; width: 100%;
+    border-radius: 999px; border: 1px solid var(--border); background: var(--card);
+  }
+  .lp-root #pricing .pp-tab {
+    min-height: 40px; border-radius: 999px; border: 0; background: none; cursor: pointer;
+    font-size: 13.5px; font-weight: 650; color: var(--muted); transition: background .2s ease, color .2s ease;
+  }
+  .lp-root #pricing .pp-tab[aria-selected="true"] { background: var(--btn-bg); color: var(--btn-text); }
+  .lp-root #pricing .pp-tab-pop:not([aria-selected="true"]) { color: var(--logo, #c8ff00); }
+  .lp-root #pricing .lp-plans { margin-top: 12px; }
+  .lp-root #pricing .pp-card:not([data-picked]) { display: none; }
+  .lp-root #pricing .pp-card { padding: 18px 20px 8px; }
+  .lp-root #pricing .pp-card .mt-4 { margin-top: 10px; }
+  .lp-root #pricing .pp-card .mt-5 { margin-top: 12px; }
+  .lp-root #pricing .pp-card ul.mt-5 { margin-top: 12px; }
+  .lp-root #pricing .pp-card ul > li + li { margin-top: 8px; }
+  .lp-root #pricing .section-title + p { font-size: 14px; }
+}
+@media (max-width: 767px) and (max-height: 700px) {
+  .lp-root #pricing .section-title + p { display: none; }
+  .lp-root #pricing .pp-card ul > li + li { margin-top: 6px; }
+  .lp-root #pricing .pp-card .mt-5 > p + p { display: none; }
+}
+/* tablets standing: all four, two by two */
+@media (min-width: 768px) and (max-width: 960px) {
+  .lp-root #pricing .pp-root > .relative.z-10 { padding-inline: 32px; }
+  .lp-root #pricing .lp-plans { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 760px; }
+  .lp-root #pricing .pp-card { padding: 20px 20px 8px; }
+  .lp-root #pricing .pp-card ul > li + li { margin-top: 8px; }
+}
+@media (min-width: 768px) and (max-width: 960px) and (min-height: 700px) {
+  .lp-root #pricing .section-title { font-size: clamp(36px, 5.4vw, 46px); }
+  .lp-root #pricing .section-title + p { font-size: 17px; }
+}
+/* sideways tablets: all four in a row, one screen */
+@media (min-width: 961px) and (max-width: 1279px) and (max-height: 860px) {
+  .lp-root #pricing .pp-root { min-height: calc(100svh - 60px); box-sizing: border-box; padding-block: 14px; display: flex; flex-direction: column; justify-content: center; }
+  .lp-root #pricing .lp-label { margin-bottom: 0; }
+  .lp-root #pricing .section-title { margin-top: 10px; font-size: clamp(32px, min(3.6vw, 6vh), 44px); }
+  .lp-root #pricing .section-title + p { margin-top: 8px; font-size: 16px; }
+  .lp-root #pricing .max-w-5xl { margin-bottom: 0; }
+  .lp-root #pricing .lp-plans { margin-top: 18px; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .lp-root #pricing .pp-card { padding: 16px 16px 6px; }
+  .lp-root #pricing .pp-card .mt-4 { margin-top: 10px; }
+  .lp-root #pricing .pp-card .mt-5 { margin-top: 12px; }
+  .lp-root #pricing .pp-card ul > li + li { margin-top: 7px; }
+  .lp-root #pricing .lp-plans + p { margin-top: 12px; }
+}
+/* (pricing, phones + tablets: the card row fills the width; the small grey line under each card's credits waits
+   behind "See all features" with the rest; tighter cards so the section stays one screen) */
+@media (max-width: 960px) {
+  .lp-root #pricing .lp-plans { width: 100%; }
+  .lp-root #pricing .pp-card:not([data-open]) .mt-5 > p + p { display: none; }
+  .lp-root #pricing .pp-card .text-4xl { font-size: 32px; line-height: 1.1; }
+  .lp-root #pricing .pp-card h3 { font-size: 18px; }
+}
+@media (min-width: 768px) and (max-width: 960px) {
+  .lp-root #pricing .section-title { font-size: clamp(32px, 5vw, 40px); }
+  .lp-root #pricing .pp-card .mt-4 { margin-top: 8px; }
+  .lp-root #pricing .pp-card .mt-5 { margin-top: 10px; }
+  .lp-root #pricing .pp-card ul.mt-5 { margin-top: 12px; }
+  .lp-root #pricing .pp-card ul > li + li { margin-top: 6px; }
+  .lp-root #pricing .pp-card .mt-auto.pt-6 { padding-top: 14px; }
+  .lp-root #pricing .lp-plans { gap: 12px; margin-top: 14px; }
+}
+/* (pricing: the switch + one card up to 767 wide — a 2 × 2 grid is too narrow there; a little less room around
+   everything so the section stays one screen; short screens show the 3 first key features) */
+@media (max-width: 960px) {
+  .lp-root #pricing .pp-root { padding-block: 12px 12px; }
+  .lp-root #pricing .section-title { margin-top: 10px; }
+  .lp-root #pricing .lp-plans + p { margin-top: 8px; }
+}
+@media (max-width: 960px) and (max-height: 700px) {
+  .lp-root #pricing .pp-card:not([data-open]) ul > li:nth-child(n+4) { display: none; }
+  .lp-root #pricing .pp-card:not([data-open]) .mt-1\.5 { display: none; }
+  .lp-root #pricing .pp-tabs { margin-top: 10px; }
+  .lp-root #pricing .lp-plans { margin-top: 8px; }
+}
+
+/* ── 9 · FAQ on phones + tablets (user 2026-12-23) ── one screen with the bar: label at the top, then the headline +
+   line and the six questions with equal gaps (an opened answer makes it longer — the visitor asked for it). */
+@media (max-width: 960px) {
+  .lp-root #faq .faq.section-inner {
+    min-height: calc(100svh - 60px); box-sizing: border-box; padding: 18px 20px 20px; display: flex; flex-direction: column;
+  }
+  .lp-root #faq .section-head { display: contents; }
+  .lp-root #faq .faq-eyebrow { align-self: center; margin: 0; }
+  .lp-root #faq .section-title { margin: auto 0 0; font-size: clamp(26px, 7.6vw, 32px); }
+  .lp-root #faq .section-sub { margin: 8px 0 0; font-size: 14.5px; line-height: 1.45; }
+  .lp-root #faq .faq-body { margin: auto 0; width: 100%; }
+  .lp-root #faq .faq-list { gap: 8px; }
+}
+@media (max-width: 960px) and (max-height: 700px) {
+  .lp-root #faq .faq.section-inner { padding-block: 14px; }
+  .lp-root #faq .faq-q { padding: 11px 14px; font-size: 13.5px; }
+  .lp-root #faq .faq-list { gap: 6px; }
+}
+@media (min-width: 600px) and (max-width: 960px) and (min-height: 700px) {
+  .lp-root #faq .faq.section-inner { padding-inline: 40px; }
+  .lp-root #faq .faq-eyebrow { font-size: 13.5px; padding: 6px 14px 6px 12px; }
+  .lp-root #faq .section-title { font-size: clamp(40px, 6vw, 50px); }
+  .lp-root #faq .section-sub { margin-top: 12px; font-size: 17px; }
+  .lp-root #faq .faq-body { max-width: 680px; margin-inline: auto; }
+  .lp-root #faq .faq-list { gap: 12px; }
+  .lp-root #faq .faq-q { padding: 19px 22px; font-size: 16.5px; }
+}
+/* sideways tablets: one screen with the bar; the rows at full size (the laptop's grow-as-you-scroll would leave the
+   lower rows small when the whole list sits on one screen) */
+@media (min-width: 961px) and (max-width: 1279px) and (max-height: 860px) {
+  .lp-root #faq .faq.section-inner {
+    min-height: calc(100svh - 60px); box-sizing: border-box; padding-block: 16px; display: flex; flex-direction: column; justify-content: space-evenly;
+  }
+  .lp-root #faq .section-head { margin-bottom: 0; }
+  .lp-root #faq .section-title { font-size: clamp(36px, min(4vw, 6.4vh), 52px); }
+  .lp-root #faq .faq-list { gap: 8px; }
+  .lp-root #faq .faq-q { padding-block: 13px; }
+  .lp-root #faq .faq-item { transform: none !important; opacity: 1 !important; }
+}
+@media (max-width: 960px) { .lp-root #faq .section-sub { margin-inline: auto; } }
+
+/* ── 10 · Closing on phones + tablets (user 2026-12-23) ── one screen with the bar: the message in the middle, the
+   language lanes spread over the whole screen (more room between them, so they crowd the words less). Tablets: the
+   headline and lines a size up. Sideways tablets: the laptop's full-screen version, sized to the screen under the
+   bar (it was 100vh — taller than the room below the bar). */
+@media (max-width: 960px) {
+  .lp-root .cta-section {
+    min-height: calc(100svh - 60px); box-sizing: border-box; padding: 28px 20px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+  }
+  .lp-root .cta-section > :not(.lang-marquees) { position: relative; z-index: 2; }
+  .lp-root .cta-section h2.cta-h { font-size: clamp(26px, 7.4vw, 34px); }
+}
+@media (min-width: 600px) and (max-width: 960px) and (min-height: 700px) {
+  .lp-root .cta-section { padding-inline: 40px; }
+  .lp-root .cta-section h2.cta-h { font-size: clamp(44px, 6.6vw, 56px); margin-bottom: 22px; }
+  .lp-root .cta-section p.cta-lines { font-size: 18px; margin-bottom: 40px; }
+}
+@media (min-width: 961px) and (max-width: 1279px) and (max-height: 860px) {
+  .lp-root .cta-section.cta-full { height: calc(100svh - 60px); min-height: 0; padding-top: 0; padding-bottom: 0; }
+  .lp-root .cta-section.cta-full .lang-marquees { top: 0; }
+}
+
+/* ── Footer on phones + tablets (user 2026-12-26) ──
+   Phones: no faded reflection under the social icons; Explore and Contact side by side; the legal links a tidy
+   centred wrap with Delete account among them, the copyright under them — the whole footer within one screen.
+   Tablets standing: the laptop's layout (logo + socials | Explore | Contact), the big SHORTCUT wordmark, the links
+   in a centred row and the copyright under them. Sideways tablets: the laptop footer, with the wordmark also on touch
+   screens (it was hidden on every touch screen, real iPads included). */
+@media (max-width: 599px) {
+  .lp-footer { padding: 36px 20px 24px; }
+  .lp-root .socials { -webkit-box-reflect: none; }
+  .lp-root .footer-brand .socials { margin-bottom: 0; }
+  .lp-root .footer-brand { gap: 10px; }
+  .lp-root .footer-badge { margin-top: 2px; }
+  .lp-root .footer-top { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 26px 16px; padding-bottom: 26px; }
+  .lp-root .footer-top > .footer-brand { grid-column: 1 / -1; }
+  .lp-root .footer-heading { margin-bottom: 12px; }
+  .lp-root .footer-list { gap: 10px; }
+  .lp-root .footer-contact li { gap: 8px; overflow-wrap: anywhere; }
+  .lp-root .footer-bottom { flex-flow: row wrap; justify-content: center; align-items: center; gap: 10px 18px; padding-top: 20px; text-align: center; }
+  .lp-root .footer-links { display: contents; }
+  .lp-root .footer-delete { justify-self: auto; }
+  .lp-root .footer-copy { order: 9; flex: 1 0 100%; margin-top: 6px; font-size: 13px; }
+  .lp-root .footer-links a, .lp-root .footer-delete { display: inline-flex; align-items: center; min-height: 32px; font-size: 13.5px; }
+}
+@media (min-width: 600px) and (max-width: 960px) {
+  .lp-footer { padding: 44px 32px 28px; }
+  .lp-root .footer-top { grid-template-columns: 1.3fr 1fr 1.2fr; gap: 32px; padding-bottom: 40px; }
+  .lp-root .footer-brand .socials { margin-bottom: 0; }
+  .lp-root .footer-badge { margin-top: 38px; }
+  .lp-root .fc { display: block; width: 100%; margin: 0 auto 18px; }
+  .lp-root .footer-bottom { flex-flow: row wrap; justify-content: center; align-items: center; gap: 10px 26px; text-align: center; }
+  .lp-root .footer-links { display: contents; }
+  .lp-root .footer-delete { justify-self: auto; }
+  .lp-root .footer-copy { order: 9; flex: 1 0 100%; margin-top: 4px; font-size: 13.5px; }
+}
+@media (min-width: 961px) and (max-width: 1279px) and (max-height: 860px) {
+  .lp-root .fc { display: block; }
+  .lp-root .footer-copy { font-size: 13px; }
+}
+@media (max-width: 767px) { .lp-root #pricing .pp-tab { min-height: 44px; } }

@@ -467,7 +467,7 @@ export default function DashboardPage() {
               </>
             ) : (
               <>
-                <p>{isEmpty ? 'Upload your first video' : 'Drag and drop a video anywhere on this page'}</p>
+                <p className={isEmpty ? undefined : 'dash-drop-dnd'}>{isEmpty ? 'Upload your first video' : 'Drag and drop a video anywhere on this page'}</p>
                 <p>{UPLOAD_FORMATS_TEXT}{planInfo ? ` · up to ${planInfo.maxFileSizeGb} GB` : ''}{isEmpty ? ' · we’ll transcribe it so you can cut clips' : ''}</p>
               </>
             )}

@@ -23,6 +23,9 @@ export interface CircularCarouselProps {
   autoPlay?: boolean
   autoPlayInterval?: number
   className?: string
+  /** Optional picture for each card (landing Features: the feature's animated scene). With it the cards are sized by
+   *  CSS (.cc-card-art / .cc-track-art in landing.css), the picture sits on top, and the big counter is left out. */
+  renderArt?: (item: CarouselItem) => React.ReactNode
 }
 
 const VISIBLE_COUNT = 5
@@ -33,7 +36,7 @@ const RADIUS_Y = 100
 // neighbours peeking in from the screen edges instead
 const COMPACT_WIDTH = 600
 
-function getItemPosition(index: number, activeIndex: number, total: number, trackWidth: number) {
+function getItemPosition(index: number, activeIndex: number, total: number, trackWidth: number, compactBelow = COMPACT_WIDTH) {
   const offset = index - activeIndex
   const half = Math.floor(VISIBLE_COUNT / 2)
   let adjustedOffset = offset
@@ -41,7 +44,7 @@ function getItemPosition(index: number, activeIndex: number, total: number, trac
   if (offset > half) adjustedOffset = offset - total
   if (offset < -half) adjustedOffset = offset + total
 
-  if (trackWidth < COMPACT_WIDTH) {
+  if (trackWidth < compactBelow) {
     const d = Math.abs(adjustedOffset)
     if (d > 1) return null
     return { x: adjustedOffset * trackWidth * 0.72, y: -30, scale: d ? 0.9 : 1, opacity: 1, dim: d ? 0.45 : 1, zIndex: 2 - d }
@@ -71,6 +74,7 @@ export function CircularCarousel({
   autoPlay = true,
   autoPlayInterval = 4000,
   className,
+  renderArt,
 }: CircularCarouselProps) {
   const reduceMotion = useReducedMotion()
   const [internalIndex, setInternalIndex] = useState(0)
@@ -159,10 +163,13 @@ export function CircularCarousel({
       className={cn('relative flex flex-col items-center justify-center gap-6 outline-none', className)}
     >
       {/* Circular track */}
-      <div ref={trackRef} className="relative h-[310px] w-full max-w-5xl sm:h-[380px]">
+      <div ref={trackRef} className={cn('relative w-full max-w-5xl', renderArt ? 'cc-track-art' : 'h-[310px] sm:h-[380px]')}>
         {items.map((item, i) => {
-          const pos = getItemPosition(i, activeIndex, total, trackWidth)
-            ?? { x: 0, y: trackWidth < COMPACT_WIDTH ? -30 : 0, scale: 0.6, opacity: 0, dim: 0.3, zIndex: 0 }
+          // (with pictures the cards are wider: the arc only from a 900px track — tablets get the front card with its
+          // neighbours peeking in from the edges, like phones)
+          const compactBelow = renderArt ? 900 : COMPACT_WIDTH
+          const pos = getItemPosition(i, activeIndex, total, trackWidth, compactBelow)
+            ?? { x: 0, y: trackWidth < compactBelow ? -30 : 0, scale: 0.6, opacity: 0, dim: 0.3, zIndex: 0 }
           const isActive = i === activeIndex
           const hidden = pos.opacity === 0
 
@@ -180,22 +187,24 @@ export function CircularCarousel({
               tabIndex={hidden ? -1 : undefined}
               style={{ zIndex: pos.zIndex, pointerEvents: hidden ? 'none' : undefined }}
               className={cn(
-                'absolute left-1/2 top-1/2 -ml-[144px] -mt-[106px] flex h-[212px] w-[288px] cursor-pointer flex-col items-start gap-4 overflow-hidden rounded-2xl border p-5 text-left transition-[box-shadow,border-color] duration-300',
+                'absolute left-1/2 top-1/2 flex cursor-pointer flex-col items-start overflow-hidden rounded-2xl border text-left transition-[box-shadow,border-color] duration-300',
+                renderArt ? 'cc-card-art' : '-ml-[144px] -mt-[106px] h-[212px] w-[288px] gap-4 p-5',
                 'bg-[linear-gradient(180deg,var(--card-hover),var(--card))] shadow-[inset_0_1px_0_var(--border)]',
                 isActive
                   ? 'border-[var(--border-strong)] shadow-[0_24px_60px_-12px_rgba(0,0,0,0.6)]'
                   : 'border-[var(--border)] shadow-[0_8px_24px_-4px_rgba(0,0,0,0.35)]',
               )}
             >
-              <div className="flex w-full items-center justify-between">
+              {renderArt && <div className="cc-art fg fs-art fa-host" aria-hidden="true">{renderArt(item)}</div>}
+              <div className={cn('flex w-full items-center justify-between', renderArt && 'cc-meta')}>
                 {item.tag && (
                   <span className="rounded-full bg-[var(--hover)] px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.1em] text-[var(--muted)]">
                     {item.tag}
                   </span>
                 )}
-                {item.icon}
+                {!renderArt && item.icon}
               </div>
-              <div className="w-full">
+              <div className={cn('w-full', renderArt && 'cc-text')}>
                 <h3
                   className={cn(
                     'font-bold leading-tight tracking-[-0.02em] transition-colors duration-300',
@@ -219,8 +228,8 @@ export function CircularCarousel({
           )
         })}
 
-        {/* Center counter */}
-        <motion.div
+        {/* Center counter (not with pictures: the dots show the place) */}
+        {!renderArt && <motion.div
           key={activeItem.id}
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
@@ -232,7 +241,7 @@ export function CircularCarousel({
             {String(activeIndex + 1).padStart(2, '0')}
           </span>
           <span className="mt-1 text-xs text-[var(--dim)]">of {String(total).padStart(2, '0')}</span>
-        </motion.div>
+        </motion.div>}
       </div>
 
       {/* Controls */}

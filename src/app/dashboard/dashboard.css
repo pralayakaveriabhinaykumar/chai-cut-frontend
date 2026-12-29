@@ -939,3 +939,74 @@
     color: #0a0a0a; background: #f4f4f5; box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent), 0 8px 22px -12px color-mix(in srgb, var(--accent) 55%, transparent);
   }
 }
+
+/* ── Phones + tablets (user 2026-12-26: "redesign the dashboard", phones chose "list rows") ──
+   Phones (≤560): the top bar keeps the logo, Brand kits and the profile's round photo (no cut-off name); the search
+   box 16px (an iPhone zooms in on smaller text) and no "/" key hint (no keyboard shortcut on a phone); the upload
+   strip compact (no "drag and drop" line — there's no dragging on a phone); each video a ROW: the picture on the
+   left, its name, date · length and Open clips / Make clips on the right, Rename + Delete at the row's bottom right.
+   A video that failed keeps the big card (its message and buttons need the room). Tablets: bigger tap targets. */
+@media (max-width: 720px), (hover: none) { .dash-search-kbd { display: none; } }
+@media (max-width: 720px) {
+  .dash-input, .dash-input:focus, .dash-input:not(:placeholder-shown) { font-size: 16px; height: 44px; }
+  .dash-sort-btn { min-height: 44px; }
+}
+@media (max-width: 560px) {
+  .dash-nav { height: 58px; }
+  .dash-nav .acct-name { display: none; }
+  .dash-nav .acct-btn { padding: 0 7px; height: 44px; }
+  .dash-nav .dash-brand-link { height: 44px; width: 44px; padding: 0; justify-content: center; }
+  .dash-main { padding: 20px 16px 40px; }
+  .dash-head { margin-bottom: 16px; gap: 12px; }
+  /* the upload strip: the icon and one small line, the button full width under them */
+  .dash-drop:not(.is-empty) { padding: 12px 14px 14px; gap: 10px 12px; }
+  .dash-drop:not(.is-empty) .dash-drop-icon { width: 36px; height: 36px; }
+  .dash-drop-text p.dash-drop-dnd { display: none; }
+  .dash-drop:not(.is-empty) .dash-upload-btn { height: 46px; }
+  /* the videos as rows */
+  .dash-grid { grid-template-columns: 1fr; gap: 10px; }
+  .vcard:not(:has(.vcard-overlay.is-failed)) {
+    display: grid; grid-template-columns: 132px minmax(0, 1fr); align-items: center; column-gap: 12px;
+    --card-pad: 8px; border-radius: 16px;
+  }
+  .vcard:not(:has(.vcard-overlay.is-failed)) .vcard-thumb { grid-column: 1; grid-row: 1; border-radius: 11px; }
+  .vcard:not(:has(.vcard-overlay.is-failed)) .vcard-info {
+    grid-column: 2; grid-row: 1; flex-direction: column; align-items: flex-start; gap: 8px; min-height: 0; padding: 2px 0;
+  }
+  .vcard:not(:has(.vcard-overlay.is-failed)) .vcard-text { width: 100%; padding-right: 2px; }
+  .vcard:not(:has(.vcard-overlay.is-failed)) .vcard-title {
+    font-size: 14.5px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal;
+  }
+  .vcard:not(:has(.vcard-overlay.is-failed)) .vcard-meta { margin-top: 3px; font-size: 12.5px; }
+  .vcard:not(:has(.vcard-overlay.is-failed)) .vcard-open { min-height: 38px; }
+  /* Rename + Delete: at the row's bottom right, beside the button (always shown on touch) */
+  .vcard:not(:has(.vcard-overlay.is-failed)) .vcard-actions {
+    top: auto; bottom: 8px; right: 8px; padding: 0; gap: 4px; background: none; border: 0;
+    -webkit-backdrop-filter: none; backdrop-filter: none; opacity: 1; scale: 1;
+  }
+  .vcard:not(:has(.vcard-overlay.is-failed)) .vcard-action {
+    width: 40px; height: 40px; opacity: 1; scale: 1; color: var(--text-muted);
+    background: var(--hover); border: 1px solid var(--border);
+  }
+  .vcard-overlay { padding: 0 8px; font-size: 11px; gap: 5px; }
+  .vcard:not(:has(.vcard-overlay.is-failed)) .vcard-chip { font-size: 10px; padding: 3px 6px; left: 6px; bottom: 6px; }
+  .vcard.is-ready:hover { transform: none; }
+}
+@media (max-width: 380px) {
+  .vcard:not(:has(.vcard-overlay.is-failed)) { grid-template-columns: 112px minmax(0, 1fr); column-gap: 10px; }
+  .vcard:not(:has(.vcard-overlay.is-failed)) .vcard-action { width: 36px; height: 36px; }
+  :root .vcard:not(:has(.vcard-overlay.is-failed)) .vcard-open.fill-btn-sm { padding: 7px 16px; }
+}
+/* tablets: easier to tap — Rename / Delete and the card's button a size up */
+@media (min-width: 561px) and (max-width: 1279px) and (hover: none), (min-width: 561px) and (max-width: 900px) {
+  .vcard-action { width: 40px; height: 40px; }
+  .vcard-open { min-height: 40px; }
+  .dash-sort-btn, .dash-input { min-height: 44px; }
+}
+/* narrow phones: the search box its own row, Newest and Select under it */
+@media (max-width: 380px) {
+  .dash-tools { flex-wrap: wrap; }
+  .dash-search { flex: 1 0 100%; }
+  .dash-tools > :not(.dash-search) { flex: 1; }
+  .dash-tools .dash-sort-btn { width: 100%; justify-content: center; }
+}

@@ -1875,6 +1875,9 @@ export function EditorShell({
     setTool('text'); toggleOptions(true)
   }
   function togglePreview(open: boolean) { setPreviewOpen(open) }
+  // Phones (user 2026-12-26: the full editor on phones): the video being framed first — the 9:16 preview starts
+  // closed (its Preview button over the video flips to it); laid out in globals.css "Editor on a phone"
+  useEffect(() => { if (window.matchMedia('(max-width: 599px)').matches) setPreviewOpen(false) }, [])
   function toggleOptions(open: boolean) { setOptionsOpen(open) }
 
 

@@ -1,5 +1,7 @@
 'use client'
 
+// (first: crypto.randomUUID on plain-http pages — a phone testing the dev server by IP, older browsers)
+import '@/lib/randomUUIDFallback'
 import { SessionProvider, useSession } from 'next-auth/react'
 import { useRouter, usePathname, useSelectedLayoutSegment } from 'next/navigation'
 import { useEffect } from 'react'
