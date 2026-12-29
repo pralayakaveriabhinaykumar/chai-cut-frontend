@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cleanAiBrolls, withAiBrolls, aiBrollCredits, isAiAlt, AI_LABEL, withAiLabel, hasAiLabel, isAiPicture } from './aiBrolls'
+import { cleanAiBroll, cleanAiBrolls, withAiBrolls, aiBrollCredits, isAiAlt, AI_LABEL, withAiLabel, hasAiLabel, isAiPicture } from './aiBrolls'
 
 const photo = (n: number, credit: string) => ({
   ref: `wikimedia:${n}`, provider: 'wikimedia', kind: 'photo', title: `Charminar ${n}`, preview: '',
@@ -157,4 +157,16 @@ test('a credit\'s licence page; the credits to copy, each once with its licence'
   assert.equal(licenceLink('Ravi Kumar · Unsplash'), null)
   assert.equal(creditsToCopy(['Ravi · CC BY 4.0 · Wikimedia Commons', 'Ravi · CC BY 4.0 · Wikimedia Commons', 'Sita · Unsplash']),
     'Photo: Ravi · CC BY 4.0 · Wikimedia Commons (https://creativecommons.org/licenses/by/4.0/)\nPhoto: Sita · Unsplash')
+})
+
+test('a graphic row (drawn, not picked) is kept with no options; any other row still needs them', () => {
+  const pop = { kind: 'video', start_ms: 4000, end_ms: 6500, said: 'నెలకి 50,000', queries: ['counter'], alts: [], at: 0, source: 'graphic', format: 'pop', shot_kind: 'graphic' }
+  const g = cleanAiBroll(pop)
+  assert.ok(g)
+  assert.equal(g!.format, 'pop')
+  assert.equal(g!.source, 'graphic')
+  assert.deepEqual(g!.alts, [])
+  assert.equal(cleanAiBroll({ ...pop, source: 'ai picture' }), null, 'a picture row with no options is not kept')
+  assert.equal(cleanAiBroll({ ...pop, at: 1 }), null)
+  assert.equal(cleanAiBroll({ ...pop, format: 'giant' })!.format, undefined)
 })

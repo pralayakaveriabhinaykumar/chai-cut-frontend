@@ -24,9 +24,11 @@ export interface AiBrollInfo {
    *  what kind of shot (it decides the source), the options imagined and why this one — where it came from,
    *  and an AI picture's description */
   idea?: string; feeling?: string; why?: string; shot_kind?: string; options?: string[]; subject?: string
-  /** Its size (the worker's lib/aiBrollPlace.ts): full (absent), half (a Split: the shot on top, the speaker below) or attached (a small corner picture, a video overlay) */
-  format?: 'half' | 'attached'
-  source?: 'library video' | 'library photo' | 'ai picture' | 'ai video'; prompt?: string
+  /** Its size (the worker's lib/aiBrollPlace.ts): full (absent), half (a Split: the shot on top, the speaker below), attached
+   *  (a small corner picture, a video overlay) or pop (a graphic over the speaker, lib/aiBrollPops.ts: a see-through overlay) */
+  format?: 'half' | 'attached' | 'pop'
+  /** (graphic: a card drawn from what was said — a full-screen B-roll part or a pop over the speaker; it has no other options) */
+  source?: 'library video' | 'library photo' | 'ai picture' | 'ai video' | 'graphic' | 'upload'; prompt?: string
 }
 
 /**
@@ -87,7 +89,9 @@ export function cleanAiBroll(x: unknown): AiBrollInfo | null {
   if (!b || typeof b !== 'object') return null
   const alts = (Array.isArray(b.alts) ? b.alts : []).slice(0, 24).flatMap(a => cleanAlt(a) ?? [])
   const at = NUM(b.at), start = NUM(b.start_ms), end = NUM(b.end_ms)
-  if (!alts.length || at === null || at < 0 || at >= alts.length || start === null || end === null) return null
+  // (a graphic is drawn, not picked: no candidates to swap to — 2026-12-29, graphics over the speaker)
+  const graphic = b.source === 'graphic' && !alts.length && at === 0
+  if ((!alts.length && !graphic) || at === null || at < 0 || (!graphic && at >= alts.length) || start === null || end === null) return null
   return {
     kind: b.kind === 'photo' ? 'photo' : 'video', start_ms: Math.round(start), end_ms: Math.round(end),
     said: STR(b.said, 400), queries: (Array.isArray(b.queries) ? b.queries : []).flatMap(q => (typeof q === 'string' ? [q.slice(0, 60)] : [])).slice(0, 4),
@@ -97,7 +101,7 @@ export function cleanAiBroll(x: unknown): AiBrollInfo | null {
   }
 }
 
-const SOURCES = ['library video', 'library photo', 'ai picture', 'ai video'] as const
+const SOURCES = ['library video', 'library photo', 'ai picture', 'ai video', 'graphic', 'upload'] as const
 /** An Agentic B-roll's why, made safe (only what is there) */
 function reasons(b: Record<string, unknown>): Partial<AiBrollInfo> {
   const out: Partial<AiBrollInfo> = {}
@@ -108,7 +112,7 @@ function reasons(b: Record<string, unknown>): Partial<AiBrollInfo> {
   const options = (Array.isArray(b.options) ? b.options : []).flatMap(o => (typeof o === 'string' && o.trim() ? [o.trim().slice(0, 200)] : [])).slice(0, 3)
   if (options.length) out.options = options
   if (SOURCES.includes(b.source as never)) out.source = b.source as AiBrollInfo['source']
-  if (b.format === 'half' || b.format === 'attached') out.format = b.format
+  if (b.format === 'half' || b.format === 'attached' || b.format === 'pop') out.format = b.format
   return out
 }
 

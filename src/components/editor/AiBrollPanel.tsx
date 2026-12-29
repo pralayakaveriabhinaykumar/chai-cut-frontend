@@ -198,6 +198,9 @@ export const REMOVE_REASONS = [
 function sourceName(info: AiBrollInfo) {
   // (its size, when not full screen: the worker's lib/aiBrollPlace.ts)
   const size = info.format === 'half' ? ' · half screen' : info.format === 'attached' ? ' · small, in a corner' : ''
+  // (a graphic: a card drawn from what was said — over the speaker, or full screen)
+  if (info.source === 'graphic') return info.format === 'pop' ? 'Graphic · over the speaker' : 'Graphic · full screen'
+  if (info.source === 'upload') return `Your file${size}`
   if (info.source === 'ai video') return `AI video${size}`
   if (info.source === 'ai picture' || isAiAlt(info.alts[info.at])) return `AI picture${size}`
   if (info.source === 'library photo' || info.alts[info.at]?.kind === 'photo') return `${info.alts[info.at]?.provider === 'wikimedia' ? 'Real photo' : 'Stock photo'}${size}`
@@ -221,6 +224,9 @@ function InClipRow({ b, busy, busyLabel, onSeek, onSwap, onRemove, onFindStock, 
   const a = b.info.alts[b.info.at]
   const i = b.info
   const canRemake = !!onRemake && i.shot_kind !== 'named_place' && i.shot_kind !== 'real_moment' && i.shot_kind !== 'graphic' && !!(i.idea || i.said)
+  // (a graphic is changed in the Graphic panel — its words and colours — not swapped for a picture)
+  const isGraphic = i.source === 'graphic'
+  const findStock = isGraphic ? undefined : onFindStock, ownFile = isGraphic ? undefined : onOwn, chatTo = isGraphic ? undefined : onChat
   return (
     <li className="rounded-lg p-2 flex flex-col gap-2" style={{ background: 'rgb(var(--ed-fg) / 0.04)', border: '1px solid rgb(var(--ed-fg) / 0.08)', opacity: b.hidden ? 0.6 : 1 }}>
       <div className="flex gap-2">
@@ -236,7 +242,9 @@ function InClipRow({ b, busy, busyLabel, onSeek, onSwap, onRemove, onFindStock, 
               <b className="font-semibold" style={{ color: 'var(--ed-accent-text)' }}>Shows: </b>{i.idea}{i.feeling ? <span style={muted}> · {i.feeling}</span> : null}
             </span>
           )}
-          <Why said={i.said} queries={i.queries} photo={i.photo} />
+          {isGraphic
+            ? <span className="text-[10.5px] leading-snug" style={muted}>Said: {quote(i.said)} · to change its words or colours, select it and open Graphic</span>
+            : <Why said={i.said} queries={i.queries} photo={i.photo} />}
           {a?.credit && (
             <span className="text-[10px] truncate" style={{ color: 'rgb(var(--ed-fg) / 0.4)' }} title={a.credit}>
               {a.credit}
@@ -283,31 +291,31 @@ function InClipRow({ b, busy, busyLabel, onSeek, onSwap, onRemove, onFindStock, 
           <button type="button" className={btn} style={swapping ? accent : plain} disabled={busy} onClick={() => setSwapping(v => !v)}
             title="Pick another picture found for this moment">Swap</button>
         )}
-        {onFindStock && (
-          <button type="button" className={btn} style={plain} disabled={busy} onClick={() => { setSwapping(true); onFindStock() }}
+        {findStock && (
+          <button type="button" className={btn} style={plain} disabled={busy} onClick={() => { setSwapping(true); findStock() }}
             title="Search our free stock videos and photos for this moment">Find stock</button>
         )}
         {canRemake && (
           <button type="button" className={btn} style={remaking ? accent : plain} disabled={busy} onClick={() => setRemaking(v => !v)}
             title="Make a new AI picture for this moment">Make again</button>
         )}
-        {onOwn && (
+        {ownFile && (
           <>
             <button type="button" className={btn} style={plain} disabled={busy} onClick={() => own.current?.click()}
               title="Put a photo of your own here (for a video of your own, drag it from Media onto the B-roll lane)">Use my own</button>
-            <input ref={own} type="file" accept="image/*" className="hidden" onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onOwn(f) }} />
+            <input ref={own} type="file" accept="image/*" className="hidden" onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) ownFile(f) }} />
           </>
         )}
         <button type="button" className={btn} style={removing ? accent : plain} disabled={busy} onClick={() => setRemoving(v => !v)}>Remove</button>
       </div>
       {/* change it by typing ("at night", "a real photo", "a counter of ₹2 lakh"): the answer shows below */}
-      {onChat && (
+      {chatTo && (
         <form className="flex gap-1.5" onSubmit={e => {
           e.preventDefault()
           const m = chat.trim()
           if (!m || busy) return
           setChatReply(null)
-          void onChat(m).then(r => { setChatReply(r); setChat('') })
+          void chatTo(m).then(r => { setChatReply(r); setChat('') })
         }}>
           <input value={chat} onChange={e => setChat(e.target.value)} maxLength={300} placeholder="Change it… e.g. at night, a real photo" aria-label="Change this shot by typing"
             className="flex-1 min-w-0 h-7 px-2 rounded-md text-[11.5px] bg-transparent" style={{ border: '1px solid rgb(var(--ed-fg) / 0.16)', color: 'var(--ed-text)' }} />
