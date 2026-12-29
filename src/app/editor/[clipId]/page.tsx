@@ -247,6 +247,9 @@ export default async function EditorPage({
         const pic = spec[k]
         if (pic && typeof pic === 'object' && pic.r2) spec[k] = { r2: pic.r2, url: await sign(pic.r2) }
       }
+      // (an object sticker's cut-out, Make my clips' graphics over the speaker: data.picture)
+      const dataPic = (spec.data as { picture?: { r2?: string } | null } | undefined)?.picture
+      if (dataPic && typeof dataPic === 'object' && dataPic.r2) spec.data = { ...spec.data, picture: { r2: dataPic.r2, url: await sign(dataPic.r2) } }
       ov = { ...ov, graphic: { ...ov.graphic, spec } }
     }
     if (ov.type === 'image' && ov.storage_path) {

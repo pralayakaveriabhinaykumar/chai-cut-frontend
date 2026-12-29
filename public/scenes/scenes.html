@@ -827,6 +827,40 @@ T.counter = (d, dur) => {
   return t => { pop(c, t, 0, 450, -20); const p = easeOut(prog(t, 150, 1200)); n.textContent = `${d.prefix || ''}${(v * p).toFixed(dec)}${d.suffix || ''}` }
 }
 
+// a thing the speaker names as a cut-out sticker beside them (Make my clips' graphics over the speaker, 29 Dec 2026: "ghee and
+// butter" → a jar of ghee): the picture (a see-through PNG with its white edge, object_cutout.py) with a soft shadow, its word
+// under it on a dark pill; in with a 0.4 s ease-out (no bounce), then a gentle float
+T.object_pop = (d, dur) => {
+  const r = band({ position: d.position || 'top', place: d.place })
+  const col = el('div'); Object.assign(col.style, { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: px(12) })
+  const im = el('img'); Object.assign(im.style, { height: px(Number(d.size) || 400), width: 'auto', maxWidth: px(600), objectFit: 'contain',
+    filter: `drop-shadow(0 ${px(16)} ${px(28)} rgba(0,0,0,0.45))` })
+  if (d.picture) { im.src = d.picture; waits.push(loadImg(d.picture)) }
+  const lab = d.text ? el('div', 'head', d.text) : null
+  if (lab) Object.assign(lab.style, { fontSize: px(54), padding: `${px(8)} ${px(28)}`, borderRadius: px(999), background: 'rgba(12,12,16,0.8)', color: '#FFFFFF', textShadow: 'none' })
+  col.append(im); if (lab) col.append(lab); r.append(col)
+  return t => {
+    const p = prog(t, 0, 400), v = expoOut(p)
+    col.style.opacity = clamp(p * 2.5)
+    col.style.transform = `translateY(${px((1 - v) * 30 + Math.sin(t / 700) * 2)}) scale(${0.85 + 0.15 * v})`
+  }
+}
+
+// how far along: a bar filling to its share, the number over it ("80% done", "step 2 of 5") — beside the speaker
+T.progress = (d, dur) => {
+  const r = band({ position: d.position || 'top', place: d.place })
+  const c = el('div', 'card'); Object.assign(c.style, { width: px(640), padding: `${px(22)} ${px(32)}`, display: 'flex', flexDirection: 'column', gap: px(14) })
+  const top = el('div'); Object.assign(top.style, { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: px(20) })
+  const l = el('div', 'head', d.label || ''); l.style.fontSize = px(46); l.style.textAlign = 'left'
+  const n = el('div', 'head', d.value_text || ''); n.style.fontSize = px(66); n.style.color = 'var(--accent)'
+  top.append(l, n)
+  const track = el('div'); Object.assign(track.style, { height: px(24), borderRadius: px(999), background: 'rgba(255,255,255,0.18)', overflow: 'hidden' })
+  const fill = el('div'); Object.assign(fill.style, { height: '100%', width: '0%', borderRadius: px(999), background: 'var(--accent)' })
+  track.append(fill); c.append(top, track); r.append(c)
+  const v = clamp((Number(d.value) || 0) / 100)
+  return t => { pop(c, t, 0, 400, -20); fill.style.width = `${v * 100 * easeOut(prog(t, 250, 1000))}%` }
+}
+
 // ── family A (reports/Talking head reel layouts.md): cards round a full-screen speaker, 10 Dec 2026 ──────────────
 // CARD-IN: scale 0.92→1, blur 8→0 px, 0.30 s, ease-out (Porter Metrics); the exit is the stage's (0.18–0.22 s)
 function cardIn(e, t, at = 0, dur = 300, dy = 0) {
