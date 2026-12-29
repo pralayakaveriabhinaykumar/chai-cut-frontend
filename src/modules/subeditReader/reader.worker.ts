@@ -81,7 +81,20 @@ async function startHelper(setup: Setup, models: Array<keyof Models>, wasmBinary
   })
   w.postMessage({ type: 'init', manifest: setup.manifest, base: setup.base, wasm: setup.wasm, models, wasmBinary })
   if (!(await ready)) { w.terminate(); return null }
+  // A helper that stops later (out of memory, a crash): everything it was asked fails, and so does anything asked
+  // after: the reading stops with a reason instead of waiting forever
+  let dead: string | null = null
+  const stop = (why: string) => {
+    if (dead) return
+    dead = why
+    for (const x of waiting.values()) x.fail(new Error(why))
+    waiting.clear()
+    w.terminate()
+  }
+  w.onerror = e => { e.preventDefault?.(); stop(`a reader helper stopped${e.message ? `: ${e.message}` : ''}`) }
+  w.onmessageerror = () => stop('a reader helper sent an unreadable answer')
   return (op, args) => new Promise((ok, fail) => {
+    if (dead) { fail(new Error(dead)); return }
     const id = next++
     waiting.set(id, { ok, fail })
     w.postMessage({ type: 'run', id, op, args })

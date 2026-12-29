@@ -187,28 +187,30 @@ async function* bytesOf(src: Source, samples: Sample[], chunk = 8 << 20): AsyncG
   }
 }
 
+/** A decoder that takes no step for this long has stopped: the reading fails with a reason, never waits forever */
+const STUCK_MS = 30_000
+
 /** Every decoded frame of [startMs, endMs] (source ms), in time order, as I420 planes */
 export async function* videoFrames(movie: Movie, src: Source, startMs: number, endMs: number, signal?: AbortSignal): AsyncGenerator<{ tMs: number; yuv: Yuv420 }> {
   const t = movie.video
-  // Decoded frames waiting to be copied out (kept open until then: a VideoFrame's copy is asynchronous)
-  const out: VideoFrame[] = []
+  // Each decoded frame is copied out and closed as soon as it comes. A hardware decoder has only a few picture
+  // buffers: frames held open starve it, and its flush then never ends (seen on 1080×1920 copies: the reading
+  // stopped at the end of its last pass)
+  const out: Array<{ ts: number; tMs: number; yuv: Promise<Yuv420> }> = []
   let failed: unknown = null
   const dec = new VideoDecoder({
     output: frame => {
-      const tMs = (frame.timestamp ?? 0) / 1000
-      if (tMs >= startMs - 0.5 && tMs <= endMs + 0.5) out.push(frame)
-      else frame.close()
+      const ts = frame.timestamp ?? 0, tMs = ts / 1000
+      if (tMs >= startMs - 0.5 && tMs <= endMs + 0.5) {
+        const yuv = planes(frame, movie.matrix).finally(() => frame.close())
+        yuv.catch(() => {})              // (a failed copy is raised where the frame is taken)
+        out.push({ ts, tMs, yuv })
+      } else frame.close()
     },
     error: e => { failed = e },
   })
-  const take = async (f: VideoFrame) => {
-    try {
-      return { tMs: (f.timestamp ?? 0) / 1000, yuv: await planes(f, movie.matrix) }
-    } finally {
-      f.close()
-    }
-  }
-  const byTime = (a: VideoFrame, b: VideoFrame) => (a.timestamp ?? 0) - (b.timestamp ?? 0)
+  const take = async (f: (typeof out)[number]) => ({ tMs: f.tMs, yuv: await f.yuv })
+  const byTime = (a: { ts: number }, b: { ts: number }) => a.ts - b.ts
   dec.configure({ codec: t.codec, description: t.description, codedWidth: movie.width, codedHeight: movie.height, optimizeForLatency: false } as VideoDecoderConfig)
   try {
     for await (const { s, data } of bytesOf(src, samplesFor(t, startMs, endMs))) {
@@ -216,17 +218,24 @@ export async function* videoFrames(movie: Movie, src: Source, startMs: number, e
       if (failed) throw failed
       dec.decode(new EncodedVideoChunk({ type: s.sync ? 'key' : 'delta', timestamp: Math.round(toMs(t, s.cts) * 1000), duration: Math.round((s.duration * 1e6) / t.timescale), data }))
       // Keep a few frames' worth in flight (each frame held is a few MB)
-      while (dec.decodeQueueSize > 8) await new Promise(r => setTimeout(r, 1))
+      const w0 = performance.now()
+      while (dec.decodeQueueSize > 8) {
+        await new Promise(r => setTimeout(r, 1))
+        if (failed) throw failed
+        if (performance.now() - w0 > STUCK_MS) throw new Error('the video decoder stopped')
+      }
       // Hand frames on in time order once nothing earlier can still come (no B-frames in the copy: -bf 0)
       out.sort(byTime)
       while (out.length > 2) yield await take(out.shift()!)
     }
-    await dec.flush()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([dec.flush(), new Promise((_, no) => { timer = setTimeout(() => no(new Error('the video decoder stopped')), STUCK_MS) })])
+      .finally(() => clearTimeout(timer))
     if (failed) throw failed
     out.sort(byTime)
     while (out.length) yield await take(out.shift()!)
   } finally {
-    for (const f of out.splice(0)) f.close()
+    out.length = 0                       // (each closes its own frame once copied)
     if (dec.state !== 'closed') dec.close()
   }
 }
