@@ -33,6 +33,41 @@ export function urlSource(url: string, size: number, fetchFn: typeof fetch = fet
   }
 }
 
+/**
+ * A source read in large aligned chunks, kept (least recently used first out, up to `maxBytes`): the editing copy
+ * interleaves sound and picture, so reading only the samples needed meant hundreds of small requests per pass,
+ * each a round trip to storage (a 40 s clip: 246 s for the sound alone from India, 2026-12-29). The sound, the
+ * main pass and the lips pass all read the same stretch: one download serves them all.
+ */
+export function chunkedSource(src: Source, chunk = 4 << 20, maxBytes = 256 << 20): Source {
+  const kept = new Map<number, Promise<Uint8Array>>()
+  const get = (k: number): Promise<Uint8Array> => {
+    let p = kept.get(k)
+    if (p) { kept.delete(k); kept.set(k, p); return p }
+    p = src.read(k * chunk, Math.min(src.size, (k + 1) * chunk))
+    p.catch(() => kept.delete(k))
+    kept.set(k, p)
+    while (kept.size * chunk > maxBytes) kept.delete(kept.keys().next().value!)
+    return p
+  }
+  return {
+    size: src.size,
+    read: async (start, end) => {
+      const first = Math.floor(start / chunk), last = Math.floor((end - 1) / chunk)
+      // (the next chunk asked for ahead: the reading goes forward through the file)
+      if (last + 1 < Math.ceil(src.size / chunk)) void get(last + 1).catch(() => {})
+      if (first === last) { const c = await get(first); return c.subarray(start - first * chunk, end - first * chunk) }
+      const out = new Uint8Array(end - start)
+      for (let k = first; k <= last; k++) {
+        const c = await get(k)
+        const a = Math.max(start, k * chunk), b = Math.min(end, (k + 1) * chunk)
+        out.set(c.subarray(a - k * chunk, b - k * chunk), a - start)
+      }
+      return out
+    },
+  }
+}
+
 export interface Sample { offset: number; size: number; cts: number; dts: number; duration: number; sync: boolean }
 
 export interface Track {

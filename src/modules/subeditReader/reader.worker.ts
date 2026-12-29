@@ -15,7 +15,7 @@
  * The reading only: what it found goes to the server, which checks it and plans (the planner is never here).
  */
 import { loadModels, ortRuntime } from './adapters'
-import { blobSource, openMovie, urlSource } from './decode'
+import { blobSource, chunkedSource, openMovie, urlSource } from './decode'
 import { PinnedModelFiles, type PinnedFile } from './modelFiles'
 import { localHelpers, read, type Helpers, type Models } from './read'
 import type { Thumb } from './tracker'
@@ -178,7 +178,8 @@ if (!isHelper) {
         models.catch(() => { models = null })
       }
       const ready = await models
-      const src = 'file' in m.source ? blobSource(m.source.file) : urlSource(m.source.url, m.source.size)
+      // (a link: read in large chunks, kept for all three passes; a file on this computer: read as it is)
+      const src = 'file' in m.source ? blobSource(m.source.file) : chunkedSource(urlSource(m.source.url, m.source.size))
       const movie = await openMovie(src)
       const { cast, thumbs } = await read(movie, src, m.startMs, m.endMs, ready.models, {
         signal: stop.signal, helpers: ready.help, progress: f => post({ type: 'progress', id: m.id, stage: 'reading', fraction: f }),

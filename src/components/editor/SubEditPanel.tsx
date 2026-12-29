@@ -181,7 +181,8 @@ export function SubEditPanel({ clipId, videoUrl, mainVideoId, savedRange, srcMs,
     setJob({ status: 'processing', error: null, estimate: null, startedAt: Date.now(), ahead: null, device: { stage: 'models', fraction: 0 } })
     try {
       const { cast } = await readOnDevice(setup, { url: d.video.url, size: d.video.size }, d.startMs, d.endMs,
-        p => setJob(j => (j.device ? { ...j, device: { stage: p.stage, fraction: p.fraction } } : j)), stop.signal)
+        // (the time left is judged from the reading's own pace: its clock starts when the reading does, not the setup)
+        p => setJob(j => (j.device ? { ...j, device: { stage: p.stage, fraction: p.fraction }, startedAt: p.stage === 'reading' && j.device.stage !== 'reading' ? Date.now() : j.startedAt } : j)), stop.signal)
       setJob(j => ({ ...j, device: { stage: 'sending', fraction: 1 } }))
       const res = await sendReading(clipId, cast, pay || d.credits === 0)
       const got = await res.json().catch(() => ({}))
