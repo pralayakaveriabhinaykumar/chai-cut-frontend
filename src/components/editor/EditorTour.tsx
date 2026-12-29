@@ -34,6 +34,26 @@ export const EDITOR_TOUR: TourStep[] = [
   },
 ]
 
+/** Phones (user 2026-12-29): the same tour in a phone's words — taps, the tool bar at the bottom, Preview and Download */
+export const EDITOR_TOUR_PHONE: TourStep[] = [
+  EDITOR_TOUR[0],
+  {
+    target: 'timeline',
+    title: 'Trim on the timeline',
+    body: 'Tap anywhere to jump, or tap a section to pick it. Drag its ends to resize it, or tap ✂ to cut it in two.',
+  },
+  {
+    target: 'tools',
+    title: 'Add captions, text and B-roll',
+    body: 'Everything else lives in this bar: captions, text, B-roll, music and more. Swipe it for more tools; tap one and its options open above.',
+  },
+  {
+    target: 'export',
+    title: 'Export your reel',
+    body: 'Tap Preview on the video to see the finished short, then press Download at the top. You can keep editing while it renders.',
+  },
+]
+
 const STORAGE_KEY = 'shortcut.editorTour.v1'
 const CARD_W = 320
 const GAP = 14
@@ -48,9 +68,11 @@ function markSeen() {
 
 type Rect = { top: number; left: number; width: number; height: number }
 
-export function EditorTour({ open, onClose, steps = EDITOR_TOUR }: { open: boolean; onClose: () => void; steps?: TourStep[] }) {
+export function EditorTour({ open, onClose, steps: stepsIn = EDITOR_TOUR }: { open: boolean; onClose: () => void; steps?: TourStep[] }) {
   const [i, setI] = useState(0)
   const [rect, setRect] = useState<Rect | null>(null)
+  // (the default tour on a phone: its phone wording)
+  const steps = stepsIn === EDITOR_TOUR && typeof window !== 'undefined' && window.matchMedia('(max-width: 599px)').matches ? EDITOR_TOUR_PHONE : stepsIn
   const step = steps[i]
 
   useEffect(() => { if (open) setI(0) }, [open])

@@ -5977,3 +5977,75 @@ html[data-theme="light"] .sp-mode-pill { background: linear-gradient(135deg, rgb
   .editor-theme .ed-top > .ed-video { isolation: isolate; }
   .editor-theme .ed-top > .ed-preview-col[data-open] { z-index: 20; background: #0f0f10 !important; }
 }
+
+/* ── Editor on a phone, round 2 (user 2026-12-29: "fix the full editor issues on phone") ──
+   · a tool open: the video a little smaller, the tool's panel takes the rest of the screen, and the play row (undo ·
+     play · time) STAYS above it — the timeline's lanes and its tools step aside while the panel is open
+   · the timeline's bar on two rows: undo · ◁ ▶ ▷ · time, then the editing tools with reset and zoom (swipe if needed)
+   · the panel's header: the tool's name and a ✕ (no ⓘ-only row with a "slide left" arrow)
+   · the Text / Captions preview strip shorter, so the panel's own controls show
+   · the format bar fades at its edge when there's more to swipe; "‹ Clip board" in the top bar to go back */
+.ed-opt-title, .ed-fold-x { display: none; }
+@media (max-width: 599px) {
+  .editor-theme .ed-opt-title { display: inline; font-size: 14px; font-weight: 700; color: var(--ed-text); white-space: nowrap; }
+  .editor-theme .ed-options .ed-fold-chev { display: none; }
+  .editor-theme .ed-options .ed-fold-x { display: block; }
+  .editor-theme .ed-options .ed-fold { width: 36px; height: 36px; }
+
+  /* a tool open: video smaller, panel fills, the play row stays */
+  .editor-theme .ed-body:has(.ed-options[data-open]) { grid-template-rows: clamp(170px, 30svh, 280px) auto minmax(0, 1fr) auto; }
+  .editor-theme .ed-body:has(.ed-options[data-open]) > .ed-dockpanel { display: flex !important; }
+  .editor-theme .ed-body:has(.ed-options[data-open]) > .ed-dockpanel > :not(.ed-transport) { display: none !important; }
+  .editor-theme .ed-body:has(.ed-options[data-open]) .ed-transport > :is(.ed-transport-tools, .ml-auto, .ed-tl-sep) { display: none !important; }
+  .editor-theme .ed-body:has(.ed-options[data-open]) .ed-transport { border-radius: 14px !important; }
+  .editor-theme .ed-top > .ed-options[data-open] { height: auto !important; min-height: 0; }
+
+  /* the timeline's bar: row 1 undo · play · time; row 2 the tools + reset/zoom */
+  .editor-theme .ed-transport > .ed-tl-sep { display: none; }
+  .editor-theme .ed-transport > .ed-transport-tools { order: 5; flex: 1 1 0; min-width: 0; justify-content: flex-start; gap: 2px; }
+  .editor-theme .ed-transport > .ml-auto { order: 6; flex: none; margin-left: 0 !important; }
+  .editor-theme .ed-transport .ed-tl-btn { min-width: 38px; height: 38px; }
+  .editor-theme .ed-transport > .ed-transport-tools .ed-tl-btn { min-width: 34px; }
+
+  /* the Text / Captions preview strip: shorter */
+  .editor-theme .ed-options .cap-preview { max-height: 64px; }
+  .editor-theme .ed-options .cap-preview > canvas { aspect-ratio: 9 / 1; }
+  .editor-theme .ed-options .cap-preview.tx-preview { min-height: 0 !important; height: 64px; display: flex; align-items: center; justify-content: center; }
+  .editor-theme .ed-options .tx-preview-text { font-size: 20px !important; }
+
+  /* the format bar: a fade at the edge says there's more to swipe */
+  .editor-theme .ed-canvas-bar { -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent); mask-image: linear-gradient(90deg, #000 88%, transparent); }
+
+  /* top bar: "‹ Clip board" back to this video's clips (the breadcrumb's middle link only) */
+  .editor-theme header.app-nav nav[aria-label="Breadcrumb"] { display: flex !important; }
+  .editor-theme header.app-nav nav[aria-label="Breadcrumb"] > :not(a[href*="/videos/"]) { display: none !important; }
+  .editor-theme header.app-nav nav[aria-label="Breadcrumb"] > a[href*="/videos/"] {
+    display: inline-flex; align-items: center; height: 34px; padding: 0 10px 0 6px; border-radius: 999px; font-size: 12.5px; font-weight: 650;
+    color: var(--ed-text) !important; background: rgb(var(--ed-fg) / 0.06); box-shadow: inset 0 0 0 1px rgb(var(--ed-fg) / 0.12);
+  }
+  .editor-theme header.app-nav nav[aria-label="Breadcrumb"] > a[href*="/videos/"]::before { content: "‹"; font-size: 17px; line-height: 1; margin-right: 4px; }
+}
+@media (max-width: 400px) {
+  .editor-theme header.app-nav nav[aria-label="Breadcrumb"] > a[href*="/videos/"] { font-size: 0; padding: 0 10px; }
+  .editor-theme header.app-nav nav[aria-label="Breadcrumb"] > a[href*="/videos/"]::before { font-size: 17px; margin: 0; }
+}
+@media (max-width: 599px) {
+  /* (the tools take row 2 beside reset/zoom — a basis too big for row 1's leftover, so they always wrap down) */
+  .editor-theme .ed-transport > .ed-transport-tools { flex: 1 1 calc(100% - 170px) !important; overflow-x: auto; scrollbar-width: none; }
+  /* the top bar: "Saved" as its tick only (room for "‹ Clip board") */
+  .editor-theme header.app-nav .ed-save { font-size: 0 !important; gap: 0 !important; padding: 0 6px !important; }
+  .editor-theme header.app-nav .ed-save .ed-save-act { font-size: 11px; }
+}
+@media (max-width: 599px) {
+  /* (row 2: the tools swipe if they must; reset + zoom always fit beside them) */
+  .editor-theme .ed-transport > .ed-transport-tools { flex: 1 1 calc(100% - 196px) !important; }
+  .editor-theme .ed-transport > .ml-auto { gap: 0 !important; }
+  .editor-theme .ed-transport > .ml-auto .ed-tl-sep { display: none; }
+  .editor-theme .ed-transport > .ml-auto .ed-tl-btn { min-width: 34px; padding: 0 4px; }
+}
+/* touch screens: the video's drag handles (the framing box's corners and sides, a text's or graphic's corners) keep
+   their look but take a finger-sized area round them; no page scroll starts on them */
+@media (pointer: coarse) {
+  .editor-theme :is(.ed-video, .ed-preview-col) [data-handle] { touch-action: none; }
+  .editor-theme :is(.ed-video, .ed-preview-col) [data-handle]::after { content: ""; position: absolute; inset: -12px; }
+}
