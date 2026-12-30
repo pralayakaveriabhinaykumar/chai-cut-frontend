@@ -104,7 +104,7 @@ export async function startProEdit(userId: string, videoId: string, prompt?: str
   const [t] = await sql`SELECT language FROM transcripts WHERE video_id = ${videoId} ORDER BY created_at DESC LIMIT 1`
   const code = String(t?.language ?? 'en').toLowerCase().split(/[-_]/)[0]
   const language = LANGUAGES[code] ?? 'English'
-  const style = (prompt ?? '').replace(/\s+/g, ' ').trim().slice(0, PROMPT_MAX)
+  const style = (await import('./planMore')).messageOf(prompt, s => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, PROMPT_MAX))
   const about = `${language}, one speaker talking to camera${extra.length ? ` (${extra.length + 1} takes)` : ''}${video.title ? `: ${video.title}` : ''}`
 
   await (await import('./spendLimits')).checkBeforePaidJob(userId, 'pro_edit')   // (spec 015: SPEND_LIMITS / SPEND_GUARD; off = nothing)

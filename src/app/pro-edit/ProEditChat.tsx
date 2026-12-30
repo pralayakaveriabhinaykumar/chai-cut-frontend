@@ -19,6 +19,8 @@ import type { ChatBrief, ChatMessage } from '@/server/services/proEditChat'
 import './pro-edit.css'
 import { ClashChoice, TalkCards } from './TalkCards'
 import './talk-cards.css'
+import './plan-more.css'
+import { MOST, NEAR, count, lengthOf, phoneIn, tooLong } from './message'
 
 type Chat = { id: string; title: string; created_at: string; status: string; edits: number }
 type Video = { id: string; title: string | null; duration_ms: number | null; created_at: string; status: string; words_ready: boolean; thumb_url: string | null }
@@ -78,6 +80,8 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
   const [voiceover, setVoiceover] = useState<{ most: number } | null>(null)
   const aheadRef = useRef(false)
   // (the server's TALK_SONG on: they may add their own song)
+  // (null: not known yet, and nothing pasted meanwhile is cut)
+  const [long, setLong] = useState<boolean | null>(null)
   const [songOn, setSongOn] = useState(false)
   const { song, upload: songUp } = useSong(chatId)
   const [sideOpen, setSideOpen] = useState(false)
@@ -112,7 +116,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
 
   const loadList = useCallback(async () => {
     const r = await fetch('/api/pro-edit').then(x => (x.ok ? x.json() : null)).catch(() => null)
-    if (r) { setChats(r.chats); setVideos(r.videos); setVoiceover(r.voiceover ?? null); aheadRef.current = !!r.ahead; setSongOn(!!r.song) }
+    if (r) { setChats(r.chats); setVideos(r.videos); setVoiceover(r.voiceover ?? null); aheadRef.current = !!r.ahead; setSongOn(!!r.song); setLong(!!r.long); if (!r.long) setText(t => t.slice(0, 800)) }
   }, [])
   const loadChat = useCallback(async () => {
     if (!chatId) return
@@ -180,6 +184,8 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
     const over = isNew && voiceover ? tooMany(attached.length, voiceover.most) : null
     if (over) { setError(over); return }
     if (!isNew && !prompt.trim() && !songReady) return
+    const lengthy = long ? tooLong(prompt) : null
+    if (lengthy) { setError(lengthy); return }
     if (songHere && song && !songReady) { setError(songBusy ? 'Your song is still uploading. Wait a moment, then send.' : 'Your song was not added. Try it again, or remove it.'); return }
     setSending(true); songUp.sending(true)
     const withSong = songReady ? { song: { key: song!.key, name: song!.name } } : {}
@@ -205,7 +211,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
     return m.clash?.length ? <ClashChoice key={m.id} chatId={chatId!} editId={m.id} items={m.clash} onSent={sent} /> : <TalkCards key={m.id} chatId={chatId!} editId={m.id} onSent={sent} />
   }
   const hasContact = !!(contact.phone.trim() || contact.handle.trim() || contact.website.trim())
-  const found = useMemo(() => (isNew ? contactInPrompt(text) : {}), [isNew, text])
+  const found = useMemo(() => (isNew ? { ...contactInPrompt(text), ...(long ? { phone: phoneIn(text) } : {}) } : {}), [isNew, text, long])
   const shown: Partial<Contact> = {
     ...found, ...(contact.phone.trim() ? { phone: contact.phone.trim() } : {}), ...(contact.handle.trim() ? { handle: `@${contact.handle.trim().replace(/^@+/, '')}` } : {}),
     ...(contact.website.trim() ? { website: contact.website.trim() } : {}),
@@ -237,7 +243,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
           <span className="pe-head-title">✦ {chatTitle}</span>
         </header>
 
-        <div className="pe-scroll">
+        <div className={long ? 'pe-scroll pm-reach' : 'pe-scroll'}>
           {isNew ? (
             <div className="pe-hello">
               <h1>What should I make?</h1>
@@ -324,7 +330,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
                 </div>
               )}
               <textarea
-                className="pe-input" rows={1} value={text} maxLength={800}
+                className="pe-input" rows={1} value={text} maxLength={long === false ? 800 : undefined}
                 placeholder={isNew ? 'Describe the edit you want (optional)…' : working ? 'Working on it…' : asking ? 'Answer above, or go with the plan' : canChange ? 'Ask for a change…' : lastDone?.cards && !isNew ? 'Change its cards above, or start a new edit' : 'Start a new edit to make another'}
                 disabled={!isNew && !canChange}
                 onChange={e => { setText(e.target.value); e.target.style.height = 'auto'; e.target.style.height = `${Math.min(200, e.target.scrollHeight)}px` }}
@@ -332,6 +338,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
               />
               <button type="button" className="pe-send" disabled={sending || uploading || refBusy || songBusy || (isNew ? !attached.length : !canChange || (!text.trim() && !songReady))} onClick={() => send()} aria-label="Send">↑</button>
             </div>
+            {long && lengthOf(text) >= NEAR && <p className={`pm-count${lengthOf(text) > MOST ? ' pm-count--over' : ''}`} role="status">{count(lengthOf(text))} of {count(MOST)} characters{lengthOf(text) > MOST ? `: make it ${count(lengthOf(text) - MOST)} shorter` : ''}</p>}
             {songHere && <SongPicker song={song} upload={songUp} locked={sending} talking={!isNew} />}
             {isNew && (
               <div className="pe-contact">
@@ -380,7 +387,7 @@ function Turn({ m, first, onStarted, onAnswer, onEdit, shots }: { m: Message; /*
           )}
           {m.reference_name && <div className="pe-bubble-ref"><span className="pe-chip-ref">✦ Style</span>{m.reference_name}</div>}
           {m.song?.sent && <div className="pe-bubble-ref"><span className="pe-chip-ref">Song</span>{m.song.sent}</div>}
-          <div>{m.prompt || (first ? <i>No prompt: watch it and decide.</i> : '')}</div>
+          <div className={m.prompt?.includes('\n') ? 'pm-lines' : undefined}>{m.prompt || (first ? <i>No prompt: watch it and decide.</i> : '')}</div>
         </div>
       </div>
       <div className="pe-ai">

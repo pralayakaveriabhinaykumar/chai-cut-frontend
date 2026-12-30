@@ -3,6 +3,7 @@
 // What the worker saw in the clips, the edit it would make, and at most three questions. The edit starts with the button:
 // as proposed, or with what was tapped. The defaults are already in the proposal, so nothing has to be answered.
 import { useState } from 'react'
+import { CannotList, PartsList, holdsNow, secondsOf } from './PlanMore'
 import type { ChatBrief } from '@/server/services/proEditChat'
 
 export function BriefCard({ chatId, brief, onStarted }: { chatId: string; brief: ChatBrief | null; onStarted: () => void }) {
@@ -11,11 +12,13 @@ export function BriefCard({ chatId, brief, onStarted }: { chatId: string; brief:
   const [names, setNames] = useState<Record<string, string>>({})
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const touched = Object.keys(choices).length + Object.keys(fixes).length > 0
+  // (PLAN_MORE=on: the parts still in it, in their order; null as they were)
+  const more = brief?.more, now = more && holdsNow(more, choices), [kept, setKept] = useState<string[] | null>(null)
+  const touched = Object.keys(choices).length + Object.keys(fixes).length > 0 || !!(kept && now?.list)
 
   async function go() {
     setSending(true); setError(null)
-    const body = { choices, names, fixes: Object.entries(fixes).map(([shot, value]) => ({ shot, value, field: brief?.seen.find(s => s.shot === shot)?.doubt?.field })) }
+    const body = { choices, names, fixes: Object.entries(fixes).map(([shot, value]) => ({ shot, value, field: brief?.seen.find(s => s.shot === shot)?.doubt?.field })), ...(kept && now?.list ? { parts: kept } : {}) }
     const res = await fetch(`/api/pro-edit/${chatId}/brief`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null)
     if (res?.ok) { onStarted(); return }
     setError((await res?.json().catch(() => null))?.error ?? 'Could not start. Try again.'); setSending(false)
@@ -61,8 +64,10 @@ export function BriefCard({ chatId, brief, onStarted }: { chatId: string; brief:
       )}
       {brief.says.length > 0 && <section aria-label="The edit I’d make">
         <h2>The edit I’d make</h2>
-        <dl className="br-plan">{brief.says.map(s => <div key={s.label}><dt>{s.label}</dt><dd>{s.text}</dd></div>)}</dl>
+        <dl className="br-plan">{brief.says.map(s => <div key={s.label}><dt>{s.label}</dt><dd>{kept && now?.list && s.label === 'Length' ? `About ${secondsOf(more!.parts, kept)} seconds` : s.text}</dd></div>)}</dl>
       </section>}
+      {now && <CannotList items={now.cannot} />}
+      {now?.list && <PartsList parts={more!.parts} out={more!.out} kept={kept ?? more!.parts.map(p => p.id)} onKept={setKept} disabled={sending} />}
       {brief.questions.map(q => (
         <fieldset key={q.id} className="br-q" data-brief-question={q.id}>
           <legend>{q.ask}</legend>

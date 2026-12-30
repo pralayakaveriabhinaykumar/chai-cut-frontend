@@ -131,3 +131,34 @@ test('an upload is handed over to be read ahead once, only its owner\'s, and onl
     assert.equal(await on(() => chat.uploadIn(U, V3)), true); assert.equal((await sql`SELECT payload FROM jobs WHERE type = 'transcribe' AND payload->>'video_id' = ${V3}`)[0].payload.transcribe_full, true)
   } finally { delete process.env.READ_AHEAD; await sql`DELETE FROM jobs WHERE payload->>'ahead' = 'true'`; await sql`DROP TABLE IF EXISTS pro_edit_briefs` }
 })
+
+// ── PLAN_MORE ──
+const longOn = async <T>(work: () => Promise<T>) => { process.env.PLAN_MORE = 'on'; try { return await on(work) } finally { delete process.env.PLAN_MORE } }
+const SCRIPT = `Make it calm 😀\n\nSCRIPT:\n- నమస్తే, మా షాప్ కి రండి\n- ${'a line of it '.repeat(400)}`.trim()
+const CANNOT = [{ words: 'star wipe', why: 'We cannot make it yet.', instead: 'I will use the transition “Zoom in” instead.' }]
+const MORE = { cannot: CANNOT, settled: { secret: 1 }, other: { 'song:1': { cannot: [], list: false, settled: null } }, list: { parts: ['part1', 'part2', 'part3'].map((id, i) => ({ id, lines: [{ clip: V, start_ms: 0, end_ms: 3000, text: `Line ${i}.` }], show: i ? 'broll' : 'speaker', what: i ? 'a shop' : '', seconds: 3, shot: 'c1s1' })), out: [{ line: { text: 'cut it' }, why: 'not for the video' }] } }
+test('PLAN_MORE off: a long message is kept as today, 800 letters on one line, and a brief that has more is shown without it', opts, async () => {
+  await table()
+  const { id } = await on(() => chat.startChat(U, [V], SCRIPT)), [r] = await sql`SELECT prompt FROM pro_edit_jobs WHERE id = ${id}`
+  assert.equal(r.prompt, SCRIPT.replace(/\s+/g, ' ').trim().slice(0, 800)); await ready(id); await sql`UPDATE pro_edit_briefs SET brief = ${sql.json({ ...BRIEF, more: MORE } as never)} WHERE edit_id = ${id}`
+  const m = (await on(() => chat.getChat(U, id))).messages[0]; assert.ok(!('more' in m.brief!)); assert.deepEqual(chat.cleanAnswers({ ...BRIEF, more: MORE } as never, { parts: ['part2'] }), { choices: {}, fixes: [], names: {} })
+})
+test('PLAN_MORE: a script goes to the worker whole; one too long is refused and nothing is made', opts, async () => {
+  const { id } = await longOn(() => chat.startChat(U, [V], SCRIPT.replace(/\n/g, '\r\n'))), [job] = await jobs(id)
+  assert.ok(SCRIPT.length > 4000); assert.equal(job.style, SCRIPT); assert.equal((await sql`SELECT prompt FROM pro_edit_jobs WHERE id = ${id}`)[0].prompt, SCRIPT); assert.equal((await longOn(() => chat.getChat(U, id))).messages[0].prompt, SCRIPT)
+  const n = async () => Number((await sql`SELECT count(*) FROM pro_edit_jobs`)[0].count), was = await n()
+  await assert.rejects(longOn(() => chat.startChat(U, [V], 'x'.repeat(6001))), { status: 400, message: /6,001 characters long/ }); assert.equal(await n(), was)
+  const { id: six } = await longOn(() => chat.startChat(U, [V], 'త'.repeat(6000))); assert.equal(String((await jobs(six))[0].style).length, 6000)
+  await sql`UPDATE pro_edit_jobs SET status = 'done', result = ${sql.json({ final_key: 'x' })} WHERE id = ${six}`
+  await assert.rejects(longOn(() => chat.sendChange(U, six, 'x'.repeat(6001))), { status: 400 })
+})
+test('PLAN_MORE: shown with its pictures, the same after a reload; Go sends that it was shown and what they kept, once', opts, async () => {
+  const { id } = await longOn(() => chat.startChat(U, [V], 'star wipe')), get = async () => (await longOn(() => chat.getChat(U, id))).messages[0].brief!
+  await ready(id); assert.ok(!('more' in await get()), 'an older brief: today\'s card')
+  await sql`UPDATE pro_edit_briefs SET brief = ${sql.json({ ...BRIEF, more: MORE } as never)} WHERE edit_id = ${id}`
+  const b = await get(), again = await get()
+  assert.deepEqual(b.more!.cannot, CANNOT); assert.deepEqual(b.more!.parts.map(p => [p.id, p.says, p.show, p.seconds]), [['part1', 'Line 0.', 'speaker', 3], ['part2', 'Line 1.', 'broll', 3], ['part3', 'Line 2.', 'broll', 3]]); assert.match(b.more!.parts[0].url!, /c1s1\.jpg/); assert.deepEqual(b.more!.other, { 'song:1': { cannot: [], list: false } }); assert.doesNotMatch(JSON.stringify(b), /secret/); assert.equal(again.more!.parts.length, 3)
+  await longOn(() => chat.answerBrief(U, id, { parts: ['part3', 'nope', 'part1', 'part1', 7] })); await longOn(() => chat.answerBrief(U, id, { parts: ['part2'] }))
+  const [row] = await sql`SELECT answers FROM pro_edit_briefs WHERE edit_id = ${id}`; assert.deepEqual(row.answers, { choices: {}, fixes: [], names: {}, more: true, parts: ['part3', 'part1'] }); assert.equal((await jobs(id)).length, 2)
+  process.env.PLAN_MORE = 'on'; try { await on(async () => { for (const parts of [undefined, 'x', [], ['nope'], ['part1', 'part2', 'part3']]) assert.deepEqual(chat.cleanAnswers({ ...BRIEF, more: MORE } as never, { parts }), { choices: {}, fixes: [], names: {}, more: true }) }) } finally { delete process.env.PLAN_MORE }
+})

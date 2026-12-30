@@ -14,6 +14,8 @@ import { randomUUID } from 'node:crypto'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { mostTakes, proBriefOn, proEditOn, proVoiceoverOn, readAhead, readAheadOn } from './proEdit'
 import { checkedSong, songShown, talkSongOn, withoutMute, type SongShown } from './talkSong'
+import { messageOf, moreAnswers, planMoreOn, shownMore, type SavedMore, type ShownMore } from './planMore'
+import { titleOf } from '@/app/pro-edit/message'
 import { chatRootOf } from '@/modules/editor/proSimple'
 import { manualFromClip, type ClipState } from '@/modules/editor/proManual'
 import { rowOf, same, type Place, type Shot, type ShotRow } from '@/app/pro-edit/shotRow'
@@ -84,12 +86,15 @@ export interface ChatBrief {
   more_shots: number
   notes: string[]
   questions: { id: string; ask: string; why: string; guess: number; choices: { say: string; does: string; person?: string; url: string | null; song_url: string | null }[] }[]
+  /** PLAN_MORE=on: what cannot be done, and a talking head part by part (planMore.ts) */
+  more?: ShownMore
 }
-interface SavedBrief extends Omit<ChatBrief, 'seen' | 'questions'> {
+interface SavedBrief extends Omit<ChatBrief, 'seen' | 'questions' | 'more'> {
+  more?: SavedMore
   seen: Omit<ChatBrief['seen'][number], 'url'>[]
   questions: (Omit<ChatBrief['questions'][number], 'choices'> & { choices: { say: string; does: string; person?: string; song?: string }[] })[]
 }
-export interface BriefAnswers { choices: Record<string, number>; fixes: { shot: string; field: string; value: string }[]; names: Record<string, string> }
+export interface BriefAnswers { choices: Record<string, number>; fixes: { shot: string; field: string; value: string }[]; names: Record<string, string>; more?: true; parts?: string[] }
 
 export const fail = (message: string, status: number): never => { throw Object.assign(new Error(message), { status }) }
 export const guard = () => { if (!proEditOn()) fail('Not found', 404) }
@@ -100,7 +105,7 @@ export const sign = (key?: string | null) => key
   : Promise.resolve(null)
 
 /** The chats (newest first) and the account's videos to send (its projects, newest first) */
-export async function listChats(userId: string): Promise<{ chats: ChatSummary[]; videos: ChatVideo[]; /** VOICEOVER on: a sound file may be sent, and so many clips */ voiceover?: { most: number }; /** Each upload is handed over as it comes in (api/pro-edit/ahead) */ ahead?: boolean; /** TALK_SONG on: they may add their own song */ song?: boolean }> {
+export async function listChats(userId: string): Promise<{ chats: ChatSummary[]; videos: ChatVideo[]; /** VOICEOVER on: a sound file may be sent, and so many clips */ voiceover?: { most: number }; /** Each upload is handed over as it comes in (api/pro-edit/ahead) */ ahead?: boolean; /** TALK_SONG on: they may add their own song */ song?: boolean; /** PLAN_MORE on: a message may be as long as a script */ long?: boolean }> {
   guard()
   const chats = await sql`
     WITH RECURSIVE thread AS (
@@ -117,8 +122,8 @@ export async function listChats(userId: string): Promise<{ chats: ChatSummary[];
     FROM videos v WHERE v.user_id = ${userId} AND v.role IS DISTINCT FROM 'asset' AND v.status IN ('ready', 'transcribing', 'uploaded')
     ORDER BY v.created_at DESC LIMIT ${proVoiceoverOn() ? 100 : 40}`
   return {
-    ...(proVoiceoverOn() ? { voiceover: { most: mostTakes() } } : {}), ...(readAheadOn() ? { ahead: true } : {}), ...(talkSongOn() ? { song: true } : {}),
-    chats: chats.map(c => ({ id: c.id, title: String(c.title).slice(0, 80), created_at: c.created_at, status: c.status, edits: c.edits })),
+    ...(proVoiceoverOn() ? { voiceover: { most: mostTakes() } } : {}), ...(readAheadOn() ? { ahead: true } : {}), ...(talkSongOn() ? { song: true } : {}), ...(planMoreOn() ? { long: true } : {}),
+    chats: chats.map(c => ({ id: c.id, title: planMoreOn() ? titleOf(String(c.title)) : String(c.title).slice(0, 80), created_at: c.created_at, status: c.status, edits: c.edits })),
     videos: await Promise.all(videos.map(async v => ({
       id: v.id, title: v.title, duration_ms: v.duration_ms, created_at: v.created_at, status: v.status, words_ready: v.words_ready,
       thumb_url: await sign(v.poster as string | null),
@@ -227,9 +232,8 @@ async function checkedReference(userId: string, ref: unknown): Promise<{ key: st
 /** A new chat: these videos (in order: several are edited into one) and what to make of them */
 export async function startChat(userId: string, takeIds: string[], prompt: string, contactIn?: unknown, referenceIn?: unknown, songIn?: unknown): Promise<{ id: string }> {
   guard()
-  const takes = await ownedTakes(userId, takeIds)
+  const style = messageOf(prompt, clean), takes = await ownedTakes(userId, takeIds)
   await readWords(takes.map(t => t.id))
-  const style = clean(prompt)
   const language = await languageOf(takes[0].id)
   const about = `${language}, one speaker talking to camera${takes.length > 1 ? ` (${takes.length} takes)` : ''}${takes[0].title ? `: ${takes[0].title}` : ''}`
   const ids = takes.map(t => t.id)
@@ -263,7 +267,7 @@ export function cleanAnswers(b: SavedBrief | null, input: unknown): BriefAnswers
     const f = (Array.isArray(o.fixes) ? o.fixes : []).find(x => x?.shot === s.shot && x?.field === s.doubt?.field)
     if (s.doubt && s.doubt.options.includes(f?.value)) out.fixes.push({ shot: s.shot, field: s.doubt.field, value: f.value })
   }
-  return out
+  return Object.assign(out, moreAnswers(b?.more, o))
 }
 
 /** The brief answered, or "Go with your plan" (nothing in it): now, and only once, the edit starts */
@@ -286,12 +290,13 @@ export async function answerBrief(userId: string, chatId: string, input: unknown
   return { id: chatId }
 }
 async function shownBrief(b: SavedBrief, media: Record<string, string>): Promise<ChatBrief> {
-  const url = (id?: string) => sign(id ? media[id] : null)
+  const url = (id?: string) => sign(id ? media[id] : null), more = await shownMore(b.more, url)
   return {
     understood: b.understood, says: b.says, more_shots: b.more_shots, notes: b.notes,
     seen: await Promise.all(b.seen.map(async ({ shot, line, doubt }) => ({ shot, line, doubt, url: await url(shot) }))),
     questions: await Promise.all(b.questions.map(async q => ({ id: q.id, ask: q.ask, why: q.why, guess: q.guess,
       choices: await Promise.all(q.choices.map(async c => ({ say: c.say, does: c.does, person: c.person, url: await url(c.person), song_url: await url(c.song) }))) }))),
+    ...(more ? { more } : {}),
   }
 }
 
@@ -448,7 +453,7 @@ export async function sendChange(userId: string, chatId: string, prompt: string,
   guard()
   const song = await checkedSong(userId, songIn)
   // (a song may be the whole message)
-  const change = clean(prompt) || (song ? 'Use my song.' : '')
+  const change = messageOf(prompt, clean) || (song ? 'Use my song.' : '')
   if (!change) fail('Say what to change.', 400)
   const rows = await thread(userId, chatId)
   const busy = 'Wait for this edit to finish, then ask for the change.'
