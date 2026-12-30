@@ -21,6 +21,9 @@ export const readAheadOn = () => proBriefOn() && (process.env.READ_AHEAD ?? '').
 /** TALK_SONG=on: "Add your song" in the chat, for an edit of someone talking to the camera (talkSong.ts). The worker's own switch
  *  (TALK_FEATURES has song) goes on before this one */
 export const talkSongOn = () => proEditOn() && (process.env.TALK_SONG ?? '').trim().toLowerCase() === 'on'
+/** PRO_WIDE=on: a new edit may be asked for in wide, 16:9 (upright unless they choose it). The worker's own switch goes on before
+ *  this one: without it the edit would come out upright */
+export const proWideOn = () => proEditOn() && (process.env.PRO_WIDE ?? '').trim().toLowerCase() === 'on'
 /** A finished upload handed to the worker to read: the creator's own, once. False: not read ahead */
 export async function readAhead(userId: string, videoId: string): Promise<boolean> {
   if (!readAheadOn() || !/^[0-9a-f-]{36}$/i.test(videoId)) return false
