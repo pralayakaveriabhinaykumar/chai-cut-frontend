@@ -1,0 +1,40 @@
+/* the plan card's additions: what cannot be done, and the edit part by part. And the count under a long message */
+.pm-cannot { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); }
+.pm-cannot li { padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 14px; line-height: 1.5; }
+.pm-cannot q { font-weight: 600; overflow-wrap: anywhere; }
+.pm-cannot p { margin: 2px 0 0; color: var(--text-muted); }
+.pm-cannot .pm-instead { color: var(--text); }
+.pm-parts ol { list-style: none; margin: 10px 0 0; padding: 0; border-top: 1px solid var(--border); }
+.pm-parts ol li { display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+.pm-may { margin-top: 0; }
+.pm-pic { position: relative; flex: none; width: 52px; height: 70px; border-radius: 8px; overflow: hidden; background: var(--surface-2); }
+.pm-pic img, .pm-pic .br-nopic { display: block; width: 100%; height: 100%; aspect-ratio: auto; object-fit: cover; }
+.pm-pic b { position: absolute; top: 4px; left: 4px; min-width: 20px; padding: 0 5px; box-sizing: border-box; border-radius: 6px; background: rgba(0, 0, 0, 0.72); color: #fff; font-size: 12px; line-height: 20px; text-align: center; }
+.pm-what { flex: 1; min-width: 0; }
+/* (Telugu and Hindi letters have marks above and below: they need the room) */
+.pm-says { margin: 0 0 4px; font-size: 14.5px; line-height: 1.6; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.pm-what small { display: block; font-size: 13px; line-height: 1.5; color: var(--text-muted); overflow-wrap: anywhere; }
+.pm-tools { flex: none; display: flex; gap: 4px; }
+.pm-tools button { width: 44px; height: 44px; border: 1px solid var(--border); border-radius: 9px; background: transparent; color: var(--text); font: inherit; font-size: 16px; cursor: pointer; }
+.pm-tools button:hover:not(:disabled) { background: var(--hover); }
+.pm-tools button:disabled { opacity: 0.35; cursor: default; }
+.pm-tools button:focus-visible, .pm-all:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pm-all { display: none; margin-top: 12px; min-height: 44px; }
+.pm-gone { margin-top: 14px; }
+.pm-gone h3 { margin: 0 0 4px; font-size: 13.5px; font-weight: 600; }
+.pm-gone p { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; padding: 6px 0; font-size: 14px; }
+.pm-gone span { min-width: 0; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pm-gone .pe-btn { flex: none; min-height: 40px; }
+.pm-out { margin-top: 12px; font-size: 13.5px; color: var(--text-muted); }
+.pm-out summary { cursor: pointer; min-height: 32px; }
+.pm-out ul { margin: 4px 0 0; padding-left: 18px; line-height: 1.6; }
+.pm-told { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.pm-count { margin: 6px 12px 2px; font-size: 12.5px; color: var(--text-muted); text-align: right; font-variant-numeric: tabular-nums; }
+.pm-count--over { color: var(--danger, #d92d20); font-weight: 600; }
+.pm-lines { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .pm-parts:not(.pm-parts--all) ol li:nth-child(n + 5) { display: none; }
+  .pm-all { display: inline-flex; align-items: center; }
+  .pm-parts ol li { flex-wrap: wrap; }
+  .pm-tools { width: 100%; padding-left: 64px; box-sizing: border-box; }
+}
