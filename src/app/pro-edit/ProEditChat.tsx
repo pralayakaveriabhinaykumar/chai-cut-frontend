@@ -17,6 +17,7 @@ import { ClashChoice, TalkCards } from './TalkCards'
 import type { Place } from './shotRow'
 import type { ChatBrief, ChatMessage } from '@/server/services/proEditChat'
 import './pro-edit.css'
+import './talk-cards.css'
 
 type Chat = { id: string; title: string; created_at: string; status: string; edits: number }
 type Video = { id: string; title: string | null; duration_ms: number | null; created_at: string; status: string; words_ready: boolean; thumb_url: string | null }
