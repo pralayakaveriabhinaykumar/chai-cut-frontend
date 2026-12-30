@@ -68,6 +68,9 @@ export interface ChatMessage {
   kind?: 'music' | 'voice' | 'vlog' | 'dance' | 'tutorial'
   /** That row, to go on from */
   cards_sent?: Place[] | null
+  /** Someone talking to camera: its lines and shots can be changed as cards ('soon': they are being saved); and the question that is open, when a part was changed in the chat and by hand (proEditTalkCards.ts) */
+  talk_cards?: boolean | 'soon'
+  clash?: { part: string; name: string }[] | null
   length_s?: number | null
   seconds?: number | null
   look?: string | null
@@ -88,11 +91,11 @@ interface SavedBrief extends Omit<ChatBrief, 'seen' | 'questions'> {
 }
 export interface BriefAnswers { choices: Record<string, number>; fixes: { shot: string; field: string; value: string }[]; names: Record<string, string> }
 
-const fail = (message: string, status: number): never => { throw Object.assign(new Error(message), { status }) }
-const guard = () => { if (!proEditOn()) fail('Not found', 404) }
+export const fail = (message: string, status: number): never => { throw Object.assign(new Error(message), { status }) }
+export const guard = () => { if (!proEditOn()) fail('Not found', 404) }
 const clean = (s: unknown) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, PROMPT_MAX)
 
-const sign = (key?: string | null) => key
+export const sign = (key?: string | null) => key
   ? getSignedUrl(r2, new GetObjectCommand({ Bucket: R2_BUCKET, Key: key }), { expiresIn: 43200 }).catch(() => null)
   : Promise.resolve(null)
 
@@ -161,7 +164,7 @@ export async function uploadIn(userId: string, videoId: string): Promise<boolean
   return true
 }
 
-async function languageOf(videoId: string) {
+export async function languageOf(videoId: string) {
   const [t] = await sql`SELECT language FROM transcripts WHERE video_id = ${videoId} ORDER BY created_at DESC LIMIT 1`
   return LANGUAGES[String(t?.language ?? 'en').toLowerCase().split(/[-_]/)[0]] ?? 'English'
 }
@@ -294,7 +297,7 @@ async function shownBrief(b: SavedBrief, media: Record<string, string>): Promise
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-async function thread(userId: string, chatId: string, q = sql) {
+export async function thread(userId: string, chatId: string, q = sql) {
   if (!UUID.test(chatId)) fail('Not found', 404)
   const rows = await q`
     WITH RECURSIVE t AS (
@@ -314,7 +317,7 @@ async function thread(userId: string, chatId: string, q = sql) {
 
 /** A new version of the chat's edit, and its job. One at a time: of two sent at once (two tabs) the second is told to wait, or it
  *  would be made from the version without the first */
-async function addVersion(userId: string, chatId: string, busy: string, v: { ids: string[]; prompt: string; parent: string }, payload: Record<string, unknown>): Promise<string> {
+export async function addVersion(userId: string, chatId: string, busy: string, v: { ids: string[]; prompt: string; parent: string }, payload: Record<string, unknown>): Promise<string> {
   await (await import('./spendLimits')).checkBeforePaidJob(userId, 'pro_edit')   // (spec 015: SPEND_LIMITS / SPEND_GUARD; off = nothing)
   return sql.begin(async t => {
     const tx = t as unknown as typeof sql
@@ -375,6 +378,8 @@ export async function getChat(userId: string, chatId: string): Promise<{ id: str
       m.cards = (res as { cards?: boolean }).cards === true
       m.cards_refused = (res as { cards_refused?: string | null }).cards_refused ?? null
       m.cards_sent = m.cards_refused ? (r.cards as Place[] | null) ?? null : null
+      const talk = (res as { talk_cards?: boolean | 'soon' }).talk_cards
+      if (talk) { m.talk_cards = talk; m.clash = (await import('./proEditTalkCards')).askedIn(r.result) }
       m.length_s = res.length_s ?? null
       m.seconds = res.seconds ?? null
       m.look = res.look?.name ?? null
