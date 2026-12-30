@@ -13,19 +13,20 @@ import { EditStudio } from './EditStudio'
 import { ProgressCard } from './ProgressCard'
 import { BriefCard } from './BriefCard'
 import { ShotCards } from './ShotCards'
-import { ClashChoice, TalkCards } from './TalkCards'
 import type { Place } from './shotRow'
 import type { ChatBrief, ChatMessage } from '@/server/services/proEditChat'
 import './pro-edit.css'
+import { ClashChoice, TalkCards } from './TalkCards'
 import './talk-cards.css'
 
 type Chat = { id: string; title: string; created_at: string; status: string; edits: number }
 type Video = { id: string; title: string | null; duration_ms: number | null; created_at: string; status: string; words_ready: boolean; thumb_url: string | null }
 type Message = {
+  talk_cards?: ChatMessage['talk_cards']; clash?: ChatMessage['clash'];
   id: string; parent_id: string | null; prompt: string | null; takes: { id: string; title: string | null }[]
   kind?: ChatMessage['kind']; status: 'queued' | 'running' | 'done' | 'failed' | 'asking'; briefing?: boolean; brief?: ChatBrief | null; answered?: string[]; progress: number; stage: string | null; error: string | null; created_at: string
   reference_name?: string | null; history?: { text: string; at: string }[]; stage_at?: string | null; source_s?: number
-  video_url?: string | null; reply?: string | null; why?: { label: string; text: string }[]; which?: { what: string; url: string | null }[]; clip_id?: string | null; changeable?: boolean; editable?: boolean; cards?: boolean; cards_refused?: string | null; cards_sent?: Place[] | null; talk_cards?: ChatMessage['talk_cards']; clash?: ChatMessage['clash']; length_s?: number | null; seconds?: number | null; look?: string | null
+  video_url?: string | null; reply?: string | null; why?: { label: string; text: string }[]; which?: { what: string; url: string | null }[]; clip_id?: string | null; changeable?: boolean; editable?: boolean; cards?: boolean; cards_refused?: string | null; cards_sent?: Place[] | null; length_s?: number | null; seconds?: number | null; look?: string | null
 }
 
 const START_EXAMPLES = [
