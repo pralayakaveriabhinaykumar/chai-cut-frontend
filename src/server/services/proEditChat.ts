@@ -13,6 +13,7 @@ import { GetObjectCommand, HeadObjectCommand, PutObjectCommand } from '@aws-sdk/
 import { randomUUID } from 'node:crypto'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { mostTakes, proBriefOn, proEditOn, proVoiceoverOn, readAhead, readAheadOn } from './proEdit'
+import { checkedSong, songShown, talkSongOn, withoutMute, type SongShown } from './talkSong'
 import { chatRootOf } from '@/modules/editor/proSimple'
 import { manualFromClip, type ClipState } from '@/modules/editor/proManual'
 import { rowOf, same, type Place, type Shot, type ShotRow } from '@/app/pro-edit/shotRow'
@@ -32,6 +33,8 @@ export interface ChatMessage {
   takes: { id: string; title: string | null }[]
   /** The creator's style reference reel, when one was sent */
   reference_name?: string | null
+  /** Their own song (TALK_SONG): sent with this message, playing in its video, or why not */
+  song?: SongShown
   /** Every step so far with when it started (the progress card), and the takes' total length (to size the steps) */
   history?: { text: string; at: string }[]
   stage_at?: string | null
@@ -94,7 +97,7 @@ const sign = (key?: string | null) => key
   : Promise.resolve(null)
 
 /** The chats (newest first) and the account's videos to send (its projects, newest first) */
-export async function listChats(userId: string): Promise<{ chats: ChatSummary[]; videos: ChatVideo[]; /** VOICEOVER on: a sound file may be sent, and so many clips */ voiceover?: { most: number }; /** Each upload is handed over as it comes in (api/pro-edit/ahead) */ ahead?: boolean }> {
+export async function listChats(userId: string): Promise<{ chats: ChatSummary[]; videos: ChatVideo[]; /** VOICEOVER on: a sound file may be sent, and so many clips */ voiceover?: { most: number }; /** Each upload is handed over as it comes in (api/pro-edit/ahead) */ ahead?: boolean; /** TALK_SONG on: they may add their own song */ song?: boolean }> {
   guard()
   const chats = await sql`
     WITH RECURSIVE thread AS (
@@ -111,7 +114,7 @@ export async function listChats(userId: string): Promise<{ chats: ChatSummary[];
     FROM videos v WHERE v.user_id = ${userId} AND v.role IS DISTINCT FROM 'asset' AND v.status IN ('ready', 'transcribing', 'uploaded')
     ORDER BY v.created_at DESC LIMIT ${proVoiceoverOn() ? 100 : 40}`
   return {
-    ...(proVoiceoverOn() ? { voiceover: { most: mostTakes() } } : {}), ...(readAheadOn() ? { ahead: true } : {}),
+    ...(proVoiceoverOn() ? { voiceover: { most: mostTakes() } } : {}), ...(readAheadOn() ? { ahead: true } : {}), ...(talkSongOn() ? { song: true } : {}),
     chats: chats.map(c => ({ id: c.id, title: String(c.title).slice(0, 80), created_at: c.created_at, status: c.status, edits: c.edits })),
     videos: await Promise.all(videos.map(async v => ({
       id: v.id, title: v.title, duration_ms: v.duration_ms, created_at: v.created_at, status: v.status, words_ready: v.words_ready,
@@ -219,7 +222,7 @@ async function checkedReference(userId: string, ref: unknown): Promise<{ key: st
 }
 
 /** A new chat: these videos (in order: several are edited into one) and what to make of them */
-export async function startChat(userId: string, takeIds: string[], prompt: string, contactIn?: unknown, referenceIn?: unknown): Promise<{ id: string }> {
+export async function startChat(userId: string, takeIds: string[], prompt: string, contactIn?: unknown, referenceIn?: unknown, songIn?: unknown): Promise<{ id: string }> {
   guard()
   const takes = await ownedTakes(userId, takeIds)
   await readWords(takes.map(t => t.id))
@@ -227,13 +230,13 @@ export async function startChat(userId: string, takeIds: string[], prompt: strin
   const language = await languageOf(takes[0].id)
   const about = `${language}, one speaker talking to camera${takes.length > 1 ? ` (${takes.length} takes)` : ''}${takes[0].title ? `: ${takes[0].title}` : ''}`
   const ids = takes.map(t => t.id)
-  const reference = await checkedReference(userId, referenceIn)
+  const reference = await checkedReference(userId, referenceIn), song = await checkedSong(userId, songIn)
   await (await import('./spendLimits')).checkBeforePaidJob(userId, 'pro_edit')   // (spec 015: SPEND_LIMITS / SPEND_GUARD; off = nothing)
   const [job] = await sql`INSERT INTO pro_edit_jobs (video_id, user_id, prompt, video_ids)
     VALUES (${ids[0]}, ${userId}, ${style || null}, ${sql.json(ids as never)}) RETURNING id`
   const contact = cleanContact(contactIn)
   const start = { pro_edit_job_id: job.id, video_id: ids[0], user_id: userId, language, about, ...(style ? { style } : {}), ...(ids.length > 1 ? { video_ids: ids } : {}), ...(contact ? { contact } : {}),
-    ...(reference ? { reference_key: reference.key, reference_name: reference.name } : {}) }
+    ...(reference ? { reference_key: reference.key, reference_name: reference.name } : {}), ...(song ? { song_key: song.key, song_name: song.name } : {}) }
   // (first only watched: the edit's own job is kept beside the brief until it is answered. No place to keep it, because the
   // worker never had its switch on: the edit starts at once, as without a brief)
   const asks = proBriefOn() && await sql`INSERT INTO pro_edit_briefs (edit_id, user_id, start) VALUES (${job.id}, ${userId}, ${sql.json(start as never)})`
@@ -300,6 +303,7 @@ async function thread(userId: string, chatId: string, q = sql) {
     )
     SELECT t.id, t.parent_id, t.video_id, t.status, t.progress, t.stage->>'text' AS stage, t.stage AS stage_json, t.error, t.result, t.created_at,
       (SELECT payload->>'reference_name' FROM jobs WHERE type = 'pro_edit' AND payload->>'pro_edit_job_id' = t.id::text ORDER BY created_at DESC LIMIT 1) AS reference_name,
+      (SELECT payload->>'song_name' FROM jobs WHERE type = 'pro_edit' AND payload->>'pro_edit_job_id' = t.id::text ORDER BY created_at DESC LIMIT 1) AS song_name,
       (SELECT payload->'cards' FROM jobs WHERE type = 'pro_edit' AND payload->>'pro_edit_job_id' = t.id::text ORDER BY created_at DESC LIMIT 1) AS cards,
       coalesce(t.prompt, (SELECT payload->>'style' FROM jobs WHERE type = 'pro_edit' AND payload->>'pro_edit_job_id' = t.id::text ORDER BY created_at DESC LIMIT 1)) AS prompt,
       coalesce(t.video_ids, (SELECT payload->'video_ids' FROM jobs WHERE type = 'pro_edit' AND payload->>'pro_edit_job_id' = t.id::text ORDER BY created_at DESC LIMIT 1)) AS video_ids
@@ -375,6 +379,8 @@ export async function getChat(userId: string, chatId: string): Promise<{ id: str
       m.seconds = res.seconds ?? null
       m.look = res.look?.name ?? null
     }
+    const song = talkSongOn() ? songShown(r.song_name ?? null, r.result, kindOf(r.result), r.status === 'done') : undefined
+    if (song) m.song = song
     return m
   }))
   return { id: chatId, messages }
@@ -433,9 +439,11 @@ export async function handEditsOf(userId: string, edit: { id: string; result: un
 }
 
 /** The next message: a change to the chat's latest finished edit */
-export async function sendChange(userId: string, chatId: string, prompt: string): Promise<{ id: string; kept: boolean; notKept: string[]; older: boolean }> {
+export async function sendChange(userId: string, chatId: string, prompt: string, songIn?: unknown): Promise<{ id: string; kept: boolean; notKept: string[]; older: boolean }> {
   guard()
-  const change = clean(prompt)
+  const song = await checkedSong(userId, songIn)
+  // (a song may be the whole message)
+  const change = clean(prompt) || (song ? 'Use my song.' : '')
   if (!change) fail('Say what to change.', 400)
   const rows = await thread(userId, chatId)
   const busy = 'Wait for this edit to finish, then ask for the change.'
@@ -443,6 +451,7 @@ export async function sendChange(userId: string, chatId: string, prompt: string)
   const last = [...rows].reverse().find(r => r.status === 'done')
   if (!last) fail('There is no finished edit to change yet. Start a new one.', 409)
   if ((last!.result as { changeable?: boolean } | null)?.changeable === false) fail('This edit was made before changes were possible: start a new chat with the same videos.', 409)
+  if (song && kindOf(last!.result)) fail('Your own song works only in an edit where someone talks to the camera. Remove it and send again.', 409)
   const ids = (Array.isArray(last!.video_ids) && last!.video_ids.length ? last!.video_ids : [last!.video_id]) as string[]
   const language = await languageOf(ids[0])
   const [v] = await sql`SELECT title FROM videos WHERE id = ${ids[0]}`
@@ -450,8 +459,9 @@ export async function sendChange(userId: string, chatId: string, prompt: string)
   // (what the creator changed by hand in this version's clip goes with the change: kept, not lost — spec 008 stage 7)
   const hand = await handEditsOf(userId, last! as unknown as { id: string; result: unknown })
     .catch(e => { console.warn('[pro-edit] hand edits not read:', e instanceof Error ? e.message : e); return { manual: {} as ManualEdits, notKept: [] as string[], older: false } })
+  if (song) hand.manual = withoutMute(hand.manual)
   const kept = Object.keys(hand.manual).length > 0
-  const id = await addVersion(userId, chatId, busy, { ids, prompt: change, parent: last!.id }, { language, about, style: change, ...(kept ? { manual: hand.manual } : {}) })
+  const id = await addVersion(userId, chatId, busy, { ids, prompt: change, parent: last!.id }, { language, about, style: change, ...(kept ? { manual: hand.manual } : {}), ...(song ? { song_key: song.key, song_name: song.name } : {}) })
   return { id, kept, notKept: hand.notKept, older: hand.older }
 }
 
