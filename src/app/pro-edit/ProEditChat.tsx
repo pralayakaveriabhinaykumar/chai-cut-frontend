@@ -9,6 +9,8 @@ import { useRouter } from 'next/navigation'
 import { useVideoUpload, uploadPace } from '@/modules/upload/useVideoUpload'
 import { VOICE_EXTENSIONS } from '@/lib/shared/constants'
 import { sortPicked, tooMany } from '@/modules/upload/pickedFiles'
+import { useUploadQueue } from '@/modules/upload/useUploadQueue'
+import { SentTakes, TakesList } from './TakesList'
 import { EditStudio } from './EditStudio'
 import { ProgressCard } from './ProgressCard'
 import { BriefCard } from './BriefCard'
@@ -78,6 +80,8 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
   const [picker, setPicker] = useState(false)
   // (the server's VOICEOVER on: a sound file may come with the clips, and tens of them)
   const [voiceover, setVoiceover] = useState<{ most: number } | null>(null)
+  // (the server's CLIPS_60 on: up to so many clips for any edit, uploaded as one round)
+  const [clips, setClips] = useState<{ most: number } | null>(null)
   const aheadRef = useRef(false)
   // (the server's TALK_SONG on: they may add their own song)
   // (null: not known yet, and nothing pasted meanwhile is cut)
@@ -116,7 +120,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
 
   const loadList = useCallback(async () => {
     const r = await fetch('/api/pro-edit').then(x => (x.ok ? x.json() : null)).catch(() => null)
-    if (r) { setChats(r.chats); setVideos(r.videos); setVoiceover(r.voiceover ?? null); aheadRef.current = !!r.ahead; setSongOn(!!r.song); setLong(!!r.long); if (!r.long) setText(t => t.slice(0, 800)) }
+    if (r) { setChats(r.chats); setVideos(r.videos); setVoiceover(r.voiceover ?? null); setClips(r.clips ?? null); aheadRef.current = !!r.ahead; setSongOn(!!r.song); setLong(!!r.long); if (!r.long) setText(t => t.slice(0, 800)) }
   }, [])
   const loadChat = useCallback(async () => {
     if (!chatId) return
@@ -146,18 +150,28 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
 
   // uploads from the chat: each finished file is attached (one after another)
   const upload = useVideoUpload(videoId => {
-    setAttached(a => (a.includes(videoId) ? a : [...a, videoId]))
+    const queued = clips && queue.open ? queue.done(videoId) : null
+    setAttached(a => queued ? queued(a) : a.includes(videoId) ? a : [...a, videoId])
     // (read while the others upload; whether that works or not is nothing to the creator)
     if (aheadRef.current && !chatId) void fetch('/api/pro-edit/ahead', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ video_id: videoId }) }).catch(() => {})
     loadList()
     const next = queueRef.current.shift()
     if (next) setTimeout(() => upload.start(next), 50)
   }, { voice: !!voiceover })
+  const queue = useUploadQueue(upload)
   function pickFiles(files: FileList | null) {
     if (!files?.length) return
     const { take: list, skipped } = sortPicked([...files], !!voiceover)
     if (!list.length) { setError(voiceover ? 'Choose video files, or a sound file for the voiceover.' : 'Choose a video file.'); return }
     // (what is not taken is said, never dropped without a word)
+    if (clips) {
+      const over = tooMany(attached.length + queue.open + list.length, clips.most)
+      if (over) { setError(`${over} Nothing was added: pick fewer.`); return }
+      setError(skipped.length ? `Left out, not a video${voiceover ? ' or a sound file' : ''}: ${skipped.slice(0, 5).join(', ')}${skipped.length > 5 ? ` and ${skipped.length - 5} more` : ''}.` : null)
+      setPicker(false)
+      queue.add(list)
+      return
+    }
     if (voiceover) {
       const over = tooMany(attached.length + queueRef.current.length + (uploading ? 1 : 0) + list.length, voiceover.most)
       if (over) { setError(over); return }
@@ -168,7 +182,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
     queueRef.current.push(...list.slice(1))
     upload.start(list[0])
   }
-  const uploading = upload.state.phase === 'uploading' || upload.state.phase === 'finishing'
+  const uploading = upload.state.phase === 'uploading' || upload.state.phase === 'finishing' || queue.busy
   const waiting = queueRef.current.length
 
   const isNew = !chatId
@@ -181,8 +195,10 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
   async function send(prompt = text) {
     setError(null); setHandNote(null)
     if (isNew && !attached.length) { setError('Add a video first: upload one, or pick from your videos.'); return }
-    const over = isNew && voiceover ? tooMany(attached.length, voiceover.most) : null
+    const over = isNew && (clips ?? voiceover) ? tooMany(attached.length, (clips ?? voiceover)!.most) : null
     if (over) { setError(over); return }
+    // (never sent without a clip they think is in it)
+    if (isNew && queue.failed) { setError(`${queue.failed === 1 ? 'One clip' : `${queue.failed} clips`} did not upload. Try again, or go on without.`); return }
     if (!isNew && !prompt.trim() && !songReady) return
     const lengthy = long ? tooLong(prompt) : null
     if (lengthy) { setError(lengthy); return }
@@ -253,7 +269,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
             <div className="pe-hello"><p>Loading…</p></div>
           ) : (
             <div className="pe-thread">
-              {messages.map((m, i) => <Turn key={m.id} m={m} first={i === 0} onStarted={() => { loadChat(); loadList() }} onAnswer={i === messages.length - 1 && !sending ? send : undefined}
+              {messages.map((m, i) => <Turn key={m.id} m={m} folded={!!clips} first={i === 0} onStarted={() => { loadChat(); loadList() }} onAnswer={i === messages.length - 1 && !sending ? send : undefined}
                 shots={!working && m.id === lastDone?.id && m.cards ? <ShotCards key={m.id} chatId={chatId!} editId={m.id} refused={m.cards_refused} sent={m.cards_sent} onSent={() => { loadChat(); loadList() }} /> : !working && m.id === lastDone?.id && m.talk_cards ? talkCards(m) : undefined}
                 onEdit={!working && m.id === lastDone?.id && m.editable ? () => setEditing(m.id) : undefined} />)}
               <div ref={endRef} />
@@ -271,20 +287,21 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
             <div className="pe-examples">{(lastDone?.kind ? REEL_CHANGE_EXAMPLES[lastDone.kind] : CHANGE_EXAMPLES).map(e => <button key={e} type="button" onClick={() => setText(e)}>{e}</button>)}</div>
           )}
           <div className="pe-compose">
-            {isNew && (attached.length > 0 || uploading || upload.state.phase === 'failed' || upload.priceAsk || ref) && (
+            {isNew && (attached.length > 0 || uploading || queue.failed > 0 || upload.state.phase === 'failed' || upload.priceAsk || ref) && (
               <div className="pe-attached">
-                {attached.map((id, k) => (
+                {clips && <TakesList ids={attached} title={title} onChange={setAttached} up={queue} most={clips.most} price={upload.priceAsk?.credits ?? null} />}
+                {!clips && attached.map((id, k) => (
                   <span key={id} className="pe-chip">
                     <span className="pe-chip-n">{k + 1}</span>{title(id)}
                     <button type="button" aria-label="Remove" onClick={() => setAttached(a => a.filter(x => x !== id))}>×</button>
                   </span>
                 ))}
-                {uploading && <span className="pe-chip pe-chip--up">⬆ {upload.state.fileName} · {Math.round(upload.state.progress)}%{uploadPace(upload.state) ? ` · ${uploadPace(upload.state)}` : ''}{voiceover && waiting ? ` · ${waiting} more to go` : ''}</span>}
-                {upload.priceAsk && (
+                {!clips && uploading && <span className="pe-chip pe-chip--up">⬆ {upload.state.fileName} · {Math.round(upload.state.progress)}%{uploadPace(upload.state) ? ` · ${uploadPace(upload.state)}` : ''}{voiceover && waiting ? ` · ${waiting} more to go` : ''}</span>}
+                {!clips && upload.priceAsk && (
                   <span className="pe-chip pe-chip--up">Reading it costs {upload.priceAsk.credits} credits <button type="button" className="pe-chip-ok" onClick={upload.confirmPrice}>OK</button>
                     <button type="button" aria-label="Cancel" onClick={upload.cancel}>×</button></span>
                 )}
-                {upload.state.phase === 'failed' && (
+                {!clips && upload.state.phase === 'failed' && (
                   <span className="pe-chip pe-chip--bad">{upload.state.error}{upload.state.canRetry && <button type="button" className="pe-chip-ok" onClick={upload.retry}>Retry</button>}
                     <button type="button" aria-label="Cancel" onClick={upload.cancel}>×</button></span>
                 )}
@@ -294,7 +311,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
                     <button type="button" aria-label="Remove the reference" onClick={() => { refXhr.current?.abort(); setRef(null) }}>×</button>
                   </span>
                 )}
-                {attached.length > 1 && <span className="pe-attached-note">{attached.length} takes → one edit</span>}
+                {!clips && attached.length > 1 && <span className="pe-attached-note">{attached.length} takes → one edit</span>}
               </div>
             )}
             <div className="pe-compose-row">
@@ -314,7 +331,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
                           const on = attached.includes(v.id)
                           return (
                             <button key={v.id} type="button" className={`pe-picker-item${on ? ' pe-picker-item--on' : ''}`}
-                              onClick={() => setAttached(a => (on ? a.filter(x => x !== v.id) : [...a, v.id]))}>
+                              onClick={() => { const over = clips && !on ? tooMany(attached.length + queue.open + 1, clips.most) : null; if (over) setError(over); else setAttached(a => (on ? a.filter(x => x !== v.id) : [...a, v.id])) }}>
                               {v.thumb_url ? <img src={v.thumb_url} alt="" /> : <span className="pe-thumb" />}
                               <span className="pe-picker-t">{v.title ?? 'Untitled'}<small>{dur(v.duration_ms)}{v.status !== 'ready' ? ' · preparing' : ''}</small></span>
                               <span className="pe-check">{on ? '✓' : ''}</span>
@@ -376,14 +393,14 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
   )
 }
 
-function Turn({ m, first, onStarted, onAnswer, onEdit, shots }: { m: Message; /** The row of its shots, on the reel that can be changed */ shots?: React.ReactNode; first: boolean; onStarted: () => void; /** The last message only: sends the tapped answer as it is */ onAnswer?: (answer: string) => void; onEdit?: () => void }) {
+function Turn({ m, folded, first, onStarted, onAnswer, onEdit, shots }: { m: Message; /** Many clips are shown a few at first */ folded?: boolean; /** The row of its shots, on the reel that can be changed */ shots?: React.ReactNode; first: boolean; onStarted: () => void; /** The last message only: sends the tapped answer as it is */ onAnswer?: (answer: string) => void; onEdit?: () => void }) {
   const working = m.status === 'queued' || m.status === 'running'
   return (
     <>
       <div className="pe-user">
         <div className="pe-bubble">
           {first && m.takes.length > 0 && (
-            <div className="pe-bubble-takes">{m.takes.map((t, k) => <span key={t.id} className="pe-chip pe-chip--small"><span className="pe-chip-n">{k + 1}</span>{t.title ?? 'Video'}</span>)}</div>
+            folded ? <SentTakes takes={m.takes} /> : <div className="pe-bubble-takes">{m.takes.map((t, k) => <span key={t.id} className="pe-chip pe-chip--small"><span className="pe-chip-n">{k + 1}</span>{t.title ?? 'Video'}</span>)}</div>
           )}
           {m.reference_name && <div className="pe-bubble-ref"><span className="pe-chip-ref">✦ Style</span>{m.reference_name}</div>}
           {m.song?.sent && <div className="pe-bubble-ref"><span className="pe-chip-ref">Song</span>{m.song.sent}</div>}

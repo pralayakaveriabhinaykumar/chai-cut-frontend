@@ -31,8 +31,12 @@ export async function readAhead(userId: string, videoId: string): Promise<boolea
     RETURNING 1`
   return made.length > 0
 }
+/** CLIPS_60=on: every kind of edit takes up to 60 clips. The worker's own CLIPS_60 goes on before this one; should it not, the chat says how many were looked at */
+export const clips60On = () => proEditOn() && (process.env.CLIPS_60 ?? '').trim().toLowerCase() === 'on'
 /** Clips one edit takes (the worker's OTHER_CLIPS and VOICEOVER_CLIPS: keep them in step) */
-export const mostTakes = () => proVoiceoverOn() ? 60 : 12
+export const mostTakes = () => proVoiceoverOn() || clips60On() ? 60 : 12
+/** Null: they fit */
+export const overTakes = (n: number, most = mostTakes()) => n > most ? `One edit takes up to ${most} clips and you added ${n}. Take ${n - most} out and send again.` : null
 
 const LANGUAGES: Record<string, string> = {
   te: 'Telugu', hi: 'Hindi', ta: 'Tamil', kn: 'Kannada', ml: 'Malayalam', bn: 'Bengali', mr: 'Marathi',
@@ -85,7 +89,9 @@ export async function startProEdit(userId: string, videoId: string, prompt?: str
   if (video.status !== 'ready') throw Object.assign(new Error('The video is still being prepared. Try again in a moment.'), { status: 409 })
   if (!(await wordsReady(videoId))) throw Object.assign(new Error("The video's words aren't read yet. Wait for them, then start."), { status: 409 })
   // more takes, edited into one with this video (in the order given)
-  const extra = [...new Set(moreTakes.filter(t => typeof t === 'string' && t !== videoId))].slice(0, MAX_TAKES - 1)
+  const more = [...new Set(moreTakes.filter(t => typeof t === 'string' && t !== videoId))], over = clips60On() ? overTakes(more.length + 1) : null
+  if (over) throw Object.assign(new Error(over), { status: 400 })
+  const extra = clips60On() ? more : more.slice(0, MAX_TAKES - 1)
   const reading: string[] = []
   for (const t of extra) {
     const v = await ownedVideo(userId, t)
