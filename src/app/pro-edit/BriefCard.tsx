@@ -34,6 +34,8 @@ export function BriefCard({ chatId, brief, onStarted }: { chatId: string; brief:
   return (
     <div className="br">
       <p className="pe-reply">{brief.understood}</p>
+      {/* (first: Go is always in reach, and may be pressed before the end is seen) */}
+      {now && <CannotList items={now.cannot} />}
       {brief.seen.length > 0 && (
         <section aria-label="What I saw">
           <h2>What I saw</h2>
@@ -66,7 +68,6 @@ export function BriefCard({ chatId, brief, onStarted }: { chatId: string; brief:
         <h2>The edit I’d make</h2>
         <dl className="br-plan">{brief.says.map(s => <div key={s.label}><dt>{s.label}</dt><dd>{kept && now?.list && s.label === 'Length' ? `About ${secondsOf(more!.parts, kept)} seconds` : s.text}</dd></div>)}</dl>
       </section>}
-      {now && <CannotList items={now.cannot} />}
       {now?.list && <PartsList parts={more!.parts} out={more!.out} kept={kept ?? more!.parts.map(p => p.id)} onKept={setKept} disabled={sending} />}
       {brief.questions.map(q => (
         <fieldset key={q.id} className="br-q" data-brief-question={q.id}>
