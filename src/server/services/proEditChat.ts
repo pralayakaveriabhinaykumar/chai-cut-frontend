@@ -56,6 +56,8 @@ export interface ChatMessage {
   which?: { what: string; url: string | null }[]
   clip_id?: string | null
   changeable?: boolean
+  /** The video is there, what a change needs is still being saved (1-2 minutes): the page asks again until it is */
+  saving?: boolean
   /** The edit screen can open it (the worker saved what is in it: elements.json) */
   editable?: boolean
   /** Its shots can be shown as a row of cards (the worker saved cards.json); and why the last row sent made no reel */
@@ -323,6 +325,13 @@ async function addVersion(userId: string, chatId: string, busy: string, v: { ids
   }) as Promise<string>
 }
 
+/** An edit that is made but not saved for changes yet. Not for ever: a server that stopped in the middle never says it is over */
+export function stillSaving(result: unknown, createdAt: unknown, now = Date.now()): boolean {
+  const r = (result ?? {}) as { saving?: unknown; changeable?: unknown; seconds?: unknown }
+  const made = new Date(createdAt as string).getTime() + Number(r.seconds ?? 0) * 1000
+  return r.saving === true && r.changeable === false && now - made < 30 * 60_000
+}
+
 /** A chat's messages: each edit with what was asked, how far it is, and when done the video and the answer */
 export async function getChat(userId: string, chatId: string): Promise<{ id: string; messages: ChatMessage[] }> {
   guard()
@@ -366,6 +375,7 @@ export async function getChat(userId: string, chatId: string): Promise<{ id: str
       if (which?.shots) m.which = await Promise.all(which.shots.map(async (s, i) => ({ what: String(s.what ?? ''), url: await sign(which.pictures?.[i]) })))
       m.clip_id = res.clip_id ?? null
       m.changeable = res.changeable !== false && !!res.final_key
+      m.saving = stillSaving(r.result, r.created_at)
       m.editable = res.editable === true
       m.kind = kindOf(r.result)
       m.cards = (res as { cards?: boolean }).cards === true
@@ -442,6 +452,7 @@ export async function sendChange(userId: string, chatId: string, prompt: string)
   if (rows.some(r => r.status === 'queued' || r.status === 'running')) fail(busy, 409)
   const last = [...rows].reverse().find(r => r.status === 'done')
   if (!last) fail('There is no finished edit to change yet. Start a new one.', 409)
+  if (stillSaving(last!.result, last!.created_at)) fail('Your video is ready, and I am still saving it so that it can be changed. Send this again in a minute.', 409)
   if ((last!.result as { changeable?: boolean } | null)?.changeable === false) fail('This edit was made before changes were possible: start a new chat with the same videos.', 409)
   const ids = (Array.isArray(last!.video_ids) && last!.video_ids.length ? last!.video_ids : [last!.video_id]) as string[]
   const language = await languageOf(ids[0])

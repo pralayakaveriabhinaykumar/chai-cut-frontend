@@ -23,7 +23,7 @@ type Message = {
   id: string; parent_id: string | null; prompt: string | null; takes: { id: string; title: string | null }[]
   kind?: ChatMessage['kind']; status: 'queued' | 'running' | 'done' | 'failed' | 'asking'; briefing?: boolean; brief?: ChatBrief | null; answered?: string[]; progress: number; stage: string | null; error: string | null; created_at: string
   reference_name?: string | null; history?: { text: string; at: string }[]; stage_at?: string | null; source_s?: number
-  video_url?: string | null; reply?: string | null; why?: { label: string; text: string }[]; which?: { what: string; url: string | null }[]; clip_id?: string | null; changeable?: boolean; editable?: boolean; cards?: boolean; cards_refused?: string | null; cards_sent?: Place[] | null; length_s?: number | null; seconds?: number | null; look?: string | null
+  video_url?: string | null; reply?: string | null; why?: { label: string; text: string }[]; which?: { what: string; url: string | null }[]; clip_id?: string | null; changeable?: boolean; saving?: boolean; editable?: boolean; cards?: boolean; cards_refused?: string | null; cards_sent?: Place[] | null; length_s?: number | null; seconds?: number | null; look?: string | null
 }
 
 const START_EXAMPLES = [
@@ -117,11 +117,13 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
   useEffect(() => { loadList() }, [loadList])
   useEffect(() => { loadChat() }, [loadChat])
   const working = !!messages?.some(m => m.status === 'queued' || m.status === 'running')
+  // (made, and still being saved for changes: asked again, so the box opens by itself)
+  const saving = !working && !!messages?.length && !!messages[messages.length - 1].saving
   useEffect(() => {
-    if (!working) return
+    if (!working && !saving) return
     const t = setInterval(() => { loadChat(); tick(n => n + 1) }, 4000)
     return () => clearInterval(t)
-  }, [working, loadChat])
+  }, [working, saving, loadChat])
   // (a brief is read from its top)
   useEffect(() => { if (messages?.[messages.length - 1]?.status !== 'asking') endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }) }, [messages?.length, messages?.[messages.length - 1]?.status])
 
@@ -300,7 +302,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
               )}
               <textarea
                 className="pe-input" rows={1} value={text} maxLength={800}
-                placeholder={isNew ? 'Describe the edit you want (optional)…' : working ? 'Working on it…' : asking ? 'Answer above, or go with the plan' : canChange ? 'Ask for a change…' : lastDone?.cards && !isNew ? 'Change its cards above, or start a new edit' : 'Start a new edit to make another'}
+                placeholder={isNew ? 'Describe the edit you want (optional)…' : working ? 'Working on it…' : asking ? 'Answer above, or go with the plan' : canChange ? 'Ask for a change…' : saving ? 'Saving your edit: ask for a change in a minute…' : lastDone?.cards && !isNew ? 'Change its cards above, or start a new edit' : 'Start a new edit to make another'}
                 disabled={!isNew && !canChange}
                 onChange={e => { setText(e.target.value); e.target.style.height = 'auto'; e.target.style.height = `${Math.min(200, e.target.scrollHeight)}px` }}
                 onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!sending && !uploading && !refBusy) send() } }}
