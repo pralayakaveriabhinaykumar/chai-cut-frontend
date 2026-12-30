@@ -56,7 +56,7 @@ export function SentTakes({ takes }: { takes: { id: string; title: string | null
   return (
     <div className="pe-bubble-takes">
       {shown.map((t, k) => <span key={t.id} className="pe-chip pe-chip--small"><span className="pe-chip-n">{k + 1}</span>{t.title ?? 'Video'}</span>)}
-      {shown.length < takes.length && <button type="button" className="pe-chip pe-chip--small" onClick={() => setAll(true)}>and {takes.length - shown.length} more</button>}
+      {shown.length < takes.length && <button type="button" className="pe-chip pe-chip--small tl-rest" onClick={() => setAll(true)}>and {takes.length - shown.length} more</button>}
     </div>
   )
 }
