@@ -13,6 +13,7 @@ import { EditStudio } from './EditStudio'
 import { ProgressCard } from './ProgressCard'
 import { BriefCard } from './BriefCard'
 import { ShotCards } from './ShotCards'
+import { ClashChoice, TalkCards } from './TalkCards'
 import type { Place } from './shotRow'
 import type { ChatBrief, ChatMessage } from '@/server/services/proEditChat'
 import './pro-edit.css'
@@ -23,7 +24,7 @@ type Message = {
   id: string; parent_id: string | null; prompt: string | null; takes: { id: string; title: string | null }[]
   kind?: ChatMessage['kind']; status: 'queued' | 'running' | 'done' | 'failed' | 'asking'; briefing?: boolean; brief?: ChatBrief | null; answered?: string[]; progress: number; stage: string | null; error: string | null; created_at: string
   reference_name?: string | null; history?: { text: string; at: string }[]; stage_at?: string | null; source_s?: number
-  video_url?: string | null; reply?: string | null; why?: { label: string; text: string }[]; which?: { what: string; url: string | null }[]; clip_id?: string | null; changeable?: boolean; editable?: boolean; cards?: boolean; cards_refused?: string | null; cards_sent?: Place[] | null; length_s?: number | null; seconds?: number | null; look?: string | null
+  video_url?: string | null; reply?: string | null; why?: { label: string; text: string }[]; which?: { what: string; url: string | null }[]; clip_id?: string | null; changeable?: boolean; editable?: boolean; cards?: boolean; cards_refused?: string | null; cards_sent?: Place[] | null; talk_cards?: ChatMessage['talk_cards']; clash?: ChatMessage['clash']; length_s?: number | null; seconds?: number | null; look?: string | null
 }
 
 const START_EXAMPLES = [
@@ -122,6 +123,14 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
     const t = setInterval(() => { loadChat(); tick(n => n + 1) }, 4000)
     return () => clearInterval(t)
   }, [working, loadChat])
+  // (the lines of a talking head edit come a minute after its video: looked for, for five minutes at the most)
+  const soon = !working && [...(messages ?? [])].reverse().find(m => m.status === 'done')?.talk_cards === 'soon'
+  useEffect(() => {
+    if (!soon) return
+    let n = 0
+    const t = setInterval(() => { if (++n > 75) clearInterval(t); else loadChat() }, 4000)
+    return () => clearInterval(t)
+  }, [soon, loadChat])
   // (a brief is read from its top)
   useEffect(() => { if (messages?.[messages.length - 1]?.status !== 'asking') endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }) }, [messages?.length, messages?.[messages.length - 1]?.status])
 
@@ -179,6 +188,11 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
     } finally { setSending(false) }
   }
 
+  const talkCards = (m: Message) => {
+    const sent = (r: object) => { setHandNote(handEditsNote({ kept: false, notKept: [], older: false, ...r })); loadChat(); loadList() }
+    if (m.talk_cards === 'soon') return <p className="pe-meta" role="status">In a minute you can change the lines of this video here.</p>
+    return m.clash?.length ? <ClashChoice key={m.id} chatId={chatId!} editId={m.id} items={m.clash} onSent={sent} /> : <TalkCards key={m.id} chatId={chatId!} editId={m.id} onSent={sent} />
+  }
   const hasContact = !!(contact.phone.trim() || contact.handle.trim() || contact.website.trim())
   const found = useMemo(() => (isNew ? contactInPrompt(text) : {}), [isNew, text])
   const shown: Partial<Contact> = {
@@ -223,7 +237,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
           ) : (
             <div className="pe-thread">
               {messages.map((m, i) => <Turn key={m.id} m={m} first={i === 0} onStarted={() => { loadChat(); loadList() }} onAnswer={i === messages.length - 1 && !sending ? send : undefined}
-                shots={!working && m.id === lastDone?.id && m.cards ? <ShotCards key={m.id} chatId={chatId!} editId={m.id} refused={m.cards_refused} sent={m.cards_sent} onSent={() => { loadChat(); loadList() }} /> : undefined}
+                shots={!working && m.id === lastDone?.id && m.cards ? <ShotCards key={m.id} chatId={chatId!} editId={m.id} refused={m.cards_refused} sent={m.cards_sent} onSent={() => { loadChat(); loadList() }} /> : !working && m.id === lastDone?.id && m.talk_cards ? talkCards(m) : undefined}
                 onEdit={!working && m.id === lastDone?.id && m.editable ? () => setEditing(m.id) : undefined} />)}
               <div ref={endRef} />
             </div>
@@ -332,7 +346,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
               </div>
             )}
           </div>
-          <p className="pe-foot">{isNew ? 'Several videos are edited into one, in this order.' : asking ? 'Your edit starts when you press the button above.' : lastDone?.cards ? canChange ? 'Ask for a change here, or change its shots above.' : 'You can change its cards above, or start a new edit.' : 'Ask for a change here, or press Edit video to change anything yourself.'}</p>
+          <p className="pe-foot">{isNew ? 'Several videos are edited into one, in this order.' : asking ? 'Your edit starts when you press the button above.' : lastDone?.cards ? canChange ? 'Ask for a change here, or change its shots above.' : 'You can change its cards above, or start a new edit.' : lastDone?.talk_cards === true ? 'Ask for a change here, or change its lines above.' : 'Ask for a change here, or press Edit video to change anything yourself.'}</p>
         </div>
       </main>
       {editing && chatId && (
