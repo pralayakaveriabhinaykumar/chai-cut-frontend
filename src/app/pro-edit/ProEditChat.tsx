@@ -243,7 +243,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
           <span className="pe-head-title">✦ {chatTitle}</span>
         </header>
 
-        <div className="pe-scroll">
+        <div className={long ? 'pe-scroll pm-reach' : 'pe-scroll'}>
           {isNew ? (
             <div className="pe-hello">
               <h1>What should I make?</h1>
