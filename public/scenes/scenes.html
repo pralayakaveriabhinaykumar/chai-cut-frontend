@@ -420,23 +420,26 @@ T.diagram = (d, dur) => {
   // words, user 11 Dec 2026 — a column reads at any size; ≤ 2 boxes may sit side by side)
   const nN = Math.min(4, (d.nodes || []).length)
   const r = root(); const wide = W > H * (nN <= 2 ? 0.9 : 1.6)
-  r.style.gap = px(40)
+  // (a page of a talking head's own: the boxes take the room there is, small ones left two thirds of it empty)
+  // (two of them and short words only: with more, or longer, the page is full already)
+  const g = look.kit && !wide && nN <= 2 && d.nodes.every(n => String(n.text || '').length <= 20 && String(n.sub || '').length <= 26) ? clamp((H / U - 200) / 560, 1, 1.4) : 1
+  r.style.gap = px(40 * g)
   const h = el('div', 'head', d.title || ''); h.style.fontSize = px(84); h.style.maxWidth = px(980)
   const row = el('div'); Object.assign(row.style, { display: 'flex', flexDirection: wide ? 'row' : 'column', alignItems: 'center', gap: px(wide ? 14 : 12) })
   const nodes = (d.nodes || []).slice(0, 4)
   const parts = []
   nodes.forEach((n, i) => {
     if (i > 0) {
-      const ar = el('div'); const len = (wide ? 50 : 34) * U
+      const ar = el('div'); const len = (wide ? 50 : 34 * g) * U
       Object.assign(ar.style, { width: wide ? `${len}px` : px(6), height: wide ? px(6) : `${len}px`, background: 'var(--accent)', transformOrigin: wide ? 'left' : 'top', borderRadius: px(6) })
       row.append(ar); parts.push(['arrow', ar, n.at_ms])
     }
-    const boxW = wide ? (Math.min(960, W / U - 40) - (nodes.length - 1) * 70) / nodes.length : Math.min(760, W / U - 80)
-    const c = el('div', 'card'); Object.assign(c.style, { padding: `${px(wide ? 30 : 22)} ${px(18)}`, width: px(boxW), textAlign: 'center' })
-    const ic = iconEl(n._icon, (wide ? Math.min(64, boxW / 4) : 72) * U); if (ic) { ic.style.margin = `0 auto ${px(10)}`; ic.style.display = 'block'; c.append(ic) }
-    const a = el('div', 'head', n.text || ''); a.style.fontSize = px(wide ? Math.max(46, Math.min(60, boxW / 5)) : 66)
+    const boxW = wide ? (Math.min(960, W / U - 40) - (nodes.length - 1) * 70) / nodes.length : Math.min(760 * g, W / U - (g > 1 ? 40 : 80))
+    const c = el('div', 'card'); Object.assign(c.style, { padding: `${px(wide ? 30 : 22 * g * g)} ${px(18)}`, width: px(boxW), textAlign: 'center' })
+    const ic = iconEl(n._icon, (wide ? Math.min(64, boxW / 4) : 72 * g) * U); if (ic) { ic.style.margin = `0 auto ${px(10)}`; ic.style.display = 'block'; c.append(ic) }
+    const a = el('div', 'head', n.text || ''); a.style.fontSize = px(wide ? Math.max(46, Math.min(60, boxW / 5)) : 66 * g)
     // (the sub-line at least 48 px as drawn: at 36–42 it came out ~30 px once the diagram shrank into a split, 21 Dec 2026)
-    const b = el('div', 'body', n.sub || ''); Object.assign(b.style, { fontSize: px(wide ? Math.max(48, Math.min(52, boxW / 7)) : 52), color: 'var(--mute)', marginTop: px(8) })
+    const b = el('div', 'body', n.sub || ''); Object.assign(b.style, { fontSize: px(wide ? Math.max(48, Math.min(52, boxW / 7)) : g > 1 ? 56 * g : 52), color: 'var(--mute)', marginTop: px(8) })
     c.append(a, b); row.append(c); parts.push(['node', c, n.at_ms])
   })
   r.append(h, row)
@@ -666,8 +669,139 @@ T.headline = (d, dur) => {
   }
 }
 
+// ── the talking head's own finish (look.kit only): a colour that is really a colour, sizes that keep to a phone ─────────
+// the mix's accent, readable on `ground`: the cards of a page in the room's colours have near-black for theirs, and a line
+// in it was a thin black line on white (31 Dec 2026). A mix that has no colour stays in its ink: none is made up
+function kitTone(ground, reads, first) {
+  const pal = look.palette || {}, lum = c => { const f = v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]) }
+  const of = h => hexRgb(h).map(v => v / 255), hex = h => /^#[0-9a-f]{6}$/i.test(String(h || ''))
+  const c0 = [first, pal.accent, pal.accent_on_video].filter(hex).find(h => { const c = of(h); return Math.max(...c) - Math.min(...c) >= 0.075 })
+  if (!c0) return first || pal.accent || pal.text || '#1B1A18'
+  let c = of(c0)
+  const g = lum(of(ground)), ratio = x => { const [a, b] = [lum(x), g].sort((m, n) => n - m); return (a + 0.05) / (b + 0.05) }
+  for (let i = 0; i < 60 && ratio(c) < reads; i++) c = c.map(v => g > 0.2 ? v * 0.97 : v + (1 - v) * 0.03)
+  return '#' + c.map(v => Math.round(v * 255).toString(16).padStart(2, '0')).join('')
+}
+// a text as large as its place allows, from `most` down to `least`; it may take more lines, never cut a word
+function kitFit(e, most, least, maxW, maxH, hug) {
+  afterFonts.push(() => {
+    for (let s = most; ; s = Math.max(least, s * 0.95)) {
+      e.style.fontSize = px(s)
+      if ((e.scrollWidth <= maxW * U + 1 && e.offsetHeight <= maxH * U + 1) || s <= least) break
+    }
+    if (e.scrollWidth > maxW * U + 1) e.style.overflowWrap = 'anywhere'
+    // (hug: its box no wider than its longest line, so a card ends where its words end)
+    if (hug) { const g = document.createRange(); g.selectNodeContents(e); const z = e.getBoundingClientRect().width / Math.max(1, e.offsetWidth); e.style.width = `${Math.ceil(g.getBoundingClientRect().width / (z || 1)) + 2}px` }
+  })
+}
+// (a phone number stays on one line)
+const whole = x => String(x).replace(/(\d)[ -](?=\d)/g, m => m[0] + (m[1] === '-' ? '\u2011' : '\u00a0'))
+// (on a page of its own, the half of a split: in the middle of its box, not hung from its top)
+function kitBand(d) {
+  const r = band({ position: d.position || 'top', place: d.place })
+  if (scene && !scene.transparent) Object.assign(r.style, { justifyContent: 'center', alignItems: 'center', padding: '0' })
+  return r
+}
+const KIT_ICONS = {
+  save: '<path d="M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>',
+  talk: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
+  phone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>',
+  follow: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+}
+const kitSign = s => /\d[\d\s-]{6,}|\bcall\b|whats ?app/i.test(s) ? 'phone' : /^@|follow|subscribe/i.test(s) ? 'follow' : /^save\b/i.test(s) ? 'save' : /https?:|www\.|\w\.(com|in|co|org|net|io)\b|\blink\b/i.test(s) ? 'link' : 'talk'
+
+// the closing page: one field of the mix's colour, the line as large as it fits, the contact lines under it, each on its own
+// moment; the whole of it moves slowly from its first picture to its last and stays whole until the cut
+function kitEnd(d, dur) {
+  const r = root(), pal = look.palette || {}, bg = pal.bg || '#0B0B0E', tone = kitTone(bg, light(bg) ? 5 : 4), on = onAccentFor(tone), h0 = H / U, inW = 816, headW = 876
+  r.style.display = 'block'
+  const field = el('div'); Object.assign(field.style, { position: 'absolute', left: px(36), right: px(36), top: px(36), bottom: px(36), borderRadius: px(56), background: tone, color: on, overflow: 'hidden' })
+  // (its foot: the line itself, very large and faint, going by from the first picture to the last)
+  const run = el('div', 'head', `${String(d.text || '').trim()}  `.repeat(3)); run.dataset.deco = '1'
+  Object.assign(run.style, { position: 'absolute', left: px(-40), bottom: px(run.classList.contains('indic') ? -6 : 14), fontSize: px(250), lineHeight: '1.3', whiteSpace: 'pre', color: 'inherit', opacity: 0.13, textAlign: 'left' }); field.append(run)
+  const top = h0 * 0.085, foot = h0 * 0.775, room = foot - top
+  const col = el('div'); Object.assign(col.style, { position: 'absolute', left: px(56), top: px(top - 36), width: px(headW), height: px(room), display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'flex-start', transformOrigin: '0 50%' })
+  const said = String(d.text || '').trim(), same = x => String(x || '').trim().toLowerCase() === said.toLowerCase()
+  const rows = d.cta && !same(d.cta) ? String(d.cta).split(' · ').map(x => x.trim()).filter(Boolean).slice(0, 4) : [], parts = []
+  if (d.subtitle && !same(d.subtitle)) { const e = el('div', 'body', d.subtitle); Object.assign(e.style, { fontSize: px(54), lineHeight: '1.3', color: 'inherit', opacity: 0.8, marginBottom: px(30), maxWidth: px(inW) }); const w = el('div'); w.append(e); col.append(w); parts.push(w) }
+  // (the heading as the mix has it: a quiet part and the part that speaks)
+  const way = (look.kit || {}).heading, ws = said.split(/\s+/), two = ['duo', 'lead', 'two_tone'].includes(way) && ws.length > 1 && ws.length <= 7, cut = !two ? 0 : way === 'two_tone' ? ws.length - 1 : Math.max(1, Math.floor(ws.length / 2))
+  const left = room - rows.length * 150 - (d.subtitle ? 110 : 0) - (rows.length ? 56 : 0)
+  if (cut) { const e = el('div', 'head', ws.slice(0, cut).join(' ')); Object.assign(e.style, { color: 'inherit', textAlign: 'left', opacity: 0.78, maxWidth: px(headW), lineHeight: e.classList.contains('indic') ? '1.4' : '1.1', ...(way === 'two_tone' ? {} : { fontFamily: "'Body', 'IndicB'" }) }); kitFit(e, way === 'two_tone' ? 200 : 124, 56, headW, left * 0.34); const w = el('div'); w.append(e); col.append(w); parts.push(w) }
+  const m = el('div', 'head', ws.slice(cut).join(' ')); Object.assign(m.style, { color: 'inherit', textAlign: 'left', maxWidth: px(headW), textWrap: 'balance', lineHeight: m.classList.contains('indic') ? '1.36' : '1.04' })
+  if (way === 'duo' && cut) Object.assign(m.style, { fontFamily: "'TyS', 'TySi', serif", fontWeight: 400, letterSpacing: '0', textTransform: 'none' })
+  kitFit(m, m.classList.contains('indic') ? 240 : 300, 64, headW, left * (cut ? 0.62 : 0.94)); const mw = el('div'); mw.append(m); col.append(mw); parts.push(mw)
+  rows.forEach((x, i) => {
+    const b = el('div'), n = el('div', 'body', whole(x))
+    Object.assign(b.style, { minHeight: px(132), marginTop: px(i ? 18 : 56), padding: `${px(20)} ${px(48)} ${px(20)} ${px(40)}`, borderRadius: px(66), display: 'flex', alignItems: 'center', gap: px(26), maxWidth: px(inW), ...(i ? { border: `${px(3)} solid ${rgba(on, 0.4)}`, color: on } : { background: on, color: tone }) })
+    const ic = iconEl({ svg: KIT_ICONS[kitSign(x)] }, 60 * U); ic.setAttribute('stroke', 'currentColor')
+    Object.assign(n.style, { color: 'inherit', lineHeight: n.classList.contains('indic') ? '1.35' : '1.12', textAlign: 'left' }); kitFit(n, 68, 48, inW - 178, 90, true); b.append(ic, n); col.append(b); parts.push(b)
+  })
+  field.append(col); r.append(field)
+  const step = Math.min(170, dur * 0.4 / Math.max(1, parts.length))
+  return t => {   // (the first part is there in the first picture: never an empty page)
+    const f = clamp(t / Math.max(1, dur))
+    parts.forEach((e, i) => { const p = expoOut(prog(t, i * step - 180, 620)); e.style.opacity = clamp(p * 1.5); e.style.transform = `translateY(${px((1 - p) * 70)})` })
+    col.style.transform = `translateY(${px(14 - 28 * f)}) scale(${1 + 0.035 * f})`
+    run.style.transform = `translateX(${px(-240 * f)})`
+  }
+}
+
+// something rises or falls: no scale and no amounts, because none were said — only the direction
+function kitTrend(d, dur) {
+  const r = kitBand(d), down = d.way === 'down', kit = look.kit, tone = kitTone(kit.card_bg || '#FFFFFF', 3.2, kit.card_accent)
+  const c = el('div', 'card'); Object.assign(c.style, { padding: `${px(28)} ${px(36)} ${px(32)}`, width: px(720) })
+  c.style.setProperty('--accent', tone); c.style.setProperty('--onAccent', onAccentFor(tone))
+  const top = el('div'); Object.assign(top.style, { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: px(22) })
+  const l = el('div', 'head', d.label || ''); Object.assign(l.style, { textAlign: 'left', lineHeight: l.classList.contains('indic') ? '1.35' : '1.08' }); kitFit(l, 62, 48, 546, 108)
+  const sign = el('div'); Object.assign(sign.style, { width: px(76), height: px(76), borderRadius: '50%', background: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 'none' })
+  const ar = iconEl({ svg: down ? '<path d="M7 7l10 10M17 8v9H8"/>' : '<path d="M7 17L17 7M8 7h9v9"/>' }, 46 * U); ar.setAttribute('stroke', 'var(--onAccent)'); ar.setAttribute('stroke-width', '2.6'); sign.append(ar); top.append(l, sign)
+  const NS = 'http://www.w3.org/2000/svg', mk = (n, a) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); return e }
+  const s = mk('svg', { viewBox: '0 0 648 200' }); Object.assign(s.style, { width: '100%', display: 'block', overflow: 'visible', marginTop: px(10) })
+  const y = v => down ? 196 - v : v, line = `M8 ${y(168)}C120 ${y(164)} 170 ${y(128)} 262 ${y(124)}S404 ${y(112)} 470 ${y(70)}S570 ${y(34)} 616 ${y(30)}`
+  const grad = mk('linearGradient', { id: 'kitFill', x1: 0, y1: 0, x2: 0, y2: 1 }); grad.append(mk('stop', { offset: 0, 'stop-color': tone, 'stop-opacity': 0.42 }), mk('stop', { offset: 1, 'stop-color': tone, 'stop-opacity': 0.05 }))
+  const clip = mk('clipPath', { id: 'kitClip' }), cut = mk('rect', { x: 0, y: -40, width: 0, height: 280 }); clip.append(cut); const defs = mk('defs', {}); defs.append(grad, clip)
+  const area = mk('path', { d: `${line}V198H8Z`, fill: 'url(#kitFill)', 'clip-path': 'url(#kitClip)' }), base = mk('path', { d: 'M8 198H640' }); Object.assign(base.style, { stroke: 'var(--line)', strokeWidth: 3, strokeLinecap: 'round' })
+  const P = mk('path', { d: line, fill: 'none', 'stroke-width': 15, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }); P.style.stroke = tone
+  const halo = mk('circle', { fill: tone }), dot = mk('circle', { r: 17, fill: tone, 'stroke-width': 7 }); dot.style.stroke = kit.card_bg || '#FFFFFF'
+  s.append(defs, area, base, P, halo, dot); c.append(top, s)
+  if (d.from || d.to) { const e = el('div'); Object.assign(e.style, { display: 'flex', justifyContent: 'space-between', gap: px(20), marginTop: px(12) }); for (const x of [d.from, d.to]) { const q = el('div', 'body', x || ''); q.style.fontSize = px(48); q.style.color = 'var(--mute)'; e.append(q) } c.append(e) }
+  r.append(c)
+  const len = P.getTotalLength(), at = Math.min(d.at_ms ?? 300, Math.max(0, dur - 1300)); P.style.strokeDasharray = `${len}`
+  return t => {
+    pop(c, t, 0, 450, -20)
+    // (a start of the line is there with the card: a card is never empty)
+    const p = 0.12 + 0.88 * easeInOut(prog(t, at, 1000)), q = P.getPointAtLength(len * p), b = 0.5 + 0.5 * Math.sin(t / 260)
+    P.style.strokeDashoffset = `${len * (1 - p)}`; cut.setAttribute('width', q.x)
+    for (const e of [dot, halo]) { e.setAttribute('cx', q.x); e.setAttribute('cy', q.y) }
+    halo.setAttribute('r', 25 + 9 * b); halo.setAttribute('opacity', 0.26 - 0.12 * b)
+    sign.style.transform = `scale(${expoOut(prog(t, 120, 500))})`
+  }
+}
+
+// the call to action as one finished card: its sign, and the words in type that is still 44 px in the smallest corner the
+// layout gives it (layout.py MIN_SCALE). Only what the creator gave: no heart, no made-up profile picture
+function kitCta(d, dur) {
+  const r = kitBand(d), kit = look.kit, tone = kitTone(kit.card_bg || '#FFFFFF', 3.2, kit.card_accent), follow = d.kind === 'follow' && !!d.handle
+  const lines = follow ? [d.button || 'Follow', d.handle] : String(d.text || 'Contact us').split(' · ').slice(0, 3)
+  const c = el('div', 'card'); Object.assign(c.style, { display: 'flex', alignItems: 'center', gap: px(28), padding: `${px(24)} ${px(44)} ${px(24)} ${px(26)}`, maxWidth: px(900), width: 'max-content', flex: 'none' })
+  c.style.setProperty('--accent', tone); c.style.setProperty('--onAccent', onAccentFor(tone))
+  const sign = el('div'); Object.assign(sign.style, { width: px(116), height: px(116), borderRadius: '50%', background: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 'none' })
+  const ic = iconEl({ svg: KIT_ICONS[follow ? 'follow' : kitSign(lines[0])] }, 62 * U); ic.setAttribute('stroke', 'var(--onAccent)'); sign.append(ic)
+  const col = el('div'); Object.assign(col.style, { display: 'flex', flexDirection: 'column', gap: px(4), minWidth: 0 })
+  const rows = lines.map((x, i) => { const e = el('div', 'head', whole(x)), quiet = follow && !i, ind = e.classList.contains('indic'); Object.assign(e.style, { textAlign: 'left', width: 'max-content', maxWidth: px(686), textTransform: x.includes('@') ? 'none' : '', lineHeight: ind ? '1.35' : '1.12', ...(quiet ? { fontFamily: "'Body', 'IndicB'", color: 'var(--mute)' } : {}) }); if (quiet) e.style.fontSize = px(66); else kitFit(e, 84, 66, 686, 126, true); col.append(e); return e })
+  c.append(sign, col); r.append(c)
+  return t => {
+    cardIn(c, t, 0, 300, -30)
+    sign.style.transform = `scale(${(0.6 + 0.4 * expoOut(prog(t, 60, 500))) * (1 + 0.035 * Math.sin(Math.max(0, t - 700) / 300))})`
+    rows.forEach((e, i) => { const p = expoOut(prog(t, 90 + i * 130, 480)); e.style.opacity = clamp(p * 1.6); e.style.transform = `translateX(${px((1 - p) * 36)})` })
+  }
+}
+
 // the closing card: the takeaway and the call to action
 T.endcard = (d, dur) => {
+  if (look.kit) return kitEnd(d, dur)
   const r = root(); r.style.gap = px(34); r.style.padding = `0 ${px(70)}`
   const sub = el('div', 'kicker', d.subtitle || ''); sub.style.fontSize = px(42)
   const h = el('div', 'head', d.text || ''); h.style.fontSize = px(150); h.style.maxWidth = px(960); h.style.color = 'var(--accent)'
@@ -934,6 +1068,7 @@ T.people = (d, dur) => {
 }
 // something rising or falling, no numbers made up: one line drawn as it is said. {"way":"up"|"down","label","from","to"}
 T.trend = (d, dur) => {
+  if (look.kit) return kitTrend(d, dur)
   const r = band({ position: d.position || 'top', place: d.place }), down = d.way === 'down'
   const c = el('div', 'card'); Object.assign(c.style, { padding: `${px(26)} ${px(40)} ${px(30)}`, display: 'flex', flexDirection: 'column', gap: px(12), width: px(720) })
   const l = el('div', 'head', d.label || ''); l.style.fontSize = px(56); l.style.textAlign = 'left'
@@ -1208,6 +1343,7 @@ T.marker = (d, dur) => {
 
 // the call to action: a comment bar typing the keyword ("Comment 'PDF'"), or a follow pill with the handle
 T.cta_bar = (d, dur) => {
+  if (look.kit) return kitCta(d, dur)
   const r = band({ position: d.position || 'top', place: d.place })
   if (d.kind === 'follow') {
     const pill = el('div'); Object.assign(pill.style, { display: 'flex', alignItems: 'center', gap: px(18), padding: `${px(14)} ${px(18)} ${px(14)} ${px(14)}`, borderRadius: px(80), background: 'rgba(255,255,255,0.94)', color: '#111', boxShadow: `0 ${px(18)} ${px(40)} rgba(0,0,0,0.35)` })
@@ -2702,7 +2838,7 @@ window.frame = t => {
   ground(t)
   draw(t)
   const out = scene.duration_ms - t, r = root()
-  const stay = stays(), pin = stay ? 1 : easeOut(prog(t, 0, 260)), pout = stay ? 1 : clamp(out / 220)   // (the edit map's: a clean cut, never a dark empty panel at its end)
+  const stay = stays() || (!!look.kit && scene.template === 'endcard'), pin = stay ? 1 : easeOut(prog(t, 0, 260)), pout = stay ? 1 : clamp(out / 220)   // (the edit map's: a clean cut, never a dark empty panel at its end)
   r.style.opacity = Math.min(pin, pout)
   r.style.transform = `scale(${0.97 + 0.03 * pin + (1 - pout) * 0.04})`
   if (chromeEl) {
