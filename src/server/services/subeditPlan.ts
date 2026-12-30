@@ -20,11 +20,11 @@
 import { timingSafeEqual } from 'node:crypto'
 import { gunzipSync } from 'node:zlib'
 import type { LayoutType } from '@chai-cut/shared'
-import { subEdit } from '@/server/subedit'
 import { simplify } from '@/server/subedit/apply'
 import { shotsOf, shotStarts } from '@/server/subedit/presence'
 import { shotAt, tapAt, type ShotHere } from '@/server/subedit/shots'
 import { DEFAULT_OPTIONS, type Cast, type ManualCutaway, type PlanSection, type SubEditOptions, type ViewLayout } from '@/server/subedit/types'
+import { fixedOptions, fixesOn, planFixed } from './subeditFixes'
 import type { PlanPart, PlanResult, ReadingSummary, SubEditMark } from '@/lib/subeditPlan'
 
 /** The reel Sub-edit plans for (the worker plans for the same: backend jobs/subedit_job.ts CANVAS) */
@@ -97,13 +97,13 @@ export function shotsFor(cast: Cast, opts: SubEditOptions): ShotHere[] {
 
 /** The clip [range: the video's ms] planned from its reading with these choices: its parts and the check */
 export function planParts(cast: Cast, opts: SubEditOptions, range: [number, number]): Pick<PlanResult, 'parts' | 'report'> {
-  const { sections, report } = subEdit(cast, opts, CANVAS_AR)
+  const { sections, report } = planFixed(cast, opts, CANVAS_AR)
   return { parts: toParts(sections, cast, range[0], range[1]), report }
 }
 
 /** The same, with the clip's shots too (the editor's panel) */
 export function planClip(cast: Cast, opts: SubEditOptions, range: [number, number]): PlanResult {
-  return { ...planParts(cast, opts, range), shots: shotsFor(cast, opts) }
+  return { ...planParts(cast, opts, range), shots: shotsFor(cast, fixedOptions(cast, opts, fixesOn())) }
 }
 
 /** A click on someone in the shot at atMs (the video's ms), as a cutaway to them (null: not seen clearly in that shot) */
