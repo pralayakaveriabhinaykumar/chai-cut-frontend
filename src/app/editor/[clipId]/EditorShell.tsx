@@ -11298,7 +11298,7 @@ function ToolRail({ tool, open, onPick, hide, labels }: { tool: Tool; open: bool
               onBlur={() => setTip(null)}
               aria-pressed={active}
               title={active ? `Hide ${t.label.toLowerCase()} options` : t.title}
-              className="ed-tool shrink-0" data-active={active || undefined}
+              className="ed-tool shrink-0" data-tool={t.id} data-active={active || undefined}
               // Each tool a share of the rail's height: full size when there's room, never smaller than 48 px
               style={{ width: 60, height: `clamp(48px, calc((100cqh - 16px) / ${RAIL_TOOLS.length} - 4px), 58px)`, gap: 'clamp(2px, 0.6cqh, 4px)' }}>
               <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">{t.icon}</svg>

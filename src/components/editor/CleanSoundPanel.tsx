@@ -33,6 +33,11 @@ export function CleanSoundPanel({ clipId, view, clip, running, busy, error, list
   // (each time it is opened: the server listens again only when the clip was cut anew)
   useEffect(() => { onMeasure() }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const steps = m?.status === 'done' ? STEPS.flatMap(s => { const h = m.steps.find(x => x.id === s.id); return h ? [{ ...s, suggested: h.suggested, why: h.why }] : [] }) : null
+  // (a press that changed nothing, and it was not paid for: with a cleaned sound on, it must not read as if that were gone)
+  const nothing = run?.status !== 'done' || run.changed !== false ? [] : [
+    ...(sound ? ['Your last change did nothing: there was nothing here for it to fix. The cleaning you made before is still on.'] : run.said),
+    ...(view.price ? ['No credits were used.'] : []),
+  ]
   const soft = 'rgb(var(--ed-fg) / 0.6)'
   const pick = (on: boolean) => ({ background: `rgb(var(--ed-fg) / ${on ? 0.14 : 0.06})`, color: 'var(--ed-text)', boxShadow: `inset 0 0 0 1px rgb(var(--ed-fg) / ${on ? 0.3 : 0.1})` })
   return (
@@ -42,7 +47,7 @@ export function CleanSoundPanel({ clipId, view, clip, running, busy, error, list
         strengths={STRENGTHS} suggestedStrength={m?.strength ?? 'normal'} risk="It can change the feel and the sound."
         now={sound} again={sound && reachesPast(sound, clip) ? 'The clip is longer now. The new part still has its original sound: press again to clean it too.' : null}
         price={view.price} busy={busy} working={running ? (run?.status === 'queued' ? 'Waiting for its turn…' : STEP[run?.step ?? ''] ?? 'Working…') : null} onStop={onStop}
-        error={m ? error ?? (run?.status === 'failed' ? run.error : null) : null} said={run?.status === 'done' && run.changed === false ? run.said : []}
+        error={m ? error ?? (run?.status === 'failed' ? run.error : null) : null} said={nothing}
         onApply={onStart} made={c => view.kept.some(k => k.strength === c.strength && k.steps.length === c.steps.length && k.steps.every(s => c.steps.includes(s)) && !reachesPast(k, clip))}
         trail={{ at: view.at, names: view.trail.map(v => v.said.join(', ')) }} onGo={onGo} original="Back to the original sound">
         <div role="radiogroup" aria-label="Listen" className="grid grid-cols-2 gap-1.5">

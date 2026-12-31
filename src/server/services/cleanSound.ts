@@ -171,7 +171,8 @@ export async function goToCleanSound(userId: string, clipId: string, to: { at?: 
     if (!Number.isInteger(at) || at < 0 || at > (s?.trail?.length ?? 0)) throw fail('That sound is not on this clip any more.', 409)
     const v = at ? kept.find(k => k.id === s!.trail![at - 1]) : null
     if (v === undefined) throw fail('That sound is not on this clip any more.', 409)
-    return s ? { at, sound: v && { ...v, on: true } } : null
+    // (moved on: what the last press said is about a sound that is not the one playing any more)
+    return s ? { at, sound: v && { ...v, on: true }, ...(going(s.run?.status) ? {} : { run: null }) } : null
   })
   return getCleanSound(userId, clipId)
 }

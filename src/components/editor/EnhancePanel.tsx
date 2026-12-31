@@ -80,7 +80,7 @@ export function EnhancePanel(p: EnhancePanelProps) {
   const go = (at: number) => { setDraft(null); p.onGo(at) }
 
   const ask = (name: string, why: string | null, id: string, yes: () => void) => confirm({
-    title: `${name} isn’t suggested for this clip`, body: [why, p.risk].filter(Boolean).join(' '), tone: 'warning', confirmLabel: 'Do it anyway', cancelLabel: 'Keep the suggested',
+    title: `${name} isn’t suggested for this clip`, body: [why, p.risk].filter(Boolean).join(' '), tone: 'warning', fit: true, confirmLabel: 'Do it anyway', cancelLabel: 'Keep the suggested',
   }, () => { agree(p.id, id); yes() })
   const pickStep = (s: EnhanceStep) => {
     const on = choice.steps.includes(s.id)

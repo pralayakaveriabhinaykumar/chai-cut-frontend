@@ -1392,6 +1392,9 @@ button.mmc-opt-box:focus-visible { outline: 2px solid rgba(200,255,0,0.6); outli
   transition: background .22s, color .22s, box-shadow .22s, transform .12s;
 }
 .cfm-btn:active { transform: scale(.97); }
+.cfm-card[data-fit] .cfm-actions { grid-template-columns: auto auto; }
+.cfm-card[data-fit] .cfm-btn { padding-inline: 10px; white-space: nowrap; }
+@media (max-width: 640px), (pointer: coarse) { .cfm-card[data-fit] .cfm-kbd { display: none; } }
 .cfm-btn:focus-visible { outline: 2px solid rgba(255,255,255,0.5); outline-offset: 3px; }
 .cfm-kbd {
   min-width: 22px; height: 20px; padding: 0 5px; display: inline-flex; align-items: center; justify-content: center;
@@ -5889,6 +5892,7 @@ html[data-theme="light"] .sp-mode-pill { background: linear-gradient(135deg, rgb
 }
 @media (min-width: 840px) and (max-width: 1023px) and (orientation: portrait) {
   html body .editor-theme .ed-body .ed-rail > div > .ed-tool { flex: 1 1 0 !important; width: auto !important; }
+  html body .editor-theme .ed-body .ed-rail > div > .ed-tool[data-tool="sound"] { min-width: 78px; }
 }
 @media (min-width: 600px) and (max-width: 1023px) and (orientation: portrait) {
   /* the picked tool: a soft pill (the rail's side marker made no sense in a row) */
@@ -5962,6 +5966,8 @@ html[data-theme="light"] .sp-mode-pill { background: linear-gradient(135deg, rgb
     -webkit-mask-image: linear-gradient(90deg, #000 90%, transparent); mask-image: linear-gradient(90deg, #000 90%, transparent);
   }
   html body .editor-theme .ed-body .ed-rail > div > .ed-tool { width: 56px !important; height: 54px !important; margin-block: 0 !important; flex: none; gap: 4px !important; border-radius: 12px; }
+  /* (its name is wider than a tab) */
+  html body .editor-theme .ed-body .ed-rail > div > .ed-tool[data-tool="sound"] { width: 78px !important; }
   html body .editor-theme .ed-body .ed-rail .ed-tool span { display: block !important; font-size: 10px !important; white-space: nowrap; }
   html body .editor-theme .ed-body .ed-rail > button, html body .editor-theme .ed-body .ed-rail .ed-rail-tip,
   html body .editor-theme .ed-body .ed-rail .ed-tool::before, html body .editor-theme .ed-body .ed-rail .ed-tool::after { display: none !important; }
