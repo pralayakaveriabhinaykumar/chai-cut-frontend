@@ -15,12 +15,15 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { clips60On, mostTakes, overTakes, proBriefOn, proEditOn, proVoiceoverOn, proWideOn, readAhead, readAheadOn } from './proEdit'
 import { checkedSong, songFor, songShown, talkSongOn, withoutMute, type SongShown } from './talkSong'
 import { messageOf, moreAnswers, planMoreOn, shownMore, type SavedMore, type ShownMore } from './planMore'
+import { lacksSong, planMusic, songPicksOn, USE, type PlanMusic } from './planMusic'
 import { titleOf } from '@/app/pro-edit/message'
+import { highlightAnswer, highlightSays } from './highlight'
 import { REMEMBERED } from './people'
 import type { Aside, NextUp } from './proEditMore'
 import { chatRootOf } from '@/modules/editor/proSimple'
 import { manualFromClip, type ClipState } from '@/modules/editor/proManual'
 import { rowOf, same, type Place, type Shot, type ShotRow } from '@/app/pro-edit/shotRow'
+import { answeredSays, stillPicked, whoAnswer, type Tapped } from './whoAnswer'
 
 const LANGUAGES: Record<string, string> = {
   te: 'Telugu', hi: 'Hindi', ta: 'Tamil', kn: 'Kannada', ml: 'Malayalam', bn: 'Bengali', mr: 'Marathi',
@@ -70,6 +73,8 @@ export interface ChatMessage {
   why?: { label: string; text: string }[]
   /** The shots a name may be for, when we asked which one (worker: result.which) */
   which?: { what: string; url: string | null }[]
+  /** The pictures are people: whom the reel is to be about, or nobody (worker: result.which.who) */
+  who?: true
   clip_id?: string | null
   changeable?: boolean
   /** The video is there, what a change needs is still being saved (1-2 minutes): the page asks again until it is */
@@ -100,16 +105,18 @@ export interface ChatBrief {
   notes: string[]
   /** The first time they are asked who someone is: what is remembered, and where to clear it (services/people.ts) */
   remembered?: string
-  questions: { id: string; ask: string; why: string; guess: number; choices: { say: string; does: string; person?: string; url: string | null; song_url: string | null }[] }[]
+  questions: { id: string; ask: string; why: string; guess: number; /** Tapped on the plan before this one: of `highlight` the shots, of `main` the people (none of them: nobody in particular) */ picked?: string[]; /** Nothing is made before they answer: they asked for one person and did not say whom */ must?: true; choices: { say: string; does: string; person?: string; /** One of two shots that look alike; its picture is url */ photo?: { shape: number }; /** A moment to highlight */ shot?: string; url: string | null; song_url: string | null }[] }[]
   /** PLAN_MORE=on: what cannot be done, and a talking head part by part (planMore.ts) */
   more?: ShownMore
+  /** SONG_PICKS=on: the Music part (planMusic.ts) */
+  music?: PlanMusic
 }
-interface SavedBrief extends Omit<ChatBrief, 'seen' | 'questions' | 'more'> {
+interface SavedBrief extends Omit<ChatBrief, 'seen' | 'questions' | 'more' | 'music'> {
   more?: SavedMore
   seen: Omit<ChatBrief['seen'][number], 'url'>[]
-  questions: (Omit<ChatBrief['questions'][number], 'choices'> & { choices: { say: string; does: string; person?: string; song?: string }[] })[]
+  questions: (Omit<ChatBrief['questions'][number], 'choices'> & { choices: { say: string; does: string; person?: string; song?: string; photo?: { id: string; shape: number }; shot?: string; pic?: string }[] })[]
 }
-export interface BriefAnswers { choices: Record<string, number>; fixes: { shot: string; field: string; value: string }[]; names: Record<string, string>; more?: true; parts?: string[] }
+export interface BriefAnswers { choices: Record<string, Tapped>; fixes: { shot: string; field: string; value: string }[]; names: Record<string, string>; /** Shots to highlight (highlight.ts) */ highlight?: string[]; more?: true; parts?: string[] }
 
 export const fail = (message: string, status: number): never => { throw Object.assign(new Error(message), { status }) }
 export const guard = () => { if (!proEditOn()) fail('Not found', 404) }
@@ -281,15 +288,15 @@ export function cleanAnswers(b: SavedBrief | null, input: unknown): BriefAnswers
   const o = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>, out: BriefAnswers = { choices: {}, fixes: [], names: {} }
   const map = (v: unknown) => (v && typeof v === 'object' ? v : {}) as Record<string, unknown>
   for (const q of b?.questions ?? []) {
-    const n = map(o.choices)[q.id]
-    if (typeof n === 'number' && q.choices[n]) out.choices[q.id] = n
+    const n = whoAnswer(q, map(o.choices)[q.id])
+    if (n !== undefined) out.choices[q.id] = n
     for (const c of q.choices) if (c.person) { const name = text(map(o.names)[c.person], 40); if (name) out.names[c.person] = name }
   }
   for (const s of b?.seen ?? []) {
     const f = (Array.isArray(o.fixes) ? o.fixes : []).find(x => x?.shot === s.shot && x?.field === s.doubt?.field)
     if (s.doubt && s.doubt.options.includes(f?.value)) out.fixes.push({ shot: s.shot, field: s.doubt.field, value: f.value })
   }
-  return Object.assign(out, moreAnswers(b?.more, o))
+  return Object.assign(out, highlightAnswer(b, o), moreAnswers(b?.more, o))
 }
 
 /** The brief answered, or "Go with your plan" (nothing in it): now, and only once, the edit starts */
@@ -303,7 +310,8 @@ export async function answerBrief(userId: string, chatId: string, input: unknown
   const round = Number((input as { round?: unknown } | null)?.round ?? 0) || 0, newer = 'The plan has changed. Look at the new one, then press the button.'
   if (row.status === 'reading') fail(row.round ? 'I am making a new plan with what you said.' : 'I am still watching your clips.', 409)
   if (row.status !== 'answered' && row.round !== round) fail(newer, 409)
-  const answers = cleanAnswers(row.brief as SavedBrief | null, input)
+  const answers = cleanAnswers(row.brief as SavedBrief | null, input), open = row.status === 'answered' ? undefined : (row.brief as SavedBrief | null)?.questions.find(q => q.must && answers.choices[q.id] === undefined && !stillPicked(q))
+  if (open) fail(`Tap your answer first: ${open.ask}`, 400)
   await sql.begin(async tx => {
     const [mine] = await tx`UPDATE pro_edit_briefs SET status = 'answered', answers = ${tx.json(answers as never)}, answered_at = now()
       WHERE edit_id = ${chatId} AND user_id = ${userId} AND status IN ('ready', 'failed') AND coalesce((start->>'round')::int, 0) = ${round} RETURNING start`
@@ -319,14 +327,15 @@ async function firstAsked(userId: string, chatId: string): Promise<boolean> {
   const [other] = await sql`SELECT 1 FROM pro_edit_briefs WHERE user_id = ${userId} AND edit_id <> ${chatId} AND status = 'answered' AND brief @> '{"questions": [{"id": "main"}]}' LIMIT 1`
   return !other && !(await sql`SELECT 1 FROM footage_people WHERE user_id = ${userId} LIMIT 1`.catch(e => { if (e?.code === '42P01') return []; throw e })).length
 }
-async function shownBrief(b: SavedBrief, media: Record<string, string>): Promise<ChatBrief> {
-  const url = (id?: string) => sign(id ? media[id] : null), more = await shownMore(b.more, url)
+async function shownBrief(b: SavedBrief, media: Record<string, string>, start?: { song_key?: string; song_name?: string }): Promise<ChatBrief> {
+  const url = (id?: string) => sign(id ? media[id] : null), more = await shownMore(b.more, url), music = planMusic(b as Parameters<typeof planMusic>[0], start)
+  if (more && music?.song) more.cannot = more.cannot.filter(c => !lacksSong(c))
   return {
     understood: b.understood, says: b.says, more_shots: b.more_shots, notes: b.notes,
     seen: await Promise.all(b.seen.map(async ({ shot, line, doubt }) => ({ shot, line, doubt, url: await url(shot) }))),
-    questions: await Promise.all(b.questions.map(async q => ({ id: q.id, ask: q.ask, why: q.why, guess: q.guess,
-      choices: await Promise.all(q.choices.map(async c => ({ say: c.say, does: c.does, person: c.person, url: await url(c.person), song_url: await url(c.song) }))) }))),
-    ...(more ? { more } : {}),
+    questions: await Promise.all(b.questions.map(async q => ({ id: q.id, ask: q.ask, why: q.why, guess: q.guess, ...(q.picked ? { picked: q.picked } : {}), ...(q.must ? { must: true as const } : {}),
+      choices: await Promise.all(q.choices.map(async c => ({ say: c.say, does: c.does, person: c.person, ...(c.photo ? { photo: { shape: c.photo.shape } } : {}), ...(c.shot ? { shot: c.shot } : {}), url: await url(c.person ?? c.photo?.id ?? c.pic), song_url: await url(c.song) }))) }))),
+    ...(more ? { more } : {}), ...(music ? { music } : {}),
   }
 }
 
@@ -339,7 +348,7 @@ export async function thread(userId: string, chatId: string, q = sql) {
       SELECT p.*, 0 AS depth FROM pro_edit_jobs p WHERE p.id = ${chatId} AND p.user_id = ${userId} AND p.parent_id IS NULL
       UNION ALL SELECT p.*, t.depth + 1 FROM pro_edit_jobs p JOIN t ON p.parent_id = t.id
     )
-    SELECT t.id, t.parent_id, t.video_id, t.status, t.progress, t.stage->>'text' AS stage, t.stage AS stage_json, t.error, t.result, t.created_at,
+    SELECT t.id, t.parent_id, t.prompt AS typed, t.video_id, t.status, t.progress, t.stage->>'text' AS stage, t.stage AS stage_json, t.error, t.result, t.created_at,
       (SELECT payload->>'reference_name' FROM jobs WHERE type = 'pro_edit' AND payload->>'pro_edit_job_id' = t.id::text ORDER BY created_at DESC LIMIT 1) AS reference_name,
       (SELECT payload->>'song_name' FROM jobs WHERE type = 'pro_edit' AND payload->>'pro_edit_job_id' = t.id::text ORDER BY created_at DESC LIMIT 1) AS song_name,
       (SELECT payload->'cards' FROM jobs WHERE type = 'pro_edit' AND payload->>'pro_edit_job_id' = t.id::text ORDER BY created_at DESC LIMIT 1) AS cards,
@@ -385,7 +394,7 @@ export async function getChat(userId: string, chatId: string): Promise<{ id: str
   const lengthMs = new Map(vids.map(v => [v.id as string, Number(v.duration_ms ?? 0)]))
   // (a chat that was being asked when the switch went off is still answered: the brief's rows say so, not the switch)
   const stage = rows[0].stage_json as { waiting?: boolean; briefing?: boolean } | null
-  const [brief] = proBriefOn() || stage?.waiting || stage?.briefing ? await sql`SELECT status, brief, media, answers, answered_at FROM pro_edit_briefs WHERE edit_id = ${chatId}`.catch(e => { if (e?.code === '42P01') return []; throw e }) : []
+  const [brief] = proBriefOn() || stage?.waiting || stage?.briefing ? await sql`SELECT status, brief, media, answers, answered_at, start FROM pro_edit_briefs WHERE edit_id = ${chatId}`.catch(e => { if (e?.code === '42P01') return []; throw e }) : []
   const messages = await Promise.all(rows.map(async (r): Promise<ChatMessage> => {
     const ids = (Array.isArray(r.video_ids) && r.video_ids.length ? r.video_ids : [r.video_id]) as string[]
     const res = (r.result ?? {}) as { final_key?: string; reply?: string; clip_id?: string; changeable?: boolean; editable?: boolean; length_s?: number; seconds?: number; look?: { name?: string } }
@@ -397,15 +406,17 @@ export async function getChat(userId: string, chatId: string): Promise<{ id: str
       stage_at: (r.stage_json as { at?: string } | null)?.at ?? null,
       source_s: Math.round(ids.reduce((a, id) => a + (lengthMs.get(id) ?? 0), 0) / 1000),
     }
+    // (they typed nothing: the words that go with a song put in on the plan card are ours)
+    if (songPicksOn() && !r.parent_id && r.typed == null && m.prompt === USE) m.prompt = null
     if (brief && !r.parent_id) {
       // (a worker with its switch off makes the edit at once: its own steps take the place of this one)
       if (brief.status === 'reading') m.briefing = !!stage?.briefing
-      else if (brief.status !== 'answered') { m.status = 'asking'; m.brief = brief.brief ? await shownBrief(brief.brief as SavedBrief, (brief.media ?? {}) as Record<string, string>) : null; if (m.brief?.questions.some(q => q.id === 'main') && await firstAsked(userId, chatId)) m.brief.remembered = REMEMBERED }
+      else if (brief.status !== 'answered') { m.status = 'asking'; m.brief = brief.brief ? await shownBrief(brief.brief as SavedBrief, (brief.media ?? {}) as Record<string, string>, brief.start) : null; if (m.brief?.questions.some(q => q.id === 'main') && await firstAsked(userId, chatId)) m.brief.remembered = REMEMBERED }
       else {
         // (the clock of the edit starts at the answer, not at the upload)
         m.created_at = brief.answered_at
         const chosen = ((brief.answers as BriefAnswers | null)?.choices ?? {})
-        m.answered = ((brief.brief as SavedBrief | null)?.questions ?? []).flatMap(q => q.choices[chosen[q.id] ?? -1]?.say ?? [])
+        m.answered = ((brief.brief as SavedBrief | null)?.questions ?? []).flatMap(q => q.id === 'highlight' ? highlightSays(brief.brief as SavedBrief, brief.answers as BriefAnswers | null) : answeredSays(q, chosen[q.id]))
       }
     }
     if (r.status === 'done') {
@@ -418,6 +429,7 @@ export async function getChat(userId: string, chatId: string): Promise<{ id: str
       if (unseen) m.reply = [m.reply, unseen].filter(Boolean).join(' ')
       const which = (r.result as { which?: { shots?: { what?: string }[]; pictures?: (string | null)[] } | null } | null)?.which
       if (which?.shots) m.which = await Promise.all(which.shots.map(async (s, i) => ({ what: String(s.what ?? ''), url: await sign(which.pictures?.[i]) })))
+      if (Array.isArray((which as { who?: unknown } | null | undefined)?.who)) m.who = true
       m.clip_id = res.clip_id ?? null
       m.changeable = res.changeable !== false && !!res.final_key
       m.saving = stillSaving(r.result, r.created_at)
@@ -433,7 +445,9 @@ export async function getChat(userId: string, chatId: string): Promise<{ id: str
       m.look = res.look?.name ?? null
       if ((res as { shape?: string }).shape === 'wide') m.wide = true
     }
-    const song = talkSongOn() ? songShown(r.song_name ?? null, r.result, kindOf(r.result), r.status === 'done') : undefined
+    // (put in or taken out on the plan card: the edit that waits has it, its first job does not)
+    const sent = m.status === 'asking' && songPicksOn() ? brief.start?.song_name : r.song_name
+    const song = talkSongOn() ? songShown(sent ?? null, r.result, kindOf(r.result), r.status === 'done') : undefined
     if (song) m.song = song
     return m
   }))
@@ -512,7 +526,9 @@ export async function sendChange(userId: string, chatId: string, prompt: string,
   if (!last) fail('There is no finished edit to change yet. Start a new one.', 409)
   if (stillSaving(last!.result, last!.created_at)) fail('Your video is ready, and I am still saving it so that it can be changed. Send this again in a minute.', 409)
   if ((last!.result as { changeable?: boolean } | null)?.changeable === false) fail('This edit was made before changes were possible: start a new chat with the same videos.', 409)
-  if (song && !songFor(kindOf(last!.result))) fail(kindOf(last!.result) === 'vlog' && songFor('music') ? 'This video keeps the sound it was filmed with, so your song cannot go in it. Remove it and send again.' : 'Your own song works only in an edit where someone talks to the camera. Remove it and send again.', 409)
+  // (a vlog is changed as a voiceover is, from what was saved of it: one without that has nowhere for a song)
+  if (song && kindOf(last!.result) === 'vlog' && !(last!.result as { voiceover?: unknown }).voiceover) fail('Your song cannot be put in this video any more. Start a new edit with the same clips and add your song there.', 409)
+  if (song && !songFor(kindOf(last!.result))) fail('Your own song works only in an edit where someone talks to the camera. Remove it and send again.', 409)
   const ids = (Array.isArray(last!.video_ids) && last!.video_ids.length ? last!.video_ids : [last!.video_id]) as string[]
   const language = await languageOf(ids[0])
   const [v] = await sql`SELECT title FROM videos WHERE id = ${ids[0]}`

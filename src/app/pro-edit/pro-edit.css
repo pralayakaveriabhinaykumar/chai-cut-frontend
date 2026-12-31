@@ -288,7 +288,6 @@
 .br-choice em { margin-left: 8px; font-style: normal; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
 .br-choice small { display: block; margin-top: 2px; font-size: 12.5px; color: var(--text-muted); }
 .br-choice audio { width: calc(100% - 20px); height: 34px; margin: 0 10px 10px; }
-.br-name { margin: 0 10px 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text); font: inherit; font-size: 14px; }
 .br-go { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .br-go .pe-btn { min-height: 44px; padding: 10px 20px; font: inherit; font-size: 14.5px; font-weight: 600; cursor: pointer; }
 .br-go .pe-btn:disabled { opacity: 0.6; cursor: default; }

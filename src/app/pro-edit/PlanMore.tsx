@@ -6,7 +6,7 @@ import { useState } from 'react'
 import type { Cannot, ShownMore, ShownPart } from '@/server/services/planMore'
 
 /** What holds with the choices tapped: one that makes another kind of edit has its own list of what cannot be done, and no parts */
-export function holdsNow(more: ShownMore, choices: Record<string, number>): { cannot: Cannot[]; list: boolean } {
+export function holdsNow(more: ShownMore, choices: Record<string, number | number[]>): { cannot: Cannot[]; list: boolean } {
   const other = Object.entries(choices).flatMap(([q, i]) => more.other[`${q}:${i}`] ?? []).at(-1)
   return { cannot: other?.cannot ?? more.cannot, list: more.parts.length > 0 && other?.list !== false }
 }

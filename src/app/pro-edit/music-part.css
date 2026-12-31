@@ -1,0 +1,35 @@
+/* the plan card's Music part (SONG_PICKS) */
+.mu { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.mu > h2, .mu h3, .mu > p, .mu-line, .mu-tunes > p { margin: 0; }
+.mu > div:empty { margin-top: -10px; }
+.mu h3 { font-size: 14px; font-weight: 600; }
+.mu .pe-song { border-top: 0; margin: 0; padding: 0; gap: 8px 10px; }
+.mu .pe-song-add, .mu .pe-song-file { min-height: 44px; }
+.mu .pe-song-add { padding: 8px 14px; font-family: inherit; }
+.mu .pe-song-add:disabled, .mu-change:disabled { opacity: 0.5; cursor: default; }
+.mu .pe-song-x { width: 44px; height: 44px; }
+.mu .pe-song-note { font-size: 13px; }
+.mu .pe-song-error { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; line-height: 1.5; }
+.mu > .pe-song-error { flex: none; }
+.mu .pe-song-error button { min-height: 44px; padding: 6px 8px; }
+.mu-change { flex: none; min-height: 44px; margin-left: auto; padding: 0 8px; border: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.mu-line, .mu-now { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.mu-now span, .mu-tunes > p { color: var(--text-muted); }
+.mu-tunes { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.mu-tunes > p { font-size: 13px; line-height: 1.5; }
+.mu-tunes ul { list-style: none; margin: 4px 0 0; padding: 0; border-top: 1px solid var(--border); }
+.mu-tunes li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.mu-tunes li > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.mu-tunes b { font-size: 14.5px; font-weight: 600; }
+.mu-tunes small, .mu-tunes li span { font-size: 13px; line-height: 1.4; color: var(--text-muted); }
+.mu-library summary { display: flex; align-items: center; gap: 8px; width: fit-content; min-height: 44px; font-size: 14px; font-weight: 600; cursor: pointer; list-style: none; }
+.mu-library summary::-webkit-details-marker { display: none; }
+.mu-library summary::after { content: '▾'; color: var(--text-muted); }
+.mu-library[open] summary::after { content: '▴'; }
+.mu-library .br-q { padding-top: 4px; }
+.mu button:focus-visible, .mu summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
+.mu-told { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (max-width: 480px) {
+  .mu-tunes li { flex-wrap: wrap; gap: 6px; padding: 8px 0; }
+  .mu-tunes li > div { flex-basis: 100%; }
+}
