@@ -384,14 +384,16 @@ T.code = (d, dur) => {
 
 T.phone = (d, dur) => {
   const r = root()
-  const ph = el('div'); const pw = (H < W * 1.2 ? 400 : 560) * U, phh = pw * 2.05
+  const ph = el('div'); // (a talk with an edit map: as wide as its card holds it, its lower end past the card's edge where the card is short; its words whole)
+  const full = !!d.fit && !d._edits && !scene.wide, pw = full ? Math.min(W * 0.84, Math.max(620 * U, H * 0.96 / 2.05)) : (H < W * 1.2 ? 400 : 560) * U, phh = full ? Math.min(pw * 2.05, H * 0.96) : pw * 2.05, open = full && phh < pw * 1.6
   Object.assign(ph.style, { width: `${pw}px`, height: `${phh}px`, borderRadius: `${pw * 0.14}px`, background: '#050507', border: `${pw * 0.03}px solid #2A2A31`,
     position: 'relative', overflow: 'hidden', boxShadow: `0 ${px(50)} ${px(140)} rgba(0,0,0,0.6)` })
+  if (open) Object.assign(ph.style, { borderRadius: `${pw * 0.09}px ${pw * 0.09}px 0 0`, borderBottom: 'none', boxSizing: 'border-box' })
   const notch = el('div'); Object.assign(notch.style, { position: 'absolute', top: `${pw * 0.04}px`, left: '50%', width: `${pw * 0.3}px`, height: `${pw * 0.07}px`, marginLeft: `${-pw * 0.15}px`, background: '#000', borderRadius: `${pw}px`, zIndex: 3 })
   const track = el('div'); Object.assign(track.style, { position: 'absolute', inset: 0, display: 'flex' })
   const screens = (d.screens || []).slice(0, 5)
   screens.forEach(s => {
-    const sc = el('div'); Object.assign(sc.style, { flex: 'none', width: `${pw * 0.94}px`, height: '100%', padding: `${pw * 0.2}px ${pw * 0.08}px ${pw * 0.08}px`, display: 'flex', flexDirection: 'column', gap: `${pw * 0.045}px`, background: 'var(--bg)' })
+    const sc = el('div'); Object.assign(sc.style, { flex: 'none', width: `${pw * 0.94}px`, height: '100%', padding: open ? `${pw * 0.12}px ${pw * 0.06}px ${pw * 0.03}px` : `${pw * 0.2}px ${pw * 0.08}px ${pw * 0.08}px`, display: 'flex', flexDirection: 'column', gap: `${pw * 0.045}px`, background: 'var(--bg)' })
     const app = el('div', 'kicker', d.app || ''); app.style.fontSize = `${pw * 0.045}px`
     const ti = el('div', 'head', s.title || ''); ti.style.fontSize = `${pw * 0.1}px`; ti.style.textAlign = 'left'
     sc.append(app, ti)
@@ -405,13 +407,24 @@ T.phone = (d, dur) => {
     sc.append(btn); track.append(sc)
   })
   ph.append(notch, track); r.append(ph)
+  // (no word is cut: the letters give way first, then the last lines)
+  if (full) afterFonts.push(() => [...track.children].forEach(sc => {
+    sc.style.boxSizing = 'border-box'; sc.querySelectorAll('.kicker, .head').forEach(e => Object.assign(e.style, { whiteSpace: 'normal', overflowWrap: 'normal', minWidth: '0' }))
+    const texts = [...sc.querySelectorAll('.kicker, .head')], was = texts.map(e => parseFloat(e.style.fontSize)), over = () => sc.scrollHeight > sc.clientHeight + 1 || sc.scrollWidth > sc.clientWidth + 1 || texts.some(e => e.isConnected && e.scrollWidth > e.clientWidth + 1)
+    for (let gone = 0; gone < 6; gone++) {
+      for (let f = 1; f > 0.5; f -= 0.06) { texts.forEach((e, i) => { e.style.fontSize = `${was[i] * f}px` }); if (!over()) return }
+      const cards = sc.querySelectorAll('.card'), last = cards.length > 1 ? cards[cards.length - 1] : sc.lastElementChild
+      if (sc.children.length < 3) return
+      last.remove()
+    }
+  }))
   return t => {
     pop(ph, t, 0, 600, 80)
     let idx = 0, p = 1
     screens.forEach((s, i) => { if (i > 0 && t >= (s.at_ms ?? i * dur / screens.length)) { idx = i; p = easeInOut(prog(t, s.at_ms ?? i * dur / screens.length, 500)) } })
     const x = idx === 0 ? 0 : (idx - 1 + p)
     track.style.transform = `translateX(${-x * pw * 0.94}px)`
-    ph.style.transform += ` rotate(${Math.sin(t / 900) * 1.2}deg)`
+    if (!open) ph.style.transform += ` rotate(${Math.sin(t / 900) * 1.2}deg)`
   }
 }
 
@@ -459,8 +472,10 @@ T.versus = (d, dur) => {
   const r = root(); r.style.gap = px(34)
   const h = el('div', 'head', d.title || ''); h.style.fontSize = px(68 * big()); h.style.maxWidth = px(980)
   const row = el('div'); Object.assign(row.style, { display: 'flex', alignItems: 'stretch', gap: px(24), width: px(990) })
-  const under = !!scene.wide && W < 1150   // (a wide edit, beside the speaker: one under the other, or the words are too small)
+  const fill = !!d.fit && !d._edits && !scene.wide, longest = Math.max(...[d.left, d.right].flatMap(x => String((x || {}).label || '').split(/\s+/)).map(_len)), tall = fill && (H > W * 1.15 || longest > 10 && H / U > 420), roomH = H / U - 48 - (d.title ? 130 : 0)   // (a talk with an edit map: as large as its card)
+  const under = tall || !!scene.wide && W < 1150   // (a wide edit, beside the speaker: one under the other, or the words are too small)
   if (under) Object.assign(row.style, { flexDirection: 'column', gap: px(76), width: px(700) })
+  if (fill) Object.assign(row.style, { width: px(W / U - 48), gap: px(tall ? 44 : 28), minHeight: px(roomH * (tall ? 0.8 : 0.86)) })
   const sides = ['left', 'right'].map((s, i) => {
     const sd = d[s] || {}
     const col = el('div', 'card'); Object.assign(col.style, { flex: 1, padding: `${px(36)} ${px(26)}`, display: 'flex', flexDirection: 'column', gap: px(18), alignItems: 'center' })
@@ -469,14 +484,23 @@ T.versus = (d, dur) => {
     const lab = el('div', 'head', sd.label || ''); lab.style.fontSize = px(54 * big()); lab.style.color = win ? 'var(--accent)' : 'var(--text)'
     // (a mix of parts: the label stays clear of the VS between the two)
     if (look.kit && !under) { col.style[i ? 'paddingLeft' : 'paddingRight'] = px(64); lab.style.fontSize = px(46 * big()) }
+    if (fill) Object.assign(col.style, { justifyContent: 'center', minWidth: 0 })
     col.append(lab)
     const items = (sd.items || []).slice(0, 4).map(x => { const e = el('div', 'body', typeof x === 'string' ? x : x.text); Object.assign(e.style, { fontSize: px((under ? 46 : 34) * big()), color: 'var(--mute)', textAlign: 'center' }); col.append(e); return e })
     return [col, sd.at_ms ?? (i ? dur * 0.4 : 150), items]
   })
-  const vs = el('div', 'head', 'VS'); Object.assign(vs.style, { position: 'absolute', left: '50%', top: '50%', width: px(110), height: px(110), marginLeft: px(-55), marginTop: px(-55), borderRadius: '50%',
+  // (VS only between two that are set against each other; two that are joined: a plus. lib/talkWays.ts rightlyLinked)
+  const vs = el('div', 'head', { plus: '+', arrow: tall ? '↓' : '→' }[d.link] || 'VS'); Object.assign(vs.style, { position: 'absolute', left: '50%', top: '50%', width: px(110), height: px(110), marginLeft: px(-55), marginTop: px(-55), borderRadius: '50%',
     background: 'var(--accent)', color: 'var(--onAccent)', fontSize: px(44), display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 2 })
   row.style.position = 'relative'
-  row.append(sides[0][0], sides[1][0], vs); r.append(h, row)
+  if (d.link === 'plus' || d.link === 'arrow') Object.assign(vs.style, { fontSize: px(92), lineHeight: '1', fontFamily: 'sans-serif', fontWeight: 900 })
+  row.append(sides[0][0], sides[1][0], vs); if (d.title || !fill) r.append(h, row); else r.append(row)
+  // (the two names in one size, the largest at which no word is cut and none runs out of its half; each word whole)
+  if (fill) afterFonts.push(() => {
+    const labs = sides.map(([c]) => c.firstChild), room = roomH * U
+    labs.forEach((l, i) => { l.style.overflowWrap = 'normal'; if (!tall) sides[i][0].style[i ? 'paddingLeft' : 'paddingRight'] = px(62) })
+    for (let f = tall ? 150 : 128; f >= 30; f -= 4) { labs.forEach(l => { l.style.fontSize = px(f) }); if (labs.every(l => l.scrollWidth <= l.parentElement.clientWidth - parseFloat(getComputedStyle(l.parentElement).paddingLeft) - parseFloat(getComputedStyle(l.parentElement).paddingRight) + 1) && row.getBoundingClientRect().height <= room) break }
+  })
   return t => {
     slideIn(h, t, 0, 400, 0)
     slideIn(sides[0][0], t, sides[0][1], 520, -120); slideIn(sides[1][0], t, sides[1][1], 520, 120)
@@ -587,9 +611,12 @@ T.checklist = (d, dur) => {
     if (!ok) tx.style.color = 'var(--mute)'
     row.append(m, tx); r.append(row); return [row, m, it.at_ms]
   })
+  // (a piece moved by hand stays where it was put)
+  const ats = rows.map(([, , at], i) => at ?? 200 + i * 160), make = d.fit && !d._edits && ats.every((a, i) => !i || a >= ats[i - 1]) ? rowRoom(r, d.heading ? h : null, rows.map(x => x[0]), ats) : () => {}
   return t => {
+    make(t)
     slideIn(h, t, 0, 450, -50)
-    rows.forEach(([row, m, at], i) => { const a = d.fit && at != null ? at : Math.max(200 + i * 160, at ?? 0); slideIn(row, t, a, 480, -80); pop(m, t, a <= 0 && stays() ? 0 : a + 220, 420, 0) })
+    rows.forEach(([row, m, at], i) => { const a = d.fit && at != null ? at : Math.max(200 + i * 160, at ?? 0); slideIn(row, t, a, 480, d.fit ? -24 : -80); pop(m, t, a <= 0 && stays() ? 0 : a + 220, 420, 0) })
   }
 }
 
@@ -719,7 +746,7 @@ const kitSign = s => /\d[\d\s-]{6,}|\bcall\b|whats ?app/i.test(s) ? 'phone' : /^
 // the closing page: one field of the mix's colour, the line as large as it fits, the contact lines under it, each on its own
 // moment; the whole of it moves slowly from its first picture to its last and stays whole until the cut
 function kitEnd(d, dur) {
-  const r = root(), pal = look.palette || {}, bg = pal.bg || '#0B0B0E', tone = kitTone(bg, light(bg) ? 5 : 4), room = scene && scene.glass_image, on = room ? '#FFFFFF' : onAccentFor(tone), h0 = H / U, inW = 816, headW = 876
+  const r = root(), pal = look.palette || {}, bg = pal.bg || '#0B0B0E', tone = kitTone(bg, light(bg) ? 5 : 4), room = scene && scene.glass_image, on = room ? '#FFFFFF' : onAccentFor(tone), h0 = H / U
   r.style.display = 'block'
   const field = el('div'); Object.assign(field.style, { position: 'absolute', left: px(36), right: px(36), top: px(36), bottom: px(36), borderRadius: px(56), background: tone, color: on, overflow: 'hidden' })
   // (on the speaker's own last picture, soft and dark: the video ends in the room it was in, not on a flat sheet of colour)
@@ -732,20 +759,22 @@ function kitEnd(d, dur) {
   // (its foot: the line itself, very large and faint, going by from the first picture to the last)
   const run = el('div', 'head', `${String(d.text || '').trim()}  `.repeat(3)); run.dataset.deco = '1'
   Object.assign(run.style, { position: 'absolute', left: px(-40), bottom: px(run.classList.contains('indic') ? -6 : 14), fontSize: px(250), lineHeight: '1.3', whiteSpace: 'pre', color: 'inherit', opacity: 0.13, textAlign: 'left' }); if (!room) field.append(run)
+  // (a few words stand in the middle, as large as the page has room: at the left edge of an empty page they looked left behind, QA 31 Dec 2026)
+  const few = W <= H && String(d.text || '').trim().length <= 26 && String(d.subtitle || '').length <= 60, side = few ? 'center' : 'left', headW = few ? 920 : 876, inW = few ? 860 : 816
   const top = h0 * 0.085, foot = h0 * 0.775, tall = foot - top
-  const col = el('div'); Object.assign(col.style, { position: 'absolute', left: px(56), top: px(top - 36), width: px(headW), height: px(tall), display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'flex-start', transformOrigin: '0 50%' })
+  const col = el('div'); Object.assign(col.style, { position: 'absolute', left: px(few ? (room ? 80 : 44) : 56), top: px(top - 36), width: px(headW), height: px(tall), display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: few ? 'center' : 'flex-start', transformOrigin: few ? '50% 50%' : '0 50%' })
   const said = String(d.text || '').trim(), same = x => String(x || '').trim().toLowerCase() === said.toLowerCase()
   const rows = d.cta && !same(d.cta) ? String(d.cta).split(' · ').map(x => x.trim()).filter(Boolean).slice(0, 4) : [], parts = []
-  if (d.subtitle && !same(d.subtitle)) { const e = el('div', 'body', d.subtitle); Object.assign(e.style, { fontSize: px(54), lineHeight: '1.3', color: 'inherit', opacity: 0.8, marginBottom: px(30), maxWidth: px(inW) }); const w = el('div'); w.append(e); col.append(w); parts.push(w) }
+  if (d.subtitle && !same(d.subtitle)) { const e = el('div', 'body', d.subtitle); Object.assign(e.style, { fontSize: px(54), lineHeight: '1.3', color: 'inherit', opacity: 0.8, textAlign: side, marginBottom: px(30), maxWidth: px(inW) }); const w = el('div'); w.append(e); col.append(w); parts.push(w) }
   // (the heading as the mix has it: a quiet part and the part that speaks)
   const way = (look.kit || {}).heading, ws = said.split(/\s+/), two = ['duo', 'lead', 'two_tone'].includes(way) && ws.length > 1 && ws.length <= 7, cut_ = !two ? 0 : way === 'two_tone' ? ws.length - 1 : Math.max(1, Math.floor(ws.length / 2))
   // (never a word of two or three letters as a part of its own: "Contact / us")
   const small = x => (x.join('').match(/\p{L}/gu) || []).length <= 3, cut = cut_ && !small(ws.slice(0, cut_)) && !small(ws.slice(cut_)) ? cut_ : 0
   const left = tall - rows.length * 150 - (d.subtitle ? 110 : 0) - (rows.length ? 56 : 0)
-  if (cut) { const e = el('div', 'head', ws.slice(0, cut).join(' ')); Object.assign(e.style, { color: 'inherit', textAlign: 'left', opacity: 0.78, maxWidth: px(headW), lineHeight: e.classList.contains('indic') ? '1.4' : '1.1', ...(way === 'two_tone' ? {} : { fontFamily: "'Body', 'IndicB'" }) }); kitFit(e, way === 'two_tone' ? 200 : 124, 56, headW, left * 0.34); const w = el('div'); w.append(e); col.append(w); parts.push(w) }
-  const m = el('div', 'head', ws.slice(cut).join(' ')); Object.assign(m.style, { color: 'inherit', textAlign: 'left', maxWidth: px(headW), textWrap: 'balance', lineHeight: m.classList.contains('indic') ? '1.36' : '1.04' })
+  if (cut) { const e = el('div', 'head', ws.slice(0, cut).join(' ')); Object.assign(e.style, { color: 'inherit', textAlign: side, opacity: 0.78, maxWidth: px(headW), lineHeight: e.classList.contains('indic') ? '1.4' : '1.1', ...(way === 'two_tone' ? {} : { fontFamily: "'Body', 'IndicB'" }) }); kitFit(e, way === 'two_tone' ? 200 : few ? 170 : 124, 56, headW, left * 0.34); const w = el('div'); w.append(e); col.append(w); parts.push(w) }
+  const m = el('div', 'head', ws.slice(cut).join(' ')); Object.assign(m.style, { color: 'inherit', textAlign: side, maxWidth: px(headW), textWrap: 'balance', lineHeight: m.classList.contains('indic') ? '1.36' : '1.04' })
   if (way === 'duo' && cut) Object.assign(m.style, { fontFamily: "'TyS', 'TySi', serif", fontWeight: 400, letterSpacing: '0', textTransform: 'none' })
-  kitFit(m, m.classList.contains('indic') ? 240 : 300, 64, headW, left * (cut ? 0.62 : 0.94)); const mw = el('div'); mw.append(m); col.append(mw); parts.push(mw)
+  kitFit(m, m.classList.contains('indic') ? 240 : few ? 380 : 300, 64, headW, left * (cut ? 0.62 : 0.94)); const mw = el('div'); mw.append(m); col.append(mw); parts.push(mw)
   rows.forEach((x, i) => {
     const b = el('div'), n = el('div', 'body', whole(x))
     Object.assign(b.style, { minHeight: px(132), marginTop: px(i ? 18 : 56), padding: `${px(20)} ${px(48)} ${px(20)} ${px(40)}`, borderRadius: px(66), display: 'flex', alignItems: 'center', gap: px(26), maxWidth: px(inW), ...(i ? { border: `${px(3)} solid ${rgba(on, 0.4)}`, color: on } : look.accent_edge ? { background: pal.accent, color: onAccentFor(pal.accent) } : room ? { background: pill, color: onAccentFor(pill) } : { background: on, color: tone }) })
@@ -870,6 +899,31 @@ function codeNames(r) {
     e.textContent = ''; bits.forEach((t, i) => { if (!t) return; if (i % 2) { const x = document.createElement('span'); x.textContent = t; e.append(x); face(x) } else e.append(document.createTextNode(t)) })
   }
 }
+// how many parts have their room at t, and how far the step to that is: the room is made before the part comes, never under it
+const LEAD = 340
+const leadOf = (ats, k) => Math.min(LEAD, (ats[k] - ats[k - 1]) / 2)
+const roomAt = (ats, t) => { let k = 1; while (k < ats.length && t >= ats[k] - leadOf(ats, k)) k++; const lead = k > 1 ? leadOf(ats, k - 1) : 0; return [k, k > 1 && lead > 0 ? easeInOut(prog(t, ats[k - 1] - lead, lead)) : 1] }
+// (rows under each other: those said so far in the middle of the card and as large as it holds, up to a third larger than all of them are)
+function rowRoom(r, head, rows, ats) {
+  if (rows.length < 2 || !ats.slice(1).some((a, i) => a - ats[i] >= 600)) return () => {}
+  let key = null, steps = []
+  const all = [...(head ? [head] : []), ...rows], bare = e => { e.style.transform = e.style.translate = e.style.scale = '' }
+  const read = () => {
+    all.forEach(bare)
+    const R = r.getBoundingClientRect(), b = all.map(e => e.getBoundingClientRect()), y0 = b[0].top
+    all[0].style.translate = '0 100px'; const unit = (all[0].getBoundingClientRect().top - y0) / 100 || 1; all[0].style.translate = ''
+    const from = head ? 1 : 0, wide = Math.max(...b.slice(from).map(x => x.width)), mid = (b[0].top + b[b.length - 1].bottom) / 2
+    return rows.map((_, i) => {
+      const end = b[from + i].bottom, high = end - y0, s = i === rows.length - 1 ? 1 : Math.max(1, Math.min(1.34, R.height * 0.94 / high, R.width * 0.92 / wide)), own = (y0 + end) / 2
+      return { s, y: b.map(x => { const c = (x.top + x.bottom) / 2; return (mid + (c - own) * s - c) / unit }) }
+    })
+  }
+  return t => {
+    const k = `${all.map(e => e.style.zoom).join()} ${r.clientHeight}`; if (k !== key) { steps = read(); key = k }
+    const [n, f] = roomAt(ats, t), a = steps[Math.max(0, n - 2)], z = steps[n - 1]
+    all.forEach((e, i) => { e.style.translate = `0 ${a.y[i] + (z.y[i] - a.y[i]) * f}px`; e.style.scale = String(a.s + (z.s - a.s) * f) })
+  }
+}
 function namePill(it, h, size, own) {
   const c = el('div', 'card'), ic = iconEl(it._icon, h * 0.56 * U), t = el('div', 'head', String(it.text || (it._icon || {}).title || ''))
   Object.assign(c.style, { height: px(h), boxSizing: 'border-box', padding: `0 ${px(h * 0.32)}`, display: 'flex', alignItems: 'center', gap: px(h * 0.2), borderRadius: `min(var(--radius), ${px(h * 0.36)})` })
@@ -891,13 +945,18 @@ function nameRows(d, dur) {
     const k = Math.min(h * 0.5 / size, ...ts.map((t, i) => room(i) / Math.max(1, t.scrollWidth)))
     for (const t of ts) t.style.fontSize = px(size * k)
   })
-  const at = (k, i) => { const said = two ? Math.ceil(k / 2) : k, row = two ? Math.floor(i / 2) : i, col = two ? i % 2 : 0, alone = two && k % 2 && i === k - 1; return { x: two && !alone ? col * (w + gap) : (aw - w) / 2, y: (ah - said * h - gap * (said - 1)) / 2 + row * (h + gap) } }
+  // (fewer than all of them: larger, as the card has the room)
+  const at = (k, i) => {
+    const said = two ? Math.ceil(k / 2) : k, row = two ? Math.floor(i / 2) : i, col = two ? i % 2 : 0, alone = two && k % 2 && i === k - 1, all = said * h + gap * (said - 1), s = two || k === n ? 1 : Math.max(1, Math.min(1.34, ah * 0.94 / all, aw / w))
+    return { s, x: two && !alone ? col * (w + gap) : (aw - w) / 2, y: ah / 2 + (row * (h + gap) + h / 2 - all / 2) * s - h / 2 }
+  }
+  const ats = items.map(it => it.at).sort((a, b) => a - b)
   return t => {
-    const said = items.filter(it => t >= it.at).length
+    const said = items.filter(it => t >= it.at).length, [k, g] = roomAt(ats, t)
     cells.forEach((c, i) => {
       if (i >= said) { c.style.opacity = 0; return }
-      const f = said > i + 1 ? easeInOut(prog(t, items[said - 1].at, 320)) : 1, a = said > i + 1 ? at(said - 1, i) : at(said, i), b = at(said, i), q = items[i].at <= 0 ? 1 : easeOut(prog(t, items[i].at, 300))
-      c.style.opacity = clamp(q * 2); c.style.transform = `translate(${px(a.x + (b.x - a.x) * f)}, ${px(a.y + (b.y - a.y) * f + (1 - q) * 40)})`
+      const f = k > i + 1 ? g : 1, b = at(k, i), a = k > i + 1 ? at(k - 1, i) : b, q = items[i].at <= 0 ? 1 : easeOut(prog(t, items[i].at, 300))
+      c.style.opacity = clamp(q * 2); c.style.transform = `translate(${px(a.x + (b.x - a.x) * f)}, ${px(a.y + (b.y - a.y) * f + (1 - q) * 24)}) scale(${a.s + (b.s - a.s) * f})`
     })
   }
 }
@@ -920,8 +979,8 @@ function nameGrid(d, dur) {
   r.append(box)
   return t => cells.forEach((c, i) => {
     // (its place among those said so far, eased from step to step)
-    let at = null
-    when.forEach((w, k) => { if (k < i || t < w) return; const p = plans[k][i], f = at ? easeInOut(prog(t, w, 320)) : 1; at = at ? { x: at.x + (p.x - at.x) * f, y: at.y + (p.y - at.y) * f, w: at.w + (p.w - at.w) * f, h: at.h + (p.h - at.h) * f } : p })
+    let at = null; const [n] = roomAt(when, t)
+    when.forEach((w, k) => { if (k < i || k >= n) return; const p = plans[k][i], lead = k ? leadOf(when, k) : 0, f = at && lead > 0 ? easeInOut(prog(t, w - lead, lead)) : 1; at = at ? { x: at.x + (p.x - at.x) * f, y: at.y + (p.y - at.y) * f, w: at.w + (p.w - at.w) * f, h: at.h + (p.h - at.h) * f } : p })
     if (!at || t < items[i].at) { c.style.opacity = 0; return }
     const s = Math.min(at.w / last[i].w, at.h / last[i].h), q = items[i].at <= 0 ? 1 : easeOut(prog(t, items[i].at, 300)), k = s * (0.86 + 0.14 * q)
     c.style.opacity = items[i].at <= 0 ? 1 : clamp(q * 2)
@@ -1998,7 +2057,9 @@ function contrastOf(a, b) {
   const [x, y] = [lum(a), lum(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
 }
 function onAccentFor(c) {
-  const m = /^#?([0-9a-f]{6})$/i.exec(String(c || '')); if (!m) return '#FFFFFF'
+  // (rgb() too: the accent fitted to a line's ground. Its letters went by the accent before that: dark on a dark box, QA 01, 31 Dec 2026)
+  const v3 = /^rgba?\(/.test(String(c)) ? String(c).match(/\d+(\.\d+)?/g).slice(0, 3).map(v => Math.round(+v).toString(16).padStart(2, '0')).join('') : String(c || '')
+  const m = /^#?([0-9a-f]{6})$/i.exec(v3); if (!m) return '#FFFFFF'
   const lin = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }
   const L = [0, 2, 4].map(i => lin(parseInt(m[1].slice(i, i + 2), 16))).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0)
   return (1.05 / (L + 0.05)) >= ((L + 0.05) / (0.0035 + 0.05)) ? '#FFFFFF' : '#0B0B0E'
@@ -2009,21 +2070,38 @@ function lightUnder(under) {
   const [r, g, b] = [1, 3, 5].map(i => parseInt(under.slice(i, i + 2), 16))
   return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b) > 0.5
 }
+/** A deep soft edge round the letters: read on light and on broken ground without a box */
+const haloOf = ink => { const c = lumOf(ink) > 0.3 ? '0,0,0' : '255,255,255'; return `0 0 ${px(4)} rgba(${c},0.85), 0 0 ${px(10)} rgba(${c},0.75), 0 ${px(2)} ${px(22)} rgba(${c},0.7), 0 0 ${px(44)} rgba(${c},0.45)` }
+const rgbOfAny = c => String(c).startsWith('rgb') ? String(c).match(/\d+(\.\d+)?/g).slice(0, 3).map(Number) : hexRgb(c)
+const lumOf = c => { const [r, g, b] = rgbOfAny(c).map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
+/** A colour they asked for, as light or as dark as this ground needs, its hue kept: "blue highlights" was a dark blue on a black shirt (QA 10, 31 Dec 2026) */
+function readsOn(c, ground, least) {
+  if (!ground) return c
+  const g = lumOf(ground), ratio = x => { const l = lumOf(x); return (Math.max(l, g) + 0.05) / (Math.min(l, g) + 0.05) }
+  if (ratio(c) >= least) return c
+  const [r, gr, b] = rgbOfAny(c), to = (1.05 / (g + 0.05)) >= ((g + 0.05) / 0.05) ? 255 : 0
+  for (let k = 0.05; k < 0.9; k += 0.05) { const x = `rgb(${[r, gr, b].map(v => Math.round(v + (to - v) * k)).join(',')})`; if (ratio(x) >= least || k > 0.47) return x }   // (never so pale that it is no blue any more)
+  return c
+}
 // one caption word: bold sans with a soft shadow; the emphasis (hero) word in the voice's italic serif, a little bigger,
 // in the accent — the emphasis changes FONT, not only colour (the user's reference reels, spec 006b)
 function capWord(w, size, ink, acc, accOn, plated) {
   // (hero_solid: the word that matters in the same heavy face and in the accent: a thin italic in Telugu or Hindi is lost over moving footage)
   const way = w.hero && accOn && look.kit ? look.kit.hero : '', swipe = way === 'marker'
-  const mark = !!w.hero && (swipe || way === 'colour' || ((!!look.hero_solid || !!look.kit || (look.indic === 'mood' && !plated)) && NON_LATIN.test(w.text))), hero = !!w.hero && !mark && VOICE.S && VOICE.S !== VOICE.H[0]
+  const solid = !!(WORN && WORN.solid)
+  const mark = !!w.hero && (swipe || solid || way === 'colour' || ((!!look.hero_solid || !!look.kit || (look.indic === 'mood' && !plated)) && NON_LATIN.test(w.text))), hero = !!w.hero && !mark && VOICE.S && VOICE.S !== VOICE.H[0]
   const e = tyWord(w.text, hero ? 'S' : 'H', hero ? Math.round(size * (way === 'big' ? 1.7 : 1.22)) : mark ? Math.round(size * 1.08) : size, mark || (hero && accOn) ? acc : ink)
   Object.assign(e.style, { textTransform: 'none', letterSpacing: '0' })
-  if (look.caption_upper && !e.classList.contains('indic')) e.style.textTransform = 'uppercase'   // (REF_CLOSE=on: their reference reel has its words in capitals)
+  if ((look.caption_upper || WORN && WORN.case === 'upper') && !e.classList.contains('indic')) e.style.textTransform = 'uppercase'   // (REF_CLOSE=on: their reference reel has its words in capitals)
   if (!hero) e.style.fontWeight = 760
   e.dataset.base = e.style.color   // (kept while it is said: no moving karaoke colour — the AI-caption cliché)
   e.style.textShadow = plated ? 'none' : `0 ${px(3)} ${px(14)} rgba(0,0,0,0.8), 0 0 ${px(3)} rgba(0,0,0,0.55)`
-  if (swipe) { const on = onAccentFor((look.palette || {}).accent_on_video || (look.palette || {}).accent); e.dataset.base = on; Object.assign(e.style, { color: on, background: acc, textShadow: 'none', padding: `0 ${px(16)}`, borderRadius: px(8), transform: 'rotate(-1deg)', boxDecorationBreak: 'clone' }) }
+  if (WORN && WORN.halo) e.style.textShadow = haloOf(ink)
+  if (swipe) { const on = onAccentFor(acc); e.dataset.base = on; Object.assign(e.style, { color: on, background: acc, textShadow: 'none', padding: `0 ${px(16)}`, borderRadius: px(8), transform: 'rotate(-1deg)', boxDecorationBreak: 'clone' }) }
   return e
 }
+// (one dress for all the captions of a talk, dress.py: their case, a lit word without the thin italic, a soft shadow where a box would stand on one line alone)
+let WORN = null
 function tyWord(text, role, size, colour) {
   const e = el('span', 'tyw', text)
   const ind = e.classList.contains('indic')
@@ -2034,6 +2112,8 @@ function tyWord(text, role, size, colour) {
   if (role === 'C') { e.style.fontWeight = 800; e.style.fontStretch = '75%' }
   if ((role === 'H' || role === 'C') && VOICE.upper && !ind) e.style.textTransform = 'uppercase'
   if (role === 'C' && !ind) e.style.letterSpacing = '0.005em'
+  if (!ind && WORN && WORN.case) e.style.textTransform = WORN.case === 'upper' ? 'uppercase' : 'none'
+  if (!ind && look.caption_upper) e.style.textTransform = 'uppercase'   // (asked for: every line, whatever its way)
   return e
 }
 // a word coming in: small words rise out of a blur, a hero word lands from a little bigger, sharpening
@@ -2085,7 +2165,12 @@ function tyEven(blk, ws, maxW, close) {
     const c = Math.abs(a - b) + (TY_SMALL.test(ws[k - 1].text) ? 0.4 * m : 0) + (es.length > 3 && (k === 1 || k === es.length - 1) ? 0.25 * m : 0)
     if (!best || c < best.c) best = { c, k, w: Math.max(a, b) }
   }
-  if (!best) return
+  if (!best) {   // (a hair too wide for two lines: those two a little smaller, not three)
+    const k = es.slice(1).map((_, i) => i + 1).sort((p, q) => Math.max(wide(0, p), wide(p, es.length)) - Math.max(wide(0, q), wide(q, es.length)))[0], w = Math.max(wide(0, k), wide(k, es.length)), s = (m - 4) / w
+    if (!(s >= 0.8) || !es.every(e => parseFloat(e.style.fontSize) * s >= 50 * U)) return
+    for (const e of es) e.style.fontSize = `${parseFloat(e.style.fontSize) * s}px`
+    best = { k, w: Math.max(wide(0, k), wide(k, es.length)) }
+  }
   const br = el('div'); Object.assign(br.style, { flexBasis: '100%', height: 0 })
   blk.insertBefore(br, es[best.k])
   hold(best.w)
@@ -2154,11 +2239,13 @@ T.type = (d, dur) => {
   const layer = d.layer || 'front'
   const { ink: ink0, acc: acc0, plate } = inkColours()
   const acc = acc0
+  const dress = d.dress || null, asked_ = !!(look.palette || {}).accent_asked
   // (the accent for the word being said on a caption plate: lifted until it reads on the dark plate)
   const accLit = (() => { const m = String(acc).match(/\d+(\.\d+)?/g); let [r_, g_, b_] = m && m.length >= 3 && String(acc).startsWith('rgb') ? m.map(Number) : hexRgb(acc)
     const lum = 0.299 * r_ + 0.587 * g_ + 0.114 * b_; if (lum < 150) { const k = 150 / Math.max(lum, 1); r_ = Math.min(255, r_ * k + 30); g_ = Math.min(255, g_ * k + 30); b_ = Math.min(255, b_ * k + 30) }
     return `rgb(${Math.round(r_)},${Math.round(g_)},${Math.round(b_)})` })()
   const items = []
+  WORN = null
   for (const ph of d.phrases || []) {
     // (a "ghost" phrase: its hero word huge and faded in the behind layer, the phrase itself a plain line in front)
     const style = ph.style === 'ghost' && layer !== 'behind' ? 'chip' : (ph.style || 'chip')
@@ -2170,12 +2257,16 @@ T.type = (d, dur) => {
     // dark words on the shirt, QA 9c9e907f, 21 Dec 2026)
     const fitted = fitColours(ph.under, ink0, acc0, !!ph.even), plated = (style === 'chip' || style === 'mini') && !ph.panel && (d.boxes ? d.boxes === 'all' : lightUnder(ph.under) || !!ph.mixed || !!look.caption_box)
     const { stroke, darkInk } = plated ? { stroke: null, darkInk: false } : fitted
-    const mine = !!(look.palette || {}).caption, ink = plated || mine ? ink0 : fitted.ink, acc = plated || mine || (look.palette || {}).accent_asked ? acc0 : fitted.acc,   // (a colour the creator asked for is never swapped)
+    const mine = !!(look.palette || {}).caption, halo = !!dress && !plated && !ph.panel && ['chip', 'mini'].includes(style) && (!!ph.mixed || (ph.under ? contrastOf(ink0, ph.under) < 3 : false)),
+      // (the ground an asked colour has to be read on: the box, the graphic's panel, else the worst of the footage lines like this one, so that it is one shade all through)
+      ground = plated ? '#101013' : ph.panel || !dress ? ph.under : (lumOf(ph.under || '#000000') > 0.4 ? dress.grounds.light : dress.grounds.dark) || ph.under, vivid_ = c => { const v = rgbOfAny(c); return Math.max(...v) - Math.min(...v) > 60 },
+      ink = plated || mine ? (mine && vivid_(ink0) && !halo ? readsOn(ink0, ground, 4) : ink0) : halo ? ink0 : fitted.ink, acc = asked_ ? readsOn(acc0, halo ? '#303034' : ground, lumOf(ground || '#000000') > 0.4 && !halo ? 4 : 4.5) : plated || mine ? acc0 : halo ? fitColours('#303034', ink0, acc0, true).acc : dress && !ph.panel ? fitColours(ground, ink0, readsOn(acc0, ground, 4), !!ph.even).acc : fitted.acc,   // (a colour the creator asked for is never swapped)
       acc_ = acc
     const ws = (ph.words || []).filter(w => String(w.text || '').trim())
     if (!ws.length) continue
     if (layer === 'behind' && style !== 'behind' && style !== 'ghost') continue
     const heroes = ws.filter(w => w.hero)
+    WORN = dress && !['behind', 'ghost', 'headline'].includes(style) && ph.style !== 'ghost' ? { ...dress, halo } : null
     const outer = el('div'); Object.assign(outer.style, { position: 'absolute', left: 0, top: 0, transformOrigin: '50% 50%' })
     const blk = el('div'); outer.append(blk); r.append(outer)
     const parts = []     // [element, at, hero, kind]
@@ -2299,14 +2390,14 @@ T.type = (d, dur) => {
     } else if (['pop', 'slam', 'sentence', 'marker', 'type'].includes(style)) {
       // (a strong line, set by its meaning and its voice: the ways of the hook's openings, drawn anew in this video's own
       // fonts and colours, never tilted. lib/talkMap.ts CAPTIONS)
-      const left = style === 'type', big = { pop: 112, slam: 148, sentence: 92, marker: 94, type: 100 }[style]
+      const left = style === 'type', big = Math.max({ pop: 112, slam: 148, sentence: 92, marker: 94, type: 100 }[style], WORN ? 84 * (look.caption_scale || 1) : 0)   // (never smaller than the plain lines beside it)
       Object.assign(blk.style, { display: 'flex', flexWrap: 'wrap', justifyContent: left ? 'flex-start' : 'center', alignItems: 'baseline', columnGap: px(style === 'marker' ? 10 : 22), rowGap: px(style === 'marker' ? 10 : 4), width: px(fw(920)) })
       ws.forEach((w, i) => {
-        const on = w.hero && accOn, block = style === 'slam' && on, e = tyWord(w.text, 'H', Math.round(big * (w.hero && style !== 'marker' ? 1.3 : 1)), block ? onAccentFor((look.palette || {}).accent_on_video || (look.palette || {}).accent) : on && style !== 'marker' ? acc : ink)
-        if (style === 'sentence' || style === 'marker') e.style.textTransform = 'none'
+        const on = w.hero && accOn, block = style === 'slam' && on && (!WORN || (look.kit || {}).hero === 'marker'), e = tyWord(w.text, 'H', Math.round(big * (w.hero && style !== 'marker' ? 1.3 : 1)), block ? onAccentFor(acc) : on && style !== 'marker' ? acc : ink)
+        if ((style === 'sentence' || style === 'marker') && !(WORN && WORN.case === 'upper') && !look.caption_upper) e.style.textTransform = 'none'
         if (block) Object.assign(e.style, { background: acc, textShadow: 'none', padding: `0 ${px(22)}`, borderRadius: px(10) })
         if (style === 'marker') Object.assign(e.style, { padding: `0 ${px(12)}`, borderRadius: px(10) })
-        blk.append(e); parts.push([e, w.at, !!w.hero, style, i + 1 < ws.length ? ws[i + 1].at : 1e9]); e.dataset.on = acc; e.dataset.ink = onAccentFor((look.palette || {}).accent_on_video || (look.palette || {}).accent)
+        blk.append(e); parts.push([e, w.at, !!w.hero, style, i + 1 < ws.length ? ws[i + 1].at : 1e9]); e.dataset.on = acc; e.dataset.ink = onAccentFor(acc)
         afterFonts.push(() => { tyBox(e, fw(900)); if (style === 'type') e.dataset.txt = e.textContent; if (style === 'slam') e.dataset.grow = (fw(1060) * U - 2 * Math.abs(e.offsetLeft + e.offsetWidth / 2 - blk.offsetWidth / 2 - blk.offsetLeft)) / Math.max(1, e.offsetWidth) - 1.03 })   // (thrown at the screen, never past its edge)
       })
     } else if (style === 'bounce') {
@@ -2342,10 +2433,11 @@ T.type = (d, dur) => {
     // dark shadows — they read as a smudge on white)
     if (stroke && style !== 'chip') Object.assign(outer.style, { webkitTextStroke: stroke, paintOrder: 'stroke fill' })
     if (darkInk && style !== 'chip') for (const [e] of parts) e.style.textShadow = 'none'
-    const item = { ph, style, outer, blk, parts, k: 1, ink }
+    const item = { ph, style, outer, blk, parts, k: 1, ink, bottom: !!(dress && dress.bottom) }
     afterFonts.push(() => tyPlace(item, layer))
     items.push(item)
   }
+  WORN = null
   return t => {
     for (const it of items) {
       const { ph, outer, parts, ink } = it
@@ -2498,10 +2590,11 @@ function tyPlace(it, layer) {
     // "BAC…ENE", "IN…IA" (19 Dec 2026). Tight room above the head: the word a little smaller (never under half size;
     // typeset.py does not send a word behind when the head is near the top of the frame).
     if (f) {
-      const headTop = (f[1] - f[3] * 0.62) * H
+      // (hair: its top as it was measured, typeset.py; tuck: how much of the word stands behind it, less where an Indian letter has its marks)
+      const headTop = (ph.hair != null ? ph.hair : f[1] - f[3] * 0.62) * H, tuck = ph.tuck ?? 0.4
       const room = headTop - safeT
-      k = Math.max(0.5, Math.min(k, room / Math.max(bh * 0.6, 1)))
-      cy = headTop + bh * k * 0.4 - bh * k / 2
+      k = Math.max(0.5, Math.min(k, room / Math.max(bh * (1 - tuck), 1)))
+      cy = headTop + bh * k * tuck - bh * k / 2
     } else cy = 0.3 * H
     cy = Math.max(safeT + bh * k / 2, cy)
   } else if ((style === 'chip' || style === 'mini') && ph.under_card != null) {   // (rows of names on the chest: the words right under them)
@@ -2525,10 +2618,11 @@ function tyPlace(it, layer) {
     cy = Math.max(top + bh * k / 2, bot - bh * k / 2)   // (just above the card, clear of the beard / chin)
   } else if (ph.close) {   // (one line, never on the mouth: under the chin, smaller rather than higher)
     k = Math.min(1, (safeB - lowTop) / bh, (0.92 * bxW) / Math.max(bw, 1))
-    cy = lowTop + bh * k / 2
+    cy = it.bottom ? safeB - bh * k / 2 : lowTop + bh * k / 2
   } else if (style === 'chip' || style === 'mini') {
     k = Math.min(1, (0.9 * bxW) / Math.max(bw, 1))
-    cy = Math.min(safeB - bh * k / 2, Math.max(lowTop + bh * k / 2, 0.715 * H))
+    // ("captions at the bottom": as low as the apps' own buttons and names leave free, the safe line at 79 % of the height)
+    cy = it.bottom ? safeB - bh * k / 2 : Math.min(safeB - bh * k / 2, Math.max(lowTop + bh * k / 2, 0.715 * H))
   } else if (ph.place === 'high' && highH > bh * 0.85) {
     k = Math.min(1, highH / bh, (0.94 * bxW) / bw)
     cy = safeT + highH / 2
@@ -2541,7 +2635,7 @@ function tyPlace(it, layer) {
     const room = Math.min(band, 0.3 * H)
     cy = top + Math.max(bh * k / 2, room * 0.45)
     if (style === 'behind') cy = top + bh * k / 2 + 0.01 * H
-    cy = Math.min(cy, safeB - bh * k / 2)
+    cy = it.bottom && style !== 'behind' ? safeB - bh * k / 2 : Math.min(cy, safeB - bh * k / 2)
   }
   // (a card on screen meanwhile: the plate moved clear of it — under it when there is room above the safe line, else
   // over it but under the chin, else to the top safe line)

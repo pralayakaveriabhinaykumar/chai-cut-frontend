@@ -3,6 +3,8 @@ import { timedGraphic } from '@/lib/shared/graphicLibrary'
 import { TRANSITION_KINDS } from '@/lib/shared/transitionKinds'
 import { savedTextStyle } from '@/modules/editor/textStyle'
 import sql from '@/lib/db'
+import { cleanLook } from '@/lib/shared/look'
+import { colourGradeOn, keepOffTool, videoEnhanceOn } from './look'
 import { cleanSuggestion } from './suggestionEvents'
 import { cleanTrims, trimMap, MAX_CLIP_MS, MIN_CLIP_MS } from '@/lib/trims'
 import { cleanCardLook, cleanFrameBackground } from '@/lib/shared/brandCard'
@@ -113,6 +115,8 @@ interface SaveClipInput {
    * beside its reading, so the next plan — here or on the worker — keeps them. Left out: what's saved stays.
    */
   subedit?: { options?: unknown } | null
+  /** Its enhancement and colour (lib/shared/look.ts ClipLook); null = none. Left out by an editor without those tools: what's saved stays */
+  look?: unknown
 }
 
 /** Sub-edit's choices as sent, if they can be kept: an object of a sensible size (the planner reads it as it is) */
@@ -168,7 +172,7 @@ export async function saveClip(userId: string, clipId: string, input: SaveClipIn
 
   // Ownership check and the existing caption style in one round trip
   const [[clip], [existingStyle]] = await Promise.all([
-    sql`SELECT c.id, c.start_ms, c.end_ms, to_jsonb(c)->'trim_ranges' AS trim_ranges, to_jsonb(c)->>'post_caption' AS post_caption,
+    sql`SELECT c.id, c.start_ms, c.end_ms, to_jsonb(c)->'trim_ranges' AS trim_ranges, to_jsonb(c)->'look' AS look, to_jsonb(c)->>'post_caption' AS post_caption,
       (to_jsonb(c)->>'original_start_ms')::int AS original_start_ms, (to_jsonb(c)->>'original_end_ms')::int AS original_end_ms,
       v.user_id, v.duration_ms AS video_duration_ms FROM clips c JOIN videos v ON v.id = c.video_id WHERE c.id = ${clipId}`,
     sql`SELECT id FROM caption_styles WHERE clip_id = ${clipId} LIMIT 1`,
@@ -322,6 +326,10 @@ export async function saveClip(userId: string, clipId: string, input: SaveClipIn
   const subEditOptions = subEditChoices(body.subedit)
   const savesSubEdit = !!subEditOptions && await hasColumn('clips', 'subedit')
 
+  // Its enhancement and colour, with either switch on and once the worker has added the field
+  const savesLook = body.look !== undefined && (videoEnhanceOn() || colourGradeOn()) && await hasColumn('clips', 'look')
+  const look = savesLook ? keepOffTool(cleanLook(body.look), cleanLook(clip.look)) : null
+
   // Transitions the database can't take yet (before the backend widens its check): saved as a
   // Dissolve, and the editor is told how many, so it can say so
   const keepsKind = (type: string) => type === 'cut' || type === 'fade' || type === 'wipe' || transitionKindOk(type)
@@ -440,6 +448,7 @@ export async function saveClip(userId: string, clipId: string, input: SaveClipIn
     if (trims) q.push(tx`UPDATE clips SET trim_ranges = ${trims.length ? sql.json(trims as never) : null} WHERE id = ${clipId}`)
     if (savesLayers) q.push(tx`UPDATE clips SET layers = ${body.layers ? sql.json(body.layers as never) : null} WHERE id = ${clipId}`)
     if (savesBrand) q.push(tx`UPDATE clips SET brand = ${brandJson ? sql.json(brandJson as never) : null} WHERE id = ${clipId}`)
+    if (savesLook) q.push(tx`UPDATE clips SET look = ${look ? sql.json(look as never) : null} WHERE id = ${clipId}`)
     // (beside the reading's place and the reader, which only the worker writes)
     if (savesSubEdit) q.push(tx`UPDATE clips SET subedit = COALESCE(subedit, '{}'::jsonb) || jsonb_build_object('options', ${sql.json(subEditOptions as never)}::jsonb) WHERE id = ${clipId}`)
     // The credits of the B-roll's Commons photos in the post caption, as the clip now shows them (a Swap
