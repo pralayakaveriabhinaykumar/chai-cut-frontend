@@ -41,6 +41,8 @@ test('a dance: a camera shows the moment that is heard after any change, and onl
   // the other camera, and a look over a part of one; back again it is as it was
   assert.ok(freeFor(p, d, 0).some(m => m.window === 'cam1') && !freeFor(p, d, 0).some(m => m.window === 'cam0')); const over = ok(cover(p, d, 3, 'look3s0', 190, [])); inStep(over); assert.equal(over.cuts.length, 6); assert.deepEqual(changesOf(p, ok(uncover(p, over, 4))), [])
   assert.match(wrongIn(p, { ...d, cuts: Array.from({ length: 61 }, () => ({ ...d.cuts[0], frames: 12 })) })!, /too many shots: 60/)
+  // (one made with more than that can still be saved)
+  const long = dance(); long.song!.seconds = 40; long.clips.main.duration_ms = 40_000; long.cuts = Array.from({ length: 70 }, (_, n) => ({ ...p.cuts[0], n, window: `${n}:cam0`, frames: 12 })); assert.equal(wrongIn(long, firstDraft(long)), null)
 })
 test('a tutorial: whole words, steps in their order, the result of a step stays while the step is in', () => {
   const p = steps(), d = firstDraft(p)
@@ -48,6 +50,9 @@ test('a tutorial: whole words, steps in their order, the result of a step stays 
   const gone = ok(takeStep(p, d, 'step1')); assert.deepEqual(windows(gone), ['opening', 'step0', 'step3']); assert.deepEqual(changesOf(p, gone), ['1 step out']); assert.equal(titlesIn(p, gone).find(t => t.text === 'Choose the size')!.gone, true)
   const last = titlesIn(p, gone).find(t => t.text === 'Press record')!; assert.deepEqual([last.from, last.scene!.data.n, last.scene!.data.of], [241, 2, 2], 'its title goes with it, and is counted anew')
   assert.deepEqual(stepsOut(p, gone).map(s => s.window), ['step1', 'step2']); const back = ok(bringStep(p, ok(bringStep(p, gone, 'step2')), 'step1')); assert.deepEqual(windows(back), ['opening', 'step0', 'step1', 'step1', 'step2', 'step3']); assert.equal(wrongIn(p, back), null); assert.match(no(trim(p, back, 4, 'end', 500, SHORT)), /comes back whole/); assert.deepEqual(changesOf(p, back), ['1 step back in'])
+  assert.match(wrongIn(p, { ...d, cuts: [d.cuts[0], d.cuts[1], d.cuts[1], ...d.cuts.slice(2)] })!, /would say the same words/)
+  // (the edge is past the result, the last whole word and its pause are not)
+  const quiet = steps(); quiet.cuts[3].words!.splice(5, 3); assert.equal(wrongIn(quiet, d), null, 'as it was made'); assert.match(wrongIn(quiet, { ...d, cuts: d.cuts.map((c, i) => i === 3 ? { ...c, frames: 100 } : c) })!, /where its result is seen/)
   assert.equal(partWhy(p, d, 2), null); assert.match(partWhy(p, d, 3)!, /result/); assert.match(partWhy(p, d, 1)!, /all there is/); assert.match(wrongIn(p, ok(trim(p, d, 3, 'end', 400, SHORT)))!, /where its result is seen/)
   const one = ok(takeStep(p, ok(takeStep(p, d, 'step1')), 'step0')); assert.equal(fewSteps(p, one, 'step3'), true); assert.match(no(takeStep(p, one, 'step3')), /at least one step/); assert.equal(startOf(one, 1), 120)
 })

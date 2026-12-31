@@ -27,8 +27,8 @@ const RULES: Record<Kind, Rules> = {
 export const rulesOf = (p: ReelPanel): Rules => RULES[kindOf(p)]
 /** Edges of a tutorial that is explained go to the gaps between words, always */
 export const byWord = (p: ReelPanel) => kindOf(p) === 'steps' && !!p.spoken
-/** The most cuts its worker takes (its lib/reelPanel.ts, MOST and panelIn) */
-export const mostCuts = (p: ReelPanel) => kindOf(p) === 'music' || kindOf(p) === 'dance' ? 60 : 100
+/** The most cuts its worker takes: never fewer than the reel has */
+export const mostCuts = (p: ReelPanel) => Math.max(kindOf(p) === 'music' || kindOf(p) === 'dance' ? 60 : 100, p.cuts.length)
 export const underVoice = (p: ReelPanel) => kindOf(p) === 'voice' || kindOf(p) === 'vlog'
 
 // ── Pictures that hang on where they stand ───────────────────────────────────
@@ -155,6 +155,11 @@ export function titlesOf(p: ReelPanel, d: Draft): TitleNow[] {
 export const saidIn = (p: ReelPanel, c: Pick<Laid, 'n' | 'from' | 'frames' | 'parts'>): string => p.voice?.words ? p.voice.words.filter(w => Math.min(w.end_ms, ms(c.from + c.frames)) - Math.max(w.start_ms, ms(c.from)) > 40).map(w => w.word).join(' ')
   : (p.cuts[c.n].words ?? []).filter(w => { const mid = (w.start_ms + w.end_ms) / 2, s = spanOf(c.parts); return mid >= s.start_ms && mid <= s.end_ms }).map(w => w.word).join(' ')
 
+/** The whole words a part of a tutorial says: those most of which are in it */
+const wordsOf = (p: ReelPanel, c: DraftCut) => { const s = spanOf(partsOf(p, c)); return (p.cuts[c.n].words ?? []).filter(w => { const mid = (w.start_ms + w.end_ms) / 2; return mid >= s.start_ms && mid <= s.end_ms }) }
+/** The pause the worker leaves after the last word of a step, about */
+const PAUSE_MS = 450
+
 // ── Checks, and what was changed ─────────────────────────────────────────────
 
 /** What stops this list from being made, in words. Null: nothing */
@@ -172,8 +177,11 @@ export function wrongHere(p: ReelPanel, d: Draft, twice: string | null): string 
   }
   if (kind === 'steps') for (const window of new Set(d.cuts.map(c => c.window))) {
     const mine = d.cuts.filter(c => c.window === window), last = mine.at(-1)!, own = p.cuts[last.n]
+    if (p.spoken && !isWhole(p, last)) { const all = mine.flatMap(c => wordsOf(p, c).map(w => `${p.cuts[c.n].clip} ${w.start_ms}`)); if (new Set(all).size < all.length) return `Two parts of ${nameOf(p, window)} would say the same words: take one of them out.` }
     if (isWhole(p, last) || window === 'opening') continue
-    if (own.needs_ms !== undefined && spanOf(partsOf(p, last)).end_ms < own.needs_ms - 34) return `The end of ${nameOf(p, window)} is where its result is seen: shorten the step before that, or take all of it out.`
+    const ends = p.spoken ? wordsOf(p, last).at(-1) : undefined, said = ends && ends !== wordsOf(p, firstDraft(p).cuts[last.n]).at(-1) ? ends : undefined
+    // (where someone explains, it ends with the last whole word and the pause after it)
+    if (own.needs_ms !== undefined && Math.min(spanOf(partsOf(p, last)).end_ms, said ? said.end_ms + PAUSE_MS : Infinity) < own.needs_ms - 34) return `The end of ${nameOf(p, window)} is where its result is seen: shorten the step before that, or take all of it out.`
     const title = d.titles.find(t => t.n === stepOf(window) + 1)
     if (title?.on && mine.some(c => c.skip || c.frames !== p.cuts[c.n].frames) && mine.reduce((n, c) => n + c.frames, 0) < 33) return `${nameOf(p, window)} would be over before its title is read. Leave it 1.1 s, or turn its title off.`
   }
