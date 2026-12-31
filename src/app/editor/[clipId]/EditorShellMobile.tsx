@@ -31,6 +31,8 @@ import { editableSnapshot, sameEditable, type EditableSnapshot } from '@/modules
 import { usePlayerStore, liveTime, useLiveTimeMs } from '@/modules/player/store'
 import { useFreeWatermark } from '@/components/editor/watermark'
 import { useVideoSync } from '@/modules/player/useSync'
+import { useCleanSound } from '@/modules/editor/useCleanSound'
+import type { CleanSoundView } from '@/lib/shared/cleanSound'
 import { useCaptionStore } from '@/modules/captions/store'
 import { useMediaStore } from '@/modules/media/store'
 import { rowsToLocal, normalizeCoverage, msToLabel, uncoveredRanges } from '@/modules/editor/utils'
@@ -69,6 +71,8 @@ interface Props {
   initialOverlays: Overlay[]
   /** The new hook is on (HOOK_BURST): videos put in the clip play here too */
   addedPlay?: boolean
+  /** The clip's cleaned sound (SOUND_ENHANCE=on): heard here as it will be exported; the tool itself is on the desktop */
+  cleanSound?: CleanSoundView | null
 }
 
 // ── Constants ────────────────────────────────────────────────────────────────
@@ -98,7 +102,7 @@ const SEG_COLORS = ['#22c55e', '#3b82f6', '#a855f7', '#f59e0b', '#ef4444', '#06b
 
 export function EditorShellMobile({
   clip, videoUrl, words: initialWords, initialSegments,
-  initialCaptionStyles, initialTextOverlays, initialAudioTracks, initialTransitions, initialOverlays, addedPlay = false, lookTools,
+  initialCaptionStyles, initialTextOverlays, initialAudioTracks, initialTransitions, initialOverlays, addedPlay = false, lookTools, cleanSound = null,
 }: Props) {
   // The picture inside the video's black bars (none: the whole frame): the views the editor makes keep inside it
   setFramePicture(pictureOrWhole((clip as { picture_box?: Parameters<typeof pictureOrWhole>[0] }).picture_box))
@@ -174,6 +178,7 @@ export function EditorShellMobile({
     return insertsOf(mobileSegments, vid).length || all.some(p => p.hold != null || (p.from != null && Math.abs(p.from - p.at) > 1) || (p.speed ?? 1) !== 1) ? all : []
   }, [mobileSegments, clip])
   const { videoRef, seekToMs, togglePlay, pause } = useVideoSync(clip.start_ms, clip.end_ms, mobileInserts)
+  useCleanSound({ clipId: clip.id, initial: cleanSound, videoRef, bars: () => [], barsKey: '', range: () => ({ start_ms: clip.start_ms, end_ms: clip.end_ms }) })
   const { currentTimeMs: heldTimeMs, durationMs, playing } = usePlayerStore()
   // (the store's time stands still while playing: the clock, the captions and the part on screen follow the live one)
   const liveTimeMs = useLiveTimeMs(addedPlay, 100), currentTimeMs = addedPlay ? liveTimeMs : heldTimeMs

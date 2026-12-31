@@ -55,3 +55,47 @@ test('key words arriving after the user edited (in the middle of a step): kept b
   assert.deepEqual(useCaptionStore.getState().captionStyle.emphasis, { '1000': true })
   stop()
 })
+
+test('a cleaned sound put on is one step: undo names the version before it, redo the one after, other edits keep theirs', async () => {
+  const { useCaptionStore } = await import('@/modules/captions/store')
+  const { useSoundVersion } = await import('./soundVersion')
+  const h = await import('./history')
+  useCaptionStore.setState({ captionStyle: { color: '#fff' } })
+  useSoundVersion.setState({ id: null })
+  const stop = h.startHistory()
+  for (const id of ['v1', 'v2']) { useSoundVersion.setState({ id }); await wait(700) }
+  useCaptionStore.getState().updateCaptionStyle({ color: '#0f0' })
+  await wait(700)
+  useSoundVersion.setState({ id: 'v3' })
+  await wait(700)
+  const now = () => [useSoundVersion.getState().id, useCaptionStore.getState().captionStyle.color]
+  const seen = [now()]
+  for (let i = 0; i < 4; i++) { h.undo(); seen.push(now()) }
+  assert.deepEqual(seen, [['v3', '#0f0'], ['v2', '#0f0'], ['v2', '#fff'], ['v1', '#fff'], [null, '#fff']])
+  for (let i = 0; i < 4; i++) h.redo()
+  assert.deepEqual(now(), ['v3', '#0f0'])
+  stop()
+})
+
+test('sound, picture and colour in one undo history: each undo takes back one step of one tool, and a tool\'s own step back leaves the others', async () => {
+  const { useSoundVersion } = await import('./soundVersion')
+  const { goTo } = await import('@/lib/shared/look')
+  const { useLookStore, setLook, makeEnhance, makeGrade } = await import('@/modules/look/store')
+  const h = await import('./history')
+  useSoundVersion.setState({ id: null }); setLook(null)
+  const stop = h.startHistory()
+  const now = () => { const l = useLookStore.getState().look; return [useSoundVersion.getState().id, l?.enhance?.steps.join() ?? null, l?.grade?.look ?? null] }
+  const enhance = { steps: ['light'], anyway: [], strength: 'normal' } as never, grade = { look: 'cinema', strength: 60 } as never
+  const steps = [() => useSoundVersion.setState({ id: 'v1' }), () => makeEnhance(null, enhance, 'Brighter'), () => makeGrade(null, grade, 'Cinematic'), () => useSoundVersion.setState({ id: 'v2' })]
+  const seen = [now()]
+  for (const s of steps) { s(); await wait(700); seen.push(now()) }
+  assert.deepEqual(seen, [[null, null, null], ['v1', null, null], ['v1', 'light', null], ['v1', 'light', 'cinema'], ['v2', 'light', 'cinema']])
+  for (let i = 3; i >= 0; i--) { h.undo(); assert.deepEqual(now(), seen[i]) }
+  for (let i = 1; i <= 4; i++) { h.redo(); assert.deepEqual(now(), seen[i]) }
+  // each tool's own step back, and the editor's undo of that step
+  setLook(goTo(useLookStore.getState().look, 'enhance', 0)); await wait(700); assert.deepEqual(now(), ['v2', null, 'cinema'])
+  setLook(goTo(useLookStore.getState().look, 'grade', 0)); await wait(700); assert.deepEqual(now(), ['v2', null, null])
+  h.undo(); assert.deepEqual(now(), ['v2', null, 'cinema']); h.undo(); assert.deepEqual(now(), ['v2', 'light', 'cinema'])
+  useSoundVersion.setState({ id: 'v1' }); await wait(700); assert.deepEqual(now(), ['v1', 'light', 'cinema'])
+  stop()
+})

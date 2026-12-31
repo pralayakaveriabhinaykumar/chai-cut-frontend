@@ -72,6 +72,9 @@ import { KitStyleBar, KitStyleBack } from '@/components/brand/KitStyleBar'
 import { CleanupPanel, type CleanupRow } from '@/components/editor/CleanupPanel'
 import { ColourPanel, EnhanceVideoPanel } from '@/components/editor/LookPanels'
 import { openLook, useLookStore } from '@/modules/look/store'
+import { CleanSoundPanel } from '@/components/editor/CleanSoundPanel'
+import { useCleanSound } from '@/modules/editor/useCleanSound'
+import type { CleanSoundView } from '@/lib/shared/cleanSound'
 import { cleanupCards, isDeleted } from '@/modules/editor/cleanup'
 import { BRAND_ENDS_ON, textBand, brandPalette, brandLockOf, brandTextStyle, brandCaptionLooks, brandCaptionStyleOn, captionCaseOf, captionBand, sameEndVideo, type FrameRect, type BrandKit, type BrandTextKind } from '@/lib/shared/brandKit'
 import { brandTextLook } from '@/modules/editor/textStyle'
@@ -176,6 +179,8 @@ interface Props {
   initialMusicUrls?: Record<string, string>
   /** The clip's own sound as saved (top of the Music panel) */
   initialOriginalSound?: { volume: number; muted: boolean }
+  /** Clean sound on this clip (SOUND_ENHANCE=on); null: the feature is off, and its tool is not shown */
+  cleanSound?: CleanSoundView | null
   /** The brand kit switched on for this clip, and what it changed (clips.brand); null = off */
   initialBrand?: BrandOn | null
   /** The credit balance and the account's brand kits, read with the clip (2026-11-17: the top bar's Credits and
@@ -346,6 +351,11 @@ const TOOLS: { id: Tool; label: string; title: string; hint: React.ReactNode; ic
     icon: <><path d="M9 18V5l12-2v13" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" fill="none" /><circle cx="6" cy="18" r="3" stroke="currentColor" strokeWidth="1.8" fill="none" /><circle cx="18" cy="16" r="3" stroke="currentColor" strokeWidth="1.8" fill="none" /></>,
   },
   {
+    id: 'sound', label: 'Clean sound', title: 'Clean sound',
+    hint: 'Listens to the clip\u2019s own sound, suggests what it needs, and lets you choose each step yourself. Your original sound is always kept: you can go back to it at any time.',
+    icon: <path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />,
+  },
+  {
     id: 'cleanup', label: 'Cleanup', title: 'Remove pauses & filler words',
     hint: 'Cuts long pauses and filler words (um, uh, matlab, ante…) out of the export. Laughs and reaction moments (splits, trios) are kept. The preview plays the full clip.',
     icon: <><circle cx="6" cy="6" r="2.6" stroke="currentColor" strokeWidth="1.8" fill="none" /><circle cx="6" cy="18" r="2.6" stroke="currentColor" strokeWidth="1.8" fill="none" /><path d="M8.2 7.6L20 17M8.2 16.4L20 7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" fill="none" /></>,
@@ -392,7 +402,7 @@ const NO_LOOK_TOOLS = { enhance: false, colour: false }
 export function EditorShell({
   clip: savedClip, aiMade = null, videoUrl, words: initialWords, initialSegments,
   initialCaptionStyles, initialTextOverlays, initialAudioTracks, initialTransitions, initialOverlays,
-  initialMusicUrls, initialOriginalSound, initialBrand, initialCredits, initialBrandKits, backStart, toolGuideLoops = true, toolGuideWho, exportIncluded = false, openTool, hooksEnabled = false, initialHooks, proChat = null, lookTools = NO_LOOK_TOOLS,
+  initialMusicUrls, initialOriginalSound, cleanSound = null, initialBrand, initialCredits, initialBrandKits, backStart, toolGuideLoops = true, toolGuideWho, exportIncluded = false, openTool, hooksEnabled = false, initialHooks, proChat = null, lookTools = NO_LOOK_TOOLS,
 }: Props) {
   // The picture inside the video's black bars (none: the whole frame): the views the editor makes keep inside it
   setFramePicture(pictureOrWhole((savedClip as { picture_box?: Parameters<typeof pictureOrWhole>[0] }).picture_box))
@@ -2815,6 +2825,17 @@ export function EditorShell({
     hadMainAudioRef.current = hasMainAudio
     setOriginalMuted(hasMainAudio)
   }, [hasMainAudio])
+
+  // Clean sound: the cleaned file in place of the video's own sound, wherever that is heard
+  const mainBars = audioTracks.filter(isMainAudio).map(t => t.id)
+  const soundClean = useCleanSound({
+    clipId: clip.id, initial: cleanSound, videoRef,
+    bars: () => mainBars.flatMap(id => musicEls.current.get(id) ?? []), barsKey: mainBars.join(),
+    range: () => ({ start_ms: rawClip.start_ms, end_ms: rawClip.end_ms }), onEnd: refreshCredits,
+  })
+  // (the before and after listen belongs to its panel: elsewhere the clip plays as it will be exported)
+  const { setListen: setSoundListen } = soundClean
+  useEffect(() => { if (tool !== 'sound') setSoundListen(null) }, [tool, setSoundListen])
 
   function deleteMusic(id: string) {
     if (blocked({ kind: 'music', id })) return
@@ -9081,7 +9102,7 @@ export function EditorShell({
       <div className="ed-top flex flex-1 min-h-0 overflow-hidden">
 
         {/* Tool rail: always there, down the left (open or closed, the options panel sits beside it) */}
-        <ToolRail tool={simple && tool === 'graphic' ? 'effects' : tool} open={optionsOpen} hide={simple ? SIMPLE_HIDE : [...(proMode ? PRO_HIDE : hooksOn ? [] : HIDE_HOOK), ...(lookTools.enhance ? [] : ['enhance' as const]), ...(lookTools.colour ? [] : ['colour' as const])]}
+        <ToolRail tool={simple && tool === 'graphic' ? 'effects' : tool} open={optionsOpen} hide={simple ? SIMPLE_HIDE : [...(proMode ? PRO_HIDE : hooksOn ? [] : HIDE_HOOK), ...(soundClean.view ? [] : HIDE_SOUND), ...(lookTools.enhance ? [] : ['enhance' as const]), ...(lookTools.colour ? [] : ['colour' as const])]}
           labels={simple ? SIMPLE_LABELS : undefined}
           onPick={id => {
             // (Brand kit pressed again while open: its workshop closes too, back to what was open before it)
@@ -9604,6 +9625,12 @@ export function EditorShell({
               )
             )}
 
+            {tool === 'sound' && soundClean.view && (
+              <CleanSoundPanel clipId={clip.id} view={soundClean.view} clip={rawClip} running={soundClean.running} busy={soundClean.busy} error={soundClean.error}
+                listen={soundClean.listen} playing={playing} muted={mainAllMuted && !hasMainAudio} onMeasure={soundClean.measure}
+                onStart={c => { void soundClean.start(c).then(refreshCredits) }} onStop={() => { void soundClean.stop() }} onGo={at => { void soundClean.go(at) }}
+                onListen={l => { soundClean.setListen(l); if (!playing) togglePlay() }} />
+            )}
             {tool === 'cleanup' && (
               <CleanupPanel rows={cleanupRows} detected={cleanupDetected} working={cleanupWorking} error={cleanupError}
                 blockedNote={piecesOn ? 'Deleting and restoring aren\u2019t available in a clip with a video put in between or a speed change. Play still works.' : null}
@@ -11236,8 +11263,10 @@ function AmbientGlow({ videoRef }: { videoRef: React.RefObject<HTMLVideoElement 
 const RAIL_TOOLS_ALL = TOOLS.filter(t => t.id !== 'format' && t.id !== 'graphic')
 /** (Hook only while hooks are switched on) */
 const HIDE_HOOK: Tool[] = ['hook']
+/** (Clean sound only while it is switched on) */
+const HIDE_SOUND: Tool[] = ['sound']
 /** The Pro editor's rail: a pro edit's project needs its graphics, captions, words, media, music and transitions only */
-const PRO_HIDE: Tool[] = ['frames', 'subedit', 'subjects', 'hook', 'templates', 'brolls', 'cleanup', 'thumbnail', 'brand']
+const PRO_HIDE: Tool[] = ['frames', 'subedit', 'subjects', 'hook', 'templates', 'brolls', 'sound', 'cleanup', 'thumbnail', 'brand']
 // Simple Pro mode's rail: only its tools, in its order, by its names (modules/editor/proSimple.ts)
 const SIMPLE_HIDE: Tool[] = TOOLS.map(t => t.id).filter(id => !SIMPLE_TOOLS.includes(id))
 /** Simple Pro mode: the source view, out of sight under the Preview — still laid out at a real size and painted,
@@ -11302,7 +11331,7 @@ function ToolRail({ tool, open, onPick, hide, labels }: { tool: Tool; open: bool
               onBlur={() => setTip(null)}
               aria-pressed={active}
               title={active ? `Hide ${t.label.toLowerCase()} options` : t.title}
-              className="ed-tool shrink-0" data-active={active || undefined}
+              className="ed-tool shrink-0" data-tool={t.id} data-active={active || undefined}
               // Each tool a share of the rail's height: full size when there's room, never smaller than 48 px
               style={{ width: 60, height: `clamp(48px, calc((100cqh - 16px) / ${RAIL_TOOLS.length} - 4px), 58px)`, gap: 'clamp(2px, 0.6cqh, 4px)' }}>
               <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">{t.icon}</svg>

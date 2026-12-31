@@ -24,13 +24,13 @@ export interface Hold { id: string; amount: number }
  */
 export const RENDER_CANCELLED = 'Cancelled by the user'
 export interface ReserveArgs {
-  amount: number; refType: 'transcribe' | 'caption' | 'render' | 'search' | 'ai_clips' | 'ask_ai' | 'rewrite' | 'subjects' | 'reading' | 'hook' | 'reel' | 'broll_files'; refId?: string; jobId?: string | null
+  amount: number; refType: 'transcribe' | 'caption' | 'render' | 'search' | 'ai_clips' | 'ask_ai' | 'rewrite' | 'subjects' | 'reading' | 'hook' | 'reel' | 'broll_files' | 'clean_sound'; refId?: string; jobId?: string | null
   /** The action in a few words, for the credit history ("Searched “funny moments”", "5 clips", "2 min") */
   note?: string | null
 }
 
 /** Spends whose ref_id is a clip; the rest name a video */
-const CLIP_REFS = new Set(['render', 'caption', 'transcribe', 'subjects', 'hook'])
+const CLIP_REFS = new Set(['render', 'caption', 'transcribe', 'subjects', 'hook', 'clean_sound'])
 const VIDEO_REFS = new Set(['reading', 'search', 'ai_clips', 'ask_ai', 'rewrite', 'broll_files'])
 /** What a spend was for, by name, as it is now: a clip's own title, else its video's; a video's title */
 function refName(db: postgres.Sql | postgres.TransactionSql, refType: string, refId: string | null | undefined) {
@@ -234,6 +234,14 @@ export async function sweep(userId?: string): Promise<void> {
       else if (made === 'none' || made === 'failed' || made === 'gone' || h.status === 'failed' || h.stale) await release(h.id)
       continue
     }
+    if (h.ref_type === 'clean_sound' && h.status === 'done') {
+      // (paid for only when it made a sound: a press that changed nothing, or was stopped, gives them back)
+      const [made] = await sql`
+        SELECT 1 FROM credit_holds x JOIN jobs j ON j.id = x.job_id JOIN clips c ON c.id::text = j.payload->>'clip_id'
+        WHERE x.id = ${h.id} AND c.clean_sound->'kept' @> jsonb_build_array(jsonb_build_object('id', j.payload->>'run_id'))`
+      await (made ? settle(h.id) : release(h.id))
+      continue
+    }
     // (an export its person stopped is paid for: only one that failed by itself gives its credits back)
     if (h.status === 'done' || (h.status === 'failed' && h.job_type === 'render' && h.error === RENDER_CANCELLED)) await settle(h.id)
     else if (h.status === 'failed' || h.stale) await release(h.id)
@@ -271,7 +279,7 @@ export async function recentLedger(userId: string, limit = 30): Promise<LedgerRo
   const rows = await sql<{ id: string; delta: number; reason: string; ref_type: string | null; ref_id: string | null; shadow: boolean; created_at: Date; note: string | null; ref_name: string | null }[]>`
     SELECT l.id, l.delta, l.reason, l.ref_type, l.ref_id, l.shadow, l.created_at, l.note,
       COALESCE(l.ref_name,
-        CASE WHEN l.ref_type IN ('render', 'caption', 'transcribe', 'subjects', 'hook')
+        CASE WHEN l.ref_type IN ('render', 'caption', 'transcribe', 'subjects', 'hook', 'clean_sound')
           THEN (SELECT COALESCE(NULLIF(c.title, ''), v.title) FROM clips c JOIN videos v ON v.id = c.video_id WHERE c.id::text = l.ref_id)
         WHEN l.ref_type IN ('reading', 'search', 'ai_clips', 'ask_ai', 'rewrite')
           THEN (SELECT v.title FROM videos v WHERE v.id::text = l.ref_id) END) AS ref_name
