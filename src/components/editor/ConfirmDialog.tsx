@@ -19,6 +19,8 @@ export interface ConfirmOptions {
   onExtra?: () => void
   /** A tick box above the buttons (e.g. "Don't ask again on this video"); its state goes to onConfirm */
   checkLabel?: string
+  /** Long button labels: each button as wide as its words, and no key hints where there is no keyboard */
+  fit?: boolean
   /** After the dialog closes, however it closed (an answer, Esc, a click outside) — after the answer's own callback */
   onDone?: () => void
 }
@@ -36,7 +38,7 @@ export function useConfirm(): { confirm: (options: ConfirmOptions, onConfirm: (c
   return { confirm, dialog }
 }
 
-export function ConfirmDialog({ title, body, confirmLabel = 'Delete', cancelLabel = 'Cancel', onCancel, cancelIsAction, tone = 'danger', extraLabel, onExtra, checkLabel, onConfirm, onClose }: Pending & { onClose: () => void }) {
+export function ConfirmDialog({ title, body, confirmLabel = 'Delete', cancelLabel = 'Cancel', onCancel, cancelIsAction, tone = 'danger', extraLabel, onExtra, checkLabel, fit, onConfirm, onClose }: Pending & { onClose: () => void }) {
   const confirmRef = useRef<HTMLButtonElement>(null)
   const [checked, setChecked] = useState(false)
   // Esc and a click outside are the same answer as the cancel button, unless that button is an action of its own
@@ -63,7 +65,7 @@ export function ConfirmDialog({ title, body, confirmLabel = 'Delete', cancelLabe
     <div className="cfm-backdrop fixed inset-0 flex items-center justify-center p-4" style={{ zIndex: 400 }}
       onPointerDown={e => { if (e.target === e.currentTarget) dismissRef.current() }}>
       <div role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby={body ? 'confirm-body' : undefined}
-        className="editor-theme cfm-card" data-tone={tone}>
+        className="editor-theme cfm-card" data-tone={tone} data-fit={fit || undefined}>
         <span className="cfm-icon" aria-hidden="true">
           <span className="cfm-ring" /><span className="cfm-ring cfm-ring-2" />
           {tone === 'danger' ? (

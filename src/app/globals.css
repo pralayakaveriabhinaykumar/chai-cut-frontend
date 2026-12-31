@@ -1392,6 +1392,9 @@ button.mmc-opt-box:focus-visible { outline: 2px solid rgba(200,255,0,0.6); outli
   transition: background .22s, color .22s, box-shadow .22s, transform .12s;
 }
 .cfm-btn:active { transform: scale(.97); }
+.cfm-card[data-fit] .cfm-actions { grid-template-columns: auto auto; }
+.cfm-card[data-fit] .cfm-btn { padding-inline: 10px; white-space: nowrap; }
+@media (max-width: 640px), (pointer: coarse) { .cfm-card[data-fit] .cfm-kbd { display: none; } }
 .cfm-btn:focus-visible { outline: 2px solid rgba(255,255,255,0.5); outline-offset: 3px; }
 .cfm-kbd {
   min-width: 22px; height: 20px; padding: 0 5px; display: inline-flex; align-items: center; justify-content: center;

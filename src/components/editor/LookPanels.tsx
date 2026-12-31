@@ -210,7 +210,7 @@ export function ColourPanel({ clipId, range, part, videoUrl, videoRef }: LookPan
     // (asked once a clip, not once a look: all of them are there to be tried)
     const q = id && ideas !== 'failed' ? askBeforeStep(`colour:${clipId}`, { id: 'look', name, says: '', suggested: suggested.some(i => i.look === id), why: null }) : null
     if (!q) { yes(); return }
-    confirm({ title: `${name} isn’t suggested for this clip`, body: 'It can change the feel of the picture. You can step back at any time.', tone: 'warning', confirmLabel: 'Do it anyway', cancelLabel: 'Keep the suggested' }, () => { agree(`colour:${clipId}`, 'look'); yes() })
+    confirm({ title: `${name} isn’t suggested for this clip`, body: 'It can change the feel of the picture. You can step back at any time.', tone: 'warning', fit: true, confirmLabel: 'Do it anyway', cancelLabel: 'Keep the suggested' }, () => { agree(`colour:${clipId}`, 'look'); yes() })
   }
   const card = (id: string | null, name: string, about: string, why?: string) => {
     const picked = (g?.look ?? null) === id
