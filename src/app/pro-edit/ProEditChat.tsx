@@ -88,7 +88,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
   // (the server's TALK_SONG on: they may add their own song)
   // (null: not known yet, and nothing pasted meanwhile is cut)
   const [long, setLong] = useState<boolean | null>(null)
-  const [songOn, setSongOn] = useState(false)
+  const [songOn, setSongOn] = useState(false), [reelSong, setReelSong] = useState(false)
   // (the server's PRO_WIDE on: null = not offered)
   const [shape, setShape] = useState<'upright' | 'wide' | null>(null)
   const { song, upload: songUp } = useSong(chatId)
@@ -124,7 +124,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
 
   const loadList = useCallback(async () => {
     const r = await fetch('/api/pro-edit').then(x => (x.ok ? x.json() : null)).catch(() => null)
-    if (r) { setChats(r.chats); setVideos(r.videos); setVoiceover(r.voiceover ?? null); setClips(r.clips ?? null); aheadRef.current = !!r.ahead; setSongOn(!!r.song); setLong(!!r.long); setShape(s => (r.wide ? s ?? 'upright' : null)); if (!r.long) setText(t => t.slice(0, 800)) }
+    if (r) { setChats(r.chats); setVideos(r.videos); setVoiceover(r.voiceover ?? null); setClips(r.clips ?? null); aheadRef.current = !!r.ahead; setSongOn(!!r.song); setReelSong(!!r.reel_song); setLong(!!r.long); setShape(s => (r.wide ? s ?? 'upright' : null)); if (!r.long) setText(t => t.slice(0, 800)) }
   }, [])
   const loadChat = useCallback(async () => {
     if (!chatId) return
@@ -195,8 +195,8 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
   const lastDone = [...(messages ?? [])].reverse().find(m => m.status === 'done')
   const asking = !!messages?.some(m => m.status === 'asking')
   const canChange = !isNew && !working && !!lastDone && lastDone.changeable !== false
-  // (a new edit may turn out to be of any kind; a finished one says what it is, and only a talking head has room for their song)
-  const songHere = songOn && (isNew || (canChange && !lastDone?.kind)), songBusy = songHere && song?.phase === 'uploading', songReady = songHere && song?.phase === 'ready'
+  // (a new edit may turn out to be of any kind; a finished one says what it is, and a talking head has room for their song, a reel with REEL_SONG on)
+  const songHere = songOn && (isNew || (canChange && (!lastDone?.kind || (reelSong && lastDone.kind !== 'vlog')))), songBusy = songHere && song?.phase === 'uploading', songReady = songHere && song?.phase === 'ready'
 
   async function send(prompt = text) {
     setError(null); setHandNote(null)
@@ -362,7 +362,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
               <button type="button" className="pe-send" disabled={sending || uploading || refBusy || songBusy || (isNew ? !attached.length : !canChange || (!text.trim() && !songReady))} onClick={() => send()} aria-label="Send">↑</button>
             </div>
             {long && lengthOf(text) >= NEAR && <p className={`pm-count${lengthOf(text) > MOST ? ' pm-count--over' : ''}`} role="status">{count(lengthOf(text))} of {count(MOST)} characters{lengthOf(text) > MOST ? `: make it ${count(lengthOf(text) - MOST)} shorter` : ''}</p>}
-            {songHere && <SongPicker song={song} upload={songUp} locked={sending} talking={!isNew} />}
+            {songHere && <SongPicker song={song} upload={songUp} locked={sending} talking={!isNew && !lastDone?.kind} reels={reelSong} isNew={isNew} />}
             {isNew && shape && <ShapeChoice shape={shape} onChoose={setShape} locked={sending} />}
             {isNew && (
               <div className="pe-contact">

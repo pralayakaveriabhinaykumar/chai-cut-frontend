@@ -11,10 +11,10 @@ import sql from '@/lib/db'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import { checkSongFile, SONG_MAX_BYTES } from '@/lib/songRules'
 import { r2UploadStore } from './directUploadsR2'
-import { talkSongOn } from './proEdit'
+import { songFor, talkSongOn } from './proEdit'
 import type { ManualEdits } from './proEditChat'
 
-export { talkSongOn }
+export { songFor, talkSongOn }
 const fail = (message: string, status: number): never => { throw Object.assign(new Error(message), { status }) }
 const folder = (userId: string) => `pro_edit_songs/${userId}/`
 /** An upload of this person's own, by a name this server gave it */
@@ -60,7 +60,7 @@ export function songShown(sent: string | null, result: unknown, kind?: string, d
   const r = (result ?? {}) as { reply?: unknown; song?: { name?: unknown; on?: unknown; problem?: unknown } | null }, out: SongShown = sent ? { sent } : {}
   if (done) {
     if (r.song?.on === true) out.playing = String(r.song.name || 'Your song')
-    if (sent && kind) out.problem = 'Your song was not used. Your own song works only when someone talks to the camera.'
+    if (sent && kind && !songFor(kind)) out.problem = kind === 'vlog' && songFor('music') ? 'Your song was not used. This video keeps the sound it was filmed with.' : 'Your song was not used. Your own song works only when someone talks to the camera.'
     else if (r.song?.problem) out.problem = /\bsong\b[^.]*\byou sent\b|\byou sent\b[^.]*\bsong\b/i.test(String(r.reply ?? '')) ? 'Your song was not used.' : `Your song was not used. ${WHY.get(String(r.song.problem)) ?? WHY.get('unreadable')}`
     else if (sent && !out.playing) out.problem = 'Your song was not used in this edit.'
   }
