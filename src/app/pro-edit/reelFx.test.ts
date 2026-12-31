@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { changesOf, firstDraft, laid, move, ownLook, setFx, setLook, setReelLook, setSpeed, setWay, speedOf, spanOf, totalOf, wayOf, wrongIn, type Done, type Draft, type ReelPanel } from './reelCuts'
+import { changesOf, firstDraft, laid, move, ownLook, pickSong, sendSong, songOf, startOf, setFx, setLook, setReelLook, setSpeed, setWay, speedOf, spanOf, totalOf, wayOf, wrongIn, type Done, type Draft, type ReelPanel } from './reelCuts'
 import { EFFECTS, FIRST_WAYS, WAYS, fxFor, fxWhy, seenAt, withFx } from './reelFx'
 
 const panel = (): ReelPanel => ({ v: 1, fps: 30, from_ms: 0, reel_frames: 240, fonts: [], song: { name: 's', on: true, db: 0, seconds: 100, key: 'k', beats: Array.from({ length: 180 }, (_, i) => i * 500), beside: true }, clips: {}, moments: [], titles: [], end: null,
@@ -47,4 +47,12 @@ test('colours: the reel\'s, one shot\'s own, and back to no change', () => {
   const p = { ...panel(), look: 'auto', looks: ['auto', 'natural', 'bw_punch'] }; p.cuts[3].look = 'natural'; const d = firstDraft(p), x = setLook(p, setReelLook(p, d, 'bw_punch'), 1, 'natural')
   assert.deepEqual(laid(p, x).map(c => c.look), ['bw_punch', 'natural', 'bw_punch', 'natural', 'bw_punch', 'bw_punch']); assert.deepEqual(changesOf(p, x), ['the colours', '1 shot with other colours'])
   assert.deepEqual(setLook(p, setReelLook(p, x, 'auto'), 1, 'reel'), d); const y = setLook(p, d, 3, 'reel'); assert.equal(ownLook(p, y.cuts[3]), undefined); assert.equal(y.cuts[3].look, 'reel'); assert.deepEqual(setLook(p, y, 3, 'natural'), d)
+})
+
+test('another song: the same shots on its beats, the hit on its hit; its own again is no change; one that is sent has no beats yet', () => {
+  const p = panel(), beats = Array.from({ length: 200 }, (_, i) => i * 400); p.cuts[3].drop = true; p.songs = [{ name: 'funk', moods: [], seconds: 80, bpm: 150, key: 'k', beats, downbeats: [0], drop_ms: 12_000 }]
+  const d = firstDraft(p), x = ok(pickSong(p, d, 'funk')); assert.deepEqual(x.song, { on: true, db: 0, use: { name: 'funk' } }); assert.ok(Math.abs(x.from_ms + startOf(x, 3) * 1000 / 30 - 12_000) < 20); assert.ok(laid(p, x)[3].drop); assert.deepEqual(x.cuts.map(c => c.window), d.cuts.map(c => c.window)); assert.deepEqual(changesOf(p, x), ['another song']); assert.equal(wrongIn(p, x), null)
+  for (let i = 1; i < 6; i++) { const t = x.from_ms + startOf(x, i) * 1000 / 30; assert.ok(Math.abs(t - Math.round(t / 400) * 400) < 20) }
+  assert.equal(ok(pickSong(p, x, 's')).song.use, undefined); assert.ok('why' in pickSong(p, d, 'nope'))
+  const s = sendSong(d, { key: 'k1', name: 'Naa paata' }); assert.equal(songOf(p, s)!.name, 'Naa paata'); assert.equal(wrongIn(p, s), null); assert.deepEqual(changesOf(p, s), ['another song']); assert.deepEqual(sendSong(s, null), d)
 })

@@ -17,7 +17,7 @@ const files: Record<string, unknown> = {}
 before(async () => {
   if (!LOCAL) return
   Object.assign(process.env, { PRO_EDIT: 'on', REEL_PANEL: 'on' })
-  storage = createServer((q, r) => { const f = Object.keys(files).find(k => q.url!.includes(k)); if (!f) { r.writeHead(404).end(); return } r.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(files[f])) })
+  storage = createServer((q, r) => { const f = Object.keys(files).find(k => q.url!.includes(k)); if (!f) { r.writeHead(404).end(); return } const body = JSON.stringify(files[f]); r.writeHead(200, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) }).end(body) })
   await new Promise<void>(done => storage.listen(0, '127.0.0.1', done))
   Object.assign(process.env, { R2_ENDPOINT: `http://127.0.0.1:${(storage.address() as { port: number }).port}`, R2_ACCESS_KEY_ID: 'x', R2_SECRET_ACCESS_KEY: 'x' })
   sql = (await import('@/lib/db')).default; svc = await import('./proEditPanel'); chat = await import('./proEditChat')
@@ -69,4 +69,23 @@ test('words are cut to size, a face or a colour we do not have is not taken, a l
   const d = svc.cleanDraft({ ...changed(() => {}), titles: [{ n: 0, on: true, text: ` a\n${'x'.repeat(200)}`, kicker: '', font: '../x', color: 'red', spot: 'up' }, { n: null, on: true, text: 'second' }, { n: 7, on: true, text: 'z' }], end: { on: true, text: 'Bye' } }, PANEL())
   assert.equal(d.titles.length, 1); assert.deepEqual([d.titles[0].text.length, d.titles[0].font, d.titles[0].color, d.titles[0].spot, d.end], [60, null, null, 'low', null])
   assert.equal(svc.cleanDraft({ ...changed(() => {}), titles: [{ n: null, on: true, text: 'Goa' }] }, PANEL({ titles: [] })).titles[0].text, 'Goa')
+})
+
+test('stage 2: ways, effects, speed, colours and a song go to the worker only as this reel can have them', opts, async () => {
+  const rich = PANEL({ look: 'auto', looks: ['auto', 'natural'], songs: [{ name: 'funk', moods: [], seconds: 60, bpm: 120, key: 'panel_songs/funk.mp3', beats: [0, 500], downbeats: [0], drop_ms: null }] }); rich.cuts.forEach(c => { c.enter = 'cut' }); Object.values(rich.clips).forEach(c => { c.fps = 30 })
+  const wild = { ...firstDraft(rich), look: 'natural' } as Record<string, unknown>; wild.cuts = firstDraft(rich).cuts.map((c, i) => ({ ...c, ...([{ enter: 'flash', fx: ['grain', 'grain', 'evil'] }, { enter: 'rm -rf', speed: 40 }, { speed: 2, look: 'natural' }, { look: 'url(x)' }][i]) }))
+  const d = svc.cleanDraft(wild, rich), bare = firstDraft(rich).cuts; assert.deepEqual(d.cuts, [{ ...bare[0], enter: 'flash', fx: ['grain'] }, bare[1], { ...bare[2], speed: 2, look: 'natural' }, bare[3]]); assert.equal(d.look, 'natural')
+  // (a reel its worker made before all this: none of it is sent)
+  assert.deepEqual(svc.cleanDraft(wild, PANEL()).cuts, bare); assert.equal(svc.cleanDraft({ ...wild, song: { on: true, db: 0, use: { name: 'funk' } } }, PANEL()).song.use, undefined)
+  assert.throws(() => svc.cleanDraft({ ...wild, song: { on: true, db: 0, use: { name: 'nope' } } }, rich), status(400, /could not be read/))
+  const e = await made({ panel: true, final_key: 'f' }, null, rich), o = await svc.getPanel(U, e, e); assert.match(o.songs.funk!, /panel_songs\/funk\.mp3/); assert.equal(o.own_song, false)
+  // a song of their own: only their own upload, under the switch songs have
+  Object.assign(process.env, { TALK_SONG: 'on', REEL_SONG: 'on' })
+  try {
+    assert.equal((await svc.getPanel(U, e, e)).own_song, true)
+    const mine = `pro_edit_songs/${U}/${id('d1')}.mp3`, sent = (key: string) => ({ ...firstDraft(rich), song: { on: true, db: 0, use: { own: true, key, name: 'Naa <b>paata' } } })
+    await assert.rejects(svc.sendPanel(U, e, e, sent(`pro_edit_songs/${U2}/${id('d1')}.mp3`)), status(404, /not found/)); await assert.rejects(svc.sendPanel(U, e, e, sent(mine)), status(409, /not here any more/))
+    files[mine] = 'x'; const { id: next } = await svc.sendPanel(U, e, e, sent(mine)), [j] = await sql`SELECT payload FROM jobs WHERE payload->>'pro_edit_job_id' = ${next}`
+    assert.equal(j.payload.song_key, mine); assert.deepEqual(j.payload.panel.song, { on: true, db: 0, use: { own: true } }); assert.doesNotMatch(j.payload.song_name, /</)
+  } finally { delete process.env.TALK_SONG; delete process.env.REEL_SONG }
 })

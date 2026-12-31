@@ -4,11 +4,13 @@
 // hand and seen at once. Save makes a new version in the same chat; the one before it stays. What a change does is in reelCuts.ts.
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
 import './reel-panel.css'
-import { beatsIn, changesOf, cutAt, fewest, firstDraft, freeFor, fxOf, heardIn, laid, mostOf, move, nudge, roomOf, sameDraft, secs, ownLook, setFx, setLook, setReelLook, setSpeed, setWay, slideTo, spanOf, speedOf, speedWhy, startOf, swap, takeOut, titlesIn, totalOf, trim, wayOf, wrongIn, SLOWEST, type Done, type Draft, type DraftTitle, type Laid, type ReelPanel, type Spot } from './reelCuts'
+import { beatsIn, changesOf, cutAt, fewest, firstDraft, freeFor, fxOf, heardIn, laid, mostOf, move, nudge, roomOf, sameDraft, secs, ownLook, pickSong, sendSong, songOf, setFx, setLook, setReelLook, setSpeed, setWay, slideTo, spanOf, speedOf, speedWhy, startOf, swap, takeOut, titlesIn, totalOf, trim, wayOf, wrongIn, SLOWEST, type Done, type Draft, type DraftTitle, type Laid, type ReelPanel, type Spot } from './reelCuts'
 import { EFFECTS, FIRST_WAYS, SPEEDS, WAYS, fxName, fxWhy, lookOf, wayName, withFx } from './reelFx'
+import type { SongState, SongUpload } from '@/modules/upload/songUpload'
+import { SongPicker, useSong } from './SongPicker'
 import { ReelPreview, Thumb, type Player } from './ReelPreview'
 
-interface Open { edit_id: string; of: string; panel: ReelPanel; video_url: string | null; song_url: string | null; clips: Record<string, string | null>; pictures: Record<string, string | null> }
+interface Open { songs?: Record<string, string | null>; own_song?: boolean; edit_id: string; of: string; panel: ReelPanel; video_url: string | null; song_url: string | null; clips: Record<string, string | null>; pictures: Record<string, string | null> }
 type Tab = 'shots' | 'words' | 'colour' | 'song'
 const clock = (f: number) => { const s = Math.max(0, f / 30); return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}` }
 const nice = (t: string) => { const s = t.replace(/-/g, ' '); return s.charAt(0).toUpperCase() + s.slice(1) }
@@ -46,6 +48,9 @@ export function Studio({ chatId, open, onClose, onApplied }: { chatId: string; o
   const [said, setSaid] = useState<{ text: string; bad?: boolean } | null>(null), [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false)
   const [frame, setFrame] = useState(0), [playing, setPlaying] = useState(false)
   const player = useRef<Player>(null)
+  // (their own song goes up while they go on; it is theirs to take back until the change is sent)
+  const { song: sent, upload } = useSong(open.edit_id), [file, setFile] = useState<string | null>(null)
+  const use = draft.song.use, songUrl = !use ? open.song_url : use.own ? file : open.songs?.[use.name] ?? null
   // (what was sent last and made no reel: it can be had back)
   const [again, setAgain] = useState<Draft | null>(null)
   useEffect(() => { try { const s = open.edit_id !== open.of && sessionStorage.getItem(kept(open.of)); if (s) setAgain(JSON.parse(s)) } catch {} }, [open])
@@ -55,6 +60,9 @@ export function Studio({ chatId, open, onClose, onApplied }: { chatId: string; o
   const commit = (next: Draft, note?: string) => { setLive(null); setSaid(note ? { text: note } : null); setError(null); if (!sameDraft(next, past.all[past.at])) setPast(p => ({ all: [...p.all.slice(0, p.at + 1), next].slice(-100), at: Math.min(p.at + 1, 99) })) }
   /** A change done, or why it was not. True: done */
   const act = (d: Done, then?: () => void) => { if ('why' in d) { setLive(null); setSaid({ text: d.why, bad: true }); return false } commit(d.draft, d.note); then?.(); return true }
+  // (gone up: from now on it is the song of this change. Taken off: the reel has its own again)
+  const taken = useRef(draft); taken.current = draft
+  useEffect(() => { const u = taken.current.song.use; if (sent?.phase === 'ready' && sent.key && !(u?.own && u.key === sent.key)) commit(sendSong(taken.current, { key: sent.key, name: sent.name.replace(/\.[a-z0-9]{2,5}$/i, '') })); else if (!sent && u?.own) commit(sendSong(taken.current, null)) }, [sent]) // eslint-disable-line react-hooks/exhaustive-deps
   const seek = (f: number) => { player.current?.seek(Math.max(0, f)) }
   const pick = (i: number, go = true) => { setOn(i); setTab('shots'); setPicking(false); if (go) { player.current?.pause(); seek(startOf(draft, i)) } }
   const step = (by: -1 | 1) => { setLive(null); setSaid(null); setPast(p => ({ ...p, at: Math.max(0, Math.min(p.all.length - 1, p.at + by)) })) }
@@ -72,13 +80,14 @@ export function Studio({ chatId, open, onClose, onApplied }: { chatId: string; o
 
   async function save() {
     if (!changes.length || wrong || busy) return
-    setBusy(true); setError(null); player.current?.pause()
+    setBusy(true); setError(null); player.current?.pause(); upload.sending(true)
     try {
       const r = await fetch(`/api/pro-edit/${chatId}/panel`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ edit_id: open.edit_id, draft }) }), d = await r.json().catch(() => ({}))
       if (!r.ok) { setError(d.error ?? 'Your changes could not be saved. Try again.'); return }
       try { sessionStorage.setItem(kept(open.of), JSON.stringify(draft)) } catch {}
+      if (draft.song.use?.own) upload.sent()
       onApplied()
-    } catch { setError('Your changes could not be saved. Check your connection and try again.') } finally { setBusy(false) }
+    } catch { setError('Your changes could not be saved. Check your connection and try again.') } finally { setBusy(false); upload.sending(false) }
   }
   const status = error ?? wrong ?? (gone.length ? gone.length > 1 ? `The clips of shots ${gone.join(', ')} were deleted. Take those shots out, or swap them.` : `The clip of shot ${gone[0]} was deleted. Take that shot out, or swap it.` : null)
   const titles = titlesIn(panel, draft)
@@ -95,7 +104,7 @@ export function Studio({ chatId, open, onClose, onApplied }: { chatId: string; o
       {again && <div className="rk-again">Your last changes could not be made.<button type="button" className="pe-btn" onClick={() => { commit(again); setAgain(null) }}>Put them back here</button><button type="button" className="rk-link" onClick={() => setAgain(null)}>No, thanks</button></div>}
       <div className="rk-body">
         <section className="rk-stage">
-          <ReelPreview ref={player} panel={panel} draft={draft} clips={clips} song={open.song_url} onFrame={setFrame} onPlaying={setPlaying} />
+          <ReelPreview ref={player} panel={panel} draft={draft} clips={clips} song={songUrl} onFrame={setFrame} onPlaying={setPlaying} />
           <div className="rk-bar">
             <button type="button" className="rk-play" onClick={() => playing ? player.current?.pause() : player.current?.play()} aria-label={playing ? 'Pause' : 'Play'}>{playing ? '❚❚' : '▶'}</button>
             <span>{clock(frame)} / {clock(total + (draft.end?.on ? panel.end?.frames ?? 0 : 0))}</span>
@@ -115,7 +124,7 @@ export function Studio({ chatId, open, onClose, onApplied }: { chatId: string; o
             {tab === 'words' && <Words panel={panel} draft={draft} titles={titles} commit={commit} onLook={f => { player.current?.pause(); seek(f) }} />}
             {tab === 'colour' && panel.looks && here && <div className="es-card"><div className="es-card-top"><b>Colours of the whole reel</b></div><Looks list={panel.looks} on={draft.look ?? panel.look} cut={here} open={open} onPick={l => commit(setReelLook(panel, draft, l))} />
               {draft.cuts.some(c => ownLook(panel, c)) && <small className="rk-dim">Shots with colours of their own keep them. Change those under Shots.</small>}</div>}
-            {tab === 'song' && <SongPart panel={panel} draft={draft} commit={commit} onLive={setLive} />}
+            {tab === 'song' && <SongPart panel={panel} draft={draft} open={open} commit={commit} act={act} onLive={setLive} quiet={() => player.current?.pause()} sent={sent} upload={upload} onFile={setFile} />}
           </div>
         </section>
       </div>
@@ -281,15 +290,29 @@ function Words({ panel, draft, titles, commit, onLook }: { panel: ReelPanel; dra
   )
 }
 
-function SongPart({ panel, draft, commit, onLive }: { panel: ReelPanel; draft: Draft; commit: (d: Draft) => void; onLive: (d: Draft | null) => void }) {
+const MOODS: Record<string, string> = { upbeat: 'happy', driving: 'full of energy', lofi: 'soft beat', minimal: 'quiet', dark: 'dark', cinematic: 'big', emotional: 'moving' }
+function SongPart({ panel, draft, open, commit, act, onLive, quiet, sent, upload, onFile }: { panel: ReelPanel; draft: Draft; open: Open; commit: (d: Draft) => void; act: (d: Done) => boolean; onLive: (d: Draft | null) => void; /** The reel stops while a song is tried */ quiet: () => void; sent: SongState; upload: SongUpload; onFile: (url: string | null) => void }) {
+  const [heard, setHeard] = useState<string | null>(null), box = useRef<HTMLAudioElement>(null), picked = draft.song.use, now_ = songOf(panel, draft)
+  const listen = (name: string) => { const a = box.current; if (!a) return; if (heard === name) { a.pause(); setHeard(null); return } quiet(); a.src = (name === panel.song?.name ? open.song_url : open.songs?.[name]) ?? ''; const s = panel.songs?.find(s => s.name === name); a.currentTime = Math.max(0, (s ? s.drop_ms ?? 0 : panel.from_ms) / 1000 - (s ? 4 : 0)); a.play().then(() => setHeard(name), () => setHeard(null)) }
+  const names = panel.song && panel.songs ? [{ name: panel.song.name, moods: [] as string[], now: true }, ...panel.songs.map(s => ({ name: s.name, moods: s.moods, now: false, own: s.own }))] : []
   const s = panel.song, now = useRef<Draft | null>(null), done = () => { const d = now.current; now.current = null; if (d) commit(d) }
   if (!s) return <p className="es-empty">The song of this reel could not be opened here.</p>
-  return (
+  return (<>
     <div className="es-card">
-      <div className="es-card-top"><b>{nice(s.name)}</b><label className="es-switch"><input type="checkbox" checked={draft.song.on} onChange={e => commit({ ...draft, song: { ...draft.song, on: e.target.checked } })} /><span />{draft.song.on ? 'On' : 'Off'}</label></div>
+      <div className="es-card-top"><b>{nice(now_?.name ?? s.name)}</b><label className="es-switch"><input type="checkbox" checked={draft.song.on} onChange={e => commit({ ...draft, song: { ...draft.song, on: e.target.checked } })} /><span />{draft.song.on ? 'On' : 'Off'}</label></div>
       {draft.song.on && <label className="es-field"><span>Volume</span><span className="es-range"><small>Quieter</small><input type="range" min={-10} max={10} step={1} value={draft.song.db} disabled={!s.beside} aria-valuetext={`${draft.song.db} decibels`} onChange={e => { now.current = { ...draft, song: { ...draft.song, db: Number(e.target.value) } }; onLive(now.current) }} onPointerUp={done} onKeyUp={done} onBlur={done} /><small>Louder</small></span></label>}
       <small className="rk-dim">{!s.beside ? 'Only the song is heard in this reel, so there is nothing to make it louder or quieter against.' : 'Louder or quieter than the sounds of your clips. The whole reel is set to the usual loudness when it is saved.'}</small>
-      <small className="rk-dim">To use another song, ask for it in the chat.</small>
+      {!panel.songs && <small className="rk-dim">To use another song, ask for it in the chat.</small>}
+      {picked?.own && <small className="rk-dim">I find its beat when you save, and move the cuts to it. Here it plays from its start.</small>}
     </div>
-  )
+    {!!names.length && <div className="es-card"><div className="es-card-top"><b>Another song</b></div>
+      <small className="rk-dim">The shots stay in their order. The cuts move to the beat of the new song.</small>
+      <ul className="rk-songs">{names.map(x => { const on = picked ? !picked.own && picked.name === x.name : x.now; return (
+        <li key={x.name} className={on ? 'rk-songs-on' : ''}><button type="button" className="rk-hear" disabled={!(x.now ? open.song_url : open.songs?.[x.name])} onClick={() => listen(x.name)} aria-label={`${heard === x.name ? 'Stop' : 'Listen to'} ${nice(x.name)}`}>{heard === x.name ? '❚❚' : '▶'}</button>
+          <span>{nice(x.name)}<small>{x.now ? 'In the reel now' : 'own' in x && x.own ? 'Your song' : x.moods.map(m => MOODS[m] ?? m).join(', ')}</small></span>
+          <button type="button" className="pe-btn" disabled={on} onClick={() => { box.current?.pause(); setHeard(null); if (act(pickSong(panel, draft, x.name)) && sent) upload.remove() }}>{on ? 'Chosen' : 'Use'}</button></li>) })}</ul>
+      {open.own_song && <SongPicker song={sent} upload={{ ...upload, pick: async f => { onFile(URL.createObjectURL(f)); await upload.pick(f) }, remove: () => { onFile(null); upload.remove() } }} locked={false} note="Only add music you have the right to use." />}
+      <audio ref={box} onEnded={() => setHeard(null)} />
+    </div>}
+  </>)
 }

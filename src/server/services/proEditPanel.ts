@@ -6,13 +6,15 @@ import { r2, R2_BUCKET } from '@/lib/r2'
 import { changesOf, firstDraft, sameDraft, wrongIn, type Draft, type DraftCut, type DraftTitle, type ReelPanel } from '@/app/pro-edit/reelCuts'
 import { EFFECTS, SPEEDS, WAYS } from '@/app/pro-edit/reelFx'
 import { addVersion, fail, guard, languageOf, sign, thread } from './proEditChat'
-import { reelPanelOn } from './proEdit'
+import { reelPanelOn, songFor } from './proEdit'
+import { checkedSong } from './talkSong'
 
 export interface PanelOpen {
   edit_id: string
   /** The version whose reel this is: the same for one that changed nothing */ of: string
   panel: ReelPanel
   video_url: string | null; song_url: string | null
+  /** By name: the songs it could have, to be heard */ songs: Record<string, string | null>; /** A song of theirs can be sent */ own_song: boolean
   /** By clip. Null: deleted since */ clips: Record<string, string | null>
   /** By moment: its picture, for those the worker took one of */ pictures: Record<string, string | null>
 }
@@ -35,12 +37,18 @@ export async function getPanel(userId: string, chatId: string, editId: string): 
   const [videos, row] = await Promise.all([mine(userId, ids), read<{ cards?: { window: string; picture?: string | null }[]; spare?: { window: string; picture?: string | null }[] }>(`pro_edits/${of}/cards.json`)])
   const links = await Promise.all(ids.map(async id => { const v = videos.find(v => v.id === id); return [id, v ? await sign(v.proxy_path || v.storage_path) : null] as const }))
   const pictures = await Promise.all([...(row?.cards ?? []), ...(row?.spare ?? [])].filter(c => c.picture).map(async c => [c.window, await sign(c.picture)] as const))
-  return { edit_id: editId, of, panel, video_url: await sign((edit.result as { final_key?: string }).final_key), song_url: await sign(panel.song?.key), clips: Object.fromEntries(links), pictures: Object.fromEntries(pictures) }
+  return { edit_id: editId, of, panel, video_url: await sign((edit.result as { final_key?: string }).final_key), song_url: await sign(panel.song?.key), songs: Object.fromEntries(await Promise.all((panel.songs ?? []).map(async s => [s.name, await sign(s.key)] as const))), own_song: !!panel.songs && songFor('montage'), clips: Object.fromEntries(links), pictures: Object.fromEntries(pictures) }
 }
 
 const BAD = 'Your changes could not be read. Load the page again.'
 const whole = (v: unknown, lo: number, hi: number) => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi ? v as number : fail(BAD, 400)
 const words = (v: unknown) => [...String(v ?? '').replace(/[\s\p{Cc}\p{Cs}]+/gu, ' ').trim()].slice(0, 60).join('')
+const songIn = (v: unknown, p: ReelPanel): Pick<Draft['song'], 'use'> => {
+  const u = (v ?? {}) as { own?: unknown; key?: unknown; name?: unknown }
+  if (!v || !p.songs || !p.song) return {}
+  if (u.own === true) return songFor('montage') && typeof u.key === 'string' ? { use: { own: true, key: u.key, name: words(u.name) || 'Your song' } } : fail(BAD, 400)
+  return u.name === p.song.name ? {} : p.songs.some(s => s.name === u.name) ? { use: { name: u.name as string } } : fail(BAD, 400)
+}
 /** The way in and the effects, where this reel's worker knows them */
 function effectsIn(c: Record<string, unknown>, p: ReelPanel): Pick<DraftCut, 'enter' | 'fx'> {
   const own = p.cuts[c.n as number]
@@ -57,7 +65,7 @@ export function cleanDraft(v: unknown, p: ReelPanel): Draft {
   const fresh = sent.find(t => t?.n === null && t.on === true && words(t.text)), end = o.end as Record<string, unknown> | null | undefined, song = (o.song ?? {}) as Record<string, unknown>
   return {
     cuts, from_ms: whole(o.from_ms, 0, 4e6), titles: [...was.titles.map(t => title(sent.find(s => s?.n === t.n), t)), ...(fresh && !p.titles.some(t => t.kind === 'opening') ? [title(fresh, { n: null, on: true, text: '', kicker: '', font: null, color: null, spot: 'low' })] : [])],
-    end: was.end && { on: end?.on === true, text: words(end?.text) || was.end.text }, song: { on: p.song ? song.on === true : was.song.on, db: whole(song.db, -10, 10) }, ...(p.looks?.includes(o.look as string) && o.look !== p.look ? { look: o.look as string } : {}),
+    end: was.end && { on: end?.on === true, text: words(end?.text) || was.end.text }, song: { on: p.song ? song.on === true : was.song.on, db: whole(song.db, -10, 10), ...songIn(song.use, p) }, ...(p.looks?.includes(o.look as string) && o.look !== p.look ? { look: o.look as string } : {}),
   }
 }
 
@@ -75,6 +83,8 @@ export async function sendPanel(userId: string, chatId: string, editId: string, 
   if (wrong) fail(wrong, 400)
   const used = [...new Set(now.cuts.map(c => c.window === panel.cuts[c.n].window ? panel.cuts[c.n].clip : panel.moments.find(m => m.window === c.window)!.clip))], have = await mine(userId, used)
   if (have.length < used.length) fail('A clip in this reel was deleted. Take out its shots, or put another moment in their place.', 409)
+  // (their upload, and there: checked as one sent in the chat is)
+  const song = now.song.use?.own ? await checkedSong(userId, now.song.use) : null
   const ids = (Array.isArray(edit.video_ids) && edit.video_ids.length ? edit.video_ids : [edit.video_id]) as string[], style = `Edited by hand: ${changesOf(panel, now).join(', ')}`
-  return { id: await addVersion(userId, chatId, busy, { ids, prompt: style, parent: editId }, { language: await languageOf(ids[0]), style, panel: now }) }
+  return { id: await addVersion(userId, chatId, busy, { ids, prompt: style, parent: editId }, { language: await languageOf(ids[0]), style, ...(song ? { song_key: song.key, song_name: song.name, panel: { ...now, song: { on: true, db: now.song.db, use: { own: true } } } } : { panel: now }) }) }
 }

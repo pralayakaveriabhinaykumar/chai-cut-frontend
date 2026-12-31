@@ -3,6 +3,7 @@
  * its own (reelCuts.test.ts). The worker checks every list again and has the last word (its src/lib/reelPanel.ts: `trimmed` and `dressed`
  * are the same there: keep them so).
  */
+import { onBeats } from './reelSongs'
 import { FIRST_WAYS, fxFor, fxWhy, tooManyFlashes, type Fx } from './reelFx'
 
 export interface Part { start_ms: number; end_ms: number; frames: number }
@@ -17,6 +18,7 @@ export interface PanelTitleIn { n: number; kind: 'opening' | 'place'; from: numb
 export interface ReelPanel {
   v: 1; /** Its colours, and those it can have. None: a reel made before they could be changed here */ look?: string; looks?: string[]; fps: number; from_ms: number; reel_frames: number; fonts: string[]
   song: { name: string; on: boolean; db: number; seconds: number; key: string | null; beats: number[]; beside: boolean } | null
+  /** Others it can be cut to. own: the creator's, sent before */ songs?: { name: string; moods: string[]; seconds: number; bpm: number; key: string; beats: number[]; downbeats: number[]; drop_ms: number | null; own?: true }[]
   clips: Record<string, { title: string; duration_ms: number; width: number; height: number; /** Pictures a second. None: a reel made before its speed could be changed here */ fps?: number }>
   cuts: PanelCutIn[]; moments: Moment[]; titles: PanelTitleIn[]; end: { text: string; on: boolean; frames: number; scene: Scene } | null
 }
@@ -24,7 +26,7 @@ export interface ReelPanel {
 export interface DraftCut { n: number; window: string; skip: number; frames: number; slide_ms: number; /** Only when another was chosen */ enter?: string; /** All the effects it is to have, only when that was changed */ fx?: string[]; /** One speed all through, only when it was chosen */ speed?: number; /** Colours of its own; 'reel': the reel's again */ look?: string }
 export interface DraftTitle { n: number | null; on: boolean; text: string; kicker: string; font: string | null; color: string | null; spot: Spot }
 /** The reel as the creator has it now. It is also what is sent */
-export interface Draft { cuts: DraftCut[]; from_ms: number; titles: DraftTitle[]; end: { on: boolean; text: string } | null; song: { on: boolean; db: number }; /** Other colours for the whole reel */ look?: string }
+export interface Draft { cuts: DraftCut[]; from_ms: number; titles: DraftTitle[]; end: { on: boolean; text: string } | null; song: { on: boolean; db: number; /** Another song: one of `songs`, or a file sent with the change (its beat is found when it is saved, and the cuts laid on it) */ use?: { name: string; own?: false } | { own: true; key: string; name: string } }; /** Other colours for the whole reel */ look?: string }
 /** beat: edges go from beat to beat. fill: the shot beside takes the time, and the reel stays as long as it is */
 export interface Way { beat: boolean; fill: boolean }
 /** A change done, or why not. note: something to know about how it was done */
@@ -103,7 +105,9 @@ export const startOf = (d: Draft, i: number) => d.cuts.slice(0, i).reduce((a, c)
 /** The cut at a picture of the reel */
 export function cutAt(d: Draft, frame: number): number { let at = 0; for (let i = 0; i < d.cuts.length; i++) { at += d.cuts[i].frames; if (frame < at) return i } return d.cuts.length - 1 }
 /** The song's beats, in pictures of the reel */
-export const beatsIn = (p: ReelPanel, d: Draft): number[] => !p.song || !d.song.on ? [] : p.song.beats.map(b => Math.round((b - d.from_ms) * 30 / 1000)).filter(f => f > 0 && f < totalOf(d) + 60)
+/** The song as it is now. One that was just sent has no beats yet */
+export const songOf = (p: ReelPanel, d: Draft): { name: string; seconds: number; beats: number[]; drop_ms?: number | null; sent?: true } | null => { const u = d.song.use; return !u ? p.song : u.own ? { name: u.name, seconds: 900, beats: [], sent: true } : p.songs?.find(s => s.name === u.name) ?? p.song }
+export const beatsIn = (p: ReelPanel, d: Draft): number[] => !p.song || !d.song.on ? [] : songOf(p, d)!.beats.map(b => Math.round((b - d.from_ms) * 30 / 1000)).filter(f => f > 0 && f < totalOf(d) + 60)
 /** Titles where they are now: a place's name goes with its shot; the opening line stays at the start */
 export type TitleNow = DraftTitle & { kind: PanelTitleIn['kind']; from: number; frames: number; scene: Scene; /** Its shot is out, and it with it */ gone?: true }
 export function titlesIn(p: ReelPanel, d: Draft): TitleNow[] {
@@ -168,7 +172,7 @@ export function wrongIn(p: ReelPanel, d: Draft): string | null {
   const total = totalOf(d), few = fewest(p)
   if (d.cuts.length < few) return `A reel needs at least ${few} shots.`
   if (total < LEAST_FRAMES || total > MOST_FRAMES) return `This reel would be ${secs(total)}. It can be 3 to 60 seconds.`
-  if (d.song.on && p.song && d.from_ms + total * 1000 / 30 > p.song.seconds * 1000 + 50) return 'The song ends before the reel does. Make the reel shorter.'
+  if (d.song.on && p.song && d.from_ms + total * 1000 / 30 > songOf(p, d)!.seconds * 1000 + 50) return 'The song ends before the reel does. Make the reel shorter.'
   for (const [i, c] of d.cuts.entries()) if (c.fx) { const own = p.cuts[c.n].fx?.map(f => f.id) ?? [], why = c.fx.filter(x => !own.includes(x)).map(x => fxWhy(x, { frames: c.frames, enter: wayOf(p, d, i), heard: heardIn(p, c) })).find(Boolean); if (why) return `Shot ${i + 1}: ${why}` }
   if (d.cuts.some(c => c.enter)) { const k = flashes(p, d); if (k !== null) return `Shot ${k + 1}: more than three flashes in a second hurt the eyes. Choose another way into one of these shots.` }
   return null
@@ -181,7 +185,7 @@ const settle = (p: ReelPanel, d: Draft, ...of: number[]) => of.reduce((x, i) => 
 /** The reel got longer or shorter before the song's big moment: the song begins that much earlier or later, so the same shot still lands on it */
 function onHit(p: ReelPanel, was: Draft, now: Draft): Draft {
   if (!p.song || !now.song.on) return now
-  const hit = p.cuts.findIndex(c => c.drop), at = (d: Draft) => { const i = d.cuts.findIndex(c => c.n === hit); return i < 0 ? -1 : startOf(d, i) }, a = at(was), b = at(now)
+  const hit = laid(p, was).find(c => c.i && c.drop)?.n ?? -1, at = (d: Draft) => { const i = d.cuts.findIndex(c => c.n === hit); return i < 0 ? -1 : startOf(d, i) }, a = at(was), b = at(now)
   if (hit < 0 || a < 0 || b < 0 || a === b) return now
   const from_ms = Math.round(now.from_ms + (a - b) * 1000 / 30)
   return from_ms < 0 ? now : { ...now, from_ms }
@@ -273,9 +277,9 @@ export function slideTo(p: ReelPanel, d: Draft, i: number, start_ms: number): Do
 export function laid(p: ReelPanel, d: Draft) {
   let at = 0
   // (the song's big moment stays where it is in the song, whichever shot stands there now)
-  const hit = p.cuts.findIndex(c => c.drop), big = hit < 0 || !d.song.on ? -99 : p.cuts.slice(0, hit).reduce((a, c) => a + c.frames, 0) - (d.from_ms - p.from_ms) * 30 / 1000
+  const hit = p.cuts.findIndex(c => c.drop), other = d.song.use ? songOf(p, d) : null, big = !d.song.on ? -99 : other ? other.drop_ms == null ? -99 : (other.drop_ms - d.from_ms) * 30 / 1000 : hit < 0 ? -99 : p.cuts.slice(0, hit).reduce((a, c) => a + c.frames, 0) - (d.from_ms - p.from_ms) * 30 / 1000
   const beats = beatsIn(p, d)
-  return d.cuts.map((c, i) => { const { drop: _, ...s } = sourceOf(p, c), enter = wayOf(p, d, i), fx = fxFor(fxOf(p, c), p.cuts[c.n].fx?.map(f => f.at ? { ...f, at: f.at.map(x => x - c.skip).filter(x => x >= 0 && x < c.frames) } : f), { frames: c.frames, enter, beats: beats.map(b => b - at).filter(b => b >= 0 && b < c.frames) }), out = { ...s, enter, fx, /** Only where it is another than in the video there is: that one's colours are not known here */ look: ownLook(p, c) ?? d.look ?? p.look, ...(Math.abs(at - big) <= 2 ? { drop: true as const } : {}), i, n: c.n, window: c.window, from: at, frames: c.frames, parts: partsOf(p, c), swapped: !!momentOf(p, c) }; at += c.frames; return out })
+  return d.cuts.map((c, i) => { const { drop: _, ...s } = sourceOf(p, c), enter = wayOf(p, d, i), fx = fxFor(fxOf(p, c), p.cuts[c.n].fx?.filter(f => !other || !['strobe', 'zoom_pulse', 'split'].includes(f.id)).map(f => f.at ? { ...f, at: f.at.map(x => x - c.skip).filter(x => x >= 0 && x < c.frames) } : f), { frames: c.frames, enter, beats: beats.map(b => b - at).filter(b => b >= 0 && b < c.frames) }), out = { ...s, enter, fx, /** Only where it is another than in the video there is: that one's colours are not known here */ look: ownLook(p, c) ?? d.look ?? p.look, ...(Math.abs(at - big) <= 2 ? { drop: true as const } : {}), i, n: c.n, window: c.window, from: at, frames: c.frames, parts: partsOf(p, c), swapped: !!momentOf(p, c) }; at += c.frames; return out })
 }
 export type Laid = ReturnType<typeof laid>[number]
 /** The moment of its clip a cut shows at its picture k, and how fast it runs there */
@@ -284,9 +288,23 @@ export function filmAt(parts: Part[], k: number): { ms: number; rate: number } {
   for (const [i, x] of parts.entries()) { if (k < at + x.frames || i === parts.length - 1) { const per = (x.end_ms - x.start_ms) / x.frames; return { ms: x.start_ms + (k - at) * per, rate: per * 30 / 1000 } } at += x.frames }
   return { ms: 0, rate: 1 }
 }
+/** The reel cut to another song, or to its own again: the same shots, every edge on the beat nearest to it, the hit on the hit */
+export function pickSong(p: ReelPanel, d: Draft, name: string): Done {
+  const { use: _, ...own } = d.song, back = name === p.song?.name, s = back ? p.song : p.songs?.find(s => s.name === name)
+  if (!s) return { why: 'That song is not there any more.' }
+  const cuts = laid(p, d), hit = cuts.findIndex(c => c.i > 0 && c.drop), was = p.cuts.findIndex(c => c.drop)
+  const drop_ms = 'drop_ms' in s ? (s.drop_ms as number | null) : was > 0 ? p.from_ms + p.cuts.slice(0, was).reduce((a, c) => a + c.frames, 0) * 1000 / 30 : null
+  const x = onBeats(d.cuts.map(c => c.frames), hit > 0 ? hit : d.song.use?.own ? d.cuts.findIndex(c => c.n === was) : -1, { beats: s.beats, drop_ms, seconds: s.seconds }, d.cuts.map((_, i) => mostOf(p, d, i)))
+  const next: Draft = { ...d, from_ms: x.from_ms, song: { ...own, on: true, ...(back ? {} : { use: { name } }) }, cuts: d.cuts.map((c, i) => ({ ...c, frames: x.frames[i] })) }
+  // (back to its own song with nothing else done to it: as it was made)
+  if (back) { const first = firstDraft(p), bare = { ...next, from_ms: first.from_ms, cuts: next.cuts.map((c, i) => ({ ...c, frames: first.cuts[i]?.frames ?? c.frames, slide_ms: 0 })) }; if (next.cuts.length === first.cuts.length && sameDraft(bare, { ...first, titles: next.titles, end: next.end, song: next.song, ...(next.look ? { look: next.look } : {}) })) return { draft: { ...bare } } }
+  return { draft: settle(p, next, ...next.cuts.map((_, i) => i)) }
+}
+/** A song of theirs, sent with this change */
+export const sendSong = (d: Draft, song: { key: string; name: string } | null): Draft => { const { use: _, ...own } = d.song; return { ...d, song: song ? { ...own, on: true, use: { own: true, ...song } } : own } }
 /** What was changed, for the button and the list of versions */
 export function changesOf(p: ReelPanel, d: Draft): string[] {
   const was = firstDraft(p), n = (k: number, what: string) => k ? [`${k} shot${k === 1 ? '' : 's'} ${what}`] : [], left = d.cuts.map(c => c.n), kept = d.cuts.filter(c => !momentOf(p, c)), words = d.titles.filter(t => t.n === null ? t.on && t.text.trim() : JSON.stringify(t) !== JSON.stringify(was.titles[t.n])).length
-  return [...n(p.cuts.length - d.cuts.length, 'out'), ...n(d.cuts.length - kept.length, 'swapped'), ...n(kept.filter(c => c.frames !== p.cuts[c.n].frames || c.skip).length, 'longer or shorter'), ...n(d.cuts.filter(c => c.speed).length, 'slower or faster'), ...n(kept.filter(c => c.slide_ms && !c.speed && !c.skip && c.frames === p.cuts[c.n].frames).length, 'begun elsewhere'), ...(left.some((x, i) => i && x < left[i - 1]) ? ['another order'] : []), ...n(d.cuts.filter(c => c.enter).length, 'come in another way').map(x => x.replace(/^1 shot come /, '1 shot comes ')), ...n(d.cuts.filter(c => c.fx).length, 'with other effects'), ...(d.look ? ['the colours'] : []), ...n(d.cuts.filter(c => c.look).length, 'with other colours'),
-    ...(words || JSON.stringify(d.end) !== JSON.stringify(was.end) ? ['words'] : []), ...(JSON.stringify(d.song) !== JSON.stringify(was.song) ? ['song'] : [])]
+  return [...n(p.cuts.length - d.cuts.length, 'out'), ...n(d.cuts.length - kept.length, 'swapped'), ...(d.song.use ? [] : n(kept.filter(c => c.frames !== p.cuts[c.n].frames || c.skip).length, 'longer or shorter')), ...n(d.cuts.filter(c => c.speed).length, 'slower or faster'), ...n(kept.filter(c => c.slide_ms && !c.speed && !c.skip && c.frames === p.cuts[c.n].frames).length, 'begun elsewhere'), ...(left.some((x, i) => i && x < left[i - 1]) ? ['another order'] : []), ...n(d.cuts.filter(c => c.enter).length, 'come in another way').map(x => x.replace(/^1 shot come /, '1 shot comes ')), ...n(d.cuts.filter(c => c.fx).length, 'with other effects'), ...(d.look ? ['the colours'] : []), ...n(d.cuts.filter(c => c.look).length, 'with other colours'),
+    ...(words || JSON.stringify(d.end) !== JSON.stringify(was.end) ? ['words'] : []), ...(JSON.stringify(d.song) !== JSON.stringify(was.song) ? [d.song.use ? 'another song' : 'song'] : [])]
 }
