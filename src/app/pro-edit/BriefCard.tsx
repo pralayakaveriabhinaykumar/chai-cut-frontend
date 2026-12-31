@@ -2,11 +2,11 @@
 
 // What the worker saw in the clips, the edit it would make, and at most three questions. The edit starts with the button:
 // as proposed, or with what was tapped. The defaults are already in the proposal, so nothing has to be answered.
-import { useState } from 'react'
+import { useEffect, useState, type RefObject } from 'react'
 import { CannotList, PartsList, holdsNow, secondsOf } from './PlanMore'
 import type { ChatBrief } from '@/server/services/proEditChat'
 
-export function BriefCard({ chatId, brief, onStarted }: { chatId: string; brief: ChatBrief | null; onStarted: () => void }) {
+export function BriefCard({ chatId, brief, round, tapped, onStarted }: { chatId: string; brief: ChatBrief | null; /** Which plan it is, when it was made again */ round?: number; /** What is tapped, for a message typed under the card ("ok" starts the edit with it) */ tapped?: RefObject<object | null>; onStarted: () => void }) {
   const [choices, setChoices] = useState<Record<string, number>>({})
   const [fixes, setFixes] = useState<Record<string, string>>({})
   const [names, setNames] = useState<Record<string, string>>({})
@@ -16,11 +16,14 @@ export function BriefCard({ chatId, brief, onStarted }: { chatId: string; brief:
   const more = brief?.more, now = more && holdsNow(more, choices), [kept, setKept] = useState<string[] | null>(null)
   const touched = Object.keys(choices).length + Object.keys(fixes).length > 0 || !!(kept && now?.list)
 
+  const body = { ...(round ? { round } : {}), choices, names, fixes: Object.entries(fixes).map(([shot, value]) => ({ shot, value, field: brief?.seen.find(s => s.shot === shot)?.doubt?.field })), ...(kept && now?.list ? { parts: kept } : {}) }
+  useEffect(() => { if (!tapped) return; tapped.current = body; return () => { tapped.current = null } })
   async function go() {
     setSending(true); setError(null)
-    const body = { choices, names, fixes: Object.entries(fixes).map(([shot, value]) => ({ shot, value, field: brief?.seen.find(s => s.shot === shot)?.doubt?.field })), ...(kept && now?.list ? { parts: kept } : {}) }
     const res = await fetch(`/api/pro-edit/${chatId}/brief`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null)
     if (res?.ok) { onStarted(); return }
+    // (another plan is there, or being made: that one is shown)
+    if (round !== undefined && res?.status === 409) onStarted()
     setError((await res?.json().catch(() => null))?.error ?? 'Could not start. Try again.'); setSending(false)
   }
   const button = (label: string) => (
