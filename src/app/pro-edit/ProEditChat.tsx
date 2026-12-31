@@ -217,7 +217,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
   // (a new edit may turn out to be of any kind; a finished one says what it is, and a talking head has room for their song, a reel with REEL_SONG on)
   // (the plan on the screen has a Music part: the song is added there, and not here as well)
   const onCard = !!messages?.some(m => m.brief?.music)
-  const songHere = songOn && !onCard && (isNew || planning || (canChange && (!lastDone?.kind || (reelSong && lastDone.kind !== 'vlog')))), songBusy = songHere && song?.phase === 'uploading', songReady = songHere && song?.phase === 'ready'
+  const songHere = songOn && !onCard && (isNew || planning || (canChange && (!lastDone?.kind || reelSong))), songBusy = songHere && song?.phase === 'uploading', songReady = songHere && song?.phase === 'ready'
 
   async function send(prompt = text) {
     setError(null); setHandNote(null)

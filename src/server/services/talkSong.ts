@@ -60,7 +60,7 @@ export function songShown(sent: string | null, result: unknown, kind?: string, d
   const r = (result ?? {}) as { reply?: unknown; song?: { name?: unknown; on?: unknown; problem?: unknown } | null }, out: SongShown = sent ? { sent } : {}
   if (done) {
     if (r.song?.on === true) out.playing = String(r.song.name || 'Your song')
-    if (sent && kind && !songFor(kind)) out.problem = kind === 'vlog' && songFor('music') ? 'Your song was not used. This video keeps the sound it was filmed with.' : 'Your song was not used. Your own song works only when someone talks to the camera.'
+    if (sent && kind && !songFor(kind)) out.problem = 'Your song was not used. Your own song works only when someone talks to the camera.'
     else if (r.song?.problem) out.problem = /\bsong\b[^.]*\byou sent\b|\byou sent\b[^.]*\bsong\b/i.test(String(r.reply ?? '')) ? 'Your song was not used.' : `Your song was not used. ${WHY.get(String(r.song.problem)) ?? WHY.get('unreadable')}`
     else if (sent && !out.playing) out.problem = 'Your song was not used in this edit.'
   }
@@ -71,8 +71,9 @@ const noTable = (e: unknown) => { if ((e as { code?: string })?.code === '42P01'
 /** Of these uploads, those an edit still needs: it waits, is being made, or waits for its questions to be answered */
 async function needed(keys: string[]): Promise<Set<string>> {
   if (!keys.length) return new Set()
+  // (a job for the plan card is no reason to keep one: the plan says itself, below, which song it has now)
   const jobs = await sql`SELECT j.payload->>'song_key' AS key FROM jobs j LEFT JOIN pro_edit_jobs p ON p.id::text = j.payload->>'pro_edit_job_id'
-    WHERE j.type = 'pro_edit' AND j.payload->>'song_key' = ANY(${keys}) AND (p.status IN ('queued', 'running') OR j.status IN ('queued', 'processing'))`
+    WHERE j.type = 'pro_edit' AND j.payload->>'song_key' = ANY(${keys}) AND j.payload->>'ask_first' IS NULL AND (p.status IN ('queued', 'running') OR j.status IN ('queued', 'processing'))`
   const asking = await sql`SELECT b.start->>'song_key' AS key FROM pro_edit_briefs b JOIN pro_edit_jobs p ON p.id = b.edit_id WHERE b.start->>'song_key' = ANY(${keys}) AND p.status IN ('queued', 'running')`.catch(noTable)
   return new Set([...jobs, ...asking].map(r => r.key as string))
 }
