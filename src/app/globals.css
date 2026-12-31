@@ -5918,6 +5918,8 @@ html[data-theme="light"] .sp-mode-pill { background: linear-gradient(135deg, rgb
   .editor-theme header.app-nav .brand-word, .editor-theme header.app-nav .acct-name { display: none; }
   .editor-theme header.app-nav > .w-px { display: none; }
   .editor-theme header.app-nav .acct-btn { padding: 0 6px; }
+  /* (edited since the export: the old file as its icon only, so "Export again" fits) */
+  .editor-theme header.app-nav a[aria-label^="Download the older version"] { font-size: 0; gap: 0; }
 
   .editor-theme .ed-body {
     display: grid !important; gap: 6px; padding: 6px !important;

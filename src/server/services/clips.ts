@@ -4,7 +4,7 @@ import { TRANSITION_KINDS } from '@/lib/shared/transitionKinds'
 import { savedTextStyle } from '@/modules/editor/textStyle'
 import sql from '@/lib/db'
 import { cleanLook } from '@/lib/shared/look'
-import { colourGradeOn, videoEnhanceOn } from './look'
+import { colourGradeOn, keepOffTool, videoEnhanceOn } from './look'
 import { cleanSuggestion } from './suggestionEvents'
 import { cleanTrims, trimMap, MAX_CLIP_MS, MIN_CLIP_MS } from '@/lib/trims'
 import { cleanCardLook, cleanFrameBackground } from '@/lib/shared/brandCard'
@@ -172,7 +172,7 @@ export async function saveClip(userId: string, clipId: string, input: SaveClipIn
 
   // Ownership check and the existing caption style in one round trip
   const [[clip], [existingStyle]] = await Promise.all([
-    sql`SELECT c.id, c.start_ms, c.end_ms, to_jsonb(c)->'trim_ranges' AS trim_ranges, to_jsonb(c)->>'post_caption' AS post_caption,
+    sql`SELECT c.id, c.start_ms, c.end_ms, to_jsonb(c)->'trim_ranges' AS trim_ranges, to_jsonb(c)->'look' AS look, to_jsonb(c)->>'post_caption' AS post_caption,
       (to_jsonb(c)->>'original_start_ms')::int AS original_start_ms, (to_jsonb(c)->>'original_end_ms')::int AS original_end_ms,
       v.user_id, v.duration_ms AS video_duration_ms FROM clips c JOIN videos v ON v.id = c.video_id WHERE c.id = ${clipId}`,
     sql`SELECT id FROM caption_styles WHERE clip_id = ${clipId} LIMIT 1`,
@@ -328,7 +328,7 @@ export async function saveClip(userId: string, clipId: string, input: SaveClipIn
 
   // Its enhancement and colour, with either switch on and once the worker has added the field
   const savesLook = body.look !== undefined && (videoEnhanceOn() || colourGradeOn()) && await hasColumn('clips', 'look')
-  const look = savesLook ? cleanLook(body.look) : null
+  const look = savesLook ? keepOffTool(cleanLook(body.look), cleanLook(clip.look)) : null
 
   // Transitions the database can't take yet (before the backend widens its check): saved as a
   // Dissolve, and the editor is told how many, so it can say so

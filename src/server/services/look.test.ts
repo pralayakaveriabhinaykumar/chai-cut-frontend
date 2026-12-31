@@ -3,6 +3,7 @@ import { after, before, test } from 'node:test'
 import sql from '@/lib/db'
 import { getLookRead, startLookRead } from './look'
 import { saveClip } from './clips'
+import { cleanLook } from '@/lib/shared/look'
 
 // Needs a throwaway database (DATABASE_URL); makes the few tables it uses when they are missing
 let user = '', other = '', clip = ''
@@ -51,4 +52,29 @@ test('two presses at once make one job; a failure says so and can be tried again
   const [j] = await sql`SELECT payload FROM jobs WHERE type = 'read_look' AND status = 'queued'`
   assert.equal(j.payload.end_ms - j.payload.start_ms, 6 * 60_000)
   await assert.rejects(startLookRead(other, clip, {}), { status: 403 })
+})
+
+test('one switch off: a save by an editor that never got the other tool\'s choice keeps it, versions and parts too', async () => {
+  const enhance = { steps: ['light'], anyway: [], strength: 'normal' }, grade = { look: 'cinema', strength: 60 }
+  const now = async () => cleanLook((await sql`SELECT look FROM clips WHERE id = ${clip}`)[0].look)
+  const both = cleanLook({ enhance, grade, parts: [{ a: 1000, b: 5000, enhance: null, grade: { look: 'bw_punch', strength: 80 } }],
+    trail: { enhance: { at: 1, made: [{ name: 'Brighter', all: enhance, parts: [] }] }, grade: { at: 1, made: [{ name: 'Cinematic', all: grade, parts: [] }] } } })!
+  assert.ok(both.enhance && both.grade && both.trail?.enhance && both.trail.grade && both.parts[0].grade)
+  await saveClip(user, clip, body(both)); assert.deepEqual(await now(), both)
+  delete process.env.VIDEO_ENHANCE
+  // colour taken off by an editor that has only colour: the enhancement is untouched
+  await saveClip(user, clip, body(null))
+  const e = (await now())!
+  assert.deepEqual(e.enhance, both.enhance); assert.deepEqual(e.trail, { enhance: both.trail.enhance }); assert.equal(e.grade, null)
+  assert.deepEqual(e.parts, [{ a: 1000, b: 5000, enhance: null }])
+  // …and nothing it sends for the tool that is off counts
+  await saveClip(user, clip, body({ enhance: null, grade, parts: [{ a: 1000, b: 5000, grade: null }] }))
+  assert.deepEqual((await now())!.enhance, both.enhance); assert.deepEqual((await now())!.grade, both.grade)
+  assert.deepEqual((await now())!.parts, [{ a: 1000, b: 5000, enhance: null, grade: null }])
+  process.env.VIDEO_ENHANCE = 'on'; delete process.env.COLOUR_GRADE
+  await saveClip(user, clip, body(null))
+  assert.equal((await now())!.enhance, null); assert.deepEqual((await now())!.grade, both.grade)
+  // both on again: what the editor sends is the whole of it
+  process.env.COLOUR_GRADE = 'on'
+  await saveClip(user, clip, body(null)); assert.equal(await now(), null)
 })

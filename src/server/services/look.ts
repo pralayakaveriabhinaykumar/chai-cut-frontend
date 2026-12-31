@@ -1,4 +1,5 @@
 import sql from '@/lib/db'
+import { cleanLook, type ClipLook } from '@/lib/shared/look'
 
 // ── Video enhancement and colour grading (owner, 31 Dec 2026) ──────────────────
 // Two tools of the editor, a switch each, off by default (the worker has the same two): VIDEO_ENHANCE=on, COLOUR_GRADE=on.
@@ -8,6 +9,20 @@ import sql from '@/lib/db'
 const on = (v: string | undefined) => (v ?? '').trim().toLowerCase() === 'on'
 export const videoEnhanceOn = (env: Record<string, string | undefined> = process.env) => on(env.VIDEO_ENHANCE)
 export const colourGradeOn = (env: Record<string, string | undefined> = process.env) => on(env.COLOUR_GRADE)
+
+/** What a save keeps with one switch off: the editor was never given that tool's choice, so what the clip has of it stays */
+export function keepOffTool(sent: ClipLook | null, saved: ClipLook | null): ClipLook | null {
+  const off = !videoEnhanceOn() ? 'enhance' : !colourGradeOn() ? 'grade' : null
+  if (!off || !saved) return sent
+  const other = off === 'enhance' ? 'grade' : 'enhance'
+  const parts = saved.parts.flatMap(p => (p[off] !== undefined ? [{ a: p.a, b: p.b, [off]: p[off] } as ClipLook['parts'][number]] : []))
+  for (const p of sent?.parts ?? []) {
+    if (p[other] === undefined) continue
+    const same = parts.find(q => q.a === p.a && q.b === p.b)
+    if (same) Object.assign(same, { [other]: p[other] }); else parts.push({ a: p.a, b: p.b, [other]: p[other] })
+  }
+  return cleanLook({ [off]: saved[off], [other]: sent?.[other] ?? null, parts, trail: { [off]: saved.trail?.[off], [other]: sent?.trail?.[other] } })
+}
 
 export interface LookReadState {
   /** none: never measured; unavailable: the worker that does it isn't deployed yet */
