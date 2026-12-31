@@ -37,13 +37,13 @@ let at: Record<string, WebGLUniformLocation | null> = {}
 let pic: WebGLTexture | null = null
 /** Tables on the card, by what they do; the oldest go */
 const tables = new Map<string, { tex: WebGLTexture; n: number }>()
-let drawn = ''
+let drawn = '', drawnIn: unknown = null
 
 function start(): GL | null {
   if (gl !== undefined) return gl
   const c = document.createElement('canvas')
   gl = c.getContext('webgl2', { alpha: false, preserveDrawingBuffer: true, premultipliedAlpha: false })
-  if (!gl) return null
+  if (!gl) { console.error('[look] the preview cannot draw looks here: no WebGL2'); return null }
   // (the card was taken away, a phone woken up: started again at the next frame)
   c.addEventListener('webglcontextlost', () => { gl = undefined; tables.clear(); drawn = '' }, { once: true })
   const g = gl, prog = g.createProgram()!
@@ -83,6 +83,13 @@ function table(g: GL, unit: number, key: string, n: number, make: () => Float32A
 const shownAt = new WeakMap<object, number>()
 export const setShownAt = (el: object, ms: number) => { shownAt.set(el, ms) }
 
+/** Drawing failed (the footage is shown as filmed): the panels say so, and it is written down once. false: it draws again */
+function broken(e: unknown | false) {
+  if (useLookStore.getState().broken === (e !== false)) return
+  if (e !== false) console.error('[look] this video could not be drawn with its look on the preview:', e)
+  useLookStore.setState({ broken: e !== false })
+}
+
 let serial = 0
 const names = new WeakMap<object, number>()
 const idOf = (o: object) => { let id = names.get(o); if (id === undefined) { id = ++serial; names.set(o, id) } return id }
@@ -112,8 +119,10 @@ export function drawLook(src: TexImageSource & object, w: number, h: number, loo
   const c = g.canvas as HTMLCanvasElement
   const gk = grade ? `g${JSON.stringify(grade)}` : ''
   const key = `${idOf(src)}|${still}|${w}x${h}|${own?.key ?? ''}|${gk}|${sharp}|${move ? `${move.x},${move.y},${move.turn},${move.zoom}` : ''}`
-  // (a split shows one frame twice: drawn once. A playing video's frame can be new at the same time: only when paused)
-  if (key === drawn && (src as HTMLVideoElement).paused !== false) return c
+  // (a split, or the two views of the editor, show one frame twice: drawn once. A playing video's frame can be new at the same time: only
+  // within one frame of the page, or when paused)
+  const page = document.timeline?.currentTime ?? null
+  if (key === drawn && ((src as HTMLVideoElement).paused !== false || (page !== null && page === drawnIn))) return c
   try {
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; g.viewport(0, 0, w, h) }
     const na = own ? table(g, 1, own.key, ENHANCE_N, own.make) : 0, nb = grade ? table(g, 2, gk, TABLE_N, () => gradeTable(grade)) : 0
@@ -122,7 +131,8 @@ export function drawLook(src: TexImageSource & object, w: number, h: number, loo
     g.uniform2f(at.size, w, h); g.uniform2f(at.n, na, nb); g.uniform1f(at.sharp, sharp)
     g.uniform4f(at.move, move?.zoom ?? 0, move?.x ?? 0, move?.y ?? 0, move?.turn ?? 0)
     g.drawArrays(g.TRIANGLE_STRIP, 0, 4)
-    drawn = key
+    drawn = key; drawnIn = page
+    broken(false)
     return c
-  } catch { return null }   // (its pixels cannot be read: shown as filmed)
+  } catch (e) { broken(e ?? 'unknown'); return null }   // (its pixels cannot be read: shown as filmed)
 }

@@ -1,6 +1,6 @@
 'use client'
 
-import { enhanceTable, enhanceTables, ENHANCE_N, gradeTable, lab, shotAt, through, type ClipLook, type LookRead } from '@/lib/shared/look'
+import { enhanceTable, enhanceTables, ENHANCE_N, gradeTable, lab, lookAt, shotAt, through, type ClipLook, type LookRead } from '@/lib/shared/look'
 
 /** A small picture to measure or to show a look on */
 export interface Pic { data: Uint8ClampedArray; w: number; h: number; ms: number }
@@ -48,11 +48,10 @@ export async function picsOfFile(f: File): Promise<Pic[]> {
 }
 /** Pictures with the clip's enhancement on them: a grade goes on what that leaves */
 export function enhanced(pics: Pic[], look: ClipLook | null, read: LookRead | null): Pic[] {
-  const e = look?.enhance
-  if (!e || !read) return pics
+  if (!look || !read) return pics
   return pics.map(p => {
-    const s = shotAt(read, p.ms), t = s ? enhanceTables(read, read.kinds[s.kind], e) : []
-    return t.length ? { ...p, data: recolour(p.data, enhanceTable(t, e.strength), ENHANCE_N) } : p
+    const e = lookAt(look, p.ms).enhance, s = e && shotAt(read, p.ms), t = s ? enhanceTables(read, read.kinds[s.kind], e) : []
+    return e && t.length ? { ...p, data: recolour(p.data, enhanceTable(t, e.strength), ENHANCE_N) } : p
   })
 }
 export function recolour(d: Uint8ClampedArray, t: Float32Array, n: number): Uint8ClampedArray {
@@ -62,6 +61,12 @@ export function recolour(d: Uint8ClampedArray, t: Float32Array, n: number): Uint
     out[i] = c[0] * 255; out[i + 1] = c[1] * 255; out[i + 2] = c[2] * 255; out[i + 3] = 255
   }
   return out
+}
+/** How far apart two versions of one picture are: mean ΔE */
+export function apart(a: Pick<Pic, 'data'>, b: Pick<Pic, 'data'>): number {
+  let sum = 0, n = 0
+  for (let i = 0; i < a.data.length; i += 28) { const x = lab([a.data[i] / 255, a.data[i + 1] / 255, a.data[i + 2] / 255]), y = lab([b.data[i] / 255, b.data[i + 1] / 255, b.data[i + 2] / 255]); sum += Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]); n++ }
+  return n ? sum / n : 0
 }
 /** Two looks further apart than this on a picture (mean ΔE) are seen as two looks */
 const APART = 5

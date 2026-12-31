@@ -5,14 +5,17 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   enhanceSteps, enhanceWith, FINE_KEYS, goTo, gradeTable, lookAt, lookOf, LOOKS, measureColours, NO_FINE, NO_LOOK, suggestLooks, whatWasDone,
-  type Fine, type Grade, type Tone,
+  type EnhanceStepId, type Fine, type Grade, type LookRead, type Tone,
 } from '@/lib/shared/look'
 import { canDrawLooks } from '@/modules/look/draw'
 import { COLOUR_CREDITS, ENHANCE_VIDEO_CREDITS } from '@/lib/credits'
 import { agree, askBeforeStep, sameChoice } from '@/modules/editor/enhance'
 import { useConfirm } from './ConfirmDialog'
 import { EnhancePanel } from './EnhancePanel'
-import { almostSame, enhanced, picOf, picsOf, picsOfFile, recolour, type Pic } from '@/modules/look/sample'
+import { almostSame, apart, enhanced, picOf, picsOf, picsOfFile, recolour, type Pic } from '@/modules/look/sample'
+import { changedShots, seenShots, stepAlong, whereNeeded, whichNeed, type SeenShot } from '@/modules/look/changed'
+import { msToLabel } from '@/modules/editor/utils'
+import { usePlayerStore } from '@/modules/player/store'
 import { checkFootage, makeEnhance, makeGrade, setLook, useLookStore } from '@/modules/look/store'
 
 /**
@@ -29,6 +32,17 @@ export interface LookPanelProps {
   part: { a: number; b: number } | null
   videoUrl: string
   videoRef: React.RefObject<HTMLVideoElement | null>
+  /** Where the clip's own video is on the timeline as edited, and what shows there */
+  view: LookView
+}
+export interface LookView {
+  /** A moment of the video (ms) on the timeline; null: cut out, or something else shows there */
+  place: (videoMs: number) => number | null
+  /** The moment of the video at a place on the timeline */
+  source: (at: number) => number
+  shows: (at: number) => 'own' | 'added' | 'graphic'
+  /** Stops playing and goes there */
+  seek: (at: number) => void
 }
 
 const muted = 'rgb(var(--ed-fg) / 0.55)'
@@ -64,7 +78,27 @@ function Before() {
 function Where({ whole, onPick }: { whole: boolean; onPick: (whole: boolean) => void }) {
   return <Choice label="Where" value={whole ? 'all' : 'part'} onPick={v => onPick(v === 'all')} options={[{ id: 'all', name: 'Whole clip' }, { id: 'part', name: 'This part' }]} />
 }
-const NoPreview = () => (canDrawLooks() ? null : <p role="status" className="text-[11.5px] leading-relaxed" style={{ color: '#fbbf24' }}>This browser can&rsquo;t show it on the preview. It will be in the exported video.</p>)
+function NoPreview() {
+  const broken = useLookStore(s => s.broken)
+  return canDrawLooks() && !broken ? null : <p role="status" className="text-[11.5px] leading-relaxed" style={{ color: '#fbbf24' }}>This browser can&rsquo;t show it on the preview. It will be in the exported video.</p>
+}
+/** The footage at the playhead, small, taken again each time it stops somewhere new */
+function useShownPic(videoRef: LookPanelProps['videoRef'], side?: number): Pic | null {
+  const [pic, setPic] = useState<Pic | null>(null)
+  useEffect(() => {
+    const take = () => { const p = picOf(videoRef.current, side); if (p) setPic(p); return !!p }
+    const v = videoRef.current, t = take() ? null : setInterval(() => { if (take()) clearInterval(t!) }, 500)
+    const stopped = () => { if (v?.paused) take() }
+    v?.addEventListener('seeked', stopped); v?.addEventListener('pause', stopped)
+    return () => { if (t) clearInterval(t); v?.removeEventListener('seeked', stopped); v?.removeEventListener('pause', stopped) }
+  }, [videoRef, side])
+  return pic
+}
+function Picture({ pic, name }: { pic: Pic; name: string }) {
+  const ref = useRef<HTMLCanvasElement>(null)
+  useEffect(() => { const c = ref.current; if (c) { c.width = pic.w; c.height = pic.h; c.getContext('2d')?.putImageData(new ImageData(new Uint8ClampedArray(pic.data), pic.w, pic.h), 0, 0) } }, [pic])
+  return <figure className="flex flex-col gap-1 min-w-0"><canvas ref={ref} role="img" aria-label={name} className="w-full block rounded-md" style={{ maxHeight: 150, objectFit: 'contain', background: '#000' }} /><figcaption className="text-xs" style={{ color: muted }}>{name}</figcaption></figure>
+}
 
 // ── Enhance video ────────────────────────────────────────────────────────────
 
@@ -73,7 +107,42 @@ const HOW = [
   { id: 'normal', name: 'Normal', says: 'Right for most clips.' },
   { id: 'strong', name: 'Strong', says: 'A third further than was measured.' },
 ]
-export function EnhanceVideoPanel({ clipId, range, part }: LookPanelProps) {
+const DID: Record<EnhanceStepId, string> = { light: 'Brighter', depth: 'Deeper blacks and cleaner whites', cast: 'The colour of the light taken out', grain: 'Grain cleaned: it shows in the exported video', sharp: 'A little crisper', steady: 'Held steady: play it to see' }
+/** A change of the picture smaller than this (mean ΔE) is hard to see without a before beside it */
+const SMALL = 3
+
+/** Shot by shot: the one at the playhead before and after, and a way through the ones that changed */
+function Changed({ seen, read, videoRef, view }: { seen: SeenShot[]; read: LookRead; videoRef: LookPanelProps['videoRef']; view: LookView }) {
+  const look = useLookStore(s => s.look), at = usePlayerStore(s => s.currentTimeMs), playing = usePlayerStore(s => s.playing), pic = useShownPic(videoRef, 320)
+  const changed = useMemo(() => changedShots(read, seen, ms => lookAt(look ?? NO_LOOK, ms).enhance), [read, seen, look])
+  const shows = view.shows(at), ms = view.source(at), i = shows === 'own' ? changed.findIndex(s => ms >= s.shot.a && ms < s.shot.b) : -1, here = changed[i]
+  const both = useMemo(() => {
+    if (!pic || !here || pic.ms < here.shot.a - 40 || pic.ms >= here.shot.b + 40) return null
+    const after = enhanced([pic], look, read)[0]
+    return { after, by: after === pic ? 0 : apart(pic, after) }
+  }, [pic, here, look, read])
+  if (!changed.length) return null
+  const go = (d: 1 | -1) => { const s = stepAlong(changed, at, d); if (s) view.seek(s.at) }
+  return (
+    <div data-changed={here ? i + 1 : 0} className="flex flex-col gap-2 text-[12.5px] leading-snug" style={{ color: 'var(--ed-text)' }}>
+      {here ? (
+        <>
+          <p role="status">{changed.length > 1 ? `Changed shot ${i + 1} of ${changed.length}, at ${msToLabel(here.at)}. ` : ''}{here.steps.map(s => DID[s]).join('. ')}.{both && here.shows && both.by > 0 && both.by < SMALL ? ' It is a small change.' : ''}</p>
+          {both && both.by > 0 && <div className="grid grid-cols-2 gap-2"><Picture pic={pic!} name="Before" /><Picture pic={both.after} name="After" /></div>}
+        </>
+      ) : !playing && <p role="status">{shows === 'own' ? 'The shot on screen needed nothing, so it looks the same.' : 'What is on screen here was added to the clip. Only the clip’s own video is enhanced.'}</p>}
+      {(changed.length > 1 || !here) && (
+        <div className="grid grid-cols-2 gap-1.5">
+          {here ? <><button type="button" className={small} style={plain} onClick={() => go(-1)}>Shot before</button><button type="button" className={small} style={plain} onClick={() => go(1)}>Next shot</button></>
+            : <button type="button" className={`${small} col-span-2`} style={plain} onClick={() => go(1)}>Show a changed shot</button>}
+        </div>
+      )}
+      <Before /><NoPreview />
+    </div>
+  )
+}
+
+export function EnhanceVideoPanel({ clipId, range, part, videoRef, view }: LookPanelProps) {
   const look = useLookStore(s => s.look), read = useLookStore(s => s.read), checking = useLookStore(s => s.checking), failed = useLookStore(s => s.failed)
   const [whole, setWhole] = useState(true)
   const [said, setSaid] = useState<string[]>()
@@ -86,7 +155,14 @@ export function EnhanceVideoPanel({ clipId, range, part }: LookPanelProps) {
   // (opened: measured right away, once. It goes on when another tool is opened: it lives in the store, not here)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (!covers && !checking && !failed) measure() }, [covers])
-  const steps = useMemo(() => (covers ? enhanceSteps(read!, from, to) : null), [covers, read, from, to])
+  // (only the shots that can be seen in the clip as edited: a shot that was cut out is neither counted nor pointed at)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const seen = useMemo(() => (covers ? seenShots(read!, from, to, view.place) : []), [covers, read, from, to, view.place])
+  const mine = useMemo(() => (covers ? { ...read!, shots: seen.map(s => s.shot) } : null), [covers, read, seen])
+  const steps = useMemo(() => mine && enhanceSteps(mine, from, to).map(s => {
+    const first = s.suggested && seen.length > 1 ? whichNeed(mine, seen, s.id)[0] : null
+    return first ? { ...s, why: `${s.why} First at ${msToLabel(first.at)}.` } : s
+  }), [mine, seen, from, to])
   const trail = look?.trail?.enhance
 
   return (
@@ -94,17 +170,21 @@ export function EnhanceVideoPanel({ clipId, range, part }: LookPanelProps) {
       {part && <div className="px-4 pt-4"><Where whole={whole} onPick={w => { setWhole(w); setSaid(undefined) }} /></div>}
       <EnhancePanel key={at ? `${at.a}-${at.b}` : 'all'} id={`video:${clipId}`} action={at ? 'Enhance this part' : 'Enhance video'} steps={steps}
         measuring="Looking at each shot. A minute of video takes about half a minute; you can go on editing." measureError={failed} onMeasure={measure}
-        nothing={`${at ? 'This part' : 'This clip'} already looks good. Nothing needs to be changed.`}
+        where={mine && whereNeeded(mine, seen)}
+        nothing={mine && !seen.length ? 'Added footage covers all of this clip’s own video, and only its own video is enhanced.' : `${at ? 'This part' : 'This clip'} already looks good. Nothing needs to be changed.`}
         strengths={HOW} suggestedStrength="normal" risk="It can change the feel of the picture." now={now} price={ENHANCE_VIDEO_CREDITS}
         busy={false} working={null} onStop={() => {}} error={null} made={c => !!trail?.made.some(m => sameChoice(m.all, c))}
         onApply={c => {
-          const e = enhanceWith(read!, from, to, c.steps, c.strength), names = steps!.filter(s => c.steps.includes(s.id)).map(s => s.name).join(', ')
+          const e = enhanceWith(mine!, from, to, c.steps, c.strength), names = steps!.filter(s => c.steps.includes(s.id)).map(s => s.name).join(', ')
           makeEnhance(at, e, `${names}${c.strength === 'normal' ? '' : ` (${HOW.find(s => s.id === c.strength)?.name.toLowerCase()})`}${at ? ', one part' : ''}`)
-          setSaid([(e && whatWasDone(read!, e, from, to)) || 'There was nothing here for it to change.'])
+          const did = e ? whatWasDone(mine!, e, from, to) : '', changed = e ? changedShots(mine!, seen, () => e) : []
+          setSaid(did ? [did, ...(changed.some(s => s.shows) ? [] : ['It shows in the exported video. The preview looks the same.'])] : ['There was nothing here for it to change.'])
+          // (to where it shows most; never while it plays)
+          if (changed.length && !usePlayerStore.getState().playing) view.seek(changed.reduce((x, y) => (y.size > x.size ? y : x)).at)
         }}
         trail={{ at: trail?.at ?? 0, names: trail?.made.map(m => m.name) ?? [] }} onGo={n => { setLook(goTo(useLookStore.getState().look, 'enhance', n)); setSaid(undefined) }}
         original="Back to the original picture" said={said}>
-        <Before /><NoPreview />
+        {mine && <Changed seen={seen} read={mine} videoRef={videoRef} view={view} />}
       </EnhancePanel>
     </>
   )
@@ -141,11 +221,11 @@ const HEAD = 'text-[13px] font-semibold'
 const small = 'min-h-9 px-2.5 rounded-lg text-[12.5px] font-semibold transition-colors disabled:opacity-40'
 
 // (in the order and with the rules of EnhancePanel: a look is one of many and is picked by its picture, which its list of ticks cannot show)
-export function ColourPanel({ clipId, range, part, videoUrl, videoRef }: LookPanelProps) {
+export function ColourPanel({ clipId, range, part, videoUrl, videoRef, view }: LookPanelProps) {
   const look = useLookStore(s => s.look)
   const { confirm, dialog } = useConfirm()
   const [whole, setWhole] = useState(true)
-  const [pic, setPic] = useState<Pic | null>(null)
+  const graphic = usePlayerStore(s => view.shows(s.currentTimeMs) === 'graphic')
   const [fineOpen, setFineOpen] = useState(false)
   const [ideas, setIdeas] = useState<{ look: string; why: string }[] | 'failed' | null>(null)
   const [matching, setMatching] = useState(false)
@@ -158,14 +238,9 @@ export function ColourPanel({ clipId, range, part, videoUrl, videoRef }: LookPan
   const change = (c: Partial<Grade>, name: string, sliding = false) => makeGrade(at, { look: null, strength: 100, ...g, ...c }, at ? `${name}, one part` : name, sliding)
   // The looks on the picture at the playhead, as enhanced
   const enhanceOn = JSON.stringify(look?.enhance ?? null)
-  useEffect(() => {
-    const take = () => { const p = picOf(videoRef.current); if (p) setPic(enhanced([p], useLookStore.getState().look, useLookStore.getState().read)[0]); return !!p }
-    const v = videoRef.current
-    const t = take() ? null : setInterval(() => { if (take()) clearInterval(t!) }, 500)
-    const seeked = () => { if (v?.paused) take() }
-    v?.addEventListener('seeked', seeked)
-    return () => { if (t) clearInterval(t); v?.removeEventListener('seeked', seeked) }
-  }, [videoRef, enhanceOn])
+  const raw = useShownPic(videoRef)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const pic = useMemo(() => raw && enhanced([raw], useLookStore.getState().look, useLookStore.getState().read)[0], [raw, enhanceOn])
 
   /** The footage's own colours here: a few moments of it, as enhanced */
   async function own() {
@@ -248,6 +323,7 @@ export function ColourPanel({ clipId, range, part, videoUrl, videoRef }: LookPan
       </section>
       {g?.look && <Slider label="Strength" min={0} value={g.strength} onChange={strength => change({ strength: Math.max(1, strength) }, 'Strength', true)} />}
       <NoPreview />
+      {g && graphic && <p role="status" className="text-xs leading-snug" style={{ color: 'var(--ed-text)' }}>What is on screen here is a graphic, and graphics keep their own colours. The rest of the clip has the look.</p>}
 
       {names.length > 0 && (
         <section aria-label="Your changes" className="flex flex-col gap-2.5 p-3 rounded-xl" style={box}>

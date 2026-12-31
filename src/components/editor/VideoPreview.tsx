@@ -28,6 +28,7 @@ import { addedVideoBox, isGapPart } from '@/modules/editor/visibility'
 import { trackPresentedFrame } from '@/modules/player/presentedFrame'
 import { exactFrameFor, originalSrcOf } from '@/modules/editor/copySource'
 import { looked, setShownAt } from '@/modules/look/draw'
+import { useLookStore } from '@/modules/look/store'
 import { useEditorStore } from '@/modules/editor/store'
 import { drawWatermark } from './watermark'
 import { isBrandFont } from '@/lib/shared/brandKit'
@@ -149,13 +150,43 @@ export function VideoPreview({
         setOverlayAR(prev => (prev && Math.abs(prev - ar) < 0.001 ? prev : ar))
         const w = Math.min(1280, ew), h = Math.round(w / ar)
         if (c.width !== w || c.height !== h) { c.width = w; c.height = h }
-        c.getContext('2d')?.drawImage(el, 0, 0, w, h)
+        // (a photo, a pro edit's graphic: in their own colours, as everywhere)
+        const box = overlaySegRef.current?.crop_boxes[0]
+        c.getContext('2d')?.drawImage(photo ? el : it ? looked(el, it.source_video_id === useEditorStore.getState().mainVideoId) : lookedBox(el, box), 0, 0, w, h)
       }
       raf = requestAnimationFrame(draw)
     }
     raf = requestAnimationFrame(draw)
     return () => cancelAnimationFrame(raf)
   }, [showsOverlay])
+  // The clip's enhancement and colour on this view too: drawn over the video, only while there is one
+  // (owner, 31 Dec 2026: "I press Apply and nothing is happening" — this big picture was always the footage as filmed)
+  const hasLook = useLookStore(s => !!s.look && !s.before && !!(s.look.enhance || s.look.grade || s.look.parts.length))
+  const lookCanvasRef = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    const video = videoRef.current
+    if (!hasLook || showsOverlay || !video) return
+    let raf = 0, shownMs: number | null = null
+    const stop = trackPresentedFrame(video, ms => { shownMs = ms })
+    const draw = () => {
+      const c = lookCanvasRef.current, picture = exactFrameFor(video) ?? video
+      if (c && video.readyState >= 2 && picture.videoWidth) {
+        // (the frame on screen's own time while playing, as the output preview: a cut is a clean cut)
+        const clockMs = video.currentTime * 1000
+        setShownAt(picture, !video.paused && shownMs != null && Math.abs(shownMs - clockMs) < 300 ? shownMs : clockMs)
+        const w = Math.min(1280, picture.videoWidth), h = Math.round(w * picture.videoHeight / picture.videoWidth), on = looked(picture, true)
+        // (nothing to do to this shot, or it could not be drawn: the video itself)
+        c.style.visibility = on === picture ? 'hidden' : 'visible'
+        if (on !== picture) {
+          if (c.width !== w || c.height !== h) { c.width = w; c.height = h }
+          c.getContext('2d')?.drawImage(on, 0, 0, w, h)
+        }
+      }
+      raf = requestAnimationFrame(draw)
+    }
+    raf = requestAnimationFrame(draw)
+    return () => { cancelAnimationFrame(raf); stop() }
+  }, [hasLook, showsOverlay, videoUrl, videoRef])
   // A gap left by a deleted part, with nothing on top: nothing to show or frame here (black)
   const gapHere = !!activeSegment && !showsOverlay && (isGapPart(activeSegment, mainVideoId) || mediaFrame)
   // The shape of what this view shows: the overlay video's while it shows, else the main video's
@@ -190,6 +221,9 @@ export function VideoPreview({
             if (v.videoWidth && v.videoHeight) setVideoAR(v.videoWidth / v.videoHeight)
           }}
         />
+        {hasLook && !showsOverlay && !gapHere && (
+          <canvas ref={lookCanvasRef} data-look className="absolute inset-0 w-full h-full pointer-events-none" style={{ display: 'block', visibility: 'hidden' }} aria-hidden="true" />
+        )}
         {showsOverlay && (
           <canvas ref={overlayCanvasRef} className="absolute inset-0 w-full h-full pointer-events-none" style={{ display: 'block', background: '#000' }} aria-hidden="true" />
         )}
