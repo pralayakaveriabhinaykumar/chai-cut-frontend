@@ -2296,6 +2296,13 @@ function tyPlace(it, layer) {
   // (the showcase page: the words stay inside the edit's card)
   const bxW = ph.box ? ph.box[2] * W : W, bxC = ph.box ? (ph.box[0] + ph.box[2] / 2) * W : W / 2
   let k = 1, cy
+  if (ph.top) {
+    // ("captions at the top": from the safe line down, small enough to end over the eyes of a head that is high in the picture)
+    const top = 0.075 * H, room = Math.max(highH + safeT - top, f ? (f[1] + f[3] * 0.12) * H - top : 0.2 * H, 0.07 * H)
+    it.k = Math.min(1, (0.9 * bxW) / Math.max(bw, 1), Math.max(0.5, room / Math.max(bh, 1)))
+    it.x = bxC - bw / 2; it.y = top + bh * it.k / 2 - bh / 2; outer.style.width = `${bw}px`
+    return
+  }
   if (style === 'headline') {
     // (top-left over the head when there is room above it, else low, left-aligned under the chin)
     k = Math.min(1, (0.86 * bxW) / Math.max(bw, 1))
