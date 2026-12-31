@@ -12,7 +12,7 @@
     "check:migrations": "npx tsx scripts/check-migrations.ts",
     "test:clip-finder": "npx tsx --test src/server/services/clipFinder.test.ts",
     "test:auto-format": "npx tsx --test src/modules/editor/autoFormat.test.ts",
-    "test:subedit": "node scripts/check-no-planner.mjs && npx tsx --test src/server/subedit/__tests__/*.test.ts src/server/services/subeditPlan.test.ts src/server/services/checkNoPlanner.test.ts src/modules/editor/subedit.test.ts src/components/editor/SubEditPanel.test.tsx src/modules/subeditReader/reader.test.ts src/server/services/deviceReading.test.ts",
+    "test:subedit": "node scripts/check-no-planner.mjs && npx tsx --test src/server/subedit/__tests__/*.test.ts src/server/services/subeditPlan.test.ts src/server/services/checkNoPlanner.test.ts src/modules/editor/subedit.test.ts src/components/editor/SubEditPanel.test.tsx src/modules/subeditReader/reader.test.ts src/server/services/deviceReading.test.ts src/server/services/subeditFixes/fixes.test.ts",
     "sync-subedit": "node scripts/sync-subedit.mjs",
     "test:brand": "npx tsx --test src/lib/shared/brandKit.test.ts src/lib/brandWords.test.ts src/lib/shared/brandTeam.test.ts src/modules/brand/engine.test.ts src/modules/brand/endCard.test.ts src/modules/brand/bookends.test.ts src/modules/brand/kitHistory.test.ts",
     "test:credits": "npx tsx --test src/lib/credits.test.ts src/server/services/credits.test.ts src/server/services/creditsHooks.test.ts src/server/services/subjectsCredits.test.ts src/server/services/readingUsage.test.ts src/server/services/topup.test.ts src/lib/aiLimits.test.ts src/server/services/aiUsage.test.ts src/server/services/aiLimitsHooks.test.ts src/lib/planFeatures.test.ts src/server/services/grantsSummary.test.ts src/server/services/storage.test.ts src/server/services/expiry.test.ts src/lib/expiry.test.ts src/server/services/ledgerNotes.test.ts",
@@ -27,6 +27,7 @@
     "test:editor-words": "npx tsx --test src/modules/editor/transcriptWindow.test.ts",
     "test:notices": "npx tsx --test src/lib/notices.test.ts src/server/services/notices.test.ts",
     "test:pro-brief": "npx tsx --test src/server/services/proEditBrief.test.ts",
+    "test:song": "npx tsx --test src/modules/upload/songUpload.test.ts src/server/services/talkSong.test.ts",
     "test:voiceover": "npx tsx --test src/server/services/voiceoverUpload.test.ts",
     "test:gemini": "npx tsx --test src/lib/aiPrices.test.mts src/lib/geminiPriority.test.mts src/lib/geminiVertexModel.test.mts src/lib/geminiWif.test.mts src/lib/geminiUsage.test.ts src/lib/geminiKey.test.ts",
     "predev": "node scripts/build-subedit-reader.mjs"

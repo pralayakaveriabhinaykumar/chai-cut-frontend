@@ -59,6 +59,7 @@ export function EditStudio({ chatId, editId, onClose, onApplied }: { chatId: str
   const [musicOn, setMusicOn] = useState<boolean | null>(null)
   const [musicDb, setMusicDb] = useState<number | null>(null)
   const [end, setEnd] = useState<{ off?: boolean; text?: string; subtitle?: string; cta?: string }>({})
+  const [wide, setWide] = useState(false)
   const vid = useRef<HTMLVideoElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
 
@@ -68,7 +69,7 @@ export function EditStudio({ chatId, editId, onClose, onApplied }: { chatId: str
       const d = await r.json().catch(() => ({}))
       if (!live) return
       if (!r.ok) { setErr(d.error ?? 'Could not open this edit.'); return }
-      setOrig(d.elements); setVideoUrl(d.video_url)
+      setOrig(d.elements); setVideoUrl(d.video_url); setWide(!!d.wide)
     }).catch(() => live && setErr('Could not open this edit.'))
     return () => { live = false }
   }, [chatId, editId])
@@ -158,7 +159,7 @@ export function EditStudio({ chatId, editId, onClose, onApplied }: { chatId: str
         <div className="es-body">
           <section className="es-stage">
             {videoUrl
-              ? <video ref={vid} className="es-video" src={videoUrl} controls playsInline preload="auto" onTimeUpdate={e => setT(e.currentTarget.currentTime)} />
+              ? <video ref={vid} className={wide ? 'es-video es-video--wide' : 'es-video'} src={videoUrl} controls playsInline preload="auto" onTimeUpdate={e => setT(e.currentTarget.currentTime)} />
               : <div className="es-video es-video--none">The video could not be loaded.</div>}
             {/* where everything sits in time: click to jump */}
             <div className="es-lanes" aria-hidden>

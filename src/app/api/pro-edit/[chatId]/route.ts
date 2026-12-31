@@ -18,14 +18,14 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ cha
   }
 }
 
-// The next message: a change to the latest finished edit — { prompt }
+// The next message: a change to the latest finished edit — { prompt, song?: { key, name } }
 export async function POST(req: NextRequest, { params }: { params: Promise<{ chatId: string }> }) {
   const user = await requireUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const { chatId } = await params
   const body = await req.json().catch(() => null)
   try {
-    return NextResponse.json(await sendChange(user.id, chatId, typeof body?.prompt === 'string' ? body.prompt : ''))
+    return NextResponse.json(await sendChange(user.id, chatId, typeof body?.prompt === 'string' ? body.prompt : '', body?.song))
   } catch (err: unknown) {
     return apiError(err)
   }

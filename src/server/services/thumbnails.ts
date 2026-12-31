@@ -278,16 +278,6 @@ function textOf(raw: unknown) {
 const UPLOAD_TYPES: Record<string, string> = { 'image/webp': 'webp', 'image/png': 'png', 'image/jpeg': 'jpg' }
 const MAX_UPLOAD = 4 * 1024 * 1024
 const MAX_UPLOADS = 40
-async function listKeys(prefix: string): Promise<string[]> {
-  const keys: string[] = []
-  let token: string | undefined
-  do {
-    const page = await r2.send(new ListObjectsV2Command({ Bucket: R2_BUCKET, Prefix: prefix, ContinuationToken: token }))
-    for (const o of page.Contents ?? []) if (o.Key) keys.push(o.Key)
-    token = page.IsTruncated ? page.NextContinuationToken : undefined
-  } while (token)
-  return keys
-}
 async function uploadsOf(clipId: string): Promise<string[]> {
   const page = await r2.send(new ListObjectsV2Command({ Bucket: R2_BUCKET, Prefix: uploadPrefix(clipId) }))
   return (page.Contents ?? []).flatMap(o => o.Key ?? [])
@@ -306,17 +296,10 @@ export async function addThumbnailPhoto(userId: string, clipId: string, type: st
   return { key, url: await sign(key) }
 }
 
-/** The stored files of these clips' thumbnails, to delete with them (read before the rows go) */
+/** The stored files of these clips' thumbnails, to delete with them (read before the rows go): their folders, for fileDeletions.ts */
 export async function thumbnailKeys(clipIds: string[]): Promise<string[]> {
   if (!clipIds.length) return []
-  try {
-    const rows = await sql<{ clip_id: string }[]>`SELECT clip_id FROM clip_thumbnails WHERE clip_id = ANY(${clipIds})`
-    // Everything under each clip's folders: the photos, the people's faces and frames, the picks, the photos added
-    const keys: string[] = []
-    for (let i = 0; i < rows.length; i += 10) keys.push(...(await Promise.all(rows.slice(i, i + 10).map(r => Promise.all([listKeys(`thumbs/${r.clip_id}/`), uploadsOf(r.clip_id)]).then(x => x.flat()).catch(() => []) ))).flat())
-    return keys
-  } catch (e) {
-    if (!noTable(e)) console.error('[thumbnails] files not listed:', e)
-    return []
-  }
+  const rows = await sql<{ clip_id: string }[]>`SELECT clip_id FROM clip_thumbnails WHERE clip_id = ANY(${clipIds})`.catch(e => { if (noTable(e)) return []; throw e })
+  // Everything under each clip's folders: the photos, the people's faces and frames, the picks, the photos added
+  return rows.flatMap(r => [`thumbs/${r.clip_id}/`, uploadPrefix(r.clip_id)])
 }

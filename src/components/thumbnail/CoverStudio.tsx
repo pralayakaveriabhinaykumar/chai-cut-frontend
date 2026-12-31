@@ -413,7 +413,7 @@ export function CoverStage({ s }: { s: CoverStudio }) {
 /** The preview's Thumbnail view before the covers are made: where the cover will be */
 export function CoverWaiting({ s }: { s: CoverStudio }) {
   const st = s.state?.status
-  const text = s.ready && !hasCovers(s.ready) ? noCovers(s.ready) : st === 'queued' || st === 'running' ? 'Making your covers…' : st === 'no_words' ? 'This clip needs captions first: see the sidebar.' : st === 'unavailable' ? 'Thumbnails are being set up.' : 'Your cover will show here. Press Make thumbnail in the sidebar.'
+  const text = s.ready && !hasCovers(s.ready) ? noCovers(s.ready) : st === 'queued' || st === 'running' ? 'Making your covers…' : st === 'no_words' ? 'This clip needs captions first: see the Thumbnail panel.' : st === 'unavailable' ? 'Thumbnails are being set up.' : 'Your cover will show here. Press Make thumbnail in the Thumbnail panel.'
   return (
     <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-5 text-center rounded-[10px]" style={{ background: '#0b0b0d', border: '1px dashed rgba(255,255,255,0.18)' }}>
       {st === 'queued' || st === 'running' ? <Spinner /> : <span style={{ color: '#c8ff00' }}><ThumbnailIcon size={26} /></span>}

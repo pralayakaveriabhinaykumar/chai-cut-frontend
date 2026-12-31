@@ -59,6 +59,9 @@ function resetInstant(root: HTMLElement, els: HTMLElement[]) {
  * Reduced motion: everything shown, still.
  */
 function useReplayReveal(ref: React.RefObject<HTMLElement | null>) {
+  // (phones + tablets, 2026-12-23: the sections are one screen, their last line at the very foot — the bottom 6% cut
+  // kept it from ever counting as seen; there the whole screen counts)
+  const phone = usePhone()
   useEffect(() => {
     const root = ref.current
     if (!root) return
@@ -67,10 +70,10 @@ function useReplayReveal(ref: React.RefObject<HTMLElement | null>) {
     const io = new IntersectionObserver(entries => entries.forEach(e => {
       if (e.isIntersecting && e.intersectionRatio >= 0.2) e.target.classList.add('in')
       else if (!e.isIntersecting && e.target.classList.contains('in')) resetInstant(e.target as HTMLElement, [e.target as HTMLElement])
-    }), { threshold: [0, 0.2], rootMargin: '0px 0px -6% 0px' })
+    }), { threshold: [0, 0.2], rootMargin: phone ? '0px' : '0px 0px -6% 0px' })
     els.forEach(e => io.observe(e))
     return () => io.disconnect()
-  }, [ref])
+  }, [ref, phone])
 }
 
 /**

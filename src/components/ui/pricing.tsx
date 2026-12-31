@@ -4,7 +4,7 @@ import { motion, useSpring } from 'framer-motion'
 import React, { useState, useRef, useEffect, createContext, useContext } from 'react'
 import confetti from 'canvas-confetti'
 import Link from 'next/link'
-import { Check, X } from 'lucide-react'
+import { Check, ChevronDown, X } from 'lucide-react'
 import NumberFlow from '@number-flow/react'
 import { cn } from '@/lib/utils'
 import { PlanSymbol, type Tier } from '@/components/ui/account-menu'
@@ -175,6 +175,9 @@ export function PricingSection({
   locale = 'en-IN',
 }: PricingSectionProps) {
   const [isMonthly, setIsMonthly] = useState(true)
+  // (phones, user 2026-12-23 "plan tabs": one plan at a time, picked by the switch above the card — the popular one
+  // first. Wider screens show every card; the switch is hidden there by CSS, landing.css .pp-tabs)
+  const [pick, setPick] = useState(() => Math.max(0, plans.findIndex(p => p.isPopular)))
   const containerRef = useRef<HTMLDivElement>(null)
   const [mousePosition, setMousePosition] = useState<MousePos>({ x: null, y: null })
   const frame = useRef<number | null>(null)
@@ -201,7 +204,7 @@ export function PricingSection({
         ref={containerRef}
         onMouseMove={handleMouseMove}
         onMouseLeave={() => setMousePosition({ x: null, y: null })}
-        className="relative w-full py-24 sm:py-32"
+        className="pp-root relative w-full py-24 sm:py-32"
       >
         <InteractiveStarfield mousePosition={mousePosition} containerRef={containerRef} />
         <div className="relative z-10 mx-auto max-w-7xl px-6">
@@ -211,12 +214,20 @@ export function PricingSection({
             <p className="mt-4 whitespace-pre-line text-lg text-[var(--muted)]">{description}</p>
           </div>
           {SHOW_ANNUAL && <PricingToggle />}
+          <div className="pp-tabs" role="tablist" aria-label="Plans">
+            {plans.map((plan, i) => (
+              <button key={plan.name} type="button" role="tab" aria-selected={i === pick} onClick={() => setPick(i)}
+                className={cn('pp-tab', plan.isPopular && 'pp-tab-pop')}>
+                {plan.name}
+              </button>
+            ))}
+          </div>
           {/* (a size smaller, user 2026-11-21: narrower row, tighter cards) */}
           {/* (three plans since Agency left: a narrower row so each card keeps the size it had among four — user 2026-11-23;
               Agency back as a request card, 2026-12-02: four again) */}
           <div className={cn('lp-plans mx-auto mt-8 grid grid-cols-1 items-stretch gap-4', plans.length === 3 ? 'max-w-[1000px]' : 'max-w-6xl', cols)}>
             {plans.map((plan, index) => (
-              <PricingCard key={plan.name} plan={plan} index={index} />
+              <PricingCard key={plan.name} plan={plan} index={index} picked={index === pick} />
             ))}
           </div>
           <p className="mt-8 text-center text-sm text-[var(--muted)]">
@@ -312,8 +323,16 @@ function addClickRipple(e: React.PointerEvent<HTMLElement>) {
   btn.appendChild(dot)
 }
 
-function PricingCard({ plan, index }: { plan: PricingPlan; index: number }) {
+/** Phones + tablets: a card lists its first few included features; "See all features" opens the rest (landing.css .pp-more) */
+const KEY_FEATURES = 5
+
+function PricingCard({ plan, index, picked }: { plan: PricingPlan; index: number; picked: boolean }) {
   const { isMonthly, currency, locale } = useContext(PricingContext)
+  const [open, setOpen] = useState(false)
+  // the first KEY_FEATURES included lines are the card's key features; the rest (and every "not included" line) wait
+  // behind "See all features" on smaller screens
+  const keyIdx = new Set(plan.features.map((f, i) => (f.included ? i : -1)).filter(i => i >= 0).slice(0, KEY_FEATURES))
+  const hasMore = plan.features.length > keyIdx.size
   const isFree = plan.price === 0
   // In the annual view the big number is the yearly total, with the full-price year struck through
   const showAnnual = !isMonthly && !isFree && !plan.once && !plan.priceLabel
@@ -330,6 +349,8 @@ function PricingCard({ plan, index }: { plan: PricingPlan; index: number }) {
   // (user, 2026-11-14: the original card's look, restored — sizes, lime ticks, "It's free" / "Billed monthly")
   return (
     <motion.div
+      data-picked={picked || undefined}
+      data-open={open || undefined}
       initial={{ y: 40, opacity: 0 }}
       whileInView={{ y: 0, opacity: 1 }}
       viewport={{ once: true }}
@@ -417,8 +438,8 @@ function PricingCard({ plan, index }: { plan: PricingPlan; index: number }) {
       {plan.special && <div className="ps-perf" aria-hidden="true" />}
 
       <ul role="list" className="mt-5 space-y-2.5 text-sm leading-snug">
-        {plan.features.map(f => (
-          <li key={f.text} className={cn('flex gap-3', f.included ? 'text-[var(--muted)]' : 'text-[var(--dim)]')}>
+        {plan.features.map((f, i) => (
+          <li key={f.text} className={cn('flex gap-3', f.included ? 'text-[var(--muted)]' : 'text-[var(--dim)]', !keyIdx.has(i) && 'pp-more')}>
             {f.included ? (
               // (green ticks for what's included, grey crosses for what isn't — user, 2026-11-21)
               <Check className="mt-px h-4 w-4 flex-none text-[#22c55e]" strokeWidth={2.6} aria-label="Included" />
@@ -445,6 +466,12 @@ function PricingCard({ plan, index }: { plan: PricingPlan; index: number }) {
         >
           {plan.buttonText}
         </Link>
+        {hasMore && (
+          <button type="button" className="pp-all" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+            {open ? 'Show less' : 'See all features'}
+            <ChevronDown className="pp-all-chev" aria-hidden="true" />
+          </button>
+        )}
         {showAnnual && (
           <p className="mt-3 text-center text-xs text-[var(--dim)]">Works out to {money(plan.yearlyPrice)}/month</p>
         )}

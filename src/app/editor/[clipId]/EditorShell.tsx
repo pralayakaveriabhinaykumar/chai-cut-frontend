@@ -78,6 +78,7 @@ import { lockClipLook, lockHolds, lockSetOf, type LockSet } from '@/lib/shared/b
 import { BrandCaptionLooks } from '@/components/brand/BrandCaptionLooks'
 import { setBrandPalette, setBrandLock } from '@/components/editor/brandPalette'
 import { setBrandFonts, ensureBrandFont } from '@/components/editor/brandFonts'
+import { useTouchMouseBridge } from '@/components/editor/touchMouseBridge'
 import { EditorTour, hasSeenEditorTour } from '@/components/editor/EditorTour'
 import { audioKind, soundName, isProEditTitle, isSimplePro, sceneAt, sceneShape, SIMPLE_TOOLS, simpleHint, simpleLabel, type ToolId } from '@/modules/editor/proSimple'
 import { captionLines as proCaptionLines, isCaptionGraphic, lineAt, setLineText, type CaptionLine } from '@/modules/editor/proWords'
@@ -1875,6 +1876,12 @@ export function EditorShell({
     setTool('text'); toggleOptions(true)
   }
   function togglePreview(open: boolean) { setPreviewOpen(open) }
+  // Touch screens: the video's and the preview's mouse-only drags (texts, captions, graphics, B-roll boxes) follow a finger too
+  const touchVideo = useTouchMouseBridge()
+  const touchPreview = useTouchMouseBridge()
+  // Phones (user 2026-12-26: the full editor on phones): the video being framed first — the 9:16 preview starts
+  // closed (its Preview button over the video flips to it); laid out in globals.css "Editor on a phone"
+  useEffect(() => { if (window.matchMedia('(max-width: 599px)').matches) setPreviewOpen(false) }, [])
   function toggleOptions(open: boolean) { setOptionsOpen(open) }
 
 
@@ -9090,7 +9097,9 @@ export function EditorShell({
               </button>
             ) : (
               // The tool's explanation sits behind the ⓘ
-              <div className="flex items-center h-7">
+              <div className="flex items-center h-7 gap-2">
+                {/* (phones: the tool's name here — there's no rail beside the panel to say which it is; hidden on wide screens) */}
+                <span className="ed-opt-title">{activeTool.title}</span>
                 <InfoTip label={`About ${activeTool.title}`}>{activeTool.hint}</InfoTip>
               </div>
             )}
@@ -9098,7 +9107,9 @@ export function EditorShell({
             {/* one chevron: tucks the options panel away to the left (styles: .ed-fold) */}
             <button onClick={() => toggleOptions(false)} aria-label="Close options sidebar" title="Close options sidebar"
               className="ed-fold" data-dir="left">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path className="fold-arrow" d="M14.5 6.5L9 12l5.5 5.5" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
+              <svg className="ed-fold-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path className="fold-arrow" d="M14.5 6.5L9 12l5.5 5.5" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
+              {/* (phones: a ✕ — the panel closes down, it doesn't slide left; hidden on wide screens) */}
+              <svg className="ed-fold-x" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" /></svg>
             </button>
           </div>
 
@@ -9887,7 +9898,7 @@ export function EditorShell({
 
         {/* The player: format bar, the video, play controls */}
         {/* (Simple Pro mode: the source view stays — the Preview plays from its video — under the Preview, unseen) */}
-        <main data-layout-panel="Video view" className="ed-card ed-video relative flex flex-col flex-1 min-w-0 min-h-0"
+        <main ref={touchVideo} data-layout-panel="Video view" className="ed-card ed-video relative flex flex-col flex-1 min-w-0 min-h-0"
           {...(simple ? { 'aria-hidden': true, inert: true, style: SIMPLE_SOURCE_STYLE } : {})}>
           {/* Brand kit: its workshop in the video's place (the video stays underneath: the Preview plays from it) */}
           {/* (not tied to the options sidebar: closing that leaves the workshop open — user, 2026-10-20) */}
@@ -9979,7 +9990,7 @@ export function EditorShell({
         )}
         {/* (Simple Pro mode: the Preview is the one big video — the finished look, captions and graphics drawn and
             clickable; the source view above has none of them) */}
-        <aside data-layout-panel="Preview" data-simple={simple || undefined} aria-hidden={!previewOpen && !simple} className={`${simple ? 'ed-card' : 'ed-preview-col shrink-0'} relative flex flex-col min-h-0 overflow-hidden`} data-open={previewOpen || simple || undefined} data-resizing={resizing === 'preview' || undefined}
+        <aside ref={touchPreview} data-layout-panel="Preview" data-simple={simple || undefined} aria-hidden={!previewOpen && !simple} className={`${simple ? 'ed-card' : 'ed-preview-col shrink-0'} relative flex flex-col min-h-0 overflow-hidden`} data-open={previewOpen || simple || undefined} data-resizing={resizing === 'preview' || undefined}
           style={simple ? { flex: '1 1 0%', minWidth: 0, background: 'var(--ed-panel)' } : { width: previewOpen ? shownPreviewW : 0, background: 'var(--ed-panel)' }}
           {...(!previewOpen && !simple ? { inert: true } : {})}>
           {/* Its left edge: drag to make the preview wider or narrower */}

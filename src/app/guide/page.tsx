@@ -347,7 +347,7 @@ export default async function GuidePage() {
             <Section id="hook" title="Hook: stop the scroll" line="Puts the most gripping few seconds of your clip at the very start, so people stop scrolling and watch."
               steps={[
                 'Open a clip in the editor and press Hook on the left.',
-                `Press Make hook: ${HOOK_CREDITS} credits, paid only if a hook is made. No strong moment? Your credits come back.`,
+                `Press Make hook: ${HOOK_CREDITS} credits, paid only if a hook is made. No strong moment in the clip? You get the best one we found, and we tell you so.`,
                 'In about 3 to 4 minutes the hook is at the start of your clip, joined smoothly into it.',
               ]}>
               <Feature facts={[
