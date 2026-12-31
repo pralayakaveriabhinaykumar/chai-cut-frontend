@@ -714,27 +714,36 @@ const kitSign = s => /\d[\d\s-]{6,}|\bcall\b|whats ?app/i.test(s) ? 'phone' : /^
 // the closing page: one field of the mix's colour, the line as large as it fits, the contact lines under it, each on its own
 // moment; the whole of it moves slowly from its first picture to its last and stays whole until the cut
 function kitEnd(d, dur) {
-  const r = root(), pal = look.palette || {}, bg = pal.bg || '#0B0B0E', tone = kitTone(bg, light(bg) ? 5 : 4), on = onAccentFor(tone), h0 = H / U, inW = 816, headW = 876
+  const r = root(), pal = look.palette || {}, bg = pal.bg || '#0B0B0E', tone = kitTone(bg, light(bg) ? 5 : 4), room = scene && scene.glass_image, on = room ? '#FFFFFF' : onAccentFor(tone), h0 = H / U, inW = 816, headW = 876
   r.style.display = 'block'
   const field = el('div'); Object.assign(field.style, { position: 'absolute', left: px(36), right: px(36), top: px(36), bottom: px(36), borderRadius: px(56), background: tone, color: on, overflow: 'hidden' })
+  // (on the speaker's own last picture, soft and dark: the video ends in the room it was in, not on a flat sheet of colour)
+  let still = null
+  const pill = pal.accent_on_video || '#FFFFFF'
+  if (room) {
+    Object.assign(field.style, { left: 0, right: 0, top: 0, bottom: 0, borderRadius: 0, background: '#0E0F12' })
+    still = el('div'); Object.assign(still.style, { position: 'absolute', inset: px(-60), backgroundImage: `linear-gradient(180deg, rgba(9,10,13,0.50), rgba(9,10,13,0.62) 45%, rgba(9,10,13,0.80)), url('${room}')`, backgroundSize: 'cover', backgroundPosition: 'center' }); field.append(still)
+  }
   // (its foot: the line itself, very large and faint, going by from the first picture to the last)
   const run = el('div', 'head', `${String(d.text || '').trim()}  `.repeat(3)); run.dataset.deco = '1'
-  Object.assign(run.style, { position: 'absolute', left: px(-40), bottom: px(run.classList.contains('indic') ? -6 : 14), fontSize: px(250), lineHeight: '1.3', whiteSpace: 'pre', color: 'inherit', opacity: 0.13, textAlign: 'left' }); field.append(run)
-  const top = h0 * 0.085, foot = h0 * 0.775, room = foot - top
-  const col = el('div'); Object.assign(col.style, { position: 'absolute', left: px(56), top: px(top - 36), width: px(headW), height: px(room), display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'flex-start', transformOrigin: '0 50%' })
+  Object.assign(run.style, { position: 'absolute', left: px(-40), bottom: px(run.classList.contains('indic') ? -6 : 14), fontSize: px(250), lineHeight: '1.3', whiteSpace: 'pre', color: 'inherit', opacity: 0.13, textAlign: 'left' }); if (!room) field.append(run)
+  const top = h0 * 0.085, foot = h0 * 0.775, tall = foot - top
+  const col = el('div'); Object.assign(col.style, { position: 'absolute', left: px(56), top: px(top - 36), width: px(headW), height: px(tall), display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'flex-start', transformOrigin: '0 50%' })
   const said = String(d.text || '').trim(), same = x => String(x || '').trim().toLowerCase() === said.toLowerCase()
   const rows = d.cta && !same(d.cta) ? String(d.cta).split(' · ').map(x => x.trim()).filter(Boolean).slice(0, 4) : [], parts = []
   if (d.subtitle && !same(d.subtitle)) { const e = el('div', 'body', d.subtitle); Object.assign(e.style, { fontSize: px(54), lineHeight: '1.3', color: 'inherit', opacity: 0.8, marginBottom: px(30), maxWidth: px(inW) }); const w = el('div'); w.append(e); col.append(w); parts.push(w) }
   // (the heading as the mix has it: a quiet part and the part that speaks)
-  const way = (look.kit || {}).heading, ws = said.split(/\s+/), two = ['duo', 'lead', 'two_tone'].includes(way) && ws.length > 1 && ws.length <= 7, cut = !two ? 0 : way === 'two_tone' ? ws.length - 1 : Math.max(1, Math.floor(ws.length / 2))
-  const left = room - rows.length * 150 - (d.subtitle ? 110 : 0) - (rows.length ? 56 : 0)
+  const way = (look.kit || {}).heading, ws = said.split(/\s+/), two = ['duo', 'lead', 'two_tone'].includes(way) && ws.length > 1 && ws.length <= 7, cut_ = !two ? 0 : way === 'two_tone' ? ws.length - 1 : Math.max(1, Math.floor(ws.length / 2))
+  // (never a word of two or three letters as a part of its own: "Contact / us")
+  const small = x => (x.join('').match(/\p{L}/gu) || []).length <= 3, cut = cut_ && !small(ws.slice(0, cut_)) && !small(ws.slice(cut_)) ? cut_ : 0
+  const left = tall - rows.length * 150 - (d.subtitle ? 110 : 0) - (rows.length ? 56 : 0)
   if (cut) { const e = el('div', 'head', ws.slice(0, cut).join(' ')); Object.assign(e.style, { color: 'inherit', textAlign: 'left', opacity: 0.78, maxWidth: px(headW), lineHeight: e.classList.contains('indic') ? '1.4' : '1.1', ...(way === 'two_tone' ? {} : { fontFamily: "'Body', 'IndicB'" }) }); kitFit(e, way === 'two_tone' ? 200 : 124, 56, headW, left * 0.34); const w = el('div'); w.append(e); col.append(w); parts.push(w) }
   const m = el('div', 'head', ws.slice(cut).join(' ')); Object.assign(m.style, { color: 'inherit', textAlign: 'left', maxWidth: px(headW), textWrap: 'balance', lineHeight: m.classList.contains('indic') ? '1.36' : '1.04' })
   if (way === 'duo' && cut) Object.assign(m.style, { fontFamily: "'TyS', 'TySi', serif", fontWeight: 400, letterSpacing: '0', textTransform: 'none' })
   kitFit(m, m.classList.contains('indic') ? 240 : 300, 64, headW, left * (cut ? 0.62 : 0.94)); const mw = el('div'); mw.append(m); col.append(mw); parts.push(mw)
   rows.forEach((x, i) => {
     const b = el('div'), n = el('div', 'body', whole(x))
-    Object.assign(b.style, { minHeight: px(132), marginTop: px(i ? 18 : 56), padding: `${px(20)} ${px(48)} ${px(20)} ${px(40)}`, borderRadius: px(66), display: 'flex', alignItems: 'center', gap: px(26), maxWidth: px(inW), ...(i ? { border: `${px(3)} solid ${rgba(on, 0.4)}`, color: on } : { background: on, color: tone }) })
+    Object.assign(b.style, { minHeight: px(132), marginTop: px(i ? 18 : 56), padding: `${px(20)} ${px(48)} ${px(20)} ${px(40)}`, borderRadius: px(66), display: 'flex', alignItems: 'center', gap: px(26), maxWidth: px(inW), ...(i ? { border: `${px(3)} solid ${rgba(on, 0.4)}`, color: on } : room ? { background: pill, color: onAccentFor(pill) } : { background: on, color: tone }) })
     const ic = iconEl({ svg: KIT_ICONS[kitSign(x)] }, 60 * U); ic.setAttribute('stroke', 'currentColor')
     Object.assign(n.style, { color: 'inherit', lineHeight: n.classList.contains('indic') ? '1.35' : '1.12', textAlign: 'left' }); kitFit(n, 68, 48, inW - 178, 90, true); b.append(ic, n); col.append(b); parts.push(b)
   })
@@ -744,6 +753,7 @@ function kitEnd(d, dur) {
     const f = clamp(t / Math.max(1, dur))
     parts.forEach((e, i) => { const p = expoOut(prog(t, i * step - 180, 620)); e.style.opacity = clamp(p * 1.5); e.style.transform = `translateY(${px((1 - p) * 70)})` })
     col.style.transform = `translateY(${px(14 - 28 * f)}) scale(${1 + 0.035 * f})`
+    if (still) still.style.transform = `scale(${1.02 + 0.05 * f})`
     run.style.transform = `translateX(${px(-240 * f)})`
   }
 }
@@ -2440,13 +2450,12 @@ const KIT_PAGES = {
 /** The scene's own heading set as the mix has it: which words are quiet, which one speaks */
 function kitHeading(r, d, tpl) {
   const way = (look.kit || {}).heading, said = String(d.title || d.heading || (['endcard', 'title'].includes(tpl) ? d.text : '') || '').trim(), ws = said.split(/\s+/)
-  if (!way || way === 'plain' || ws.length < 2 || ws.length > 7) return
+  if (tpl === 'endcard' || !way || way === 'plain' || ws.length < 2 || ws.length > 7) return   // (the end card sets its own line)
   const h = [...r.querySelectorAll('.head')].find(e => e.textContent.trim() === said && !e.children.length)
   if (!h) return
   const cut = way === 'two_tone' ? ws.length - 1 : Math.max(1, Math.floor(ws.length / 2)), own = scene.transparent && !scene.card, ind = h.classList.contains('indic')
   const a = el('span', null, ws.slice(0, cut).join(' ')), b = el('span', null, ws.slice(cut).join(' '))
   h.textContent = ''; h.append(a, document.createTextNode(' '), b)
-  if (tpl === 'endcard') h.style.color = 'var(--text)'
   if (way === 'two_tone') { b.style.color = 'var(--accent)'; return }
   // (a card over the speaker keeps its one line: its size is the layout brain's)
   if (!own) for (const e of [a, b]) e.style.display = 'block'
