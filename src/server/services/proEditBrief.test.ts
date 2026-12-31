@@ -177,3 +177,19 @@ test('PLAN_MORE: shown with its pictures, the same after a reload; Go sends that
   const [row] = await sql`SELECT answers FROM pro_edit_briefs WHERE edit_id = ${id}`; assert.deepEqual(row.answers, { choices: {}, fixes: [], names: {}, more: true, parts: ['part3', 'part1'] }); assert.equal((await jobs(id)).length, 2)
   process.env.PLAN_MORE = 'on'; try { await on(async () => { for (const parts of [undefined, 'x', [], ['nope'], ['part1', 'part2', 'part3']]) assert.deepEqual(chat.cleanAnswers({ ...BRIEF, more: MORE } as never, { parts }), { choices: {}, fixes: [], names: {}, more: true }) }) } finally { delete process.env.PLAN_MORE }
 })
+
+test('two shots almost the same: both pictures go out signed, the answer comes back, and a card without them has nothing to choose by', opts, async () => {
+  await table()
+  try {
+    const { canShow } = await import('../../app/pro-edit/twoPictures'), { id } = await on(() => chat.startChat(U, [V], '')), pic = (n: number) => ({ id: `c${n}s1_same`, clip: V, ms: 500, shape: 0.5625 })
+    const q = { id: 'same', ask: 'These two look almost the same. Which one should I use?', why: '', guess: 2, choices: [{ say: 'The first shot', does: '“a”, at 0:02', set: { same: {} }, photo: pic(1) }, { say: 'The second shot', does: '“b”, at 0:02', set: { same: {} }, photo: pic(2) }, { say: 'You choose', does: '', set: { same: null } }] }
+    await ready(id)
+    await sql`UPDATE pro_edit_briefs SET brief = ${sql.json({ ...BRIEF, questions: [q] } as never)}, media = '{"c1s1_same": "pro_edits/x/brief/c1s1_same.jpg", "c2s1_same": "pro_edits/x/brief/c2s1_same.jpg"}' WHERE edit_id = ${id}`
+    const shown = async () => (await on(() => chat.getChat(U, id))).messages[0].brief!.questions[0], x = await shown()
+    assert.deepEqual([x.choices.map(c => /c\ds1_same\.jpg/.exec(c.url ?? '')?.[0]), x.choices[0].photo, canShow(x)], [['c1s1_same.jpg', 'c2s1_same.jpg', undefined], { shape: 0.5625 }, true])
+    await sql`UPDATE pro_edit_briefs SET media = '{"c1s1_same": "pro_edits/x/brief/c1s1_same.jpg"}' WHERE edit_id = ${id}`
+    assert.equal(canShow(await shown()), false)
+    await chat.answerBrief(U, id, { choices: { same: 1 } })
+    assert.deepEqual((await sql`SELECT answers FROM pro_edit_briefs WHERE edit_id = ${id}`)[0].answers.choices, { same: 1 })
+  } finally { await sql`DROP TABLE pro_edit_briefs` }
+})

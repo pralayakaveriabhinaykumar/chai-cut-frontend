@@ -5,6 +5,7 @@
 import { useEffect, useState, type ReactElement, type RefObject } from 'react'
 import { CannotList, PartsList, holdsNow, secondsOf } from './PlanMore'
 import { MusicPart, songWaits, type SongDesk } from './MusicPart'
+import { SameShot } from './SameShot'
 import type { ChatBrief } from '@/server/services/proEditChat'
 
 export function BriefCard({ chatId, brief, round, tapped, desk, onStarted }: { /** Their song, for the Music part (SONG_PICKS) */ desk?: SongDesk; chatId: string; brief: ChatBrief | null; /** Which plan it is, when it was made again */ round?: number; /** What is tapped, for a message typed under the card ("ok" starts the edit with it) */ tapped?: RefObject<object | null>; onStarted: () => void }) {
@@ -86,7 +87,7 @@ export function BriefCard({ chatId, brief, round, tapped, desk, onStarted }: { /
         <dl className="br-plan">{brief.says.filter(s => !music || s.label !== 'Music').map(s => <div key={s.label}><dt>{s.label}</dt><dd>{kept && now?.list && s.label === 'Length' ? `About ${secondsOf(more!.parts, kept)} seconds` : s.text}</dd></div>)}</dl>
       </section>}
       {now?.list && <PartsList parts={more!.parts} out={more!.out} kept={kept ?? more!.parts.map(p => p.id)} onKept={setKept} disabled={sending} />}
-      {withMusic(brief.questions.map(q => (
+      {withMusic(brief.questions.map(q => q.id === 'same' ? <SameShot key={q.id} q={q} chosen={choices[q.id]} onChoose={i => setChoices(v => ({ ...v, [q.id]: i }))} /> : (
         <fieldset key={q.id} className="br-q" data-brief-question={q.id}>
           <legend>{q.ask}</legend>
           {q.why && <p>{q.why}</p>}
