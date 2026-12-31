@@ -237,6 +237,8 @@ const quietTitle = (d, dur) => {
   }
   const k = el('div', 'body', d.kicker || ''); Object.assign(k.style, { fontSize: px(38), letterSpacing: '0.3em', textTransform: 'uppercase', textShadow: shade })
   const h = el('div', 'head', ''); Object.assign(h.style, { fontSize: px(place ? 176 : hand ? 150 : 158), lineHeight: '1.04', letterSpacing: hand ? '0' : '-0.015em', textTransform: 'none', textShadow: shade, maxWidth: px(940), color: hand ? 'var(--accent)' : 'var(--text)' })
+  // (quiet, and not thin: over a bright wall a hairline is gone)
+  if (SET && !place && !NON_LATIN.test(d.text || '')) { h.style.fontWeight = Math.max(560, cutOf('L').weight); h.style.textWrap = 'balance' }
   const plain = String(d.text || '').split(/\s+/).filter(Boolean), brk = place ? secondLine(plain) : -1
   const words = plain.map((w, i) => { if (i === brk) h.append(el('br')); const e = el('span', NON_LATIN.test(w) ? 'indic' : '', (i || d.own ? w : w.charAt(0).toUpperCase() + w.slice(1)) + ' '); Object.assign(e.style, { display: 'inline-block', whiteSpace: 'pre' }); h.append(e); return e })
   if (d.kicker) r.append(k)
@@ -245,7 +247,7 @@ const quietTitle = (d, dur) => {
   r.append(h); if (place) { h.style.position = 'relative'; k.style.position = 'relative' }
   // (friends' own hand: the name underlined as it is written, no ruled mark beside it)
   if (stroke) { mark.style.display = 'none'; stroke.innerHTML = '<svg viewBox="0 0 600 40" width="100%" height="100%" preserveAspectRatio="none"><path d="M6 26 C 120 6, 250 34, 380 18 S 560 14, 594 22" pathLength="1" fill="none" stroke="var(--accent)" stroke-width="9" stroke-linecap="round" stroke-dasharray="1"/></svg>'; Object.assign(stroke.style, { position: 'relative', width: px(560), height: px(36), rotate: '-3deg' }); r.append(stroke) }
-  if (place) { h.style.maxWidth = 'none'; h.style.textAlign = 'left'; h.style.webkitTextStroke = `${px(2.6)} currentColor`; h.style.paintOrder = 'stroke fill'; fit(h, 880) }
+  if (place) { h.style.maxWidth = 'none'; h.style.textAlign = 'left'; if (!SET) h.style.webkitTextStroke = `${px(2.6)} currentColor`; h.style.paintOrder = 'stroke fill'; fit(h, 880) }
   if (hand) h.style.rotate = '-3deg'
   return t => {
     const gone = 1 - prog(t, dur - (place ? 300 : 520), place ? 260 : 480)
@@ -274,9 +276,9 @@ T.reel_title = (d, dur) => {
   const words = String(d.text || '').split(/\s+/).filter(Boolean), brk = place ? secondLine(words) : -1, acc = Number.isInteger(d.accent) ? d.accent : -1, rows = []
   for (const [i, w] of words.entries()) { const last = rows.at(-1); if (last && !place && i !== acc && last.every(x => x[1] !== acc) && last.map(x => x[0]).join(' ').length + w.length < 17) last.push([w, i]); else if (last && place && i !== brk) last.push([w, i]); else rows.push([[w, i]]) }
   const es = rows.map(ws => {
-    const serif = !route && ws.length === 1 && ws[0][1] === acc && !NON_LATIN.test(ws[0][0]), size = place ? 132 : serif ? 210 : route ? 200 : 176
+    const serif = !SET && !route && ws.length === 1 && ws[0][1] === acc && !NON_LATIN.test(ws[0][0]), size = place ? 132 : serif ? 210 : route ? 200 : 176
     const [o, e] = line('head', ws.map(x => x[0]).join(' '), size, { textTransform: serif || d.own ? 'none' : 'uppercase', letterSpacing: serif ? '-0.02em' : '0.005em', ...(serif ? { fontFamily: "'NumSerif', serif", color: 'var(--accent)' } : {}) })
-    if (route && !place && ws.some(x => x[1] === acc)) e.style.color = 'var(--accent)'
+    if ((route || SET) && !place && ws.some(x => x[1] === acc)) e.style.color = 'var(--accent)'
     r.append(o); fit(e, place ? 800 : 940); return e
   })
   const way = place && wayTo(d), bar = place && !route; if (way) r.prepend(way)
@@ -779,8 +781,8 @@ function kitEnd(d, dur) {
   const left = tall - rows.length * 150 - (d.subtitle ? 110 : 0) - (rows.length ? 56 : 0)
   if (cut) { const e = el('div', 'head', ws.slice(0, cut).join(' ')); Object.assign(e.style, { color: 'inherit', textAlign: side, opacity: 0.78, maxWidth: px(headW), lineHeight: e.classList.contains('indic') ? '1.4' : '1.1', ...(way === 'two_tone' ? {} : { fontFamily: "'Body', 'IndicB'" }) }); kitFit(e, way === 'two_tone' ? 200 : few ? 170 : 124, 56, headW, left * 0.34); const w = el('div'); w.append(e); col.append(w); parts.push(w) }
   const m = el('div', 'head', ws.slice(cut).join(' ')); Object.assign(m.style, { color: 'inherit', textAlign: side, maxWidth: px(headW), textWrap: 'balance', lineHeight: m.classList.contains('indic') ? '1.36' : '1.04' })
-  if (way === 'duo' && cut) Object.assign(m.style, { fontFamily: "'TyS', 'TySi', serif", fontWeight: 400, letterSpacing: '0', textTransform: 'none' })
-  kitFit(m, m.classList.contains('indic') ? 240 : few ? 380 : 300, 64, headW, left * (cut ? 0.62 : 0.94)); const mw = el('div'); mw.append(m); col.append(mw); parts.push(mw)
+  if (way === 'duo' && cut) Object.assign(m.style, { ...(SET ? duoCut() : { fontFamily: "'TyS', 'TySi', serif", fontWeight: 400 }), letterSpacing: '0', textTransform: 'none' })
+  kitFit(m, m.classList.contains('indic') ? 240 : SET && ws.length > 3 ? 250 : few ? 380 : 300, 64, headW, left * (cut ? 0.62 : 0.94)); const mw = el('div'); mw.append(m); col.append(mw); parts.push(mw)
   rows.forEach((x, i) => {
     const b = el('div'), n = el('div', 'body', whole(x))
     Object.assign(b.style, { minHeight: px(132), marginTop: px(i ? 18 : 56), padding: `${px(20)} ${px(48)} ${px(20)} ${px(40)}`, borderRadius: px(66), display: 'flex', alignItems: 'center', gap: px(26), maxWidth: px(inW), ...(i ? { border: `${px(3)} solid ${rgba(on, 0.4)}`, color: on } : look.accent_edge ? { background: pal.accent, color: onAccentFor(pal.accent) } : room ? { background: pill, color: onAccentFor(pill) } : { background: on, color: tone }) })
@@ -874,11 +876,11 @@ function kitNumber(d, dur) {
     shade = (d.num || {}).mixed ? haloOf(ink) : lit ? 'none' : `0 ${px(6)} ${px(30)} rgba(0,0,0,0.45), 0 0 ${px(8)} rgba(0,0,0,0.3)`
   }
   const upper = look.caption_upper || (VOICE.upper && !n.label.match(/\p{Ll}/u)), side = pl ? (pl.ax === 'right' ? 'right' : pl.ax === 'left' ? 'left' : 'center') : 'center'
-  const say = (txt, colour, heavy) => { const e = el('div', null, txt), ind = e.classList.contains('indic'); Object.assign(e.style, { fontFamily: "'TyH', 'TyHi', 'IndicH', sans-serif", fontWeight: ind ? 800 : heavy ? VOICE.H[1] : Math.min(VOICE.H[1], 700), color: colour, textShadow: shade, textTransform: look.caption_upper && !ind ? 'uppercase' : 'none', lineHeight: ind ? '1.34' : '1.08', overflowWrap: 'normal' }); return e }
+  const say = (txt, colour, heavy) => { const e = el('div', null, txt), ind = e.classList.contains('indic'); Object.assign(e.style, { fontFamily: "'TyH', 'TyHi', 'IndicH', sans-serif", fontWeight: ind ? (SET ? indicCut(scriptIn(txt), 'H').weight : 800) : heavy ? VOICE.H[1] : Math.min(VOICE.H[1], 700), ...(SET && !ind && SET.H.stretch ? { fontStretch: `${SET.H.stretch}%` } : {}), color: colour, textShadow: shade, textTransform: look.caption_upper && !ind ? 'uppercase' : 'none', lineHeight: ind ? '1.34' : '1.08', overflowWrap: 'normal' }); return e }
   // the numeral with its signs, on one line
   const line = el('div'), num = say(`${n.pre}${n.say(n.v)}${n.sign}`, ink, true), scale = n.scale ? say(n.scale, ink, true) : null
   Object.assign(line.style, { position: 'relative', display: 'flex', alignItems: 'baseline', gap: '0.12em', whiteSpace: 'nowrap', flex: 'none', width: 'max-content' })
-  Object.assign(num.style, { lineHeight: NON_LATIN.test(n.pre + n.sign) ? '1.1' : '0.98', letterSpacing: '-0.02em', fontVariantNumeric: 'tabular-nums', textTransform: 'none' }); num.classList.remove('indic')
+  Object.assign(num.style, { lineHeight: NON_LATIN.test(n.pre + n.sign) ? '1.1' : '0.98', letterSpacing: '-0.02em', fontVariantNumeric: SET ? 'lining-nums tabular-nums' : 'tabular-nums', textTransform: 'none' }); num.classList.remove('indic')
   line.append(num); if (scale) { Object.assign(scale.style, { fontSize: '0.42em', lineHeight: '1.1' }); line.append(scale) }
   if (way === 'plain' || way === 'bar') { num.style.color = acc; if (scale) scale.style.color = acc }
   const unit = n.unit ? say(n.unit, ink, true) : null, label = n.label ? say(n.label, ink, false) : null
@@ -912,7 +914,7 @@ function kitNumber(d, dur) {
     if (beside) words.append(bar); else box.insertBefore(bar, box.children[1] || null)
   } else if (way === 'fill') {
     // (as much of the numeral's own height in the accent as was said: 40 % is filled to 40 %)
-    plate = el('div', null, num.textContent); plate.dataset.deco = '1'; Object.assign(plate.style, { position: 'absolute', left: '0', top: '0', fontFamily: num.style.fontFamily, fontWeight: num.style.fontWeight, lineHeight: num.style.lineHeight, letterSpacing: '-0.02em', fontVariantNumeric: 'tabular-nums', color: acc }); line.append(plate)
+    plate = el('div', null, num.textContent); plate.dataset.deco = '1'; Object.assign(plate.style, { position: 'absolute', left: '0', top: '0', fontFamily: num.style.fontFamily, fontWeight: num.style.fontWeight, lineHeight: num.style.lineHeight, letterSpacing: '-0.02em', fontVariantNumeric: SET ? 'lining-nums tabular-nums' : 'tabular-nums', color: acc }); line.append(plate)
   }
   // its place
   Object.assign(r.style, { display: 'flex', flexDirection: 'column', alignItems: al, justifyContent: 'center', padding: '0' })
@@ -1293,7 +1295,7 @@ T.sticker = (d, dur) => {
   // (kind "tag": a small flat label — the reference reels' "prompt 01" sticky note: the bright accent, dark small type in
   // the look's small font, no tilt, no border)
   if (d.kind === 'tag') Object.assign(s.style, { fontSize: px(50), padding: `${px(10)} ${px(22)}`, borderRadius: px(4), border: 'none', boxShadow: 'none',
-    background: (look.palette && look.palette.accent_on_video) || 'var(--accent)', color: '#111114', fontFamily: "'TyS', 'Body', sans-serif", textTransform: 'none', letterSpacing: '0.02em' })
+    background: (look.palette && look.palette.accent_on_video) || 'var(--accent)', color: '#111114', fontFamily: SET ? "'Body', 'IndicB', sans-serif" : "'TyS', 'Body', sans-serif", textTransform: 'none', letterSpacing: '0.02em' })
   fit(s, 940)
   if (kick) { const w = el('div'); Object.assign(w.style, { display: 'flex', flexDirection: 'column', alignItems: 'inherit' }); w.append(kick, s); r.append(w) } else r.append(s)
   const tilt = d.kind === 'tag' ? 0 : d.side === 'left' ? -5 : d.side === 'center' ? -3 : 5
@@ -2164,6 +2166,42 @@ function indicFace(role, s, voice) {
   if (!role && SERIF_HEAD.test(look.head_font || '')) return s === 'Devanagari' && /Bold/.test(look.head_font) ? 'type/RozhaOne-Regular' : INDIC_SERIF[s]
   return (INDIC_MOOD[voice] || INDIC_MOOD.editorial).H[s] || TYPE_INDIC.H[s]
 }
+// ── the font book's own set (look.type_set, lib/fontBook.ts): every role of the page from two families, chosen for this video. Without one (an edit
+// from before it, a font they named, their reel's own fonts) the voices above are drawn as they always were. A font chosen since takes its place
+let SET = null, SPECIAL = false
+const setOf = () => { const t = look.type_set; return t && t.H && !(look.web_fonts || {}).head && t.of === look.head_font ? t : null }
+/** Of a role: its file, weight and width. H headings and strong lines, K the word that counts, T plain captions, L the quiet words, S an italic or else the quiet ones, C narrow */
+const cutOf = role => { const t = SET, quiet = c => ({ ...c, weight: c.quiet || Math.min(c.weight, 600) }); return ({ H: t.H, K: t.K, T: t.T, L: quiet(t.H), S: t.mark === 'italic' && t.I ? t.I : quiet(t.H), P: t.B, C: t.C, X: t.special ? { file: t.special.file, weight: 400 } : t.H })[role] }
+const indicCut = (s, role) => { const c = role === 'X' && SET.special && (SET.special.partner || {})[s] || SET.indic[s]; return ['L', 'S', 'P'].includes(role) && c.quiet ? { ...c, weight: c.quiet } : c }
+const varies = c => /-VF$/.test(c.file) ? 'font-weight: 100 900; font-stretch: 62% 125%;' : ''
+function setFaces(fontDir) {
+  const out = [], one = (fam, c) => `@font-face { font-family: '${fam}'; src: url('${fontUrl(fontDir, c.file)}'); ${varies(c)} }`
+  const wide = c => c.stretch ? ` font-stretch: ${c.stretch}%;` : '', rs = SET.rupee || {}
+  const rupee = (fam, file) => out.push(indicFile(fontDir, fam, file || 'Inter-Bold', null, 'U+20B9', WHOLE))
+  for (const role of ['H', 'K', 'T', 'L', 'S', 'P', 'C', 'X']) {
+    out.push(one(`Ty${role}`, cutOf(role)))
+    for (const [s, rg] of SCRIPTS) out.push(indicFile(fontDir, `Ty${role}i`, indicCut(s, role).file, s, rg + ', U+200C-200D, U+25CC, U+0964-0965', WHOLE))
+    rupee(`Ty${role}i`, role === 'T' ? rs.T : role === 'P' ? rs.B : role === 'X' ? (SET.special || {}).rupee : rs.H)
+  }
+  out.push(one('Head', SET.H), one('Body', SET.B), one('NumSerif', SET.K), one('Paper', { file: 'Merriweather-Bold' }))
+  for (const [fam, role] of [['IndicH', 'H'], ['IndicB', 'P']]) { for (const [s, rg] of SCRIPTS) out.push(indicFile(fontDir, fam, indicCut(s, role).file, s, rg + ', U+200C-200D, U+25CC, U+0964-0965', WHOLE)); rupee(fam, fam === 'IndicH' ? rs.H : rs.B) }
+  // (figures that stand on the line, whatever the face does by itself: "₹1,50,000" sank in Playfair. A thick face is never thickened again)
+  out.push(`#stage { font-synthesis: none; font-variant-numeric: lining-nums; } #stage .head { font-weight: ${SET.H.weight};${wide(SET.H)} } #stage .body { font-weight: ${SET.B.weight};${wide(SET.B)} }`)
+  // (each script's own weight and width: the page says which scripts it has)
+  const [mine] = SCRIPTS.map(([s]) => s).filter(s => PAGE_SCRIPT === s)
+  if (mine) { const c = indicCut(mine, 'H'), b = indicCut(mine, 'P'); out.push(`#stage .head.indic, #stage .head .indic { font-weight: ${c.weight}; font-stretch: ${c.stretch || 100}%; } #stage .body.indic, #stage .body .indic { font-weight: ${Math.max(600, b.weight)}; }`) }
+  return out.join('\n')
+}
+let PAGE_SCRIPT = ''
+const scriptIn = t => { const c = (String(t).match(/[\u0900-\u097F\u0980-\u09FF\u0B80-\u0D7F]/) || [''])[0].codePointAt(0) || 0; return c < 0x900 ? '' : c < 0x980 ? 'Devanagari' : c < 0xA00 ? 'Bengali' : c < 0xC00 ? 'Tamil' : c < 0xC80 ? 'Telugu' : c < 0xD00 ? 'Kannada' : 'Malayalam' }
+/** The word that counts, set off in this video's own way (type_set.mark). None of them needs a second family */
+function setOff(e, on, acc, ink) {
+  if (!SET || !on) return e
+  const way = SET.mark
+  if (way === 'underline') { e.style.color = ink; Object.assign(e.style, { backgroundImage: `linear-gradient(${acc}, ${acc})`, backgroundRepeat: 'no-repeat', backgroundSize: '100% 0.09em', backgroundPosition: '0 100%', paddingBottom: e.classList.contains('indic') ? '0.16em' : '0.06em' })   // (clear of the letters under an Indian line)
+  }
+  return e
+}
 let VOICE = TYPE_VOICES.editorial, afterFonts = []
 // a font file: on disk (the renderer here and on Modal) or on the website (the editor's live preview: an https folder)
 const fontUrl = (dir, file) => /^https?:/.test(dir || '') ? `${dir}/${file}.ttf` : `file:///${String(dir).replace(/\\/g, '/').replace(/^\//, '')}/${file}.ttf`
@@ -2203,6 +2241,7 @@ async function indicReady(doc, all) {
 }
 
 function typeFaces(fontDir, voiceName) {
+  if (SET) { VOICE = { H: [SET.H.file, SET.H.weight], S: SET.S, P: SET.B.file, C: SET.C.file, upper: !!SET.upper }; return setFaces(fontDir) }
   // ('web': the creator's reference reel's own fonts, fetched from Google Fonts — pro_edit.ts webFonts)
   const wf = look.web_fonts || {}
   VOICE = voiceName === 'web' && wf.head ? { H: [wf.head.url, 400], S: (wf.small || wf.body || wf.head).url, P: (wf.body || wf.head).url, C: wf.head.url, upper: false }
@@ -2267,8 +2306,29 @@ function readsOn(c, ground, least) {
 }
 // one caption word: bold sans with a soft shadow; the emphasis (hero) word in the voice's italic serif, a little bigger,
 // in the accent — the emphasis changes FONT, not only colour (the user's reference reels, spec 006b)
+/** The same with the font book: the words in one face, the one that counts by its weight, colour, size, a line, a swipe or the family's own italic */
+function setWord(w, size, ink, acc, accOn, plated) {
+  const ind = NON_LATIN.test(w.text), solid = !!(WORN && WORN.solid), on = !!w.hero && accOn, own = SET.indic[scriptIn(w.text)] || {}
+  let way = on ? SET.mark : ''
+  if (way === 'italic' && (solid || ind || !SET.I)) way = 'colour'
+  if (way === 'weight' && ind && !own.quiet) way = 'colour'
+  const quiet = SET.mark === 'weight' && !w.hero && !solid && SET.T.quiet && (!ind || own.quiet)
+  const e = tyWord(w.text, way === 'italic' ? 'S' : way === 'weight' && SET.T.file === SET.H.file ? 'K' : 'T', Math.round(size * ({ size: 1.42, italic: 1.14, weight: 1.12, colour: 1.06 }[way] || 1)), way === 'weight' || way === 'underline' ? ink : on ? acc : ink)
+  Object.assign(e.style, { textTransform: 'none', letterSpacing: '0' })
+  if ((look.caption_upper || WORN && WORN.case === 'upper' || SET.upper && SET.T.file === SET.H.file) && !ind) e.style.textTransform = 'uppercase'
+  // (never thinner than reads over moving footage)
+  if (quiet) e.style.fontWeight = Math.max(560, ind ? own.quiet : SET.T.quiet)
+  if (way === 'weight' && ind) e.style.fontWeight = 800
+  e.style.textShadow = plated ? 'none' : `0 ${px(3)} ${px(14)} rgba(0,0,0,0.8), 0 0 ${px(3)} rgba(0,0,0,0.55)`
+  if (WORN && WORN.halo) e.style.textShadow = haloOf(ink)
+  if (way === 'underline') setOff(e, true, acc, ink)
+  e.dataset.base = e.style.color
+  if (way === 'marker') { const on = onAccentFor(acc); e.dataset.base = on; Object.assign(e.style, { color: on, background: acc, textShadow: 'none', padding: `0 ${px(16)}`, borderRadius: px(8), boxDecorationBreak: 'clone' }) }
+  return e
+}
 function capWord(w, size, ink, acc, accOn, plated) {
   // (hero_solid: the word that matters in the same heavy face and in the accent: a thin italic in Telugu or Hindi is lost over moving footage)
+  if (SET) return setWord(w, size, ink, acc, accOn, plated)
   const way = w.hero && accOn && look.kit ? look.kit.hero : '', swipe = way === 'marker'
   const solid = !!(WORN && WORN.solid)
   const mark = !!w.hero && (swipe || solid || way === 'colour' || ((!!look.hero_solid || !!look.kit || (look.indic === 'mood' && !plated)) && NON_LATIN.test(w.text))), hero = !!w.hero && !mark && VOICE.S && VOICE.S !== VOICE.H[0]
@@ -2289,7 +2349,8 @@ let CASE = null
 const aloneWord = t => CASE === 'said' && /^[a-z]+(?:-[a-z]+)*$/.test(t) ? t[0].toUpperCase() + t.slice(1) : t
 function tyWord(text, role, size, colour) {
   const e = el('span', 'tyw', text)
-  const ind = e.classList.contains('indic')
+  const ind = e.classList.contains('indic'), sp = SPECIAL && SET && SET.special && role === 'H' && (!ind || (SET.special.partner || {})[scriptIn(text)])
+  if (sp) role = 'X'
   Object.assign(e.style, { display: 'inline-block', whiteSpace: 'nowrap', color: colour, fontFamily: `'Ty${role}', 'Ty${role}i', sans-serif`,
     fontSize: px(size * (ind ? (role === 'P' || role === 'S' ? 0.9 : 0.84) : 1)), lineHeight: ind ? '1.32' : role === 'H' || role === 'C' ? '0.94' : '1.08',
     textShadow: role === 'S' || role === 'P' ? `0 ${px(3)} ${px(16)} rgba(0,0,0,0.7), 0 0 ${px(40)} rgba(0,0,0,0.35)` : `0 ${px(6)} ${px(30)} rgba(0,0,0,0.5), 0 0 ${px(60)} rgba(0,0,0,0.35)`, willChange: 'transform, opacity, filter' })
@@ -2299,6 +2360,13 @@ function tyWord(text, role, size, colour) {
   if (role === 'C' && !ind) e.style.letterSpacing = '0.005em'
   if (!ind && CASE) e.style.textTransform = CASE === 'upper' ? 'uppercase' : 'none'
   if (!ind && look.caption_upper) e.style.textTransform = 'uppercase'   // (asked for: every line, whatever its way)
+  if (SET) {
+    const c = ind ? indicCut(scriptIn(text), role) : cutOf(role)
+    e.style.fontWeight = ind ? Math.max(role === 'K' ? 800 : 0, c.weight) : c.weight; e.style.fontStretch = `${c.stretch || 100}%`
+    if (!ind && role === 'X') e.style.textTransform = SET.special.upper ? 'uppercase' : 'none'
+    else if (!ind && VOICE.upper && !(CASE === 'said')) e.style.textTransform = 'uppercase'
+    if (role !== 'X' && ['H', 'K', 'T'].includes(role) && !ind) e.style.letterSpacing = '-0.012em'
+  }
   return e
 }
 // a word coming in: small words rise out of a blur, a hero word lands from a little bigger, sharpening
@@ -2451,6 +2519,7 @@ T.type = (d, dur) => {
     if (!ws.length) continue
     if (layer === 'behind' && style !== 'behind' && style !== 'ghost') continue
     const heroes = ws.filter(w => w.hero)
+    SPECIAL = !!ph.special
     WORN = dress && !['behind', 'ghost', 'headline'].includes(style) && ph.style !== 'ghost' ? { ...dress, halo } : null
     const outer = el('div'); Object.assign(outer.style, { position: 'absolute', left: 0, top: 0, transformOrigin: '50% 50%' })
     const blk = el('div'); outer.append(blk); r.append(outer)
@@ -2579,6 +2648,8 @@ T.type = (d, dur) => {
       Object.assign(blk.style, { display: 'flex', flexWrap: 'wrap', justifyContent: left ? 'flex-start' : 'center', alignItems: 'baseline', columnGap: px(style === 'marker' ? 10 : 22), rowGap: px(style === 'marker' ? 10 : 4), width: px(fw(920)) })
       ws.forEach((w, i) => {
         const on = w.hero && accOn, block = style === 'slam' && on && (!WORN || (look.kit || {}).hero === 'marker'), e = tyWord(w.text, 'H', Math.round(big * (w.hero && style !== 'marker' ? 1.3 : 1)), block ? onAccentFor(acc) : on && style !== 'marker' ? acc : ink)
+        if (!block && style !== 'marker') setOff(e, on, acc, ink)
+        if (SET && SET.mark === 'weight' && !w.hero && !SPECIAL && !(e.classList.contains('indic') && !(SET.indic[scriptIn(w.text)] || {}).quiet)) e.style.fontWeight = Math.max(560, e.classList.contains('indic') ? SET.indic[scriptIn(w.text)].quiet : cutOf('L').weight)
         if ((style === 'sentence' || style === 'marker') && !(WORN && WORN.case === 'upper') && !look.caption_upper) e.style.textTransform = 'none'
         if (block) Object.assign(e.style, { background: acc, textShadow: 'none', padding: `0 ${px(22)}`, borderRadius: px(10) })
         if (style === 'marker') Object.assign(e.style, { padding: `0 ${px(12)}`, borderRadius: px(10) })
@@ -2891,13 +2962,14 @@ function applyLook(lk, fontDir) {
   const moody = look.indic === 'mood', voice = ((scene || {}).data || {}).voice || look.type_voice
   // (every file of a family says the same: indicFile)
   const cards = (fam, file, s, range) => indicFile(fontDir, fam, file, s, range, moody && fam === 'IndicH' ? WHOLE : '')
+  SET = setOf(); SPECIAL = false; PAGE_SCRIPT = SET ? scriptIn(JSON.stringify((scene || {}).data || {}).replace(/\\u([0-9a-f]{4})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))) : ''
   document.getElementById('fonts').textContent = [face('Head', head), face('Body', body), face('Mono', 'SpaceMono-Bold'), face('Hand', 'GochiHand-Regular'),
     face('NumSerif', 'DMSerifDisplay-Italic'), face('Paper', 'InstrumentSerif-Regular'),
     ...SCRIPTS.map(([s, rg]) => cards('IndicH', moody ? indicFace('', s, voice) : `NotoSans${s}-ExtraBold`, s, rg + ', U+200C-200D, U+25CC')),
     ...SCRIPTS.map(([s, rg]) => cards('IndicB', `NotoSans${s}-Bold`, s, rg + ', U+200C-200D, U+25CC')),
     // (a thick face is drawn as it is, never thickened again; half our Latin faces have no rupee sign: one that has)
-    moody ? `#stage { font-synthesis: none } .head.indic, .head .indic { font-weight: ${SERIF_HEAD.test(look.head_font || '') && /Bold/.test(look.head_font) ? 820 : SERIF_HEAD.test(look.head_font || '') ? 500 : 760} }` : '',
-    ...(moody ? ['IndicH', 'IndicB'].map(f => cards(f, 'Inter-Bold', null, 'U+20B9')) : []),
+    moody && !SET ? `#stage { font-synthesis: none } .head.indic, .head .indic { font-weight: ${SERIF_HEAD.test(look.head_font || '') && /Bold/.test(look.head_font) ? 820 : SERIF_HEAD.test(look.head_font || '') ? 500 : 760} }` : '',
+    ...(moody && !SET ? ['IndicH', 'IndicB'].map(f => cards(f, 'Inter-Bold', null, 'U+20B9')) : []),
     typeFaces(fontDir, voice),
     metalStyle(pal),
     // (a card has its own colours: a white card on a dark page, over a dark shirt)
@@ -2944,6 +3016,8 @@ const KIT_PAGES = {
   studio: b => `linear-gradient(to bottom, rgba(255,255,255,0.5) 0%, transparent 45%, rgba(40,40,46,0.07) 78%, rgba(40,40,46,0.12) 100%), ${b}`,
   night:  b => `radial-gradient(ellipse 100% 70% at 50% 30%, rgba(255,255,255,0.05), transparent 70%), ${b}`,
 }
+/** The line that speaks, of a heading in two: the italic where that is this video's way, else the heading's own face, heavier */
+const duoCut = ind => SET.mark === 'italic' && SET.I && !ind ? { fontFamily: "'TyS', 'TySi', serif", fontWeight: SET.I.weight } : { fontFamily: "'TyK', 'TyKi', sans-serif", ...(ind ? {} : { fontWeight: SET.K.weight, fontStretch: `${SET.K.stretch || 100}%` }) }
 /** The scene's own heading set as the mix has it: which words are quiet, which one speaks */
 function kitHeading(r, d, tpl) {
   const way = (look.kit || {}).heading, said = String(d.title || d.heading || (['endcard', 'title'].includes(tpl) ? d.text : '') || '').trim(), ws = said.split(/\s+/)
@@ -2957,8 +3031,10 @@ function kitHeading(r, d, tpl) {
   // (a card over the speaker keeps its one line: its size is the layout brain's)
   if (!own) for (const e of [a, b]) e.style.display = 'block'
   if (way === 'duo') {
-    Object.assign(a.style, { fontFamily: "'Body', 'IndicB'", fontSize: '0.74em', lineHeight: '1.15' })
-    Object.assign(b.style, { fontFamily: "'TyS', 'TySi', serif", fontWeight: 400, color: 'var(--accent)', fontSize: own ? '1.12em' : ind ? '1.15em' : '1.34em', lineHeight: ind ? '1.35' : '1.04', letterSpacing: '0', textTransform: 'none' })
+    Object.assign(a.style, { fontFamily: "'Body', 'IndicB'", fontSize: '0.74em', lineHeight: '1.15', ...(SET && !ind ? { fontWeight: SET.B.weight, fontStretch: '100%' } : {}) })
+    Object.assign(b.style, { ...(SET ? duoCut(ind) : { fontFamily: "'TyS', 'TySi', serif", fontWeight: 400 }), color: 'var(--accent)', fontSize: own ? '1.12em' : ind ? '1.15em' : SET && SET.mark !== 'italic' ? '1.16em' : '1.34em', lineHeight: ind ? '1.35' : '1.04', letterSpacing: '0', textTransform: 'none' })
+    // (two or three words that nearly fit stay on one line: "of / roommates" was left hanging)
+    if (SET && !own) afterFonts.push(() => { b.style.whiteSpace = 'nowrap'; const room = h.clientWidth, w = b.scrollWidth, was = b.style.fontSize; if (w > room + 1) { if (room / w >= 0.72) b.style.fontSize = `${parseFloat(was) * room / w * 0.99}em`; else { b.style.whiteSpace = ''; b.style.textWrap = 'balance' } } })
   } else Object.assign(a.style, { fontFamily: "'Body', 'IndicB'", fontWeight: 400, color: 'var(--mute)', fontSize: own ? '0.8em' : '0.56em', lineHeight: '1.3' })
 }
 
@@ -3081,11 +3157,11 @@ function waves(t, tex) {
 
 // (a thin elegant serif is for large words: under 72 px as seen its hairlines are gone on a phone, so a small one is in the strong plain face)
 const THIN_FACE = /InstrumentSerif|Playfair\w*-Regular|CormorantG?|DMSerif/i
-function sturdy(r) {
+function sturdy(r, least = 72) {
   for (const e of r.querySelectorAll('.head')) {
     if (e.classList.contains('indic') || e.closest('[data-deco]') || !/[A-Za-z]/.test(e.textContent)) continue
     let zoom = 1; for (let p = e; p && p !== r; p = p.parentElement) zoom *= parseFloat(p.style.zoom) || 1
-    const fs = parseFloat(getComputedStyle(e).fontSize); if (fs * zoom / U >= 72) continue
+    const fs = parseFloat(getComputedStyle(e).fontSize); if (fs * zoom / U >= least) continue
     const high = e.offsetHeight, wide = e.clientWidth
     Object.assign(e.style, { fontFamily: "'Body', 'IndicB'", fontWeight: 700, letterSpacing: '0' })
     for (let f = fs; f > fs * 0.7 && (e.offsetHeight > high * 1.15 || e.scrollWidth > Math.max(wide, e.clientWidth) + 1); f *= 0.96) e.style.fontSize = `${f}px`
@@ -3185,7 +3261,7 @@ window.setup = (sc, w, h, fontDir) => {
         if (g > 1.12 && !(sc.data || {}).named) { const f = Math.min((sc.data || {}).fit ? 2.2 : 1.7, g); for (const c of r.children) c.style.zoom = f }
       }
     }
-    if ((sc.data || {}).fit && look.kit && THIN_FACE.test(look.head_font || '')) sturdy(r)
+    if ((sc.data || {}).fit && look.kit && (SET ? SET.least_px > 44 : THIN_FACE.test(look.head_font || ''))) sturdy(r, SET ? SET.least_px : 72)
     // the creator's own changes, piece by piece (the editor's Graphic panel): after the template's fitting, so they win
     applyEdits((sc.data || {})._edits)
     metalWords()
