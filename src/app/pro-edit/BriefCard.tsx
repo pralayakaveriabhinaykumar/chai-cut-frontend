@@ -2,6 +2,7 @@
 
 // What the worker saw in the clips, the edit it would make, and at most three questions. The edit starts with the button:
 // as proposed, or with what was tapped. The defaults are already in the proposal, so nothing has to be answered.
+import { asksNow } from './whoPick'
 import { useEffect, useState, type ReactElement, type RefObject } from 'react'
 import { HighlightQuestion } from './HighlightQuestion'
 import { CannotList, PartsList, holdsNow, secondsOf } from './PlanMore'
@@ -24,7 +25,9 @@ export function BriefCard({ chatId, brief, round, tapped, desk, onStarted }: { /
 
   // (their own song is in: none of ours is chosen, whatever was tapped before)
   const music = desk && brief?.music, picked = music?.song ? Object.fromEntries(Object.entries(choices).filter(([q]) => q !== 'song')) : choices
-  const body = { ...(round ? { round } : {}), choices: picked, ...(lit ? { highlight: lit } : {}), names, fixes: Object.entries(fixes).map(([shot, value]) => ({ shot, value, field: brief?.seen.find(s => s.shot === shot)?.doubt?.field })), ...(kept && now?.list ? { parts: kept } : {}) }
+  // (a question that is not on the card now is not answered)
+  const shown = (brief?.questions ?? []).filter(q => asksNow(q, brief!.questions, choices)), sent = Object.fromEntries(Object.entries(picked).filter(([id]) => shown.some(q => q.id === id)))
+  const body = { ...(round ? { round } : {}), choices: sent, ...(lit ? { highlight: lit } : {}), names, fixes: Object.entries(fixes).map(([shot, value]) => ({ shot, value, field: brief?.seen.find(s => s.shot === shot)?.doubt?.field })), ...(kept && now?.list ? { parts: kept } : {}) }
   useEffect(() => { if (!tapped) return; tapped.current = body; return () => { tapped.current = null } })
   // (what was said of their song is over once it is in, or off)
   useEffect(() => { setError(null) }, [desk?.song?.phase])
@@ -106,7 +109,7 @@ export function BriefCard({ chatId, brief, round, tapped, desk, onStarted }: { /
         <dl className="br-plan">{brief.says.filter(s => !music || s.label !== 'Music').map(s => <div key={s.label}><dt>{s.label}</dt><dd>{kept && now?.list && s.label === 'Length' ? `About ${secondsOf(more!.parts, kept)} seconds` : s.text}</dd></div>)}</dl>
       </section>}
       {now?.list && <PartsList parts={more!.parts} out={more!.out} kept={kept ?? more!.parts.map(p => p.id)} onKept={setKept} disabled={sending} />}
-      {withMusic(brief.questions.map(q => q.id === 'same' ? <SameShot key={q.id} q={q} chosen={[choices[q.id]].flat()[0]} onChoose={i => setChoices(v => ({ ...v, [q.id]: i }))} /> : q.id === 'highlight' ? <HighlightQuestion key={q.id} q={q} picked={lit ?? q.picked ?? []} onPicked={setLit} disabled={sending} /> : q.choices.some(c => c.person) ? (
+      {withMusic(shown.map(q => q.id === 'same' ? <SameShot key={q.id} q={q} chosen={[choices[q.id]].flat()[0]} onChoose={i => setChoices(v => ({ ...v, [q.id]: i }))} /> : q.id === 'highlight' ? <HighlightQuestion key={q.id} q={q} picked={lit ?? q.picked ?? []} onPicked={setLit} disabled={sending} /> : q.choices.some(c => c.person) ? (
         <WhoQuestion key={q.id} q={q} value={choices[q.id]} names={names} onName={(p, name) => setNames(v => ({ ...v, [p]: name }))} remembered={brief.remembered} disabled={sending}
           onValue={on => setChoices(({ [q.id]: _, ...v }) => on === undefined ? v : { ...v, [q.id]: on })} />
       ) : (
@@ -120,7 +123,7 @@ export function BriefCard({ chatId, brief, round, tapped, desk, onStarted }: { /
                 <div key={i} className={`br-choice${on ? ' br-choice--on' : ''}`}>
                   <label>
                     <input type="radio" name={q.id} checked={on} onClick={() => setChoices(v => ({ ...v, [q.id]: i }))} onChange={() => setChoices(v => ({ ...v, [q.id]: i }))} />
-                    <span>{c.say}{i === q.guess && !q.must && <em>my pick</em>}{c.does && <small>{c.does}</small>}</span>
+                    <span>{c.say}{i === q.guess && !q.must && <em>{q.said ? 'as you said' : 'my pick'}</em>}{c.does && <small>{c.does}</small>}</span>
                   </label>
                   {c.song_url && <audio controls preload="none" src={c.song_url} aria-label={`Listen to ${c.say}`} onPlay={e => { document.querySelectorAll('.br audio').forEach(a => { if (a !== e.currentTarget) (a as HTMLAudioElement).pause() }) }} />}
                 </div>

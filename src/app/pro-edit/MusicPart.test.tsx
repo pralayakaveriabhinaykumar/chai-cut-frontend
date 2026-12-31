@@ -41,3 +41,8 @@ test('going up, not added, and the wait before the edit can start', () => {
   assert.match(draw({ ...brief, music }, bad), /role="alert">This file is not a song/); assert.match(words(draw({ ...brief, music }, bad)), /Choose another file/)
   assert.deepEqual([songWaits(null), /uploading/.test(songWaits(up)!), /not added/.test(songWaits(bad)!)], [null, true, true])
 })
+test('"How much should it focus on them?" is on the card while somebody is chosen, and says when the answer is their own', () => {
+  const who = (guess: number) => ({ id: 'main', ask: 'Who?', why: '', guess, choices: [{ ...choice('A'), person: 'p1' }, choice('Nobody')] }), share = { id: 'share', ask: 'How much should it focus on them?', why: '', guess: 1, needs: 'main', said: true as const, choices: [choice('Mostly them'), choice('Them and the event'), choice('Only them')] }
+  const card = (guess: number) => words(draw({ ...brief, questions: [who(guess), share] }))
+  assert.match(card(0), /How much should it focus on them\?.*Them and the event as you said/); assert.doesNotMatch(card(1), /How much should it focus/)
+})
