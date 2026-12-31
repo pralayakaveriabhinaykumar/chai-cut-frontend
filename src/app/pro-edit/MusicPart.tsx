@@ -5,10 +5,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { SongState, SongUpload } from '@/modules/upload/songUpload'
 import type { PlanMusic, SongFit } from '@/server/services/planMusic'
+import { VideoAsSong, reelToPlan } from './AddReel'
 import { SongPicker } from './SongPicker'
 
 /** The song of the page (useSong), shared by the message box and the card */
-export interface SongDesk { song: SongState; upload: SongUpload; /** The plan is read again */ onChanged: () => Promise<unknown> | void }
+export interface SongDesk { song: SongState; upload: SongUpload; /** The plan is read again */ onChanged: () => Promise<unknown> | void; /** There is no reel to copy yet: of a video chosen as the song it is asked whether it is one (REF_FOLLOW) */ asksReel?: boolean }
 
 /** Why the edit cannot start this moment. Null: it can */
 export const songWaits = (s: SongState): string | null => !s ? null : s.phase === 'failed' ? 'Your song was not added. Try it again, or remove it.' : s.phase === 'uploading' ? 'Your song is still uploading. Wait a moment, then start.' : 'Your song is not in the plan yet. Wait a moment, try it again, or remove it.'
@@ -72,12 +73,23 @@ export function MusicPart({ chatId, round, music, desk, reel, reels, sound, libr
   // (the button they pressed is gone: on to the one in its place)
   useEffect(() => { if (gone.current && !busy && !music.song) { gone.current = false; box.current?.querySelector<HTMLElement>('.pe-song-add')?.focus() } })
 
+  const [film, setFilm] = useState<File | null>(null), [pct, setPct] = useState<number | null>(null), going = useRef<AbortController | null>(null)
+  useEffect(() => () => going.current?.abort(), [])
+  async function copy(file: File) {
+    const me = going.current = new AbortController()
+    setBusy(true); setError(null); setPct(0); setFilm(null)
+    const bad = await reelToPlan(chatId, round, file, true, setPct, me.signal, () => { void onChanged() })
+    if (me.signal.aborted) return
+    setError(bad); setPct(null); setBusy(false)
+  }
   const locked = busy || !!disabled, pending = !!song
   return (
     <section ref={box} className="mu" aria-label="Music" data-plan-music>
       <h2>Music</h2>
       {!has && !pending && reel}
-      <SongPicker song={song} upload={upload} locked={locked} opener={open} note={has && !song ? null : FIRST[music.plays]} inPlan
+      {film && <VideoAsSong name={film.name} locked={locked} onCancel={() => setFilm(null)} onSong={() => { void upload.pick(film); setFilm(null) }} onCopy={() => void copy(film)} />}
+      {pct !== null && <p className="mu-line" role="status">Adding the reel to copy, {pct}%. Then I make a new plan with it.</p>}
+      <SongPicker onVideo={desk.asksReel ? setFilm : undefined} song={song} upload={upload} locked={locked} opener={open} note={has && !song ? null : FIRST[music.plays]} inPlan
         kept={has && !song ? <span className="pe-song-file"><span className="pe-chip-ref">Song</span><span className="pe-song-name">{has.name}</span>
           <button type="button" className="mu-change" disabled={locked} onClick={() => open.current?.()} aria-label="Change your song">Change</button>
           <button type="button" className="pe-song-x" disabled={locked} onClick={takeOut} aria-label="Take your song out">×</button></span> : undefined} />

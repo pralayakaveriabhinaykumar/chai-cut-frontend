@@ -8,13 +8,13 @@ const opts = { skip: LOCAL ? false : 'needs a local throwaway DATABASE_URL' }
 for (const k of ['R2_ENDPOINT', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY']) process.env[k] ??= 'http://127.0.0.1:1'
 process.env.DATABASE_URL ??= 'postgres://x:x@127.0.0.1:1/x'
 const ON = { PRO_EDIT: 'on', PRO_BRIEF: 'on', PLAN_MORE: 'on', CHAT_MORE: 'on', TALK_SONG: 'on', REEL_SONG: 'on', SONG_PICKS: 'on', REF_FOLLOW: 'on' }
-let sql: typeof import('@/lib/db').default, chat: typeof import('./proEditChat'), more: typeof import('./proEditMore'), store: typeof import('./directUploadsR2').r2UploadStore, U = '', V = ''
+let sql: typeof import('@/lib/db').default, chat: typeof import('./proEditChat'), more: typeof import('./proEditMore'), reel: typeof import('./proEditReel'), store: typeof import('./directUploadsR2').r2UploadStore, U = '', V = ''
 const WITH = 'The song from your reference reel, without the clips’ own sound', QUESTION = { id: 'ref_song', ask: 'Use the song from your reference reel?', why: '', guess: 0, choices: [{ say: 'Yes, use it', does: '', set: {}, song: 'ref_song' }, { say: 'No, another song', does: '', set: {} }] }
 const BRIEF = { understood: 'A day out.', says: [{ label: 'Music', text: WITH }], notes: [], more_shots: 0, plan: { type: 'montage', music: 'lofi', own_sound: 'off' }, seen: [], questions: [QUESTION], ref_song: { with: WITH, without: 'Lofi tea' } }
 
 before(async () => {
   Object.assign(process.env, ON)
-  sql = (await import('@/lib/db')).default; chat = await import('./proEditChat'); more = await import('./proEditMore'); store = (await import('./directUploadsR2')).r2UploadStore
+  sql = (await import('@/lib/db')).default; chat = await import('./proEditChat'); more = await import('./proEditMore'); reel = await import('./proEditReel'); store = (await import('./directUploadsR2')).r2UploadStore
   store.head = (async () => ({ size: 1000 })) as never; (await import('@/lib/r2')).r2.send = (async () => ({})) as never
 })
 after(async () => { await sql.end({ timeout: 2 }) })
@@ -50,4 +50,13 @@ test('the plan card: asked, answered, and said in the chat; a new plan keeps the
   assert.deepEqual((await sql`SELECT answers FROM pro_edit_briefs WHERE edit_id = ${id}`)[0].answers.choices, { ref_song: 1 }); assert.deepEqual((await chat.getChat(U, id)).messages[0].answered, ['Another song, not the one in your reference reel'])
   const two = await start(false); await ready(two); await more.sendMessage(U, two, 'make it 20 seconds')
   assert.equal((await jobs(two)).at(-1)!.reference_song, false)
+})
+test('a reel to copy added on the plan card: a new plan with it, once; not another\'s, not on an old plan, not when the edit is being made', opts, async () => {
+  const id = (await chat.startChat(U, [V], 'in the style of the reference video')).id, no = (w: Promise<unknown>) => w.then(() => null, e => e.status)
+  await ready(id); await sql`UPDATE pro_edit_briefs SET brief = brief || '{"ref_ask": "missing"}' WHERE edit_id = ${id}`; assert.equal((await chat.getChat(U, id)).messages[0].brief!.ref_ask, 'missing')
+  assert.deepEqual(await Promise.all([reel.addReel(U, id, ref(), 3), reel.addReel(U, id, {}, 0), reel.addReel(U, id, { key: 'pro_edit_refs/other/a.mp4' }, 0)].map(no)), [409, 400, 404])
+  await reel.addReel(U, id, ref(true), 0); await reel.addReel(U, id, ref(true), 0)
+  const all = await jobs(id), last = all.at(-1)!; assert.deepEqual([all.length, last.reference_key, last.reference_song, last.round, last.ask_first, last.style], [2, ref().key, true, 1, true, 'in the style of the reference video']); assert.equal((await chat.getChat(U, id)).messages[0].briefing, true)
+  await ready(id); await chat.answerBrief(U, id, { round: 1, choices: {} }); assert.equal(await no(reel.addReel(U, id, ref(), 1)), 409)
+  process.env.REF_FOLLOW = ''; assert.equal(await no(reel.addReel(U, id, ref(), 1)), 404)
 })

@@ -110,6 +110,8 @@ export interface ChatBrief {
   more?: ShownMore
   /** They sent a reference reel and may have its song (question `ref_song`): what the card says of the music with it, and without it */
   ref_song?: { with: string; without: string }
+  /** They speak of a reel to copy that did not come as one: which clip it is is asked (question `ref_which`), or it is not here. It can be added on the card (proEditReel.ts) */
+  ref_ask?: 'which' | 'missing'
   /** SONG_PICKS=on: the Music part (planMusic.ts) */
   music?: PlanMusic
 }
@@ -251,7 +253,7 @@ export async function clipUpload(userId: string, name: string, type: string, siz
 }
 
 /** A reference sent with a new edit: this account's own upload, there in storage */
-async function checkedReference(userId: string, ref: unknown): Promise<{ key: string; name: string; song?: boolean } | null> {
+export async function checkedReference(userId: string, ref: unknown): Promise<{ key: string; name: string; song?: boolean } | null> {
   const r = (ref && typeof ref === 'object' ? ref : null) as { key?: unknown; name?: unknown; song?: unknown } | null
   if (!r || typeof r.key !== 'string') return null
   if (!r.key.startsWith(refPrefix(userId)) || r.key.includes('..')) fail('Reference not found.', 404)
@@ -337,7 +339,7 @@ async function shownBrief(b: SavedBrief, media: Record<string, string>, start?: 
     seen: await Promise.all(b.seen.map(async ({ shot, line, doubt }) => ({ shot, line, doubt, url: await url(shot) }))),
     questions: await Promise.all(b.questions.map(async q => ({ id: q.id, ask: q.ask, why: q.why, guess: q.guess, ...(q.picked ? { picked: q.picked } : {}), ...(q.must ? { must: true as const } : {}),
       choices: await Promise.all(q.choices.map(async c => ({ say: c.say, does: c.does, person: c.person, ...(c.photo ? { photo: { shape: c.photo.shape } } : {}), ...(c.shot ? { shot: c.shot } : {}), url: await url(c.person ?? c.photo?.id ?? c.pic), song_url: await url(c.song) }))) }))),
-    ...(more ? { more } : {}), ...(music ? { music } : {}), ...(typeof b.ref_song?.with === 'string' ? { ref_song: { with: b.ref_song.with, without: String(b.ref_song.without ?? '') } } : {}),
+    ...(more ? { more } : {}), ...(music ? { music } : {}), ...(typeof b.ref_song?.with === 'string' ? { ref_song: { with: b.ref_song.with, without: String(b.ref_song.without ?? '') } } : {}), ...(refFollowOn() && (b.ref_ask === 'which' || b.ref_ask === 'missing') ? { ref_ask: b.ref_ask } : {}),
   }
 }
 

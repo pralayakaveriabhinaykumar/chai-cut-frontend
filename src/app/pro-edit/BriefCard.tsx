@@ -8,6 +8,7 @@ import { CannotList, PartsList, holdsNow, secondsOf } from './PlanMore'
 import { MusicPart, songWaits, type SongDesk } from './MusicPart'
 import { SameShot } from './SameShot'
 import { WhoQuestion, pickedBefore } from './WhoQuestion'
+import { AddReel } from './AddReel'
 import type { ChatBrief } from '@/server/services/proEditChat'
 
 export function BriefCard({ chatId, brief, round, tapped, desk, onStarted }: { /** Their song, for the Music part (SONG_PICKS) */ desk?: SongDesk; chatId: string; brief: ChatBrief | null; /** Which plan it is, when it was made again */ round?: number; /** What is tapped, for a message typed under the card ("ok" starts the edit with it) */ tapped?: RefObject<object | null>; onStarted: () => void }) {
@@ -60,6 +61,7 @@ export function BriefCard({ chatId, brief, round, tapped, desk, onStarted }: { /
     return <>{qs.filter(q => q.key !== 'song' && q.key !== 'ref_song')}<MusicPart chatId={chatId} round={round} music={music} desk={desk} disabled={sending} reel={reel && qs.find(q => q.key === 'ref_song')} reels={reels} sound={sound} library={reels ? undefined : qs.find(q => q.key === 'song')} chosen={!reels && tap !== undefined && tap !== ours?.guess ? ours?.choices[tap]?.say : undefined} /></>
   }
 
+  const addReel = <AddReel key="add-reel" chatId={chatId} round={round} which={brief.ref_ask === 'which'} disabled={sending} onAdded={onStarted} />
   const shots = brief.seen.length + brief.more_shots, unsure = brief.seen.filter(s => s.doubt).length
   const seen = (
     <>
@@ -110,7 +112,8 @@ export function BriefCard({ chatId, brief, round, tapped, desk, onStarted }: { /
         <dl className="br-plan">{brief.says.filter(s => !music || s.label !== 'Music').map(s => <div key={s.label}><dt>{s.label}</dt><dd>{kept && now?.list && s.label === 'Length' ? `About ${secondsOf(more!.parts, kept)} seconds` : s.label === 'Music' && sound ? sound : s.text}</dd></div>)}</dl>
       </section>}
       {now?.list && <PartsList parts={more!.parts} out={more!.out} kept={kept ?? more!.parts.map(p => p.id)} onKept={setKept} disabled={sending} />}
-      {withMusic(brief.questions.map(q => q.id === 'same' ? <SameShot key={q.id} q={q} chosen={[choices[q.id]].flat()[0]} onChoose={i => setChoices(v => ({ ...v, [q.id]: i }))} /> : q.id === 'highlight' ? <HighlightQuestion key={q.id} q={q} picked={lit ?? q.picked ?? []} onPicked={setLit} disabled={sending} /> : q.choices.some(c => c.person) ? (
+      {brief.ref_ask === 'missing' && addReel}
+      {withMusic(brief.questions.flatMap(q => [q.id === 'same' ? <SameShot key={q.id} q={q} chosen={[choices[q.id]].flat()[0]} onChoose={i => setChoices(v => ({ ...v, [q.id]: i }))} /> : q.id === 'highlight' ? <HighlightQuestion key={q.id} q={q} picked={lit ?? q.picked ?? []} onPicked={setLit} disabled={sending} /> : q.choices.some(c => c.person) ? (
         <WhoQuestion key={q.id} q={q} value={choices[q.id]} names={names} onName={(p, name) => setNames(v => ({ ...v, [p]: name }))} remembered={brief.remembered} disabled={sending}
           onValue={on => setChoices(({ [q.id]: _, ...v }) => on === undefined ? v : { ...v, [q.id]: on })} />
       ) : (
@@ -126,14 +129,15 @@ export function BriefCard({ chatId, brief, round, tapped, desk, onStarted }: { /
                     <input type="radio" name={q.id} checked={on} onClick={() => setChoices(v => ({ ...v, [q.id]: i }))} onChange={() => setChoices(v => ({ ...v, [q.id]: i }))} />
                     <span>{c.say}{i === q.guess && !q.must && q.id !== 'ref_song' && <em>my pick</em>}{c.does && <small>{c.does}</small>}</span>
                   </label>
+                  {q.id === 'ref_which' && c.url && <img className="rs-pic" src={c.url} alt="" loading="lazy" />}
                   {c.song_url && <audio controls preload="none" src={c.song_url} aria-label={q.id === 'ref_song' ? 'Listen to the sound of your reference reel' : `Listen to ${c.say}`} onPlay={e => { document.querySelectorAll('.br audio').forEach(a => { if (a !== e.currentTarget) (a as HTMLAudioElement).pause() }) }} />}
                 </div>
               )
             })}
           </div>
         </fieldset>
-      )))}
-      {button(touched || open || !brief.says.length ? 'Make the edit' : 'Go with your plan')}
+      ), ...(q.id === 'ref_which' ? [addReel] : [])]))}
+      {button(brief.ref_ask === 'missing' ? 'Go on without the reel' : touched || open || !brief.says.length ? 'Make the edit' : 'Go with your plan')}
     </div>
   )
 }

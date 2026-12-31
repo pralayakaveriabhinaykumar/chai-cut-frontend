@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { BriefCard } from './BriefCard'
 import { RefSong } from './RefSong'
 import { hasSound, musicSaid } from './refSays'
+import { isVideoFile } from '@/lib/songRules'
 import type { SongUpload } from '@/modules/upload/songUpload'
 import type { ChatBrief } from '@/server/services/proEditChat'
 
@@ -53,3 +54,11 @@ test('…and in the Music part: first, with a place for their own song; names an
   const not = card({ ...no(brief), music }); assert.match(not, /Song A/); assert.match(not, /No song yet/); assert.match(words(not), /If you add nothing: Lofi tea \(calm\)/)
 })
 test('their own song is in: it is not asked', () => assert.doesNotMatch(card({ ...brief, music: { ...music, tunes: [], song: { name: 'a.mp3', line: 'Your reel is cut to its beat.' } } }), /reference reel|Which song/))
+test('they speak of a reel that is not here: a place to add it, and a way on without; or which clip it is, with pictures, before anything starts', () => {
+  const missing = card({ ...brief, questions: [], ref_song: undefined, ref_ask: 'missing' }); assert.match(missing, /You speak of a reference video, and it is not here/); assert.match(missing, /Add the reel to copy/); assert.match(missing, /Go on without the reel/)
+  const pic = (say: string, url: string | null) => ({ ...choice(say, null), url }), which = card({ ...brief, ref_song: undefined, ref_ask: 'which', questions: [{ id: 'ref_which', ask: 'Which one is the reel to copy?', why: '', guess: 0, must: true, choices: [pic('IMG_1', 'https://x.test/1.jpg'), pic('None of these', null)] }] })
+  assert.match(which, /Not among your clips\?/); assert.match(which, /class="rs-pic" src="https:\/\/x.test\/1.jpg"/); assert.match(which, /<button[^>]*disabled[^>]*data-brief-go/); assert.doesNotMatch(card(brief), /data-add-reel/)
+})
+test('a film chosen as the song is known by its type, or by its name', () => {
+  for (const [f, is] of [[{ name: 'a.mp4', type: 'video/mp4' }, true], [{ name: 'a.mp4', type: 'audio/mp4' }, false], [{ name: 'A.MOV', type: '' }, true], [{ name: 'a.mp3', type: '' }, false]] as const) assert.equal(isVideoFile(f), is)
+})

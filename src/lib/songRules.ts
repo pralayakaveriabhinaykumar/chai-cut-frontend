@@ -27,3 +27,5 @@ export function checkSongFile(f: { name: string; type?: string; size: number }):
   if (f.size > SONG_MAX_BYTES) return no(413, 'This file is too large. A song can be up to 200 MB. Choose a smaller file, or an MP3 of the song.')
   return { ok: true, ext, type: TYPES[ext] }
 }
+/** A film, whatever its sound: by its type, or by its name when it has none */
+export const isVideoFile = (f: { name: string; type?: string }): boolean => f.type ? f.type.startsWith('video/') : /\.(?:mp4|m4v|mov|webm|mkv|3gp|avi)$/i.test(f.name)
