@@ -4,7 +4,8 @@
 // hand and seen at once. Save makes a new version in the same chat; the one before it stays. What a change does is in reelCuts.ts.
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import './reel-panel.css'
-import { beatsIn, changesOf, cutAt, fewest, firstDraft, freeFor, laid, mostOf, move, nudge, roomOf, sameDraft, secs, slideTo, spanOf, startOf, swap, takeOut, titlesIn, totalOf, trim, wrongIn, SLOWEST, type Done, type Draft, type DraftTitle, type ReelPanel, type Spot } from './reelCuts'
+import { beatsIn, changesOf, cutAt, fewest, firstDraft, freeFor, fxOf, heardIn, laid, mostOf, move, nudge, roomOf, sameDraft, secs, setFx, setWay, slideTo, spanOf, startOf, swap, takeOut, titlesIn, totalOf, trim, wayOf, wrongIn, SLOWEST, type Done, type Draft, type DraftTitle, type ReelPanel, type Spot } from './reelCuts'
+import { EFFECTS, FIRST_WAYS, WAYS, fxName, fxWhy, wayName, withFx } from './reelFx'
 import { ReelPreview, Thumb, type Player } from './ReelPreview'
 
 interface Open { edit_id: string; of: string; panel: ReelPanel; video_url: string | null; song_url: string | null; clips: Record<string, string | null>; pictures: Record<string, string | null> }
@@ -99,7 +100,7 @@ export function Studio({ chatId, open, onClose, onApplied }: { chatId: string; o
             <button type="button" className="rk-play" onClick={() => playing ? player.current?.pause() : player.current?.play()} aria-label={playing ? 'Pause' : 'Play'}>{playing ? '❚❚' : '▶'}</button>
             <span>{clock(frame)} / {clock(total + (draft.end?.on ? panel.end?.frames ?? 0 : 0))}</span>
           </div>
-          <p className="rk-note">Colours and effects are in the saved video, not here.</p>
+          <p className="rk-note">The colours are in the saved video, not here. The effects here are close to it, not exact.</p>
         </section>
 
         <Timeline panel={panel} draft={draft} base={past.all[past.at]} cuts={cuts} pictures={pictures} clips={clips} on={at} frame={frame} way={way} onPick={pick} onSeek={f => { player.current?.pause(); seek(f) }} onLive={setLive} onDone={act} onMoved={i => setOn(i)} onWords={() => { setTab('words') }} />
@@ -177,7 +178,7 @@ function Timeline({ panel, draft, base, cuts, pictures, clips, on, frame, way, o
 // ── What can be done with one shot ───────────────────────────────────────────
 
 function Shot({ panel, draft, i, open, way, onWay, act, onLive, onOn, onSwap, seek }: { panel: ReelPanel; draft: Draft; i: number; open: Open; way: { beat: boolean; fill: boolean }; onWay: (w: { beat: boolean; fill: boolean }) => void; act: (d: Done, then?: () => void) => boolean; onLive: (d: Draft | null) => void; onOn: (i: number) => void; onSwap: () => void; seek: (f: number) => void }) {
-  const c = laid(panel, draft)[i], room = roomOf(panel, draft, i), span = spanOf(c.parts), free = room.end_ms - room.start_ms - (span.end_ms - span.start_ms), lock = panel.cuts[c.n].lock && !c.swapped ? panel.cuts[c.n].lock : null, moved = useRef<Draft | null>(null)
+  const c = laid(panel, draft)[i], room = roomOf(panel, draft, i), span = spanOf(c.parts), free = room.end_ms - room.start_ms - (span.end_ms - span.start_ms), lock = panel.cuts[c.n].lock && !c.swapped ? panel.cuts[c.n].lock : null, moved = useRef<Draft | null>(null), [part, setPart] = useState<'cut' | 'fx'>('cut'), more = panel.cuts[c.n].enter !== undefined
   const edge = (label: string, e: 'start' | 'end') => (
     <div className="rk-row"><span>{label}</span><div className="rk-pair">
       <button type="button" className="pe-btn" onClick={() => act(nudge(panel, draft, i, e, -1, way))} aria-label={`${label}: earlier`}>← Earlier</button><button type="button" className="pe-btn" onClick={() => act(nudge(panel, draft, i, e, 1, way))} aria-label={`${label}: later`}>Later →</button></div></div>)
@@ -192,7 +193,9 @@ function Shot({ panel, draft, i, open, way, onWay, act, onLive, onOn, onSwap, se
           <button type="button" className="pe-btn" onClick={onSwap}>Swap</button><button type="button" className="pe-btn rk-out" disabled={draft.cuts.length <= fewest(panel)} onClick={() => act(takeOut(panel, draft, i, way), () => onOn(Math.max(0, i - 1)))}>Take out</button>
         </div>
       </div>
-      <div className="es-card">
+      {more && <div className="rk-seg rk-seg--two" role="group" aria-label="What to change on this shot">{([['cut', 'Length'], ['fx', 'Effects']] as const).map(([id, label]) => <button key={id} type="button" aria-pressed={part === id} onClick={() => setPart(id)}>{label}</button>)}</div>}
+      {part === 'fx' && more && <Effects panel={panel} draft={draft} i={i} act={act} show={() => seek(Math.max(0, c.from - 1))} />}
+      {part === 'cut' && <><div className="es-card">
         {edge('Starts', 'start')}{edge('Ends', 'end')}
         <label className="es-switch rk-switch"><input type="checkbox" checked={way.beat && draft.song.on} disabled={!draft.song.on} onChange={e => onWay({ ...way, beat: e.target.checked })} /><span />Stay on the beat</label>
         <fieldset className="rk-way"><legend>When a shot gets longer, shorter or goes out</legend>
@@ -204,7 +207,21 @@ function Shot({ panel, draft, i, open, way, onWay, act, onLive, onOn, onSwap, se
             onChange={e => { const d = slideTo(panel, draft, i, Number(e.target.value)); if (!('why' in d)) { moved.current = d.draft; onLive(d.draft); seek(c.from) } }} onPointerUp={done} onKeyUp={done} onBlur={done} /><small>from {clock(span.start_ms * 30 / 1000)}</small></span>
             : <small className="rk-dim">{lock ?? 'All of this shot is used already.'}</small>}</label>
         {lock && free > 60 && <small className="rk-dim">{lock}</small>}
-      </div>
+      </div></>}
+    </>
+  )
+}
+
+function Effects({ panel, draft, i, act, show }: { panel: ReelPanel; draft: Draft; i: number; act: (d: Done, then?: () => void) => boolean; /** The moment it comes in */ show: () => void }) {
+  const c = draft.cuts[i], way = wayOf(panel, draft, i), has = fxOf(panel, c), ways = WAYS.filter(([w]) => i || FIRST_WAYS.includes(w)), at = { frames: c.frames, enter: way, heard: heardIn(panel, c) }
+  const list = [...has.filter(x => !EFFECTS.includes(x)), ...EFFECTS], none = list.filter(x => !has.includes(x) && fxWhy(x, at))
+  return (
+    <>
+      <div className="es-card"><div className="es-card-top"><b>{i ? 'How it comes in' : 'How the reel begins'}</b></div>
+        <div className="rk-chips" role="group" aria-label="How it comes in">{!ways.some(([w]) => w === way) && <button type="button" aria-pressed>{wayName(way)}</button>}{ways.map(([w, name]) => <button key={w} type="button" aria-pressed={way === w} onClick={() => act(setWay(panel, draft, i, w), show)}>{name}</button>)}</div></div>
+      <div className="es-card"><div className="es-card-top"><b>Effects on it</b></div>
+        <div className="rk-chips" role="group" aria-label="Effects on it">{list.map(x => <button key={x} type="button" aria-pressed={has.includes(x)} disabled={none.includes(x)} title={none.includes(x) ? fxWhy(x, at)! : undefined} onClick={() => act(setFx(panel, draft, i, withFx(has, x)), show)}>{fxName(x)}</button>)}</div>
+        {!!none.length && <small className="rk-dim">{at.heard ? 'The sound of this shot is heard, so its picture is not stopped.' : 'Some effects need a longer shot.'}</small>}</div>
     </>
   )
 }

@@ -1,9 +1,10 @@
 'use client'
 
 // The reel as it would be, played from its clips: each cut's stretch of film at its speed, framed as the renderer frames it, over the song,
-// with its words drawn by the renderer's own page. Colours, flashes and the way one shot turns into the next are only in the finished video.
+// with its words drawn by the renderer's own page. The ways from shot to shot and the effects are shown roughly (reelFx.ts seenAt); the colours are the finished video's.
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { RENDERER_PAGE } from '@/components/editor/GraphicFrame'
+import { seenAt, type Seen } from './reelFx'
 import { dressed, filmAt, laid, titlesIn, totalOf, type Draft, type Laid, type ReelPanel, type Scene } from './reelCuts'
 
 export interface Player { seek: (frame: number) => void; play: () => void; pause: () => void }
@@ -33,18 +34,18 @@ export const ReelPreview = forwardRef<Player, { panel: ReelPanel; draft: Draft; 
     s.hide.replaceChildren(...(c.hide ?? []).map(h => { const e = document.createElement('i'); e.dataset.from = String(h.from_ms); e.dataset.to = String(h.to_ms); Object.assign(e.style, { left: `${h.box[0] * 100}%`, top: `${h.box[1] * 100}%`, width: `${h.box[2] * 100}%`, height: `${h.box[3] * 100}%` }); return e }))
   }
   /** Framed as python/reel.py `place` does it: filled, `x` across, no further than the picture goes */
-  function frameIt(s: Slot, k: number) {
+  function frameIt(s: Slot, k: number, look: Seen) {
     const c = s.cut!, v = s.video, W = stage.current!.clientWidth, H = stage.current!.clientHeight, info = panel.clips[c.clip], vw = v.videoWidth || info?.width || 1920, vh = v.videoHeight || info?.height || 1080
     const [bx, by, bw, bh] = c.box, p = c.frames > 1 ? k / (c.frames - 1) : 0, w = vw * bw, h = vh * bh, cx = c.x[0] + (c.x[1] - c.x[0]) * p * p * (3 - 2 * p)
-    const scale = c.fit ? W / (w * (c.fit[1] - c.fit[0])) : Math.max(W / w, H / h) * (c.zoom[0] + (c.zoom[1] - c.zoom[0]) * p), half = W / 2 / scale
+    const scale = c.fit ? W / (w * (c.fit[1] - c.fit[0])) : Math.max(W / w, H / h) * (c.zoom[0] + (c.zoom[1] - c.zoom[0]) * p) * look.near, half = W / 2 / scale
     const x = c.fit ? w * (c.fit[0] + c.fit[1]) / 2 : w > 2 * half ? Math.min(Math.max(cx * w, half), w - half) : w / 2
-    Object.assign(s.box.style, { width: `${vw * scale}px`, height: `${vh * scale}px`, transform: `translate(${W / 2 - (bx * vw + x) * scale}px, ${H / 2 - (by * vh + h / 2) * scale}px)`, clipPath: c.fit ? `inset(${by * 100}% 0 ${(1 - by - bh) * 100}% 0)` : '' })
+    Object.assign(s.box.style, { width: `${vw * scale}px`, height: `${vh * scale}px`, transform: `translate(${W / 2 - (bx * vw + x) * scale + look.x * W}px, ${H / 2 - (by * vh + h / 2) * scale + look.y * H}px)${look.turn ? ` rotate(${look.turn}deg)` : ''}`, transformOrigin: look.turn ? `${(bx * vw + x) * scale}px ${(by * vh + h / 2) * scale}px` : '', clipPath: c.fit ? `inset(${by * 100}% 0 ${(1 - by - bh) * 100}% 0)` : '' })
   }
   function draw(f: number) {
     const { cuts, words, reel, total, draft } = now.current, at = Math.max(0, Math.min(f, total - 1)), inReel = Math.min(at, reel - 1), c = cuts.find(c => inReel < c.from + c.frames) ?? cuts[cuts.length - 1]
     if (!c || slots.current.length < 2) return
     frame.current = at
-    const k = inReel - c.from, film = filmAt(c.parts, k), sig = sigOf(c), [a, b] = slots.current, still = !playing.current || at >= reel
+    const k = inReel - c.from, look = seenAt(c.enter, c.fx, Math.floor(k)), stands = look.k !== Math.floor(k), film = filmAt(c.parts, stands ? look.k : k), sig = sigOf(c), [a, b] = slots.current, still = !playing.current || at >= reel
     let s = a.sig === sig ? a : b.sig === sig ? b : null
     if (!s) { s = shown.current === a ? b : a; prepare(s, c, film.ms) }
     // (the one before stays until this one has a picture)
@@ -53,12 +54,13 @@ export const ReelPreview = forwardRef<Player, { panel: ReelPanel; draft: Draft; 
     else {
       const rate = Math.max(0.1, Math.min(8, film.rate)); if (s.video.playbackRate !== rate) s.video.playbackRate = rate
       s.video.muted = !c.leads || shown.current !== s
-      if (Math.abs(s.video.currentTime * 1000 - film.ms) > 220 && !s.video.seeking) s.video.currentTime = film.ms / 1000
+      if (Math.abs(s.video.currentTime * 1000 - film.ms) > (stands ? 70 : 220) && !s.video.seeking) s.video.currentTime = film.ms / 1000
       if (s.video.paused) s.video.play().catch(() => {})
     }
     if (audio.current) audio.current.volume = gain(draft.song.db) * (c.leads ? 0.25 : 1)
     for (const e of s.hide.children as HTMLCollectionOf<HTMLElement>) e.style.display = film.ms >= Number(e.dataset.from) - 40 && film.ms <= Number(e.dataset.to) + 40 ? 'block' : 'none'
-    frameIt(s, k)
+    frameIt(s, k, look)
+    const over = stage.current!.style; over.setProperty('--white', String(at < reel ? look.white : 0)); over.setProperty('--black', String(at < reel ? look.black : 0)); over.setProperty('--bars', `${look.bars * 100}%`); stage.current!.classList.toggle('rk-screen--photo', look.photo)
     stage.current!.classList.toggle('rk-screen--card', at >= reel); stage.current!.classList.toggle('rk-screen--fit', !!c.fit)
     // the next cut waits in the other player
     const next = cuts[c.i + 1], other = s === a ? b : a
@@ -119,6 +121,7 @@ export const ReelPreview = forwardRef<Player, { panel: ReelPanel; draft: Draft; 
   return (
     <div className="rk-screen" ref={stage} onClick={() => playing.current ? stop() : begin()}>
       {[0, 1].map(i => <div key={i} className="rk-film"><video muted playsInline preload="auto" onLoadedData={() => go.current(frame.current)} onSeeked={() => go.current(frame.current)} onError={() => setLost(true)} /><div className="rk-hide" /></div>)}
+      <div className="rk-over" aria-hidden="true" />
       <iframe ref={iframe} src={RENDERER_PAGE} title="The words" sandbox="allow-scripts" aria-hidden="true" tabIndex={-1} onLoad={() => setLoaded(true)} style={{ transform: `scale(${size / 1080})` }} />
       {song && <audio ref={audio} src={song} preload="auto" />}
       {lost && <p className="rk-lost">A clip could not be played here. Your changes can still be saved.</p>}

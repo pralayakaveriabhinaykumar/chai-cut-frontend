@@ -4,6 +4,7 @@ import { GetObjectCommand } from '@aws-sdk/client-s3'
 import sql from '@/lib/db'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import { changesOf, firstDraft, sameDraft, wrongIn, type Draft, type DraftCut, type DraftTitle, type ReelPanel } from '@/app/pro-edit/reelCuts'
+import { EFFECTS, WAYS } from '@/app/pro-edit/reelFx'
 import { addVersion, fail, guard, languageOf, sign, thread } from './proEditChat'
 import { reelPanelOn } from './proEdit'
 
@@ -40,10 +41,17 @@ export async function getPanel(userId: string, chatId: string, editId: string): 
 const BAD = 'Your changes could not be read. Load the page again.'
 const whole = (v: unknown, lo: number, hi: number) => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi ? v as number : fail(BAD, 400)
 const words = (v: unknown) => [...String(v ?? '').replace(/[\s\p{Cc}\p{Cs}]+/gu, ' ').trim()].slice(0, 60).join('')
+/** The way in and the effects, where this reel's worker knows them */
+function effectsIn(c: Record<string, unknown>, p: ReelPanel): Pick<DraftCut, 'enter' | 'fx'> {
+  const own = p.cuts[c.n as number]
+  if (!own.enter) return {}
+  const fx = Array.isArray(c.fx) ? [...new Set(c.fx as unknown[])].filter((x): x is string => EFFECTS.includes(x as string) || !!own.fx?.some(f => f.id === x)) : null
+  return { ...(WAYS.some(([w]) => w === c.enter) && c.enter !== own.enter ? { enter: c.enter as string } : {}), ...(fx ? { fx } : {}) }
+}
 /** Only what the page can send, in its limits and about this reel */
 export function cleanDraft(v: unknown, p: ReelPanel): Draft {
   const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>, list = (x: unknown): Record<string, unknown>[] => Array.isArray(x) ? x : []
-  const cuts = list(o.cuts).slice(0, 61).map((c): DraftCut => ({ n: whole(c?.n, 0, p.cuts.length - 1), window: String(c?.window ?? ''), skip: whole(c?.skip, -9000, 9000), frames: whole(c?.frames, 6, 1800), slide_ms: whole(c?.slide_ms, -4e7, 4e7) }))
+  const cuts = list(o.cuts).slice(0, 61).map((c): DraftCut => ({ n: whole(c?.n, 0, p.cuts.length - 1), window: String(c?.window ?? ''), skip: whole(c?.skip, -9000, 9000), frames: whole(c?.frames, 6, 1800), slide_ms: whole(c?.slide_ms, -4e7, 4e7), ...effectsIn(c, p) }))
   if (!cuts.length || cuts.length > 60 || new Set(cuts.map(c => c.n)).size < cuts.length || cuts.some(c => c.window !== p.cuts[c.n].window && !p.moments.some(m => m.window === c.window && !m.lock))) fail(BAD, 400)
   const was = firstDraft(p), sent = list(o.titles), title = (t: Record<string, unknown> | undefined, now: DraftTitle): DraftTitle => !t ? now : { n: now.n, on: t.on === true, text: words(t.text) || now.text, kicker: words(t.kicker), font: p.fonts.includes(t.font as string) ? t.font as string : now.font, color: /^#[0-9a-f]{6}$/i.test(String(t.color)) ? String(t.color).toUpperCase() : now.color, spot: (['high', 'mid', 'low'] as const).find(s => s === t.spot) ?? now.spot }
   const fresh = sent.find(t => t?.n === null && t.on === true && words(t.text)), end = o.end as Record<string, unknown> | null | undefined, song = (o.song ?? {}) as Record<string, unknown>

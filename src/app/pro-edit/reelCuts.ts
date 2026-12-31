@@ -3,10 +3,12 @@
  * its own (reelCuts.test.ts). The worker checks every list again and has the last word (its src/lib/reelPanel.ts: `trimmed` and `dressed`
  * are the same there: keep them so).
  */
+import { FIRST_WAYS, fxFor, fxWhy, tooManyFlashes, type Fx } from './reelFx'
+
 export interface Part { start_ms: number; end_ms: number; frames: number }
 export interface Span { start_ms: number; end_ms: number }
 type Box = [number, number, number, number]
-export interface PanelCutIn { n: number; window: string; clip: string; shot: number; what: string; frames: number; parts: Part[]; x: [number, number]; box: Box; fit?: [number, number]; hide?: { from_ms: number; to_ms: number; box: number[] }[]; room: Span; zoom?: [number, number]; /** Why it cannot show more of its clip */ lock?: string; /** It lands on the song's big moment */ drop?: true; /** Its own sound is what is heard */ leads?: true }
+export interface PanelCutIn { n: number; window: string; clip: string; shot: number; what: string; frames: number; parts: Part[]; x: [number, number]; box: Box; fit?: [number, number]; hide?: { from_ms: number; to_ms: number; box: number[] }[]; room: Span; zoom?: [number, number]; /** Why it cannot show more of its clip */ lock?: string; /** It lands on the song's big moment */ drop?: true; /** Its own sound is what is heard */ leads?: true; /** Something of its own sound is heard */ heard?: true; /** The way into it. None: a reel made before that could be changed here */ enter?: string; fx?: Fx[] }
 export interface Moment { window: string; clip: string; shot: number; what: string; start_ms: number; end_ms: number; room: Span; x: [number, number]; box: Box; /** Why it cannot be brought in here */ lock?: string }
 export type Spot = 'high' | 'mid' | 'low'
 export interface Scene { id: string; template: string; duration_ms: number; width: number; height: number; look: { palette: Record<string, string>; head_font?: string; [more: string]: unknown }; data: Record<string, unknown>; [more: string]: unknown }
@@ -19,7 +21,7 @@ export interface ReelPanel {
   cuts: PanelCutIn[]; moments: Moment[]; titles: PanelTitleIn[]; end: { text: string; on: boolean; frames: number; scene: Scene } | null
 }
 
-export interface DraftCut { n: number; window: string; skip: number; frames: number; slide_ms: number }
+export interface DraftCut { n: number; window: string; skip: number; frames: number; slide_ms: number; /** Only when another was chosen */ enter?: string; /** All the effects it is to have, only when that was changed */ fx?: string[] }
 export interface DraftTitle { n: number | null; on: boolean; text: string; kicker: string; font: string | null; color: string | null; spot: Spot }
 /** The reel as the creator has it now. It is also what is sent */
 export interface Draft { cuts: DraftCut[]; from_ms: number; titles: DraftTitle[]; end: { on: boolean; text: string } | null; song: { on: boolean; db: number } }
@@ -122,12 +124,27 @@ export function dressed(scene: Scene, t: { text: string; kicker: string; font: s
   return { ...scene, duration_ms: Math.round(frames * 1000 / 30), look: { ...scene.look, ...(t.font ? { head_font: t.font } : {}), ...(t.color ? { palette: { ...p, text: t.color, accent: t.color } } : {}) },
     data: { ...(same ? data : { ...rest, text: t.text, kicker: t.kicker, own: true, ...(data.kind === 'opening' && last > 0 ? { accent: last } : {}) }), ...(t.spot === 'low' ? {} : { [t.spot]: true }) } }
 }
+/** The way into a cut as it stands now, and its effects. (The first one has nothing before it to come out of) */
+export const wayOf = (p: ReelPanel, d: Draft, i: number): string => { const c = d.cuts[i], e = c.enter ?? p.cuts[c.n].enter ?? 'cut'; return i || !c.n && !c.enter || FIRST_WAYS.includes(e) ? e : 'cut' }
+export const fxOf = (p: ReelPanel, c: DraftCut): string[] => c.fx ?? p.cuts[c.n].fx?.map(f => f.id) ?? []
+export const heardIn = (p: ReelPanel, c: DraftCut): boolean => momentOf(p, c) ? !!p.cuts[c.n].leads : !!p.cuts[c.n].heard
+export function setWay(p: ReelPanel, d: Draft, i: number, enter: string): Done {
+  const { enter: _, ...c } = d.cuts[i], next: Draft = { ...d, cuts: d.cuts.map((x, j) => j === i ? enter === p.cuts[c.n].enter ? c : { ...c, enter } : x) }, k = flashes(p, next)
+  return k === null || flashes(p, d) !== null ? { draft: next } : { why: 'More than three flashes in a second hurt the eyes. Choose another way.' }
+}
+export function setFx(p: ReelPanel, d: Draft, i: number, fx: string[]): Done {
+  const { fx: _, ...c } = d.cuts[i], own = p.cuts[c.n].fx?.map(f => f.id) ?? [], same = fx.length === own.length && fx.every(x => own.includes(x)), why = fx.filter(x => !own.includes(x)).map(x => fxWhy(x, { frames: c.frames, enter: wayOf(p, d, i), heard: heardIn(p, c) })).find(Boolean)
+  return why ? { why } : { draft: { ...d, cuts: d.cuts.map((x, j) => j === i ? same ? c : { ...c, fx } : x) } }
+}
+function flashes(p: ReelPanel, d: Draft): number | null { return tooManyFlashes(d.cuts.map((_, i) => ({ from: startOf(d, i), enter: wayOf(p, d, i) }))) }
 /** What stops this reel from being made, in words. Null: nothing */
 export function wrongIn(p: ReelPanel, d: Draft): string | null {
   const total = totalOf(d), few = fewest(p)
   if (d.cuts.length < few) return `A reel needs at least ${few} shots.`
   if (total < LEAST_FRAMES || total > MOST_FRAMES) return `This reel would be ${secs(total)}. It can be 3 to 60 seconds.`
   if (d.song.on && p.song && d.from_ms + total * 1000 / 30 > p.song.seconds * 1000 + 50) return 'The song ends before the reel does. Make the reel shorter.'
+  for (const [i, c] of d.cuts.entries()) if (c.fx) { const own = p.cuts[c.n].fx?.map(f => f.id) ?? [], why = c.fx.filter(x => !own.includes(x)).map(x => fxWhy(x, { frames: c.frames, enter: wayOf(p, d, i), heard: heardIn(p, c) })).find(Boolean); if (why) return `Shot ${i + 1}: ${why}` }
+  if (d.cuts.some(c => c.enter)) { const k = flashes(p, d); if (k !== null) return `Shot ${k + 1}: more than three flashes in a second hurt the eyes. Choose another way into one of these shots.` }
   return null
 }
 
@@ -231,7 +248,8 @@ export function laid(p: ReelPanel, d: Draft) {
   let at = 0
   // (the song's big moment stays where it is in the song, whichever shot stands there now)
   const hit = p.cuts.findIndex(c => c.drop), big = hit < 0 || !d.song.on ? -99 : p.cuts.slice(0, hit).reduce((a, c) => a + c.frames, 0) - (d.from_ms - p.from_ms) * 30 / 1000
-  return d.cuts.map((c, i) => { const { drop: _, ...s } = sourceOf(p, c), out = { ...s, ...(Math.abs(at - big) <= 2 ? { drop: true as const } : {}), i, n: c.n, window: c.window, from: at, frames: c.frames, parts: partsOf(p, c), swapped: !!momentOf(p, c) }; at += c.frames; return out })
+  const beats = beatsIn(p, d)
+  return d.cuts.map((c, i) => { const { drop: _, ...s } = sourceOf(p, c), enter = wayOf(p, d, i), fx = fxFor(fxOf(p, c), p.cuts[c.n].fx?.map(f => f.at ? { ...f, at: f.at.map(x => x - c.skip).filter(x => x >= 0 && x < c.frames) } : f), { frames: c.frames, enter, beats: beats.map(b => b - at).filter(b => b >= 0 && b < c.frames) }), out = { ...s, enter, fx, ...(Math.abs(at - big) <= 2 ? { drop: true as const } : {}), i, n: c.n, window: c.window, from: at, frames: c.frames, parts: partsOf(p, c), swapped: !!momentOf(p, c) }; at += c.frames; return out })
 }
 export type Laid = ReturnType<typeof laid>[number]
 /** The moment of its clip a cut shows at its picture k, and how fast it runs there */
@@ -243,6 +261,6 @@ export function filmAt(parts: Part[], k: number): { ms: number; rate: number } {
 /** What was changed, for the button and the list of versions */
 export function changesOf(p: ReelPanel, d: Draft): string[] {
   const was = firstDraft(p), n = (k: number, what: string) => k ? [`${k} shot${k === 1 ? '' : 's'} ${what}`] : [], left = d.cuts.map(c => c.n), kept = d.cuts.filter(c => !momentOf(p, c)), words = d.titles.filter(t => t.n === null ? t.on && t.text.trim() : JSON.stringify(t) !== JSON.stringify(was.titles[t.n])).length
-  return [...n(p.cuts.length - d.cuts.length, 'out'), ...n(d.cuts.length - kept.length, 'swapped'), ...n(kept.filter(c => c.frames !== p.cuts[c.n].frames || c.skip).length, 'longer or shorter'), ...n(kept.filter(c => c.slide_ms && !c.skip && c.frames === p.cuts[c.n].frames).length, 'begun elsewhere'), ...(left.some((x, i) => i && x < left[i - 1]) ? ['another order'] : []),
+  return [...n(p.cuts.length - d.cuts.length, 'out'), ...n(d.cuts.length - kept.length, 'swapped'), ...n(kept.filter(c => c.frames !== p.cuts[c.n].frames || c.skip).length, 'longer or shorter'), ...n(kept.filter(c => c.slide_ms && !c.skip && c.frames === p.cuts[c.n].frames).length, 'begun elsewhere'), ...(left.some((x, i) => i && x < left[i - 1]) ? ['another order'] : []), ...n(d.cuts.filter(c => c.enter).length, 'come in another way').map(x => x.replace(/^1 shot come /, '1 shot comes ')), ...n(d.cuts.filter(c => c.fx).length, 'with other effects'),
     ...(words || JSON.stringify(d.end) !== JSON.stringify(was.end) ? ['words'] : []), ...(JSON.stringify(d.song) !== JSON.stringify(was.song) ? ['song'] : [])]
 }
