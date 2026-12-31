@@ -331,6 +331,7 @@ T.list = (d, dur) => {
 }
 
 T.stat = (d, dur) => {
+  if (d.num) return kitNumber(d, dur)
   const r = root(); r.style.gap = px(20)
   const n = el('div', 'head'); n.style.fontSize = px(H < W * 1.2 ? 240 : 300); n.style.color = 'var(--accent)'; n.textContent = `${d.prefix || ''}${d.value}${d.suffix || ''}`; fit(n, 980)
   const l = el('div', 'head', d.label || ''); l.style.fontSize = px(64); l.style.maxWidth = px(900)
@@ -830,6 +831,128 @@ function kitTrend(d, dur) {
   }
 }
 
+// ── a number that was said (number_card.py marks it: data.num) ────────────────────────────────────────────────────
+// Set as an editor sets it: very large, in the captions' own face and the video's accent, straight on the picture, never in a box. What it is
+// decides how: a percent is a ring that closes or a numeral that fills up, months and days are counted off on a bar, a year runs up to
+// itself, an amount stands on a swipe of the accent or over a drawn line. The turn (which number of the video it is) never lets two running look alike.
+const NUM_TIME = /^(?:(?:second|sec|minute|min|hour|hr|day|night|week|month|year|yr|quarter)s?$|సెక|నిమిష|గంట|రోజు|వార|నెల|సంవత్స|ఏళ్|మంత్|ఇయర్|వీక్|డేస్|అవర్|మినిట్|सेक|मिनट|घंट|दिन|हफ्त|हफ़्त|महीन|साल|वर्ष|நாள்|நாட்|வார|மாத|வருட|ஆண்டு|மணி|நிமிட|ದಿನ|ವಾರ|ತಿಂಗಳ|ವರ್ಷ|ಗಂಟೆ|ನಿಮಿಷ|ദിവസ|ആഴ്ച|മാസ|വർഷ|മണിക്കൂ|മിനി|দিন|সপ্তাহ|মাস|বছর|ঘণ্টা|মিনিট)/iu
+const NUM_SCALE = /^(?:hundred|thousand|lakhs?|lacs?|crores?|million|billion|trillion|వందల|వేల|వేలు|లక్షల|లక్షలు|కోట్ల|కోట్లు|सौ|हज़ार|हजार|लाख|करोड़|लाख|லட்சம்|கோடி|ஆயிரம்|ಲಕ್ಷ|ಕೋಟಿ|ಸಾವಿರ|ലക്ഷം|കോടി|ആയിരം|লাখ|কোটি|হাজার)$/iu
+const NUM_PERCENT = /^(?:percent|percentage|శాతం|పర్సెంట్|प्रतिशत|परसेंट|फीसदी|சதவீதம்|ಶೇಕಡಾ|ശതമാനം|শতাংশ)$/iu
+/** Its parts: the sign before it, the sign or the "lakh" beside it, the unit, the label, and what kind of number it is */
+function numberOf(d) {
+  const raw = String(d.value ?? '').replace(/(\d),(?=\d)/g, '$1').trim(), v = Number(raw) || 0, dec = Math.min(2, (raw.split('.')[1] || '').length), whole = dec === 0
+  const pre = String(d.prefix || '').trim(), [first = '', ...rest] = String(d.suffix || '').trim().split(/\s+/)
+  let sign = '', scale = '', unit = [first, ...rest].filter(Boolean).join(' ')
+  if (first && (!/[\p{L}\p{N}]/u.test(first) || /^(?:k|m|b|x|cr|bn)\+?$/i.test(first))) { sign = /^x$/i.test(first) ? '×' : first; unit = rest.join(' ') }
+  else if (NUM_SCALE.test(first)) { scale = first; unit = rest.join(' ') }
+  let label = String(d.label || '').trim()
+  // (the unit said as the label's own words: 3 / "months of work")
+  const time = NUM_TIME.test(unit.split(' ')[0] || (unit ? '' : label.split(' ')[0]))
+  if (!unit && !sign && !scale && time) { const w = label.split(' '); unit = w[0]; label = w.slice(1).join(' ') }
+  const money = /[₹$€£]|^rs\.?$|^inr$/i.test(pre) || /^(?:rupees?|dollars?|రూపాయ|రూపీ|रुप|रूप|ரூபா|ರೂಪಾ|രൂപ|টাকা)/iu.test(unit)
+  const kind = (sign === '%' || NUM_PERCENT.test(unit)) && v > 0 && v <= 100 ? 'percent' : time && whole && v >= 2 && v <= 12 ? 'span'
+    : whole && !pre && !sign && !scale && !unit && v >= 1900 && v <= 2100 && (v % 100 || !label || /\b(?:year|since|from|born|began|started|founded)\b/i.test(label)) ? 'year' : money ? 'money' : sign === '×' || /^times?$/i.test(unit) ? 'times' : 'count'
+  const say = n => { const s = n.toFixed(dec); return kind === 'year' ? s : (([a, b]) => a.replace((d.num || {}).group === 'in' || pre.includes('₹') ? /\B(?=(\d{2})+(?=\d{3}$))|\B(?=\d{3}$)/g : /\B(?=(\d{3})+$)/g, ',') + (b ? `.${b}` : ''))(s.split('.')) }
+  return { v, dec, pre, sign, scale, unit, label, kind, say }
+}
+const NUM_WAYS = { percent: ['ring', 'fill'], span: ['bar', 'swipe'], year: ['line', 'plain'], money: ['swipe', 'line', 'plain'], times: ['swipe', 'plain'], count: ['plain', 'line', 'swipe'] }
+function kitNumber(d, dur) {
+  const n = numberOf(d), kit = look.kit || {}, pal = look.palette || {}, page = !scene.transparent || !!scene.card, pl = !page && d.place, r = root()
+  const w0 = W / U, h0 = H / U, bw = pl ? pl.maxw * w0 : w0 - (scene.content_box ? 20 : 120), bh = pl && pl.h ? pl.h * h0 : pl ? 420 : h0 * (scene.content_box ? 0.94 : 0.5)
+  // (the way: the mix's own taste first, then in turn)
+  let ways = NUM_WAYS[n.kind]; if (n.kind === 'percent' && !page && bw < 560) ways = ['fill', 'line']   // (a ring in a narrow place leaves the numeral small)
+  const loud = kit.hero === 'marker' || kit.hero === 'big', i0 = loud && ways.includes('swipe') ? ways.indexOf('swipe') : 0, way = ways[(i0 + ((d.num || {}).turn || 0)) % ways.length]
+  // colours: on the picture by what is behind it there, on a page by the page
+  let ink, acc, shade = 'none'
+  if (page) { const bg = pal.bg || '#0B0B0E'; ink = contrastOf(pal.text || '#FFFFFF', bg) >= 3 ? pal.text || '#FFFFFF' : light(bg) ? '#17171B' : '#FAF7F1'; acc = kitTone(bg, light(bg) ? 3.4 : 4) }
+  else {
+    const c = inkColours(), g = (d.num || {}).under || '#303034', lit = lumOf(g) > 0.4 && !(d.num || {}).mixed
+    ink = pal.caption || (lit ? (light(pal.text || '#FFFFFF') ? '#14141A' : pal.text) : c.ink); acc = readsOn(c.acc, g, 3.4)
+    if (contrastOf('#' + rgbOfAny(acc).map(v => Math.round(v).toString(16).padStart(2, '0')).join(''), g) < 2.6) acc = ink
+    shade = (d.num || {}).mixed ? haloOf(ink) : lit ? 'none' : `0 ${px(6)} ${px(30)} rgba(0,0,0,0.45), 0 0 ${px(8)} rgba(0,0,0,0.3)`
+  }
+  const upper = look.caption_upper || (VOICE.upper && !n.label.match(/\p{Ll}/u)), side = pl ? (pl.ax === 'right' ? 'right' : pl.ax === 'left' ? 'left' : 'center') : 'center'
+  const say = (txt, colour, heavy) => { const e = el('div', null, txt), ind = e.classList.contains('indic'); Object.assign(e.style, { fontFamily: "'TyH', 'TyHi', 'IndicH', sans-serif", fontWeight: ind ? 800 : heavy ? VOICE.H[1] : Math.min(VOICE.H[1], 700), color: colour, textShadow: shade, textTransform: look.caption_upper && !ind ? 'uppercase' : 'none', lineHeight: ind ? '1.34' : '1.08', overflowWrap: 'normal' }); return e }
+  // the numeral with its signs, on one line
+  const line = el('div'), num = say(`${n.pre}${n.say(n.v)}${n.sign}`, ink, true), scale = n.scale ? say(n.scale, ink, true) : null
+  Object.assign(line.style, { position: 'relative', display: 'flex', alignItems: 'baseline', gap: '0.12em', whiteSpace: 'nowrap', flex: 'none', width: 'max-content' })
+  Object.assign(num.style, { lineHeight: NON_LATIN.test(n.pre + n.sign) ? '1.1' : '0.98', letterSpacing: '-0.02em', fontVariantNumeric: 'tabular-nums', textTransform: 'none' }); num.classList.remove('indic')
+  line.append(num); if (scale) { Object.assign(scale.style, { fontSize: '0.42em', lineHeight: '1.1' }); line.append(scale) }
+  if (way === 'plain' || way === 'bar') { num.style.color = acc; if (scale) scale.style.color = acc }
+  const unit = n.unit ? say(n.unit, ink, true) : null, label = n.label ? say(n.label, ink, false) : null
+  // (the words beside the numeral where its place is wide, under it where it is tall)
+  const across = bw / bh > 2.1 && !!(unit || label) && way !== 'ring' && `${n.pre}${n.say(n.v)}${n.sign}`.length <= 7, ringRow = way === 'ring' && bw / bh > 1.5
+  const box = el('div'), words = el('div'), lead = el('div')
+  const al = { left: 'flex-start', right: 'flex-end', center: 'center' }[side], beside = across || ringRow
+  Object.assign(box.style, { display: 'flex', flexDirection: beside ? 'row' : 'column', alignItems: beside ? 'center' : al, justifyContent: beside ? al : 'center', gap: px(beside ? 34 : 10), width: 'max-content', maxWidth: px(bw), transformOrigin: side === 'center' ? '50% 50%' : `${side} 50%` })
+  Object.assign(words.style, { display: 'flex', flexDirection: 'column', alignItems: beside ? 'flex-start' : al, gap: px(4), textAlign: beside ? 'left' : side, minWidth: 0 })
+  Object.assign(lead.style, { position: 'relative', flex: 'none', width: 'max-content' })
+  lead.append(line); if (unit) words.append(unit); if (label) { label.style.textWrap = 'balance'; words.append(label) }
+  box.append(lead); if (unit || label) box.append(words)
+  const NS = 'http://www.w3.org/2000/svg', mk = (k, a) => { const e = document.createElementNS(NS, k); for (const x in a) e.setAttribute(x, a[x]); return e }
+  let ring = null, arc = null, stroke = null, cells = [], bar = null, plate = null
+  if (way === 'ring') {
+    ring = mk('svg', { viewBox: '0 0 200 200' }); Object.assign(ring.style, { position: 'absolute', left: '0', top: '0', width: '100%', height: '100%', overflow: 'visible', filter: page || shade === 'none' ? '' : `drop-shadow(0 ${px(4)} ${px(14)} rgba(0,0,0,0.4))` })
+    const track = mk('circle', { cx: 100, cy: 100, r: 90, fill: 'none', 'stroke-width': 15 }); arc = mk('circle', { cx: 100, cy: 100, r: 90, fill: 'none', 'stroke-width': 15, 'stroke-linecap': 'round', transform: 'rotate(-90 100 100)' })
+    track.style.stroke = ink; track.style.opacity = 0.24; arc.style.stroke = acc; ring.append(track, arc); lead.prepend(ring); Object.assign(lead.style, { display: 'flex', alignItems: 'center', justifyContent: 'center' })
+  } else if (way === 'swipe') {
+    // (words stand on it, so it need not be readable itself: the accent as it is, wherever it can be told from what is behind)
+    const g = page ? pal.bg || '#0B0B0E' : (d.num || {}).under || '#303034', hue = c => { const v = rgbOfAny(c); return Math.max(...v) - Math.min(...v) > 40 }
+    const fill = (page ? [pal.accent, kit.card_accent, pal.accent_on_video] : [pal.accent_on_video, pal.accent]).find(c => c && hue(c) && contrastOf(c, g) >= 1.3) || acc   // (a page's own accent may be its ink)
+    plate = el('div'); plate.dataset.deco = '1'; const on = onAccentFor(fill); Object.assign(plate.style, { position: 'absolute', inset: '0', background: fill, borderRadius: '0.05em', zIndex: 0 })
+    Object.assign(line.style, { padding: '0.03em 0.17em 0.05em' }); line.prepend(plate); for (const e of [num, scale]) if (e) Object.assign(e.style, { color: on, textShadow: 'none', position: 'relative', zIndex: 1 }); lead.style.rotate = '-2deg'
+  } else if (way === 'line') {
+    stroke = mk('svg', { viewBox: '0 0 300 26', preserveAspectRatio: 'none' }); Object.assign(stroke.style, { display: 'block', width: '100%', height: '0.13em', overflow: 'visible', marginTop: '-0.02em', filter: page || shade === 'none' ? '' : `drop-shadow(0 ${px(3)} ${px(8)} rgba(0,0,0,0.4))` })
+    arc = mk('path', { d: 'M4 17C70 7 180 3 296 10C220 9 130 13 74 22', fill: 'none', 'stroke-width': 9, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'vector-effect': 'non-scaling-stroke' }); arc.style.stroke = acc; arc.style.strokeWidth = px(page ? 22 : 14); stroke.append(arc); lead.append(stroke)
+  } else if (way === 'bar') {
+    bar = el('div'); Object.assign(bar.style, { display: 'flex', gap: px(8), width: '100%', minWidth: px(beside ? 0 : Math.min(bw, 60 * n.v)), height: px(16), flex: 'none', margin: `${px(6)} 0 ${px(8)}` })
+    for (let k = 0; k < n.v; k++) { const c = el('div'), f = el('div'); Object.assign(c.style, { flex: 1, borderRadius: px(8), background: rgba('#' + rgbOfAny(ink).map(v => Math.round(v).toString(16).padStart(2, '0')).join(''), 0.3), overflow: 'hidden', boxShadow: page || shade === 'none' ? 'none' : `0 ${px(3)} ${px(12)} rgba(0,0,0,0.3)` }); Object.assign(f.style, { width: '100%', height: '100%', background: acc, borderRadius: px(8), transformOrigin: '0 50%' }); c.append(f); bar.append(c); cells.push(f) }
+    if (beside) words.append(bar); else box.insertBefore(bar, box.children[1] || null)
+  } else if (way === 'fill') {
+    // (as much of the numeral's own height in the accent as was said: 40 % is filled to 40 %)
+    plate = el('div', null, num.textContent); plate.dataset.deco = '1'; Object.assign(plate.style, { position: 'absolute', left: '0', top: '0', fontFamily: num.style.fontFamily, fontWeight: num.style.fontWeight, lineHeight: num.style.lineHeight, letterSpacing: '-0.02em', fontVariantNumeric: 'tabular-nums', color: acc }); line.append(plate)
+  }
+  // its place
+  Object.assign(r.style, { display: 'flex', flexDirection: 'column', alignItems: al, justifyContent: 'center', padding: '0' })
+  if (pl) {
+    Object.assign(r.style, { justifyContent: 'flex-start', padding: `${pl.y * H}px ${pl.ax === 'right' ? pl.x * W : 0}px 0 ${pl.ax === 'left' ? pl.x * W : 0}px` })
+    const room = el('div'); Object.assign(room.style, { width: px(bw), height: px(bh), display: 'flex', flexDirection: 'column', alignItems: al, justifyContent: pl.name === 'above' ? 'flex-end' : pl.name === 'low' ? 'flex-start' : 'center', flex: 'none' }); room.append(box); r.append(room)
+  } else r.append(box)
+  const settled = num.textContent
+  afterFonts.push(() => {
+    // (the largest at which all of it stands in its place, no word cut; the small lines never under 48 px)
+    const TOP = page ? 520 : 400, one = e => { const g = document.createRange(); g.selectNodeContents(e); return g.getBoundingClientRect().width }
+    for (let s = TOP; ; s = Math.max(84, s * 0.95)) {
+      line.style.fontSize = px(s); if (ring) { const q = Math.max(one(line) * 1.52, s * 1.5); lead.style.width = lead.style.height = `${q}px` }
+      const left = beside ? bw - lead.offsetWidth / U - 34 : bw; words.style.maxWidth = px(Math.max(left, 120))
+      if (unit) { unit.style.whiteSpace = 'nowrap'; for (let u = Math.max(52, Math.min(page ? 150 : 128, s * 0.36)); ; u *= 0.94) { unit.style.fontSize = px(u); if (unit.scrollWidth <= left * U + 1 || u <= 50) break } }
+      if (label) { label.style.maxWidth = px(left); for (let u = Math.max(page ? 76 : 50, Math.min(page ? 92 : 64, s * 0.24)); ; u *= 0.95) { label.style.fontSize = px(u); if (label.scrollWidth <= left * U + 1 || u * 0.95 < 48) break } }
+      const wide = Math.max(lead.offsetWidth, 0) + (beside ? 34 * U + Math.max(...[unit, label].filter(Boolean).map(e => e.scrollWidth), 0) : 0)
+      if (s <= 84 || wide <= bw * U + 1 && box.offsetHeight <= bh * U + 1 && (!label || label.scrollWidth <= label.clientWidth + 1 && (!beside || left >= 200))) break
+    }
+    num.style.minWidth = `${Math.ceil(num.getBoundingClientRect().width / (parseFloat(box.style.zoom) || 1))}px`   // (nothing beside it moves while it counts)
+    if (side === 'right' && !beside) num.style.textAlign = 'right'
+  })
+  // how it counts: from a number as long as itself (1,000 from 300: it would stand still), never from a nought; a small one is counted off
+  const small = n.dec === 0 && n.v >= 2 && n.v <= 12, from = n.kind === 'year' ? n.v - 16 : n.v < 10 ? n.v * 0.4 : Math.max(n.v < 1.5 * 10 ** (String(Math.floor(n.v)).length - 1) ? 0 : 10 ** (String(Math.floor(n.v)).length - 1), n.v * 0.3)
+  const at = Math.max(0, Math.min(Number(d.at_ms) || 0, dur - 1500)), run = small ? Math.min(900, 170 * n.v) : 950, start = at + 60, end = start + run
+  let last = settled
+  const write = s => { if (num.textContent !== last) return; if (s !== last) { num.textContent = s; if (way === 'fill') plate.textContent = s } last = s }   // (words changed by hand stay)
+  return t => {
+    const p = clamp((t - start) / run), e = 1 - Math.pow(1 - p, 3), now = p >= 1 || n.v <= 1 ? n.v : small ? Math.min(n.v, 1 + Math.floor(p * n.v)) : from + (n.v - from) * e
+    write(p >= 1 ? settled : `${n.pre}${n.say(n.dec ? now : Math.round(now))}${n.sign}`)
+    // (it lands from a little larger, and gives once as the count ends)
+    const q = expoOut(prog(t, at - (page ? 200 : 0), 420)), hit = prog(t, end - 30, 260), kick = Math.sin(hit * Math.PI) * 0.035 * (hit < 1 ? 1 : 0)
+    lead.style.opacity = clamp(q * 2); lead.style.transform = `scale(${1.18 - 0.18 * q + kick})`; lead.style.transformOrigin = side === 'center' ? '50% 60%' : `${side} 60%`; lead.style.filter = q < 0.97 ? `blur(${px((1 - q) * 10)})` : 'none'
+    ;[unit, label].filter(Boolean).forEach((x, i) => { const z = expoOut(prog(t, at + (page ? 0 : 130) + i * 110, 460)); x.style.opacity = clamp(z * 1.6); x.style.transform = `translateY(${px((1 - z) * 26)})` })
+    if (way === 'ring') { const L = 2 * Math.PI * 90; arc.style.strokeDasharray = `${L * n.v / 100 * (p >= 1 ? 1 : e)} ${L * 2}` }
+    if (way === 'line') stroke.style.clipPath = `inset(-200% ${102 - 104 * easeInOut(prog(t, end - 420, 460))}% -200% -2%)`   // (a dash would not follow a line drawn wider than its own box)
+    if (way === 'swipe') line.style.clipPath = `inset(-10% ${100 * (1 - expoOut(prog(t, at, 420)))}% -10% -1%)`   // (its words come with it, never ahead of it)
+    if (way === 'fill') plate.style.clipPath = `inset(${100 - (14 + 0.72 * n.v * (p >= 1 ? 1 : e))}% -10% 0 -10%)`
+    cells.forEach((f, k) => { f.style.transform = `scaleX(${easeOut(clamp(p * n.v - k))})` })
+  }
+}
+
 // the call to action as one finished card: its sign, and the words in type that is still 44 px in the smallest corner the
 // layout gives it (layout.py MIN_SCALE). Only what the creator gave: no heart, no made-up profile picture
 function kitCta(d, dur) {
@@ -1257,6 +1380,7 @@ T.trend = (d, dur) => {
   return t => { pop(c, t, 0, 450, -20); const p = easeOut(prog(t, at, 1100)); P.style.strokeDashoffset = `${len * (1 - p)}`; const q = P.getPointAtLength(len * p); dot.setAttribute('cx', q.x); dot.setAttribute('cy', q.y) }
 }
 T.counter = (d, dur) => {
+  if (d.num) return kitNumber(d, dur)
   const r = band({ position: d.position || 'top', place: d.place })
   const c = el('div', 'card'); Object.assign(c.style, { padding: `${px(22)} ${px(44)}`, display: 'flex', alignItems: 'center', gap: px(26) })
   const n = el('div', 'head'); n.style.fontSize = px(120); n.style.color = 'var(--accent)'
@@ -2056,7 +2180,7 @@ const INDIC = /[\u0900-\u097F\u0980-\u09FF\u0B80-\u0BFF\u0C00-\u0D7F\uA8E0-\uA8F
 async function indicReady(doc, all) {
   const said = [...new Set(String(all || '').match(INDIC) || [])].join(''); if (!said) return
   const win = doc.defaultView, ask = new Map([["400 40px IndicH", ''], ["400 40px IndicB", '']])
-  for (const e of doc.body.querySelectorAll('*')) {
+  for (const e of doc.body.querySelectorAll('*:not(script):not(style)')) {   // (the page's own code is no text: its word lists have letters of every script)
     const own = [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('').match(INDIC)
     if (!own && !e.style.fontFamily) continue
     const c = win.getComputedStyle(e)
@@ -2588,7 +2712,9 @@ function tyPlace(it, layer) {
   const f = ph.face
   const { safeT, safeB, lowTop, lowH, highH } = tyZone(f, ph.box, ph.close)
   // (the showcase page: the words stay inside the edit's card)
-  const bxW = ph.box ? ph.box[2] * W : W, bxC = ph.box ? (ph.box[0] + ph.box[2] / 2) * W : W / 2
+  // (win: beside a row of names the words stand in the speaker's own picture, across that and no wider)
+  const bx = ph.win || (ph.box ? [ph.box[0], ph.box[2]] : null), bxW = bx ? bx[1] * W : W, bxC = bx ? (bx[0] + bx[1] / 2) * W : W / 2
+  if (ph.win) { blk.style.maxWidth = `${0.92 * bxW}px`; blk.style.flexWrap = 'wrap'; blk.style.whiteSpace = 'normal'; blk.style.width = 'max-content'; bw = blk.offsetWidth; bh = blk.offsetHeight }
   let k = 1, cy
   if (scene.wide) {   // (one line low in the middle; a strong line in the middle of its zone)
     if (!ph.zone && ph.top_y != null) {   // (captions asked for at the top, wide.py: there, over the hair, clear of a name in the corner)
