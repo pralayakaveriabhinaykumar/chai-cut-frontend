@@ -12,7 +12,7 @@ import { r2, R2_BUCKET } from '@/lib/r2'
 import { GetObjectCommand, HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
 import { randomUUID } from 'node:crypto'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
-import { mostTakes, proBriefOn, proEditOn, proVoiceoverOn, readAhead, readAheadOn } from './proEdit'
+import { clips60On, mostTakes, overTakes, proBriefOn, proEditOn, proVoiceoverOn, readAhead, readAheadOn } from './proEdit'
 import { checkedSong, songShown, talkSongOn, withoutMute, type SongShown } from './talkSong'
 import { messageOf, moreAnswers, planMoreOn, shownMore, type SavedMore, type ShownMore } from './planMore'
 import { titleOf } from '@/app/pro-edit/message'
@@ -110,7 +110,7 @@ export const sign = (key?: string | null) => key
   : Promise.resolve(null)
 
 /** The chats (newest first) and the account's videos to send (its projects, newest first) */
-export async function listChats(userId: string): Promise<{ chats: ChatSummary[]; videos: ChatVideo[]; /** VOICEOVER on: a sound file may be sent, and so many clips */ voiceover?: { most: number }; /** Each upload is handed over as it comes in (api/pro-edit/ahead) */ ahead?: boolean; /** TALK_SONG on: they may add their own song */ song?: boolean; /** PLAN_MORE on: a message may be as long as a script */ long?: boolean }> {
+export async function listChats(userId: string): Promise<{ chats: ChatSummary[]; videos: ChatVideo[]; /** VOICEOVER on: a sound file may be sent, and so many clips */ voiceover?: { most: number }; /** CLIPS_60 on: any edit takes so many, with a list and one count for all uploads */ clips?: { most: number }; /** Each upload is handed over as it comes in (api/pro-edit/ahead) */ ahead?: boolean; /** TALK_SONG on: they may add their own song */ song?: boolean; /** PLAN_MORE on: a message may be as long as a script */ long?: boolean }> {
   guard()
   const chats = await sql`
     WITH RECURSIVE thread AS (
@@ -125,9 +125,9 @@ export async function listChats(userId: string): Promise<{ chats: ChatSummary[];
     SELECT v.id, v.title, v.duration_ms, v.created_at, v.status, to_jsonb(v)->>'poster_path' AS poster,
       EXISTS (SELECT 1 FROM transcripts t WHERE t.video_id = v.id AND EXISTS (SELECT 1 FROM transcript_words tw WHERE tw.transcript_id = t.id)) AS words_ready
     FROM videos v WHERE v.user_id = ${userId} AND v.role IS DISTINCT FROM 'asset' AND v.status IN ('ready', 'transcribing', 'uploaded')
-    ORDER BY v.created_at DESC LIMIT ${proVoiceoverOn() ? 100 : 40}`
+    ORDER BY v.created_at DESC LIMIT ${proVoiceoverOn() || clips60On() ? 100 : 40}`
   return {
-    ...(proVoiceoverOn() ? { voiceover: { most: mostTakes() } } : {}), ...(readAheadOn() ? { ahead: true } : {}), ...(talkSongOn() ? { song: true } : {}), ...(planMoreOn() ? { long: true } : {}),
+    ...(clips60On() ? { clips: { most: mostTakes() } } : {}), ...(proVoiceoverOn() ? { voiceover: { most: mostTakes() } } : {}), ...(readAheadOn() ? { ahead: true } : {}), ...(talkSongOn() ? { song: true } : {}), ...(planMoreOn() ? { long: true } : {}),
     chats: chats.map(c => ({ id: c.id, title: planMoreOn() ? titleOf(String(c.title)) : String(c.title).slice(0, 80), created_at: c.created_at, status: c.status, edits: c.edits })),
     videos: await Promise.all(videos.map(async v => ({
       id: v.id, title: v.title, duration_ms: v.duration_ms, created_at: v.created_at, status: v.status, words_ready: v.words_ready,
@@ -136,10 +136,17 @@ export async function listChats(userId: string): Promise<{ chats: ChatSummary[];
   }
 }
 
+/** A worker without CLIPS_60 looks at the first twelve and says nothing: said here. (One that has it, or a voiceover's, wrote down how many it took) */
+export function notTaken(sent: number, result: unknown): string | null {
+  const r = (result ?? {}) as { clips_taken?: number; clips_not_taken?: number; montage?: { taken?: number }; voiceover?: { taken?: number } }
+  if (!clips60On() || sent <= 12 || r.clips_taken || r.clips_not_taken || (r.montage?.taken ?? r.voiceover?.taken ?? 0) >= sent) return null
+  return `You sent ${sent} clips and this edit looked at the first 12: ${sent - 12} ${sent === 13 ? 'was' : 'were'} left out.`
+}
+
 async function ownedTakes(userId: string, ids: string[]) {
   const sent = [...new Set(ids.filter(t => typeof t === 'string' && UUID.test(t)))], most = mostTakes()
   // (never dropped without a word. With the switch off, as it was)
-  if (sent.length > most && proVoiceoverOn()) fail(`One edit takes up to ${most} clips and you added ${sent.length}. Take ${sent.length - most} out and send again.`, 400)
+  if (sent.length > most && (proVoiceoverOn() || clips60On())) fail(overTakes(sent.length)!, 400)
   const uniq = sent.slice(0, most)
   if (!uniq.length) fail('Add a video first.', 400)
   const rows = await sql`SELECT id, user_id, title, status FROM videos WHERE id = ANY(${uniq})`
@@ -391,6 +398,8 @@ export async function getChat(userId: string, chatId: string): Promise<{ id: str
       m.why = Array.isArray(why) ? why.map(w => ({ label: String(w.label), text: String(w.text) })) : undefined
       // (the reasons are shown as a list of their own: the reply keeps what comes before them)
       m.reply = (m.why && !r.parent_id ? res.reply?.split('\n')[0] : res.reply) ?? null
+      const unseen = r.parent_id ? null : notTaken(ids.length, r.result)
+      if (unseen) m.reply = [m.reply, unseen].filter(Boolean).join(' ')
       const which = (r.result as { which?: { shots?: { what?: string }[]; pictures?: (string | null)[] } | null } | null)?.which
       if (which?.shots) m.which = await Promise.all(which.shots.map(async (s, i) => ({ what: String(s.what ?? ''), url: await sign(which.pictures?.[i]) })))
       m.clip_id = res.clip_id ?? null
