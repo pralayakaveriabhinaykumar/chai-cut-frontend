@@ -78,6 +78,8 @@ export function playCleaned(el: El, file: CleanedFile, make: () => El = () => ne
 
   Object.defineProperty(el, 'volume', { configurable: true, get: () => want.volume, set: (v: number) => { want.volume = v; apply() } })
   Object.defineProperty(el, 'muted', { configurable: true, get: () => want.muted, set: (v: boolean) => { want.muted = v; apply() } })
+  // (started in the press itself, not at the event after it: a phone lets sound begin only there)
+  el.play = () => { const r = Object.getPrototypeOf(el).play.call(el) as Promise<void>; go(); return r }
   go()
   return {
     listen(next) { how = next; sync() },
@@ -88,6 +90,7 @@ export function playCleaned(el: El, file: CleanedFile, make: () => El = () => ne
       a.removeEventListener('error', failed)
       a.pause()
       a.removeAttribute('src')
+      delete (el as Partial<El>).play
       delete (el as Partial<El>).volume
       delete (el as Partial<El>).muted
       el.volume = want.volume

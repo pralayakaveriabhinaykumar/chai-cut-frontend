@@ -9,7 +9,7 @@ class Media extends EventTarget {
   get muted() { return this.m } set muted(x) { this.m = x }
   /** What comes out of the speaker: the element's real level, whatever its accessors say */
   heard() { return this.paused || this.m ? 0 : this.v }
-  play() { if (this.refuses) return Promise.reject(new Error('NotAllowedError')); this.paused = false; this.dispatchEvent(new Event('play')); return Promise.resolve() }
+  play() { if (this.refuses) return Promise.reject(new Error('NotAllowedError')); this.paused = false; return Promise.resolve().then(() => { this.dispatchEvent(new Event('play')) }) }
   pause() { this.paused = true; this.dispatchEvent(new Event('pause')) }
   removeAttribute() { this.src = '' }
 }
@@ -62,6 +62,14 @@ test('out of step a little it catches up unheard; a lot, it jumps', () => {
   assert.ok(stepFor(0.05, 1).rate > 1 && stepFor(0.05, 1).rate <= 1.04)
   assert.ok(stepFor(-0.05, 2).rate < 2)
   assert.equal(stepFor(0.3, 1).jump, true)
+})
+
+test('started in the press itself: a phone lets sound begin only there', async () => {
+  const { v, a, p } = setup()
+  const press = v.play(); assert.equal(a.paused, false)                  // (before any event or frame)
+  await press
+  p.stop()
+  assert.equal(Object.getOwnPropertyDescriptor(v, 'play'), undefined)
 })
 
 test('taken off, the video is as if it had never been there', async () => {

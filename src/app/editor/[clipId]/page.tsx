@@ -282,7 +282,7 @@ export default async function EditorPage({
     }
   }
 
-  const cleanSound = cleanSoundOn() && !isMobile
+  const cleanSound = cleanSoundOn()
     ? await cleanSoundView(clipId, (clip as { clean_sound?: Parameters<typeof cleanSoundView>[1] }).clean_sound ?? null).catch(() => ({ run: null, sound: null })) : null
 
   const shellProps = {
@@ -310,6 +310,6 @@ export default async function EditorPage({
 
   const [initialCredits, initialBrandKits, toolGuideLoops, exportIncluded, initialHooks] = await headStart
   const proChat = await proChatStart
-  return isMobile ? <EditorShellMobile {...shellProps} addedPlay={burstOn()} />
+  return isMobile ? <EditorShellMobile {...shellProps} cleanSound={cleanSound} addedPlay={burstOn()} />
     : <EditorShell {...shellProps} cleanSound={cleanSound} backStart={backStart} aiMade={aiMade} initialCredits={initialCredits} initialBrandKits={initialBrandKits} toolGuideLoops={toolGuideLoops} toolGuideWho={user.id} exportIncluded={exportIncluded} openTool={tool === 'thumbnail' ? 'thumbnail' : undefined} hooksEnabled={hooksOn()} initialHooks={initialHooks} proChat={proChat} />
 }
