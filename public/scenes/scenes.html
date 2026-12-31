@@ -2282,6 +2282,9 @@ function capWord(w, size, ink, acc, accOn, plated) {
 }
 // (one dress for all the captions of a talk, dress.py: their case, a lit word without the thin italic, a soft shadow where a box would stand on one line alone)
 let WORN = null
+// (their case also for a word behind the head and one that stands alone: huge capitals stood among captions in small letters)
+let CASE = null
+const aloneWord = t => CASE === 'said' && /^[a-z]+(?:-[a-z]+)*$/.test(t) ? t[0].toUpperCase() + t.slice(1) : t
 function tyWord(text, role, size, colour) {
   const e = el('span', 'tyw', text)
   const ind = e.classList.contains('indic')
@@ -2292,7 +2295,7 @@ function tyWord(text, role, size, colour) {
   if (role === 'C') { e.style.fontWeight = 800; e.style.fontStretch = '75%' }
   if ((role === 'H' || role === 'C') && VOICE.upper && !ind) e.style.textTransform = 'uppercase'
   if (role === 'C' && !ind) e.style.letterSpacing = '0.005em'
-  if (!ind && WORN && WORN.case) e.style.textTransform = WORN.case === 'upper' ? 'uppercase' : 'none'
+  if (!ind && CASE) e.style.textTransform = CASE === 'upper' ? 'uppercase' : 'none'
   if (!ind && look.caption_upper) e.style.textTransform = 'uppercase'   // (asked for: every line, whatever its way)
   return e
 }
@@ -2425,7 +2428,7 @@ T.type = (d, dur) => {
     const lum = 0.299 * r_ + 0.587 * g_ + 0.114 * b_; if (lum < 150) { const k = 150 / Math.max(lum, 1); r_ = Math.min(255, r_ * k + 30); g_ = Math.min(255, g_ * k + 30); b_ = Math.min(255, b_ * k + 30) }
     return `rgb(${Math.round(r_)},${Math.round(g_)},${Math.round(b_)})` })()
   const items = []
-  WORN = null
+  WORN = null; CASE = (dress && dress.case) || null
   for (const ph of d.phrases || []) {
     // (a "ghost" phrase: its hero word huge and faded in the behind layer, the phrase itself a plain line in front)
     const style = ph.style === 'ghost' && layer !== 'behind' ? 'chip' : (ph.style || 'chip')
@@ -2531,7 +2534,7 @@ T.type = (d, dur) => {
       }
       const before = ws.slice(0, hi), mid = ws.slice(hi, hj + 1), after = ws.slice(hj + 1)
       if (style === 'behind' && layer === 'behind') {
-        const rw = row(mid, 'H', 330, ink); blk.append(rw)
+        const rw = row(mid.map((w, i) => i ? w : { ...w, text: aloneWord(String(w.text)) }), 'H', 330, ink); blk.append(rw)
         for (const [e] of parts) afterFonts.push(() => tyBox(e, 1000))
       } else {
         const small = style === 'behind' ? [...before, ...after] : null
@@ -2564,7 +2567,7 @@ T.type = (d, dur) => {
       // (one word huge and faded behind the person: a watermark of the line — light grey on a light ground)
       const big = ws.find(w => w.hero) || ws[ws.length - 1]
       Object.assign(blk.style, { display: 'flex', justifyContent: 'center', width: px(1040) })
-      const e = tyWord(big.text, 'H', 340, ink); e.style.textShadow = 'none'; e.dataset.ghost = '1'
+      const e = tyWord(aloneWord(String(big.text)), 'H', 340, ink); e.style.textShadow = 'none'; e.dataset.ghost = '1'
       blk.append(e); parts.push([e, big.at, true, 'ghost'])
       afterFonts.push(() => tyBox(e, 1000))
     } else if (['pop', 'slam', 'sentence', 'marker', 'type'].includes(style)) {
