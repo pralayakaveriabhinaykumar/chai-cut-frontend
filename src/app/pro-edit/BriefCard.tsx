@@ -3,6 +3,7 @@
 // What the worker saw in the clips, the edit it would make, and at most three questions. The edit starts with the button:
 // as proposed, or with what was tapped. The defaults are already in the proposal, so nothing has to be answered.
 import { useEffect, useState, type ReactElement, type RefObject } from 'react'
+import { HighlightQuestion } from './HighlightQuestion'
 import { CannotList, PartsList, holdsNow, secondsOf } from './PlanMore'
 import { MusicPart, songWaits, type SongDesk } from './MusicPart'
 import { SameShot } from './SameShot'
@@ -12,15 +13,17 @@ export function BriefCard({ chatId, brief, round, tapped, desk, onStarted }: { /
   const [choices, setChoices] = useState<Record<string, number>>({})
   const [fixes, setFixes] = useState<Record<string, string>>({})
   const [names, setNames] = useState<Record<string, string>>({})
+  // (what to highlight: null until it is touched)
+  const [lit, setLit] = useState<string[] | null>(null)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // (PLAN_MORE=on: the parts still in it, in their order; null as they were)
   const more = brief?.more, now = more && holdsNow(more, choices), [kept, setKept] = useState<string[] | null>(null)
-  const touched = Object.keys(choices).length + Object.keys(fixes).length > 0 || !!(kept && now?.list)
+  const touched = Object.keys(choices).length + Object.keys(fixes).length > 0 || lit !== null || !!(kept && now?.list)
 
   // (their own song is in: none of ours is chosen, whatever was tapped before)
   const music = desk && brief?.music, picked = music?.song ? Object.fromEntries(Object.entries(choices).filter(([q]) => q !== 'song')) : choices
-  const body = { ...(round ? { round } : {}), choices: picked, names, fixes: Object.entries(fixes).map(([shot, value]) => ({ shot, value, field: brief?.seen.find(s => s.shot === shot)?.doubt?.field })), ...(kept && now?.list ? { parts: kept } : {}) }
+  const body = { ...(round ? { round } : {}), choices: picked, ...(lit ? { highlight: lit } : {}), names, fixes: Object.entries(fixes).map(([shot, value]) => ({ shot, value, field: brief?.seen.find(s => s.shot === shot)?.doubt?.field })), ...(kept && now?.list ? { parts: kept } : {}) }
   useEffect(() => { if (!tapped) return; tapped.current = body; return () => { tapped.current = null } })
   // (what was said of their song is over once it is in, or off)
   useEffect(() => { setError(null) }, [desk?.song?.phase])
@@ -87,7 +90,7 @@ export function BriefCard({ chatId, brief, round, tapped, desk, onStarted }: { /
         <dl className="br-plan">{brief.says.filter(s => !music || s.label !== 'Music').map(s => <div key={s.label}><dt>{s.label}</dt><dd>{kept && now?.list && s.label === 'Length' ? `About ${secondsOf(more!.parts, kept)} seconds` : s.text}</dd></div>)}</dl>
       </section>}
       {now?.list && <PartsList parts={more!.parts} out={more!.out} kept={kept ?? more!.parts.map(p => p.id)} onKept={setKept} disabled={sending} />}
-      {withMusic(brief.questions.map(q => q.id === 'same' ? <SameShot key={q.id} q={q} chosen={choices[q.id]} onChoose={i => setChoices(v => ({ ...v, [q.id]: i }))} /> : (
+      {withMusic(brief.questions.map(q => q.id === 'same' ? <SameShot key={q.id} q={q} chosen={choices[q.id]} onChoose={i => setChoices(v => ({ ...v, [q.id]: i }))} /> : q.id === 'highlight' ? <HighlightQuestion key={q.id} q={q} picked={lit ?? q.picked ?? []} onPicked={setLit} disabled={sending} /> : (
         <fieldset key={q.id} className="br-q" data-brief-question={q.id}>
           <legend>{q.ask}</legend>
           {q.why && <p>{q.why}</p>}

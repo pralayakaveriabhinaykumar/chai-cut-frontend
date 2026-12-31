@@ -57,6 +57,20 @@ test('the question about a voiceover is asked in the chat, and the answer goes b
   } finally { delete process.env.VOICEOVER; await sql`DROP TABLE pro_edit_briefs` }
 })
 
+test('what to highlight: its pictures are shown, what is tapped goes to the worker and stands in the chat', opts, async () => {
+  await table()
+  try {
+    const { id } = await on(() => chat.startChat(U, [V], '')), q = { id: 'highlight', ask: 'What should I highlight?', why: '', guess: 2, picked: ['c1s1'], choices: [{ say: 'The waves', does: '', set: {}, shot: 'c1s1', pic: 'c1s1' }, { say: 'The temple', does: '', set: {}, shot: 'c1s2', pic: 'c1s2h900' }, { say: 'You choose', does: '', set: {} }] }
+    await ready(id)
+    await sql`UPDATE pro_edit_briefs SET brief = ${sql.json({ ...BRIEF, questions: [q] } as never)} WHERE edit_id = ${id}`
+    const shown = (await on(() => chat.getChat(U, id))).messages[0].brief!.questions[0]
+    assert.deepEqual([shown.picked, shown.choices.map(c => c.shot), shown.choices.map(c => !!c.url)], [['c1s1'], ['c1s1', 'c1s2', undefined], [true, false, false]])
+    await chat.answerBrief(U, id, { highlight: ['c1s2', 'c9s9'] })
+    assert.deepEqual((await sql`SELECT answers FROM pro_edit_briefs WHERE edit_id = ${id}`)[0].answers, { choices: {}, fixes: [], names: {}, highlight: ['c1s2'] })
+    assert.deepEqual((await on(() => chat.getChat(U, id))).messages[0].answered, ['The temple'])
+  } finally { await sql`DROP TABLE pro_edit_briefs` }
+})
+
 test('the first time they are asked who someone is they are told it is remembered and where to clear it; not again, until it was cleared', opts, async () => {
   await table()
   try {

@@ -17,6 +17,7 @@ import { checkedSong, songFor, songShown, talkSongOn, withoutMute, type SongShow
 import { messageOf, moreAnswers, planMoreOn, shownMore, type SavedMore, type ShownMore } from './planMore'
 import { lacksSong, planMusic, songPicksOn, type PlanMusic } from './planMusic'
 import { titleOf } from '@/app/pro-edit/message'
+import { highlightAnswer, highlightSays } from './highlight'
 import { REMEMBERED } from './people'
 import type { Aside, NextUp } from './proEditMore'
 import { chatRootOf } from '@/modules/editor/proSimple'
@@ -101,7 +102,7 @@ export interface ChatBrief {
   notes: string[]
   /** The first time they are asked who someone is: what is remembered, and where to clear it (services/people.ts) */
   remembered?: string
-  questions: { id: string; ask: string; why: string; guess: number; choices: { say: string; does: string; person?: string; /** A shot to look at; its picture is url */ photo?: { shape: number }; url: string | null; song_url: string | null }[] }[]
+  questions: { id: string; ask: string; why: string; guess: number; /** Of `highlight`: tapped on the plan before this one */ picked?: string[]; choices: { say: string; does: string; person?: string; /** One of two shots that look alike; its picture is url */ photo?: { shape: number }; /** A moment to highlight */ shot?: string; url: string | null; song_url: string | null }[] }[]
   /** PLAN_MORE=on: what cannot be done, and a talking head part by part (planMore.ts) */
   more?: ShownMore
   /** SONG_PICKS=on: the Music part (planMusic.ts) */
@@ -110,9 +111,9 @@ export interface ChatBrief {
 interface SavedBrief extends Omit<ChatBrief, 'seen' | 'questions' | 'more' | 'music'> {
   more?: SavedMore
   seen: Omit<ChatBrief['seen'][number], 'url'>[]
-  questions: (Omit<ChatBrief['questions'][number], 'choices'> & { choices: { say: string; does: string; person?: string; song?: string; photo?: { id: string; shape: number } }[] })[]
+  questions: (Omit<ChatBrief['questions'][number], 'choices'> & { choices: { say: string; does: string; person?: string; song?: string; photo?: { id: string; shape: number }; shot?: string; pic?: string }[] })[]
 }
-export interface BriefAnswers { choices: Record<string, number>; fixes: { shot: string; field: string; value: string }[]; names: Record<string, string>; more?: true; parts?: string[] }
+export interface BriefAnswers { choices: Record<string, number>; fixes: { shot: string; field: string; value: string }[]; names: Record<string, string>; /** Shots to highlight (highlight.ts) */ highlight?: string[]; more?: true; parts?: string[] }
 
 export const fail = (message: string, status: number): never => { throw Object.assign(new Error(message), { status }) }
 export const guard = () => { if (!proEditOn()) fail('Not found', 404) }
@@ -292,7 +293,7 @@ export function cleanAnswers(b: SavedBrief | null, input: unknown): BriefAnswers
     const f = (Array.isArray(o.fixes) ? o.fixes : []).find(x => x?.shot === s.shot && x?.field === s.doubt?.field)
     if (s.doubt && s.doubt.options.includes(f?.value)) out.fixes.push({ shot: s.shot, field: s.doubt.field, value: f.value })
   }
-  return Object.assign(out, moreAnswers(b?.more, o))
+  return Object.assign(out, highlightAnswer(b, o), moreAnswers(b?.more, o))
 }
 
 /** The brief answered, or "Go with your plan" (nothing in it): now, and only once, the edit starts */
@@ -328,8 +329,8 @@ async function shownBrief(b: SavedBrief, media: Record<string, string>, start?: 
   return {
     understood: b.understood, says: b.says, more_shots: b.more_shots, notes: b.notes,
     seen: await Promise.all(b.seen.map(async ({ shot, line, doubt }) => ({ shot, line, doubt, url: await url(shot) }))),
-    questions: await Promise.all(b.questions.map(async q => ({ id: q.id, ask: q.ask, why: q.why, guess: q.guess,
-      choices: await Promise.all(q.choices.map(async c => ({ say: c.say, does: c.does, person: c.person, ...(c.photo ? { photo: { shape: c.photo.shape } } : {}), url: await url(c.person ?? c.photo?.id), song_url: await url(c.song) }))) }))),
+    questions: await Promise.all(b.questions.map(async q => ({ id: q.id, ask: q.ask, why: q.why, guess: q.guess, ...(q.picked ? { picked: q.picked } : {}),
+      choices: await Promise.all(q.choices.map(async c => ({ say: c.say, does: c.does, person: c.person, ...(c.photo ? { photo: { shape: c.photo.shape } } : {}), ...(c.shot ? { shot: c.shot } : {}), url: await url(c.person ?? c.photo?.id ?? c.pic), song_url: await url(c.song) }))) }))),
     ...(more ? { more } : {}), ...(music ? { music } : {}),
   }
 }
@@ -409,7 +410,7 @@ export async function getChat(userId: string, chatId: string): Promise<{ id: str
         // (the clock of the edit starts at the answer, not at the upload)
         m.created_at = brief.answered_at
         const chosen = ((brief.answers as BriefAnswers | null)?.choices ?? {})
-        m.answered = ((brief.brief as SavedBrief | null)?.questions ?? []).flatMap(q => q.choices[chosen[q.id] ?? -1]?.say ?? [])
+        m.answered = ((brief.brief as SavedBrief | null)?.questions ?? []).flatMap(q => q.id === 'highlight' ? highlightSays(brief.brief as SavedBrief, brief.answers as BriefAnswers | null) : q.choices[chosen[q.id] ?? -1]?.say ?? [])
       }
     }
     if (r.status === 'done') {
