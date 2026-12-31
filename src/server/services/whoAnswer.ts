@@ -17,5 +17,7 @@ export const stillPicked = (q: Asked) => q.id === 'main' && Array.isArray(q.pick
 export function answeredSays(q: Asked, v: Tapped | undefined): string[] {
   const on = v !== undefined ? [v].flat() : stillPicked(q) ? q.choices.flatMap((c, i) => q.picked!.length ? (c.person && q.picked!.includes(c.person) ? [i] : []) : c.person ? [] : [i]) : []
   const says = on.flatMap(i => q.choices[i]?.say ?? [])
+  // (“Yes, use it” says nothing without its question)
+  if (q.id === 'ref_song' && on.length) return [on[0] === 0 ? 'The song from your reference reel' : 'Another song, not the one in your reference reel']
   return says.length > 1 ? [says.join(', ').replace(/, ([^,]*)$/, ' and $1')] : says
 }

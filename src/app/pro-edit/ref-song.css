@@ -1,0 +1,15 @@
+/* a reference reel's song (REF_FOLLOW): asked under the reference, and on the plan card */
+.rs { display: flex; flex-direction: column; gap: 8px; margin: 0 4px 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
+.rs p { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--text-muted); }
+.rs .rs-settled { font-size: 13.5px; color: var(--text); }
+.rs-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.rs-ask b { font-size: 14.5px; font-weight: 600; }
+.rs-ask p { flex-basis: 100%; }
+.rs-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.rs-buttons button { min-height: 44px; padding: 8px 16px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.rs-buttons button:hover { background: var(--hover); }
+.rs-buttons button[aria-pressed='true'] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.rs-buttons button[aria-pressed='true']::before { content: '✓ '; color: var(--accent); }
+.rs-buttons button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rs-buttons button:disabled { opacity: 0.6; cursor: default; }
+@media (max-width: 480px) { .rs-buttons { width: 100%; } .rs-buttons button { flex: 1 1 130px; padding: 8px 10px; } }

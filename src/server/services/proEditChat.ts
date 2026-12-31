@@ -12,7 +12,7 @@ import { r2, R2_BUCKET } from '@/lib/r2'
 import { GetObjectCommand, HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
 import { randomUUID } from 'node:crypto'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
-import { clips60On, mostTakes, overTakes, proBriefOn, proEditOn, proVoiceoverOn, proWideOn, readAhead, readAheadOn } from './proEdit'
+import { clips60On, mostTakes, overTakes, proBriefOn, proEditOn, proVoiceoverOn, proWideOn, readAhead, readAheadOn, refFollowOn } from './proEdit'
 import { checkedSong, songFor, songShown, talkSongOn, withoutMute, type SongShown } from './talkSong'
 import { messageOf, moreAnswers, planMoreOn, shownMore, type SavedMore, type ShownMore } from './planMore'
 import { lacksSong, planMusic, songPicksOn, USE, type PlanMusic } from './planMusic'
@@ -108,6 +108,8 @@ export interface ChatBrief {
   questions: { id: string; ask: string; why: string; guess: number; /** Tapped on the plan before this one: of `highlight` the shots, of `main` the people (none of them: nobody in particular) */ picked?: string[]; /** Nothing is made before they answer: they asked for one person and did not say whom */ must?: true; choices: { say: string; does: string; person?: string; /** One of two shots that look alike; its picture is url */ photo?: { shape: number }; /** A moment to highlight */ shot?: string; url: string | null; song_url: string | null }[] }[]
   /** PLAN_MORE=on: what cannot be done, and a talking head part by part (planMore.ts) */
   more?: ShownMore
+  /** They sent a reference reel and may have its song (question `ref_song`): what the card says of the music with it, and without it */
+  ref_song?: { with: string; without: string }
   /** SONG_PICKS=on: the Music part (planMusic.ts) */
   music?: PlanMusic
 }
@@ -127,7 +129,7 @@ export const sign = (key?: string | null) => key
   : Promise.resolve(null)
 
 /** The chats (newest first) and the account's videos to send (its projects, newest first) */
-export async function listChats(userId: string): Promise<{ chats: ChatSummary[]; videos: ChatVideo[]; /** VOICEOVER on: a sound file may be sent, and so many clips */ voiceover?: { most: number }; /** CLIPS_60 on: any edit takes so many, with a list and one count for all uploads */ clips?: { most: number }; /** Each upload is handed over as it comes in (api/pro-edit/ahead) */ ahead?: boolean; /** TALK_SONG on: they may add their own song */ song?: boolean; /** …and a reel takes it too, a finished one as well */ reel_song?: boolean; /** PLAN_MORE on: a message may be as long as a script */ long?: boolean }> {
+export async function listChats(userId: string): Promise<{ chats: ChatSummary[]; videos: ChatVideo[]; /** VOICEOVER on: a sound file may be sent, and so many clips */ voiceover?: { most: number }; /** CLIPS_60 on: any edit takes so many, with a list and one count for all uploads */ clips?: { most: number }; /** Each upload is handed over as it comes in (api/pro-edit/ahead) */ ahead?: boolean; /** TALK_SONG on: they may add their own song */ song?: boolean; /** …and a reel takes it too, a finished one as well */ reel_song?: boolean; /** PLAN_MORE on: a message may be as long as a script */ long?: boolean; /** REF_FOLLOW on: with a reference reel they are asked about its song */ ref_song?: boolean }> {
   guard()
   const chats = await sql`
     WITH RECURSIVE thread AS (
@@ -144,7 +146,7 @@ export async function listChats(userId: string): Promise<{ chats: ChatSummary[];
     FROM videos v WHERE v.user_id = ${userId} AND v.role IS DISTINCT FROM 'asset' AND v.status IN ('ready', 'transcribing', 'uploaded')
     ORDER BY v.created_at DESC LIMIT ${proVoiceoverOn() || clips60On() ? 100 : 40}`
   return {
-    ...(clips60On() ? { clips: { most: mostTakes() } } : {}), ...(proVoiceoverOn() ? { voiceover: { most: mostTakes() } } : {}), ...(readAheadOn() ? { ahead: true } : {}), ...(talkSongOn() ? { song: true, ...(songFor('music') ? { reel_song: true } : {}) } : {}), ...(planMoreOn() ? { long: true } : {}), ...(proWideOn() ? { wide: true } : {}),
+    ...(clips60On() ? { clips: { most: mostTakes() } } : {}), ...(proVoiceoverOn() ? { voiceover: { most: mostTakes() } } : {}), ...(readAheadOn() ? { ahead: true } : {}), ...(talkSongOn() ? { song: true, ...(songFor('music') ? { reel_song: true } : {}) } : {}), ...(planMoreOn() ? { long: true } : {}), ...(proWideOn() ? { wide: true } : {}), ...(refFollowOn() ? { ref_song: true } : {}),
     chats: chats.map(c => ({ id: c.id, title: planMoreOn() ? titleOf(String(c.title)) : String(c.title).slice(0, 80), created_at: c.created_at, status: c.status, edits: c.edits })),
     videos: await Promise.all(videos.map(async v => ({
       id: v.id, title: v.title, duration_ms: v.duration_ms, created_at: v.created_at, status: v.status, words_ready: v.words_ready,
@@ -249,13 +251,13 @@ export async function clipUpload(userId: string, name: string, type: string, siz
 }
 
 /** A reference sent with a new edit: this account's own upload, there in storage */
-async function checkedReference(userId: string, ref: unknown): Promise<{ key: string; name: string } | null> {
-  const r = (ref && typeof ref === 'object' ? ref : null) as { key?: unknown; name?: unknown } | null
+async function checkedReference(userId: string, ref: unknown): Promise<{ key: string; name: string; song?: boolean } | null> {
+  const r = (ref && typeof ref === 'object' ? ref : null) as { key?: unknown; name?: unknown; song?: unknown } | null
   if (!r || typeof r.key !== 'string') return null
   if (!r.key.startsWith(refPrefix(userId)) || r.key.includes('..')) fail('Reference not found.', 404)
   const head = await r2.send(new HeadObjectCommand({ Bucket: R2_BUCKET, Key: r.key })).catch(() => null)
   if (!head) fail('The reference video did not finish uploading. Add it again.', 409)
-  return { key: r.key, name: clean(r.name).slice(0, 80) || 'Reference reel' }
+  return { key: r.key, name: clean(r.name).slice(0, 80) || 'Reference reel', ...(typeof r.song === 'boolean' && refFollowOn() ? { song: r.song } : {}) }
 }
 
 /** A new chat: these videos (in order: several are edited into one) and what to make of them */
@@ -272,7 +274,7 @@ export async function startChat(userId: string, takeIds: string[], prompt: strin
     VALUES (${ids[0]}, ${userId}, ${style || null}, ${sql.json(ids as never)}) RETURNING id`
   const contact = cleanContact(contactIn)
   const start = { pro_edit_job_id: job.id, video_id: ids[0], user_id: userId, language, about, ...(style ? { style } : {}), ...(ids.length > 1 ? { video_ids: ids } : {}), ...(contact ? { contact } : {}),
-    ...(reference ? { reference_key: reference.key, reference_name: reference.name } : {}), ...(song ? { song_key: song.key, song_name: song.name } : {}), ...(shapeIn === 'wide' && proWideOn() ? { shape: 'wide' } : {}) }
+    ...(reference ? { reference_key: reference.key, reference_name: reference.name, ...(reference.song !== undefined ? { reference_song: reference.song } : {}) } : {}), ...(song ? { song_key: song.key, song_name: song.name } : {}), ...(shapeIn === 'wide' && proWideOn() ? { shape: 'wide' } : {}) }
   // (first only watched: the edit's own job is kept beside the brief until it is answered. No place to keep it, because the
   // worker never had its switch on: the edit starts at once, as without a brief)
   const asks = proBriefOn() && await sql`INSERT INTO pro_edit_briefs (edit_id, user_id, start) VALUES (${job.id}, ${userId}, ${sql.json(start as never)})`
@@ -335,7 +337,7 @@ async function shownBrief(b: SavedBrief, media: Record<string, string>, start?: 
     seen: await Promise.all(b.seen.map(async ({ shot, line, doubt }) => ({ shot, line, doubt, url: await url(shot) }))),
     questions: await Promise.all(b.questions.map(async q => ({ id: q.id, ask: q.ask, why: q.why, guess: q.guess, ...(q.picked ? { picked: q.picked } : {}), ...(q.must ? { must: true as const } : {}),
       choices: await Promise.all(q.choices.map(async c => ({ say: c.say, does: c.does, person: c.person, ...(c.photo ? { photo: { shape: c.photo.shape } } : {}), ...(c.shot ? { shot: c.shot } : {}), url: await url(c.person ?? c.photo?.id ?? c.pic), song_url: await url(c.song) }))) }))),
-    ...(more ? { more } : {}), ...(music ? { music } : {}),
+    ...(more ? { more } : {}), ...(music ? { music } : {}), ...(typeof b.ref_song?.with === 'string' ? { ref_song: { with: b.ref_song.with, without: String(b.ref_song.without ?? '') } } : {}),
   }
 }
 

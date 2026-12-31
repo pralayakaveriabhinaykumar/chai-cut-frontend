@@ -27,6 +27,9 @@ export const songFor = (kind: string | undefined): boolean => talkSongOn() && (!
 /** PRO_WIDE=on: a new edit may be asked for in wide, 16:9 (upright unless they choose it). The worker's own switch goes on before
  *  this one: without it the edit would come out upright */
 export const proWideOn = () => proEditOn() && (process.env.PRO_WIDE ?? '').trim().toLowerCase() === 'on'
+/** REF_FOLLOW=on: a new edit with a reference reel is asked whether the reel's song is used. The worker's own REF_FOLLOW (with its REF_CLOSE and
+ *  REEL_SONG) goes on before this one: without it the answer is not read */
+export const refFollowOn = () => proEditOn() && (process.env.REF_FOLLOW ?? '').trim().toLowerCase() === 'on'
 /** A finished upload handed to the worker to read: the creator's own, once. False: not read ahead */
 export async function readAhead(userId: string, videoId: string): Promise<boolean> {
   if (!readAheadOn() || !/^[0-9a-f-]{36}$/i.test(videoId)) return false

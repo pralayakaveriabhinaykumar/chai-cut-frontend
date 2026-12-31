@@ -19,8 +19,9 @@ const FIRST: Record<PlanMusic['plays'], string> = {
   dance: `Their dance keeps its own sound. Add a song only to have it in place of that sound; the steps may not match it. ${NOTE}`,
 }
 
-export function MusicPart({ chatId, round, music, desk, library, chosen, disabled }: {
+export function MusicPart({ chatId, round, music, desk, reel, reels, sound, library, chosen, disabled }: {
   chatId: string; round?: number; music: PlanMusic; desk: SongDesk
+  /** Is the song of their reference reel used? The question, whether it is a yes now, and what is heard with that answer */ reel?: ReactNode; reels?: boolean; sound?: string
   /** The songs of ours to choose from, when the plan asks that; and the one tapped, when it is not our pick */ library?: ReactNode; chosen?: string; disabled?: boolean
 }) {
   const { song, upload, onChanged } = desk, has = music.song, hearing = !!has?.hearing && !song
@@ -75,6 +76,7 @@ export function MusicPart({ chatId, round, music, desk, library, chosen, disable
   return (
     <section ref={box} className="mu" aria-label="Music" data-plan-music>
       <h2>Music</h2>
+      {!has && !pending && reel}
       <SongPicker song={song} upload={upload} locked={locked} opener={open} note={has && !song ? null : FIRST[music.plays]} inPlan
         kept={has && !song ? <span className="pe-song-file"><span className="pe-chip-ref">Song</span><span className="pe-song-name">{has.name}</span>
           <button type="button" className="mu-change" disabled={locked} onClick={() => open.current?.()} aria-label="Change your song">Change</button>
@@ -83,7 +85,7 @@ export function MusicPart({ chatId, round, music, desk, library, chosen, disable
       {has && !pending && <p className="mu-line">{has.line}</p>}
       {has && !pending && <div role="status" data-song-fit>{fit && <p className="mu-line">{fit.line}{fit.try && ` ${fit.try}`}</p>}</div>}
       {has && pending && <p className="mu-line">{song.phase === 'failed' ? `“${has.name}” is still in the plan.` : `It takes the place of “${has.name}”.`}</p>}
-      {!has && music.tunes.length > 0 && (
+      {!has && !reels && music.tunes.length > 0 && (
         <div className="mu-tunes">
           <h3 id="mu-tunes">{music.tunes.length === 1 ? 'A song that would suit this' : 'Songs that would suit this'}</h3>
           <p>I only know their names. To use one, you need to have the song yourself, as a file.</p>
@@ -95,7 +97,7 @@ export function MusicPart({ chatId, round, music, desk, library, chosen, disable
           ))}</ul>
         </div>
       )}
-      {!has && <p className="mu-now" data-music-now><span>If you add nothing:</span> {chosen ? `“${chosen}”, from our library` : music.now}</p>}
+      {!has && <p className="mu-now" data-music-now><span>If you add nothing:</span> {chosen ? `“${chosen}”, from our library` : sound ?? music.now}</p>}
       {!has && library && <details className="mu-library"><summary>No song yet?</summary>{library}</details>}
       <span className="mu-told" role="status">{told}</span>
     </section>
