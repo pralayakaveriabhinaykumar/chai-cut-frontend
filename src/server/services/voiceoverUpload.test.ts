@@ -115,4 +115,8 @@ test('asked which shot a name is for: the pictures come with the question', opts
   const [r] = await sql`INSERT INTO pro_edit_jobs (video_id, user_id, video_ids, status, result) VALUES (${V[0]}, ${U}, ${sql.json([V[0]])}, 'done', ${sql.json({ reply: 'Which one is “Wat Arun”?', which })}) RETURNING id`
   const [m] = (await chat.getChat(U, r.id)).messages
   assert.deepEqual(m.which!.map(w => [w.what, !!w.url?.includes('which/1.jpg')]), [['a golden temple', true], ['a white gate', false]])
+  assert.equal(m.who, undefined)
+  // (whom to focus on: told apart, and nothing of a face but its picture leaves the server)
+  await sql`UPDATE pro_edit_jobs SET result = ${sql.json({ reply: 'Who should I focus on?', which: { ...which, who: [{ id: 'p1', wears: 'white', face: { clip: V[0], x: 0.123 } }] } })} WHERE id = ${r.id}`
+  const [w] = (await chat.getChat(U, r.id)).messages; assert.equal(w.who, true); assert.ok(!JSON.stringify(w).includes('0.123'))
 })

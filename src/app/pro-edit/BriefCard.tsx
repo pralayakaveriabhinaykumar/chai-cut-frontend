@@ -9,6 +9,21 @@ import { MusicPart, songWaits, type SongDesk } from './MusicPart'
 import { SameShot } from './SameShot'
 import type { ChatBrief } from '@/server/services/proEditChat'
 
+/** Asked about a finished reel: the same faces, and nothing is made before one is tapped. A tap is their message */
+export function WhoAsked({ which, onAnswer }: { which: { what: string; url: string | null }[]; onAnswer?: (text: string) => void }) {
+  return (
+    <div className="br-choices br-choices--who" role="group" aria-label="Who should I focus on?" data-who-asked>
+      {which.map((s, i) => (
+        <button key={i} type="button" className="br-choice br-face" disabled={!onAnswer} onClick={() => onAnswer?.(String(i + 1))} aria-label={`Person ${i + 1}. ${s.what}`}>
+          {s.url ? <img src={s.url} alt="" /> : <span className="br-noface" aria-hidden />}
+          <span>{i + 1}. {s.what}</span>
+        </button>
+      ))}
+      <button type="button" className="br-choice br-face br-face--none" disabled={!onAnswer} onClick={() => onAnswer?.('No particular focus')}>No particular focus</button>
+    </div>
+  )
+}
+
 export function BriefCard({ chatId, brief, round, tapped, desk, onStarted }: { /** Their song, for the Music part (SONG_PICKS) */ desk?: SongDesk; chatId: string; brief: ChatBrief | null; /** Which plan it is, when it was made again */ round?: number; /** What is tapped, for a message typed under the card ("ok" starts the edit with it) */ tapped?: RefObject<object | null>; onStarted: () => void }) {
   const [choices, setChoices] = useState<Record<string, number>>({})
   const [fixes, setFixes] = useState<Record<string, string>>({})
@@ -37,9 +52,12 @@ export function BriefCard({ chatId, brief, round, tapped, desk, onStarted }: { /
     if (round !== undefined && res?.status === 409) onStarted()
     setError((await res?.json().catch(() => null))?.error ?? 'Could not start. Try again.'); setSending(false)
   }
+  // (they asked for one person and did not say whom: it is not started before a face is tapped)
+  const open = brief?.questions.find(q => q.must && choices[q.id] === undefined)
   const button = (label: string) => (
     <div className="br-go">
-      <button type="button" className="pe-btn pe-btn--main" disabled={sending} onClick={go} data-brief-go>{sending ? 'Starting…' : label}</button>
+      <button type="button" className="pe-btn pe-btn--main" disabled={sending || !!open} onClick={go} data-brief-go>{sending ? 'Starting…' : label}</button>
+      {open && <span className="pe-meta" data-brief-open>Tap your answer first: {open.ask}</span>}
       {error && <span className="pe-failed" role="alert">{error}</span>}
     </div>
   )
@@ -95,15 +113,15 @@ export function BriefCard({ chatId, brief, round, tapped, desk, onStarted }: { /
           <legend>{q.ask}</legend>
           {q.why && <p>{q.why}</p>}
           {q.id === 'main' && brief.remembered && <p data-remembered>{brief.remembered}</p>}
-          <div className="br-choices">
+          <div className={`br-choices${q.choices.some(c => c.person) ? ' br-choices--who' : ''}`}>
             {q.choices.map((c, i) => {
-              const on = (choices[q.id] ?? q.guess) === i
+              const on = (choices[q.id] ?? (q.must ? -1 : q.guess)) === i
               return (
                 <div key={i} className={`br-choice${on ? ' br-choice--on' : ''}`}>
                   <label>
                     <input type="radio" name={q.id} checked={on} onClick={() => setChoices(v => ({ ...v, [q.id]: i }))} onChange={() => setChoices(v => ({ ...v, [q.id]: i }))} />
-                    {c.person && c.url && <img src={c.url} alt="" />}
-                    <span>{c.say}{i === q.guess && <em>my pick</em>}{c.does && <small>{c.does}</small>}</span>
+                    {c.person && (c.url ? <img src={c.url} alt="" /> : <span className="br-noface" aria-hidden />)}
+                    <span>{c.say}{i === q.guess && !q.must && <em>my pick</em>}{c.does && <small>{c.does}</small>}</span>
                   </label>
                   {c.song_url && <audio controls preload="none" src={c.song_url} aria-label={`Listen to ${c.say}`} onPlay={e => { document.querySelectorAll('.br audio').forEach(a => { if (a !== e.currentTarget) (a as HTMLAudioElement).pause() }) }} />}
                   {c.person && on && choices[q.id] === i && (
@@ -116,7 +134,7 @@ export function BriefCard({ chatId, brief, round, tapped, desk, onStarted }: { /
           </div>
         </fieldset>
       )))}
-      {button(touched || !brief.says.length ? 'Make the edit' : 'Go with your plan')}
+      {button(touched || open || !brief.says.length ? 'Make the edit' : 'Go with your plan')}
     </div>
   )
 }

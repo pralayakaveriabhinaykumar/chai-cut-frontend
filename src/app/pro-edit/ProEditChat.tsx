@@ -13,7 +13,7 @@ import { useUploadQueue } from '@/modules/upload/useUploadQueue'
 import { SentTakes, TakesList } from './TakesList'
 import { EditStudio } from './EditStudio'
 import { ProgressCard } from './ProgressCard'
-import { BriefCard } from './BriefCard'
+import { BriefCard, WhoAsked } from './BriefCard'
 import { ShotCards } from './ShotCards'
 import { SongPicker, useSong } from './SongPicker'
 import { songWaits, type SongDesk } from './MusicPart'
@@ -38,7 +38,7 @@ type Message = {
   id: string; parent_id: string | null; prompt: string | null; takes: { id: string; title: string | null }[]
   kind?: ChatMessage['kind']; status: 'queued' | 'running' | 'done' | 'failed' | 'asking'; briefing?: boolean; plan_said?: string[]; asides?: ChatMessage['asides']; replanning?: boolean; round?: number; brief?: ChatBrief | null; answered?: string[]; progress: number; stage: string | null; error: string | null; created_at: string
   song?: ChatMessage['song']; reference_name?: string | null; history?: { text: string; at: string }[]; stage_at?: string | null; source_s?: number
-  video_url?: string | null; reply?: string | null; why?: { label: string; text: string }[]; which?: { what: string; url: string | null }[]; clip_id?: string | null; changeable?: boolean; saving?: boolean; editable?: boolean; wide?: boolean; cards?: boolean; cards_refused?: string | null; cards_sent?: Place[] | null; length_s?: number | null; seconds?: number | null; look?: string | null
+  video_url?: string | null; reply?: string | null; why?: { label: string; text: string }[]; which?: { what: string; url: string | null }[]; who?: true; clip_id?: string | null; changeable?: boolean; saving?: boolean; editable?: boolean; wide?: boolean; cards?: boolean; cards_refused?: string | null; cards_sent?: Place[] | null; length_s?: number | null; seconds?: number | null; look?: string | null
 }
 
 const START_EXAMPLES = [
@@ -470,8 +470,9 @@ function Turn({ m, tapped, desk, folded, first, onStarted, onAnswer, onEdit, sho
             <>
               {m.reply && <p className={m.kind ? 'pe-reply pe-reply--reel' : 'pe-reply'}>{m.reply}</p>}
               {!m.reply && first && <p className="pe-reply">Here is your edit.</p>}
-              {!!m.which?.length && <ol className="br-seen" aria-label="Which shot">{m.which.map((s, i) => <li key={i}>{s.url ? <img src={s.url} alt={s.what} loading="lazy" /> : <span className="br-nopic" />}<p>{i + 1}. {s.what}</p></li>)}</ol>}
-              {!!m.which?.length && onAnswer && (
+              {!!m.which?.length && m.who && <WhoAsked which={m.which} onAnswer={onAnswer} />}
+              {!!m.which?.length && !m.who && <ol className="br-seen" aria-label="Which shot">{m.which.map((s, i) => <li key={i}>{s.url ? <img src={s.url} alt={s.what} loading="lazy" /> : <span className="br-nopic" />}<p>{i + 1}. {s.what}</p></li>)}</ol>}
+              {!!m.which?.length && !m.who && onAnswer && (
                 <div className="pe-actions" role="group" aria-label="Your answer">
                   {[...m.which.map((_, i) => String(i + 1)), m.which.length === 2 ? 'Both' : 'All', 'Neither'].map(a => <button key={a} type="button" className="pe-btn pe-btn--edit pe-answer" onClick={() => onAnswer(a)}>{a}</button>)}
                 </div>

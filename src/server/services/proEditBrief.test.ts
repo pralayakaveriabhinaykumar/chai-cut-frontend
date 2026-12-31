@@ -133,6 +133,15 @@ test('one tap with nothing answered goes with the plan; clips that could not be 
     assert.equal((await jobs(id)).length, 2)
   }
 })
+test('they asked for one person and did not say whom: nothing starts before a face, or nobody in particular, is tapped', opts, async () => {
+  const { id } = await on(() => chat.startChat(U, [V], 'i want to focus on one person')); await ready(id)
+  await sql`UPDATE pro_edit_briefs SET brief = ${sql.json({ ...BRIEF, questions: [{ ...BRIEF.questions[0], ask: 'Who should I focus on?', must: true }, BRIEF.questions[1]] } as never)} WHERE edit_id = ${id}`
+  assert.deepEqual((await on(() => chat.getChat(U, id))).messages[0].brief!.questions.map(q => q.must), [true, undefined])
+  for (const a of [null, {}, { choices: { song: 1 } }, { choices: { main: 9 } }]) await assert.rejects(chat.answerBrief(U, id, a), { status: 400, message: 'Tap your answer first: Who should I focus on?' })
+  assert.equal((await jobs(id)).length, 1)
+  await chat.answerBrief(U, id, { choices: { main: 1 } }); await chat.answerBrief(U, id, {})
+  assert.equal((await jobs(id)).length, 2)
+})
 test('the switch goes off while someone is being asked: they are still shown it, and can answer', opts, async () => {
   const { id } = await on(() => chat.startChat(U, [V], ''))
   await ready(id)

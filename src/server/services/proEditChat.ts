@@ -72,6 +72,8 @@ export interface ChatMessage {
   why?: { label: string; text: string }[]
   /** The shots a name may be for, when we asked which one (worker: result.which) */
   which?: { what: string; url: string | null }[]
+  /** The pictures are people: whom the reel is to be about, or nobody (worker: result.which.who) */
+  who?: true
   clip_id?: string | null
   changeable?: boolean
   /** The video is there, what a change needs is still being saved (1-2 minutes): the page asks again until it is */
@@ -102,7 +104,7 @@ export interface ChatBrief {
   notes: string[]
   /** The first time they are asked who someone is: what is remembered, and where to clear it (services/people.ts) */
   remembered?: string
-  questions: { id: string; ask: string; why: string; guess: number; /** Of `highlight`: tapped on the plan before this one */ picked?: string[]; choices: { say: string; does: string; person?: string; /** One of two shots that look alike; its picture is url */ photo?: { shape: number }; /** A moment to highlight */ shot?: string; url: string | null; song_url: string | null }[] }[]
+  questions: { id: string; ask: string; why: string; guess: number; /** Of `highlight`: tapped on the plan before this one */ picked?: string[]; /** Nothing is made before they answer: they asked for one person and did not say whom */ must?: true; choices: { say: string; does: string; person?: string; /** One of two shots that look alike; its picture is url */ photo?: { shape: number }; /** A moment to highlight */ shot?: string; url: string | null; song_url: string | null }[] }[]
   /** PLAN_MORE=on: what cannot be done, and a talking head part by part (planMore.ts) */
   more?: ShownMore
   /** SONG_PICKS=on: the Music part (planMusic.ts) */
@@ -307,7 +309,8 @@ export async function answerBrief(userId: string, chatId: string, input: unknown
   const round = Number((input as { round?: unknown } | null)?.round ?? 0) || 0, newer = 'The plan has changed. Look at the new one, then press the button.'
   if (row.status === 'reading') fail(row.round ? 'I am making a new plan with what you said.' : 'I am still watching your clips.', 409)
   if (row.status !== 'answered' && row.round !== round) fail(newer, 409)
-  const answers = cleanAnswers(row.brief as SavedBrief | null, input)
+  const answers = cleanAnswers(row.brief as SavedBrief | null, input), open = row.status === 'answered' ? undefined : (row.brief as SavedBrief | null)?.questions.find(q => q.must && answers.choices[q.id] === undefined)
+  if (open) fail(`Tap your answer first: ${open.ask}`, 400)
   await sql.begin(async tx => {
     const [mine] = await tx`UPDATE pro_edit_briefs SET status = 'answered', answers = ${tx.json(answers as never)}, answered_at = now()
       WHERE edit_id = ${chatId} AND user_id = ${userId} AND status IN ('ready', 'failed') AND coalesce((start->>'round')::int, 0) = ${round} RETURNING start`
@@ -329,7 +332,7 @@ async function shownBrief(b: SavedBrief, media: Record<string, string>, start?: 
   return {
     understood: b.understood, says: b.says, more_shots: b.more_shots, notes: b.notes,
     seen: await Promise.all(b.seen.map(async ({ shot, line, doubt }) => ({ shot, line, doubt, url: await url(shot) }))),
-    questions: await Promise.all(b.questions.map(async q => ({ id: q.id, ask: q.ask, why: q.why, guess: q.guess, ...(q.picked ? { picked: q.picked } : {}),
+    questions: await Promise.all(b.questions.map(async q => ({ id: q.id, ask: q.ask, why: q.why, guess: q.guess, ...(q.picked ? { picked: q.picked } : {}), ...(q.must ? { must: true as const } : {}),
       choices: await Promise.all(q.choices.map(async c => ({ say: c.say, does: c.does, person: c.person, ...(c.photo ? { photo: { shape: c.photo.shape } } : {}), ...(c.shot ? { shot: c.shot } : {}), url: await url(c.person ?? c.photo?.id ?? c.pic), song_url: await url(c.song) }))) }))),
     ...(more ? { more } : {}), ...(music ? { music } : {}),
   }
@@ -423,6 +426,7 @@ export async function getChat(userId: string, chatId: string): Promise<{ id: str
       if (unseen) m.reply = [m.reply, unseen].filter(Boolean).join(' ')
       const which = (r.result as { which?: { shots?: { what?: string }[]; pictures?: (string | null)[] } | null } | null)?.which
       if (which?.shots) m.which = await Promise.all(which.shots.map(async (s, i) => ({ what: String(s.what ?? ''), url: await sign(which.pictures?.[i]) })))
+      if (Array.isArray((which as { who?: unknown } | null | undefined)?.who)) m.who = true
       m.clip_id = res.clip_id ?? null
       m.changeable = res.changeable !== false && !!res.final_key
       m.saving = stillSaving(r.result, r.created_at)
