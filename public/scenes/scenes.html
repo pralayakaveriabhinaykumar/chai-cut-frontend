@@ -576,7 +576,7 @@ T.checklist = (d, dur) => {
   const rows = (d.items || []).slice(0, d.fit ? 7 : 5).map((it, i) => {
     const row = el('div', 'card'); Object.assign(row.style, { display: 'flex', alignItems: 'center', gap: px(28), padding: `${px(24)} ${px(30)}` })
     const ok = it.ok !== false
-    const m = el('div', 'head', !ok ? '✕' : d.numbered ? String(i + 1) : '✓'); Object.assign(m.style, { width: px(70), height: px(70), flex: 'none', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center',
+    const m = el('div', 'head', !ok ? '✕' : d.numbered ? String(i + (d.first || 1)) : '✓'); Object.assign(m.style, { width: px(70), height: px(70), flex: 'none', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center',
       fontSize: px(46), background: ok ? 'var(--accent)' : '#E5484D', color: ok ? 'var(--onAccent)' : '#fff', fontFamily: 'sans-serif', fontWeight: 900 })
     const tx = el('div', 'head', it.text); tx.style.fontSize = px(46 * big()); tx.style.textAlign = 'left'
     if (!ok) tx.style.color = 'var(--mute)'
@@ -1037,7 +1037,7 @@ T.side_card = (d, dur) => {
   const ls = (d.lines || []).slice(0, 3).map((x, n) => {
     const it = typeof x === 'string' ? { text: x } : x
     const row = el('div'); Object.assign(row.style, { display: 'flex', alignItems: 'center', gap: px(16) })
-    const dt = d.numbered ? el('span', 'head', `${n + 1}.`) : iconEl(it._icon, 52 * U) || el('span', 'dot'); if (d.numbered) Object.assign(dt.style, { fontSize: px(50), color: 'var(--accent)' })
+    const dt = d.numbered ? el('span', 'head', `${n + (d.first || 1)}.`) : iconEl(it._icon, 52 * U) || el('span', 'dot'); if (d.numbered) Object.assign(dt.style, { fontSize: px(50), color: 'var(--accent)' })
     const tx = el('span', 'body', it.text); tx.style.fontSize = px(50)
     row.append(dt, tx); c.append(row); return [row, it.at_ms]
   })
@@ -1824,6 +1824,23 @@ const TYPE_INDIC = {
   P: { Telugu: 'type/TiroTelugu-Regular', Devanagari: 'type/TiroDevanagariHindi-Regular', Tamil: 'type/TiroTamil-Regular', Kannada: 'type/TiroKannada-Regular', Malayalam: 'type/AnekMalayalam-VF', Bengali: 'NotoSansBengali-Regular' },
 }
 TYPE_INDIC.C = TYPE_INDIC.H   // (Anek, narrowed: font-stretch 75 %)
+// The Indian letters in the voice of the Latin ones (look.indic "mood": the edit map's talks only, make_visuals.py): every voice had the same
+// two faces and the cards one plain Noto Sans, whatever the feeling (owner's list, 31 Dec 2026). What a voice does not name is as above.
+const INDIC_MOOD = {
+  editorial: { H: { Bengali: 'type/AnekBangla-VF' } },
+  poster: { H: { Telugu: 'type/Ramabhadra-Regular', Devanagari: 'type/Khand-Bold', Bengali: 'type/AnekBangla-VF' } },
+  luxe: { H: { Telugu: 'type/NotoSerifTelugu-VF', Devanagari: 'type/RozhaOne-Regular', Malayalam: 'type/NotoSerifMalayalam-VF', Bengali: 'type/AnekBangla-VF' } },
+  grotesk: { H: { Telugu: 'type/BalooTammudu2-VF', Devanagari: 'type/Baloo2-VF', Tamil: 'type/BalooThambi2-VF', Kannada: 'type/BalooTamma2-VF', Malayalam: 'type/BalooChettan2-VF', Bengali: 'type/BalooDa2-VF' } },
+}
+const INDIC_SERIF = { ...TYPE_INDIC.P, Telugu: 'type/NotoSerifTelugu-VF', Malayalam: 'type/NotoSerifMalayalam-VF', Bengali: 'type/TiroBangla-Regular' }
+const SERIF_HEAD = /Playfair|InstrumentSerif|DMSerif|Merriweather|Fraunces/
+/** The face of a script in a role; '' role: the cards' headings, in the voice of their Latin font */
+function indicFace(role, s, voice) {
+  if (look.indic !== 'mood') return TYPE_INDIC[role][s]
+  if (role === 'S' || role === 'P') return s === 'Bengali' ? 'type/TiroBangla-Regular' : s === 'Malayalam' ? 'type/NotoSerifMalayalam-VF' : TYPE_INDIC[role][s]
+  if (!role && SERIF_HEAD.test(look.head_font || '')) return s === 'Devanagari' && /Bold/.test(look.head_font) ? 'type/RozhaOne-Regular' : INDIC_SERIF[s]
+  return (INDIC_MOOD[voice] || INDIC_MOOD.editorial).H[s] || TYPE_INDIC.H[s]
+}
 let VOICE = TYPE_VOICES.editorial, afterFonts = []
 // a font file: on disk (the renderer here and on Modal) or on the website (the editor's live preview: an https folder)
 const fontUrl = (dir, file) => /^https?:/.test(dir || '') ? `${dir}/${file}.ttf` : `file:///${String(dir).replace(/\\/g, '/').replace(/^\//, '')}/${file}.ttf`
@@ -1835,12 +1852,12 @@ function typeFaces(fontDir, voiceName) {
     : TYPE_VOICES[voiceName] || TYPE_VOICES.editorial
   const vf = f => /-VF$/.test(f) ? 'font-weight: 100 900; font-stretch: 75% 125%;' : ''
   const face = (fam, file, range) => /^https:/.test(file) ? `@font-face { font-family: '${fam}'; src: url('${file}'); font-weight: 100 900; }`
-    : `@font-face { font-family: '${fam}'; src: url('${fontUrl(fontDir, file)}'); ${vf(file)} ${range ? `unicode-range: ${range};` : ''} }`
+    : `@font-face { font-family: '${fam}'; src: url('${fontUrl(fontDir, file)}'); ${range && look.indic === 'mood' ? 'font-weight: 100 900; font-stretch: 75% 125%;' : vf(file)} ${range ? `unicode-range: ${range};` : ''} }`
   const latin = { H: VOICE.H[0], S: VOICE.S, P: VOICE.P, C: VOICE.C }
   const out = []
   for (const role of ['H', 'S', 'P', 'C']) {
     out.push(face(`Ty${role}`, latin[role]))
-    for (const [s, rg] of SCRIPTS) out.push(face(`Ty${role}i`, TYPE_INDIC[role][s], rg + ', U+200C-200D, U+25CC, U+0964-0965'))
+    for (const [s, rg] of SCRIPTS) out.push(face(`Ty${role}i`, indicFace(role, s, voiceName), rg + ', U+200C-200D, U+25CC, U+0964-0965'))
   }
   return out.join('\n')
 }
@@ -2454,13 +2471,48 @@ function applyLook(lk, fontDir) {
   const head = wf.head?.url || String(look.head_font || 'SpaceGrotesk-Bold').replace(/[^\w-]/g, ''), body = (wf.body || wf.head)?.url || String(look.body_font || 'Poppins-Regular').replace(/[^\w-]/g, '')
   const face = (fam, file, range) => /^https:/.test(file) ? `@font-face { font-family: '${fam}'; src: url('${file}'); font-weight: 100 900; }`
     : `@font-face { font-family: '${fam}'; src: url('${fontUrl(fontDir, file)}'); ${range ? `unicode-range: ${range};` : ''} }`
+  const moody = look.indic === 'mood', voice = ((scene || {}).data || {}).voice || look.type_voice
+  // (every file of a family says the same weights: the browser takes the letters only from those that fit the weight best, so beside Anek's
+  // 100 to 900 a face of one weight was never read, and Khand and Tiro came out as the computer's own font)
+  const whole = (fam, file, range) => face(fam, file, range).replace(/ }$/, ' font-weight: 100 900; }')
   document.getElementById('fonts').textContent = [face('Head', head), face('Body', body), face('Mono', 'SpaceMono-Bold'), face('Hand', 'GochiHand-Regular'),
     face('NumSerif', 'DMSerifDisplay-Italic'), face('Paper', 'InstrumentSerif-Regular'),
-    ...SCRIPTS.map(([s, rg]) => face('IndicH', `NotoSans${s}-ExtraBold`, rg + ', U+200C-200D, U+25CC')),
+    ...SCRIPTS.map(([s, rg]) => moody ? whole('IndicH', indicFace('', s, voice), rg + ', U+200C-200D, U+25CC') : face('IndicH', `NotoSans${s}-ExtraBold`, rg + ', U+200C-200D, U+25CC')),
     ...SCRIPTS.map(([s, rg]) => face('IndicB', `NotoSans${s}-Bold`, rg + ', U+200C-200D, U+25CC')),
-    typeFaces(fontDir, ((scene || {}).data || {}).voice || look.type_voice),
+    // (a thick face is drawn as it is, never thickened again; half our Latin faces have no rupee sign: one that has)
+    moody ? `#stage { font-synthesis: none } .head.indic, .head .indic { font-weight: ${SERIF_HEAD.test(look.head_font || '') && /Bold/.test(look.head_font) ? 820 : SERIF_HEAD.test(look.head_font || '') ? 500 : 760} }` : '',
+    ...(moody ? ['IndicH', 'IndicB', 'TyHi', 'TySi', 'TyPi', 'TyCi'].map(f => (f === 'IndicB' ? face : whole)(f, 'Inter-Bold', 'U+20B9')) : []),
+    typeFaces(fontDir, voice),
+    metalStyle(pal),
     // (a card has its own colours: a white card on a dark page, over a dark shirt)
     kit && kit.card_text ? `.card { --text: ${kit.card_text}; --mute: ${rgba(kit.card_text, 0.62)}; --line: ${rgba(kit.card_text, 0.13)}; --accent: ${kit.card_accent}; --onAccent: ${onAccentFor(kit.card_accent)}; color: var(--text); }` : ''].join('\n')
+}
+
+// ── a metal asked for by name (lib/talkColour.ts: these very tones, and nothing else) ─────────────────────────────
+// Gold as one flat colour is yellow or brown (QA prompt test, 31 Dec 2026): it is metal by its light, from pale at the top to deep below.
+// The letters keep their own solid tone and shadow underneath, so nothing is cut off and nothing is lost where the light is not drawn.
+const METALS = { '#DDB35B': ['#F6E3A9', '#DDB35B', '#B98B35'], '#EBC877': ['#FBEDBF', '#EBC877', '#D0A248'], '#DFA48F': ['#F8D5C6', '#DFA48F', '#BC7B66'], '#EDBBA8': ['#FBE1D6', '#EDBBA8', '#D3937D'],
+  '#E3CDA1': ['#F8ECD0', '#E3CDA1', '#C2A671'], '#EEDDB9': ['#FBF3DF', '#EEDDB9', '#D2BA8A'], '#C99668': ['#EDC6A0', '#C99668', '#A87345'], '#DDB18A': ['#F3D5B8', '#DDB18A', '#BD8A5F'],
+  '#C6CBD3': ['#F4F6F8', '#C6CBD3', '#949BA6'], '#D9DDE3': ['#FBFCFD', '#D9DDE3', '#ABB2BC'] }
+const metalOf = c => METALS[String(c || '').toUpperCase()], metalFill = (m, way = 180) => `linear-gradient(${way}deg, ${m[0]} 8%, ${m[1]} 52%, ${m[2]} 96%)`
+function metalStyle(pal) {
+  const m = metalOf(pal.accent)
+  return [metalOf(pal.accent), metalOf(pal.accent_on_video)].map((x, i) => x ? `.metal${i}::after { content: attr(data-metal); position: absolute; inset: 0; color: transparent; -webkit-text-fill-color: transparent; background: ${metalFill(x)}; -webkit-background-clip: text; background-clip: text; text-shadow: none; }` : '').join('\n') +
+    (m ? `\n[style*="background: var(--accent)"], .dot { background-image: ${metalFill(m, 155)} !important; }` : '')
+}
+let metals = []
+/** Every text in the asked metal gets its light, once all is laid out */
+function metalWords() {
+  metals = []
+  const own = [look.palette?.accent, look.palette?.accent_on_video].map(c => metalOf(c) ? `rgb(${hexRgb(c).join(', ')})` : '')
+  if (!own.some(Boolean)) return
+  for (const e of document.querySelectorAll('#stage *')) {
+    if (e.children.length || !(e instanceof HTMLElement) || !e.textContent.trim()) continue
+    const cs = getComputedStyle(e), i = own.indexOf(cs.color)
+    if (i < 0 || !own[i] || parseFloat(cs.paddingLeft) || parseFloat(cs.paddingTop)) continue
+    if (cs.position === 'static') e.style.position = 'relative'
+    e.dataset.metal = e.textContent; e.classList.add(`metal${i}`); metals.push(e)
+  }
 }
 
 // ── a mix of parts (look.kit, lib/talkKit.ts): cards, pages and headings as the reference reels have them ──────────
@@ -2504,7 +2556,7 @@ function ground(t) {
   const lineC = rgba(look.palette?.text || '#ffffff', 0.08), g = 90 * U
   const mode = look.background || 'glow', page = look.kit && KIT_PAGES[look.kit.page]
   bg.style.background = {
-    solid: base,
+    solid: metalOf(look.palette?.accent) ? `radial-gradient(ellipse 95% 58% at 50% 24%, ${rgba(hexRgb(a)[0] > hexRgb(a)[2] + 20 ? '#B8703A' : a, light(base) ? 0.08 : 0.15)}, transparent 74%), ${base}` : base,   // (a metal needs a light to stand in; a warm one's is amber: its own yellow turned the brown olive)
     glow: `${glow}, ${base}`,
     gradient: `linear-gradient(${160 + Math.sin(t / 3000) * 20}deg, ${base} 0%, ${rgba(a, 0.28)} 55%, ${rgba(a2, 0.35)} 100%), ${base}`,
     grid: `${glow}, linear-gradient(${lineC} 1px, transparent 1px) 0 ${(t / 40) % g}px / ${g}px ${g}px, linear-gradient(90deg, ${lineC} 1px, transparent 1px) 0 0 / ${g}px ${g}px, ${base}`,
@@ -2696,6 +2748,7 @@ window.setup = (sc, w, h, fontDir) => {
     }
     // the creator's own changes, piece by piece (the editor's Graphic panel): after the template's fitting, so they win
     applyEdits((sc.data || {})._edits)
+    metalWords()
     return true
   })
 }
@@ -2875,6 +2928,7 @@ function stopTyping(cancel) {
 window.frame = t => {
   ground(t)
   draw(t)
+  for (const e of metals) if (e.dataset.metal !== e.textContent) e.dataset.metal = e.textContent   // (a number that counts up)
   const out = scene.duration_ms - t, r = root()
   const stay = stays() || (!!look.kit && scene.template === 'endcard'), pin = stay ? 1 : easeOut(prog(t, 0, 260)), pout = stay ? 1 : clamp(out / 220)   // (the edit map's: a clean cut, never a dark empty panel at its end)
   r.style.opacity = Math.min(pin, pout)
