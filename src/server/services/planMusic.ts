@@ -10,9 +10,10 @@ export const songPicksOn = () => proBriefOn() && talkSongOn() && (process.env.SO
 export interface Tune { title: string; by: string; film?: string; why: string }
 /** beat: cut to it. voice: low, under what is said. dance: what they dance to leads, unless they put a song in its place */
 export type Plays = 'beat' | 'voice' | 'dance'
+export interface SongFit { line: string; try?: string }
 export interface PlanMusic {
   plays: Plays
-  /** Theirs, in this plan. line: what is done with it */ song: { name: string; line: string; fit?: { line: string; try?: string } } | null
+  /** Theirs, in this plan. line: what is done with it */ song: { name: string; line: string; fit?: SongFit; /** The worker is listening to it: how it fits comes in a moment, or not at all */ hearing?: true } | null
   /** What is heard when they add nothing */ now: string
   tunes: Tune[]
 }
@@ -21,12 +22,16 @@ interface Saved { plan?: { type?: string; music?: string; own_sound?: string } |
 
 const line = (v: unknown, n: number) => [...(typeof v === 'string' ? v : '').replace(/[\s\p{Cc}]+/gu, ' ').trim()].slice(0, n).join('')
 
-/** Null: a kind of edit that takes no song of theirs (a vlog, and what is told in its own sound), or a plan that does not say its kind */
+/** Does the worker say how a song suits this kind of edit? (its lib/songFit.ts) */
+export const judged = (plan: Saved['plan']) => !['talking head', 'tutorial or screen recording'].includes(plan?.type ?? 'talking head')
+/** Null: a kind of edit that takes no song of theirs, or a plan that does not say its kind */
 export function playsIn(plan: Saved['plan']): Plays | null {
   const type = plan?.type
   if (!type) return null
   if (type === 'talking head') return songFor(undefined) ? 'voice' : null
-  if (!songFor('music') || type === 'vlog' || (type === 'product, food or place' && plan!.own_sound === 'leads')) return null
+  if (!songFor('music')) return null
+  // (told in their own words)
+  if (type === 'vlog' || (type === 'product, food or place' && plan!.own_sound === 'leads')) return 'voice'
   if (type === 'dance or performance') return plan!.music === 'none' && plan!.own_sound !== 'off' ? 'dance' : 'beat'
   return ['voiceover with footage', 'tutorial or screen recording'].includes(type) ? 'voice' : 'beat'
 }
@@ -46,9 +51,9 @@ export function planMusic(b: Saved | null | undefined, start: { song_key?: strin
     const picks = (Array.isArray(b.tunes?.picks) ? b.tunes.picks : []) as Record<string, unknown>[]
     return { plays, song: null, now, tunes: picks.map(p => ({ title: line(p?.title, 80), by: line(p?.by, 80), film: line(p?.film, 80) || undefined, why: line(p?.why, 160) })).filter(p => p.title && p.by).slice(0, 3) }
   }
-  const how = !b.song_changed && theirs ? said : `${HOW[plays]}${none && plays !== 'dance' ? ' This plan had no added music, so I may still leave it out. If I do, say “use my song” after the video is made.' : ''}`
-  const fit = b.song_changed ? '' : line(b.song_fit?.line, 240), other = line(b.song_fit?.try, 200)
-  return { plays, song: { name: line(start.song_name, 80) || 'Your song', line: how, ...(fit ? { fit: { line: fit, ...(other ? { try: other } : {}) } } : {}) }, now, tunes: [] }
+  const how = !b.song_changed && theirs ? said : HOW[plays]
+  const fit = line(b.song_fit?.line, 240), other = line(b.song_fit?.try, 200)
+  return { plays, song: { name: line(start.song_name, 80) || 'Your song', line: how, ...(fit ? { fit: { line: fit, ...(other ? { try: other } : {}) } } : b.song_changed && judged(b.plan) ? { hearing: true as const } : {}) }, now, tunes: [] }
 }
 
 /** The worker's words for a named song it does not have (its lib/planCannot.ts LIMITS.song): no longer so once they sent theirs */

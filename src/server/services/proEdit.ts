@@ -22,8 +22,8 @@ export const readAheadOn = () => proBriefOn() && (process.env.READ_AHEAD ?? '').
  *  (TALK_FEATURES has song) goes on before this one */
 export const talkSongOn = () => proEditOn() && (process.env.TALK_SONG ?? '').trim().toLowerCase() === 'on'
 /** REEL_SONG=on, with TALK_SONG: a reel takes their own song too, new or finished. The worker's own REEL_SONG goes on before this one.
- *  (A vlog keeps the sound it was filmed with: the worker gives it no song.) */
-export const songFor = (kind: string | undefined): boolean => talkSongOn() && (!kind || kind !== 'vlog' && (process.env.REEL_SONG ?? '').trim().toLowerCase() === 'on')
+ *  (Under a vlog it plays low, under what is said.) */
+export const songFor = (kind: string | undefined): boolean => talkSongOn() && (!kind || (process.env.REEL_SONG ?? '').trim().toLowerCase() === 'on')
 /** PRO_WIDE=on: a new edit may be asked for in wide, 16:9 (upright unless they choose it). The worker's own switch goes on before
  *  this one: without it the edit would come out upright */
 export const proWideOn = () => proEditOn() && (process.env.PRO_WIDE ?? '').trim().toLowerCase() === 'on'

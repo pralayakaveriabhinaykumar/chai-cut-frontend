@@ -15,7 +15,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { clips60On, mostTakes, overTakes, proBriefOn, proEditOn, proVoiceoverOn, proWideOn, readAhead, readAheadOn } from './proEdit'
 import { checkedSong, songFor, songShown, talkSongOn, withoutMute, type SongShown } from './talkSong'
 import { messageOf, moreAnswers, planMoreOn, shownMore, type SavedMore, type ShownMore } from './planMore'
-import { lacksSong, planMusic, songPicksOn, type PlanMusic } from './planMusic'
+import { lacksSong, planMusic, songPicksOn, USE, type PlanMusic } from './planMusic'
 import { titleOf } from '@/app/pro-edit/message'
 import { highlightAnswer, highlightSays } from './highlight'
 import { REMEMBERED } from './people'
@@ -347,7 +347,7 @@ export async function thread(userId: string, chatId: string, q = sql) {
       SELECT p.*, 0 AS depth FROM pro_edit_jobs p WHERE p.id = ${chatId} AND p.user_id = ${userId} AND p.parent_id IS NULL
       UNION ALL SELECT p.*, t.depth + 1 FROM pro_edit_jobs p JOIN t ON p.parent_id = t.id
     )
-    SELECT t.id, t.parent_id, t.video_id, t.status, t.progress, t.stage->>'text' AS stage, t.stage AS stage_json, t.error, t.result, t.created_at,
+    SELECT t.id, t.parent_id, t.prompt AS typed, t.video_id, t.status, t.progress, t.stage->>'text' AS stage, t.stage AS stage_json, t.error, t.result, t.created_at,
       (SELECT payload->>'reference_name' FROM jobs WHERE type = 'pro_edit' AND payload->>'pro_edit_job_id' = t.id::text ORDER BY created_at DESC LIMIT 1) AS reference_name,
       (SELECT payload->>'song_name' FROM jobs WHERE type = 'pro_edit' AND payload->>'pro_edit_job_id' = t.id::text ORDER BY created_at DESC LIMIT 1) AS song_name,
       (SELECT payload->'cards' FROM jobs WHERE type = 'pro_edit' AND payload->>'pro_edit_job_id' = t.id::text ORDER BY created_at DESC LIMIT 1) AS cards,
@@ -405,6 +405,8 @@ export async function getChat(userId: string, chatId: string): Promise<{ id: str
       stage_at: (r.stage_json as { at?: string } | null)?.at ?? null,
       source_s: Math.round(ids.reduce((a, id) => a + (lengthMs.get(id) ?? 0), 0) / 1000),
     }
+    // (they typed nothing: the words that go with a song put in on the plan card are ours)
+    if (songPicksOn() && !r.parent_id && r.typed == null && m.prompt === USE) m.prompt = null
     if (brief && !r.parent_id) {
       // (a worker with its switch off makes the edit at once: its own steps take the place of this one)
       if (brief.status === 'reading') m.briefing = !!stage?.briefing
@@ -523,7 +525,9 @@ export async function sendChange(userId: string, chatId: string, prompt: string,
   if (!last) fail('There is no finished edit to change yet. Start a new one.', 409)
   if (stillSaving(last!.result, last!.created_at)) fail('Your video is ready, and I am still saving it so that it can be changed. Send this again in a minute.', 409)
   if ((last!.result as { changeable?: boolean } | null)?.changeable === false) fail('This edit was made before changes were possible: start a new chat with the same videos.', 409)
-  if (song && !songFor(kindOf(last!.result))) fail(kindOf(last!.result) === 'vlog' && songFor('music') ? 'This video keeps the sound it was filmed with, so your song cannot go in it. Remove it and send again.' : 'Your own song works only in an edit where someone talks to the camera. Remove it and send again.', 409)
+  // (a vlog is changed as a voiceover is, from what was saved of it: one without that has nowhere for a song)
+  if (song && kindOf(last!.result) === 'vlog' && !(last!.result as { voiceover?: unknown }).voiceover) fail('Your song cannot be put in this video any more. Start a new edit with the same clips and add your song there.', 409)
+  if (song && !songFor(kindOf(last!.result))) fail('Your own song works only in an edit where someone talks to the camera. Remove it and send again.', 409)
   const ids = (Array.isArray(last!.video_ids) && last!.video_ids.length ? last!.video_ids : [last!.video_id]) as string[]
   const language = await languageOf(ids[0])
   const [v] = await sql`SELECT title FROM videos WHERE id = ${ids[0]}`

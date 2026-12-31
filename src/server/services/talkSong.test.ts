@@ -100,12 +100,14 @@ test('what the finished edit says of it', () => {
   assert.match(said('A.mp3', { montage: {} }, 'music')!.problem!, /talks to the camera/)
   assert.equal(said('A.mp3', { reply: 'x' })!.problem, 'Your song was not used in this edit.'); assert.equal(said('A.mp3', { song: { name: 'A', on: false } })!.problem, 'Your song was not used in this edit.')
 })
-test('REEL_SONG=on: a reel takes it too, new or finished; a vlog does not, and is told why', opts, async () => {
+test('REEL_SONG=on: a reel takes it too, new or finished, and a vlog that can be changed', opts, async () => {
   const chat = await import('./proEditChat'), mine = async () => ({ key: await upload(), name: 'Naa song' }), reel = (await done({ kind: { montage: { x: 1 } } })).id
   set(ON); await assert.rejects(chat.sendChange(U, reel, '', await mine()), /talks to the camera/)
   set({ ...ON, REEL_SONG: 'on' }); const s = await mine(), { id } = await chat.sendChange(U, reel, '', s), p = await jobOf(id)
   assert.deepEqual([p.song_key, p.song_name, p.style], [s.key, s.name, 'Use my song.']); assert.equal((await chat.listChats(U)).reel_song, true)
-  await assert.rejects(chat.sendChange(U, (await done({ kind: { own_sound: { kind: 'vlog' } } })).id, '', await mine()), /keeps the sound it was filmed with/)
+  const v = await mine(), vlog = await chat.sendChange(U, (await done({ kind: { own_sound: { kind: 'vlog' }, voiceover: { taken: 3 } } })).id, '', v); assert.equal((await jobOf(vlog.id)).song_key, v.key)
+  await assert.rejects(chat.sendChange(U, (await done({ kind: { own_sound: { kind: 'vlog' } } })).id, '', await mine()), /Start a new edit with the same clips/)
+  assert.deepEqual(song.songShown('A.mp3', { voiceover: {}, song: { name: 'A', on: true } }, 'vlog'), { sent: 'A.mp3', playing: 'A' })
   assert.deepEqual(song.songShown('A.mp3', { montage: {}, song: { name: 'A', on: true } }, 'music'), { sent: 'A.mp3', playing: 'A' }); assert.match(song.songShown('A.mp3', { montage: {}, song: { on: false, problem: 'silent' } }, 'music')!.problem!, /silent/)
   set(ON); assert.equal((await chat.listChats(U)).reel_song, undefined)
 })

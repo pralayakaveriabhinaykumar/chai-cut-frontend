@@ -48,28 +48,37 @@ test('what the card is told: the three names, what plays with nothing added; not
 })
 test('each kind of edit keeps its way; off, or a switch it needs off: no such part', () => {
   const of = (type: string, more: object = {}) => pure.playsIn({ type, music: 'upbeat', own_sound: 'under', ...more })
-  assert.deepEqual(['montage', 'talking head', 'voiceover with footage', 'tutorial or screen recording', 'vlog'].map(t => of(t)), ['beat', 'voice', 'voice', 'voice', null])
-  assert.deepEqual([of('dance or performance', { music: 'none', own_sound: 'leads' }), of('dance or performance'), of('product, food or place'), of('product, food or place', { own_sound: 'leads' })], ['dance', 'beat', 'beat', null])
+  assert.deepEqual(['montage', 'talking head', 'voiceover with footage', 'tutorial or screen recording', 'vlog'].map(t => of(t)), ['beat', 'voice', 'voice', 'voice', 'voice'])
+  assert.deepEqual([of('dance or performance', { music: 'none', own_sound: 'leads' }), of('dance or performance'), of('product, food or place'), of('product, food or place', { own_sound: 'leads' })], ['dance', 'beat', 'beat', 'voice'])
   process.env.REEL_SONG = 'off'; assert.deepEqual([of('montage'), of('talking head')], [null, 'voice'])
   for (const k of ['SONG_PICKS', 'TALK_SONG', 'PRO_BRIEF', 'PRO_EDIT']) { Object.assign(process.env, ON); process.env[k] = 'off'; assert.equal(pure.planMusic(BRIEF, {}), undefined, k) }
 })
-test('their song in the plan: the worker\'s own line, how it fits, and one put in on the card is not told of as the last one', () => {
+test('their song in the plan: the worker\'s own line, how it fits, and one put in on the card is judged when the worker has heard it', () => {
   const with_ = { ...BRIEF, says: [{ label: 'Music', text: 'Your song “naa paata”, without the clips’ own sound' }], song_fit: { ok: false, line: 'It is slower than your clips.', try: 'A faster one would lift it.' } }, start = { song_key: 'k', song_name: 'naa paata.mp3' }
   assert.deepEqual(pure.planMusic(with_, start)!.song, { name: 'naa paata.mp3', line: with_.says[0].text, fit: { line: 'It is slower than your clips.', try: 'A faster one would lift it.' } })
-  assert.deepEqual(pure.planMusic({ ...with_, song_changed: true }, start)!.song, { name: 'naa paata.mp3', line: 'Your reel is cut to its beat.' })
+  const card = (more: object = {}) => pure.planMusic({ ...with_, song_changed: true, ...more }, start)!.song
+  assert.deepEqual(card(), { name: 'naa paata.mp3', line: 'Your reel is cut to its beat.', fit: with_.song_fit && { line: with_.song_fit.line, try: with_.song_fit.try } })
+  assert.deepEqual(card({ song_fit: undefined }), { name: 'naa paata.mp3', line: 'Your reel is cut to its beat.', hearing: true })
+  for (const type of ['talking head', 'tutorial or screen recording']) assert.deepEqual(card({ song_fit: undefined, plan: { type } }), { name: 'naa paata.mp3', line: 'It plays low, under what is said.' }, 'no word comes for these')
+  assert.equal(card({ plan: { type: 'vlog', music: 'none', own_sound: 'leads' } })!.line, 'It plays low, under what is said.')
   assert.deepEqual(pure.planMusic(BRIEF, start)!.tunes, [], 'no other songs beside theirs')
   assert.equal(pure.planMusic(with_, {})!.now, 'Lofi music from our library', 'taken out again')
-  assert.match(pure.planMusic({ ...BRIEF, plan: { ...BRIEF.plan, music: 'none' } }, start)!.song!.line, /may still leave it out/)
 })
-test('put into the plan that waits: no new plan, no job; Go hands it to the worker with everything else', opts, async () => {
+test('put into the plan that waits: no new plan, one job that only listens; Go hands it to the worker with everything else', opts, async () => {
   const id = await planned(), s = mine()
   await sql`UPDATE pro_edit_briefs SET brief = brief || '{"song_fit": {"line": "old"}}' WHERE edit_id = ${id}`
   await song.setPlanSong(U, id, s, 0)
   const m = await shown(id)
-  assert.deepEqual([(await jobs(id)).length, m.status, m.brief!.music!.song, m.song?.sent, m.plan_said], [1, 'asking', { name: s.name, line: 'Your reel is cut to its beat.' }, s.name, undefined])
+  const [heard] = (await jobs(id)).slice(1), [{ start }] = await sql`SELECT start FROM pro_edit_briefs WHERE edit_id = ${id}`
+  assert.deepEqual([(await jobs(id)).length, m.status, m.brief!.music!.song, m.song?.sent, m.plan_said, m.prompt], [2, 'asking', { name: s.name, line: 'Your reel is cut to its beat.', hearing: true }, s.name, undefined, 'calm'])
+  assert.deepEqual(heard, { ...start, ask_first: true, song_fit: true }, 'the worker\'s songOnCard')
+  assert.deepEqual(await song.planSongFit(U, id), { fit: null, hearing: true })
+  await sql`UPDATE pro_edit_briefs SET brief = brief || ${sql.json({ song_fit: { ok: false, line: 'Slow.', try: 'Faster.' } })} WHERE edit_id = ${id}`
+  assert.deepEqual([await song.planSongFit(U, id), (await shown(id)).brief!.music!.song!.fit], [{ fit: { line: 'Slow.', try: 'Faster.' }, hearing: false }, { line: 'Slow.', try: 'Faster.' }])
+  await song.setPlanSong(U, id, s, 0); assert.deepEqual([(await jobs(id)).length, (await song.planSongFit(U, id)).fit?.line], [2, 'Slow.'], 'sent twice: heard once')
   await chat.answerBrief(U, id, {})
-  const j = await jobs(id)
-  assert.deepEqual(j[1], Object.fromEntries(Object.entries({ ...j[0], song_key: s.key, song_name: s.name }).filter(([k]) => k !== 'ask_first')))
+  const j = (await jobs(id)).filter(p => !p.song_fit)
+  assert.deepEqual(j[1], Object.fromEntries(Object.entries({ ...j[0], style: `Use my song.\n\n${more.EARLIER}\ncalm`, song_key: s.key, song_name: s.name }).filter(([k]) => k !== 'ask_first')))
   assert.equal((await error(song.setPlanSong(U, id, mine(), 0)))!.status, 409, 'being made already')
 })
 test('changed and taken out: the upload that is not used goes, and the edit has the music of the plan', opts, async () => {
@@ -79,25 +88,32 @@ test('changed and taken out: the upload that is not used goes, and the edit has 
   await song.setPlanSong(U, id, null, 0); assert.deepEqual(removed, [a.key, b.key])
   const m = await shown(id); assert.deepEqual([m.brief!.music!.song, m.song, m.brief!.music!.now, m.brief!.music!.tunes.length], [null, undefined, BRIEF.says[1].text, 2])
   await chat.answerBrief(U, id, { choices: { song: 1 } })
-  assert.deepEqual(['song_key' in (await jobs(id))[1], (await shown(id)).answered], [false, ['Funky house']])
+  assert.deepEqual(['song_key' in (await jobs(id)).at(-1)!, (await shown(id)).answered], [false, ['Funky house']])
 })
 test('a new plan keeps the song; one taken out is not asked for in it', opts, async () => {
   const id = await planned(), s = mine()
   await song.setPlanSong(U, id, s, 0); await more.sendMessage(U, id, 'faster')
-  let j = await jobs(id); assert.deepEqual([j[1].song_key, j[1].style], [s.key, `faster\n\n${more.EARLIER}\ncalm`])
+  const plans = async () => (await jobs(id)).filter(p => !p.song_fit)
+  let j = await plans(); assert.deepEqual([j[1].song_key, j[1].style, 'song_fit' in j[1]], [s.key, `faster\n\n${more.EARLIER}\nUse my song.\n\n${more.EARLIER}\ncalm`, false])
   assert.match((await error(song.setPlanSong(U, id, mine(), 1)))!.message, /new plan/)
   await ready(id); assert.match((await error(song.setPlanSong(U, id, mine(), 0)))!.message, /plan has changed/)
   await song.setPlanSong(U, id, null, 1); await more.sendMessage(U, id, '', mine()); await ready(id)
   await song.setPlanSong(U, id, null, 2); await more.sendMessage(U, id, 'warmer')
-  j = await jobs(id); assert.deepEqual([j[2].style.split('\n')[0], j[3].style, 'song_key' in j[3]], ['Use my song.', `warmer\n\n${more.EARLIER}\nfaster\n\n${more.EARLIER}\ncalm`, false])
+  j = await plans(); assert.deepEqual([j[2].style.split('\n')[0], j[3].style, 'song_key' in j[3]], ['Use my song.', `warmer\n\n${more.EARLIER}\nfaster\n\n${more.EARLIER}\ncalm`, false])
 })
 test('over what they dance to: said to the worker in words, for the edit and for a new plan', opts, async () => {
   const dance = { ...BRIEF, plan: { type: 'dance or performance', music: 'none', own_sound: 'leads' }, questions: [] }, id = await planned('', dance), start = async () => (await sql`SELECT start FROM pro_edit_briefs WHERE edit_id = ${id}`)[0].start
   await song.setPlanSong(U, id, mine(), 0); assert.equal((await start()).style, 'Use my song.')
   await more.sendMessage(U, id, 'warm colours'); assert.equal((await start()).style, `warm colours\n\n${more.EARLIER}\nUse my song.`)
   await ready(id, dance); await song.setPlanSong(U, id, null, 1); assert.equal((await start()).style, 'warm colours')
-  const may = await planned('', { ...BRIEF, questions: [{ id: 'clips', ask: 'Which?', guess: 0, why: '', choices: [{ say: 'all', set: {} }, { say: 'the dance', set: { type: 'dance or performance' } }] }] })
-  await song.setPlanSong(U, may, mine(), 0); assert.equal((await sql`SELECT start FROM pro_edit_briefs WHERE edit_id = ${may}`)[0].start.style, 'Use my song.')
+})
+test('where someone talks: no word on how it suits is asked for; with nothing typed the look stays the edit\'s own, and our words are never shown as theirs', opts, async () => {
+  const talk = { ...BRIEF, plan: { type: 'talking head', music: 'minimal', own_sound: 'leads' }, questions: [] }, start = async (id: string) => (await sql`SELECT start FROM pro_edit_briefs WHERE edit_id = ${id}`)[0].start
+  const quiet = await planned('', talk), typed = await planned('calm', talk), steps = await planned('', { ...talk, plan: { type: 'tutorial or screen recording' } }), reel = await planned('')
+  for (const id of [quiet, typed, steps, reel]) await song.setPlanSong(U, id, mine(), 0)
+  assert.deepEqual([(await start(quiet)).style, (await start(typed)).style, (await jobs(quiet)).length, (await jobs(typed)).length, (await jobs(steps)).length, (await jobs(reel)).length], [undefined, `Use my song.\n\n${more.EARLIER}\ncalm`, 1, 1, 1, 2])
+  assert.equal((await start(reel)).style, 'Use my song.')
+  for (const CHAT_MORE of ['on', 'off']) { process.env.CHAT_MORE = CHAT_MORE; assert.equal((await shown(reel)).prompt, null) }
 })
 test('Go and a song in one moment: the song is in the edit, or its sender is told', opts, async () => {
   const seen = new Set<boolean>()
@@ -105,7 +121,7 @@ test('Go and a song in one moment: the song is in the edit, or its sender is tol
     const id = await planned(), s = mine(), late = (ms: number) => new Promise(f => setTimeout(f, ms))
     const [, no] = await Promise.all([late(i % 5).then(() => chat.answerBrief(U, id, {})), late(i % 4 * 2).then(() => error(song.setPlanSong(U, id, s, 0)))])
     const j = await jobs(id); seen.add(!no)
-    assert.deepEqual([j.length, j[1].song_key ?? null], [2, no ? null : s.key])
+    assert.deepEqual([j.filter(p => !p.ask_first).length, j.find(p => !p.ask_first)!.song_key ?? null, j.filter(p => p.song_fit).length], [1, no ? null : s.key, no ? 0 : 1])
   }
   console.log('song in time and too late were both seen:', seen.size === 2)
 })
@@ -114,9 +130,9 @@ test('refused: another person, their file, no song, a vlog, a plan that failed, 
   assert.equal((await error(song.setPlanSong(o.id, id, { key: `pro_edit_songs/${o.id}/00000000-0000-4000-8000-000000000001.mp3`, name: 'x' }, 0)))!.status, 404)
   assert.equal((await error(song.setPlanSong(U, id, { key: `pro_edit_songs/${o.id}/00000000-0000-4000-8000-000000000001.mp3` }, 0)))!.status, 404)
   assert.equal((await error(song.setPlanSong(U, id, {}, 0)))!.status, 404); assert.equal((await error(song.setPlanSong(U, 'x', s, 0)))!.status, 404)
-  assert.match((await error(song.setPlanSong(U, await planned('', { ...BRIEF, plan: { type: 'vlog' } }), s, 0)))!.message, /keeps the sound/)
+  assert.match((await error(song.setPlanSong(U, await planned('', { ...BRIEF, plan: {} }), s, 0)))!.message, /keeps the sound/); assert.equal((await error(song.planSongFit(o.id, id)))!.status, 404)
   const failed = await planned(); await ready(failed, null); assert.equal((await error(song.setPlanSong(U, failed, s, 0)))!.status, 409); assert.equal((await shown(failed)).brief, null)
   process.env.SONG_PICKS = 'off'
-  assert.equal((await error(song.setPlanSong(U, id, s, 0)))!.status, 404); const b = (await shown(id)).brief!
+  assert.deepEqual([(await error(song.setPlanSong(U, id, s, 0)))!.status, (await error(song.planSongFit(U, id)))!.status, (await jobs(id)).length], [404, 404, 1], 'and no job for a worker that may not know it'); const b = (await shown(id)).brief!
   assert.deepEqual([Object.keys(b).sort(), b.says.length, b.questions.length], [['more_shots', 'notes', 'questions', 'says', 'seen', 'understood'], 2, 1], 'off: the card as it was')
 })

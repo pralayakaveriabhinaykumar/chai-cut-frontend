@@ -1,6 +1,7 @@
 /* the plan card's Music part (SONG_PICKS) */
 .mu { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.mu > h2, .mu h3, .mu > p, .mu-tunes > p { margin: 0; }
+.mu > h2, .mu h3, .mu > p, .mu-line, .mu-tunes > p { margin: 0; }
+.mu > div:empty { margin-top: -10px; }
 .mu h3 { font-size: 14px; font-weight: 600; }
 .mu .pe-song { border-top: 0; margin: 0; padding: 0; gap: 8px 10px; }
 .mu .pe-song-add, .mu .pe-song-file { min-height: 44px; }

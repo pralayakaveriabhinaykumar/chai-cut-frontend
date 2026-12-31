@@ -4,7 +4,7 @@
 // they do not: nothing is played or linked here), then the library's songs behind "No song yet?". Nothing in it has to be used.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { SongState, SongUpload } from '@/modules/upload/songUpload'
-import type { PlanMusic } from '@/server/services/planMusic'
+import type { PlanMusic, SongFit } from '@/server/services/planMusic'
 import { SongPicker } from './SongPicker'
 
 /** The song of the page (useSong), shared by the message box and the card */
@@ -23,7 +23,23 @@ export function MusicPart({ chatId, round, music, desk, library, chosen, disable
   chatId: string; round?: number; music: PlanMusic; desk: SongDesk
   /** The songs of ours to choose from, when the plan asks that; and the one tapped, when it is not our pick */ library?: ReactNode; chosen?: string; disabled?: boolean
 }) {
-  const { song, upload, onChanged } = desk
+  const { song, upload, onChanged } = desk, has = music.song, hearing = !!has?.hearing && !song
+  const [heard, setHeard] = useState<SongFit | null>(null), fit = has?.fit ?? heard
+  // (looked for beside the card for three minutes at the most; nothing waits for it, and it may never come)
+  useEffect(() => {
+    if (!hearing) return
+    setHeard(null)
+    let n = 0
+    const t = setInterval(async () => {
+      if (++n > 45) { clearInterval(t); return }
+      const r = await fetch(`/api/pro-edit/${chatId}/song`).then(x => x.ok ? x.json() : null).catch(() => null) as { fit: SongFit | null; hearing: boolean } | null
+      if (off || !r) return
+      if (r.fit) setHeard(r.fit)
+      if (r.fit || !r.hearing) clearInterval(t)
+    }, 4000)
+    let off = false
+    return () => { off = true; clearInterval(t) }
+  }, [hearing, chatId])
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null), [told, setTold] = useState('')
   const open = useRef<(() => void) | null>(null), box = useRef<HTMLElement>(null), tried = useRef<string | null>(null), gone = useRef(false)
 
@@ -55,7 +71,7 @@ export function MusicPart({ chatId, round, music, desk, library, chosen, disable
   // (the button they pressed is gone: on to the one in its place)
   useEffect(() => { if (gone.current && !busy && !music.song) { gone.current = false; box.current?.querySelector<HTMLElement>('.pe-song-add')?.focus() } })
 
-  const locked = busy || !!disabled, has = music.song, pending = !!song
+  const locked = busy || !!disabled, pending = !!song
   return (
     <section ref={box} className="mu" aria-label="Music" data-plan-music>
       <h2>Music</h2>
@@ -65,7 +81,7 @@ export function MusicPart({ chatId, round, music, desk, library, chosen, disable
           <button type="button" className="pe-song-x" disabled={locked} onClick={takeOut} aria-label="Take your song out">×</button></span> : undefined} />
       {error && <p className="pe-song-error" role="alert">{error}{song?.phase === 'ready' && <> <button type="button" disabled={locked} onClick={add}>Try again</button></>}</p>}
       {has && !pending && <p className="mu-line">{has.line}</p>}
-      {has?.fit && !pending && <p className="mu-line" data-song-fit>{has.fit.line}{has.fit.try && ` ${has.fit.try}`}</p>}
+      {has && !pending && <div role="status" data-song-fit>{fit && <p className="mu-line">{fit.line}{fit.try && ` ${fit.try}`}</p>}</div>}
       {has && pending && <p className="mu-line">{song.phase === 'failed' ? `“${has.name}” is still in the plan.` : `It takes the place of “${has.name}”.`}</p>}
       {!has && music.tunes.length > 0 && (
         <div className="mu-tunes">
