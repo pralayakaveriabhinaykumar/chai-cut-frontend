@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Spinner } from '@/components/ui/spinner'
 import { useConfirm } from './ConfirmDialog'
-import { agree, askBeforeStep, askBeforeStrength, sameChoice, suggestedOf, type EnhanceChoice, type EnhanceStep, type EnhanceStrength } from '@/modules/editor/enhance'
+import { agree, askBeforeStep, askBeforeStrength, choiceNow, sameChoice, suggestedOf, type EnhanceChoice, type EnhanceStep, type EnhanceStrength } from '@/modules/editor/enhance'
 
 /**
  * The panel of every enhancement tool (sound, video, colours): what is suggested for this clip on top with one button, everything the tool
@@ -67,7 +67,7 @@ export function EnhancePanel(p: EnhancePanelProps) {
   const { confirm, dialog } = useConfirm()
   // (what is picked below; null: as the clip is now)
   const [draft, setDraft] = useState<EnhanceChoice | null>(null)
-  const is = p.now ?? { steps: [], strength: p.suggestedStrength }
+  const is = choiceNow(p.now, p.suggestedStrength)
   const choice = draft ?? is
   const suggested = p.steps && suggestedOf(p.steps, p.suggestedStrength)
   const working = p.working != null

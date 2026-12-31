@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { agree, askBeforeStep, askBeforeStrength, sameChoice, suggestedOf, type EnhanceStep } from './enhance'
+import { choiceNow, agree, askBeforeStep, askBeforeStrength, sameChoice, suggestedOf, type EnhanceStep } from './enhance'
 
 const step = (id: string, suggested: boolean, why: string | null = null): EnhanceStep => ({ id, name: id, says: '', suggested, why })
 const LEVELS = ['light', 'normal', 'strong'].map(id => ({ id, name: id, says: '' }))
@@ -21,6 +21,12 @@ test('a strength is asked about only above the suggested one', () => {
   assert.equal(askBeforeStrength('s:1', LEVELS, 'normal', 'strong'), true)
   agree('s:1', 'strength:strong')
   assert.equal(askBeforeStrength('s:1', LEVELS, 'normal', 'strong'), false)
+})
+
+test('what is picked below starts from what the clip has, and carries nothing else of that version (its stretch, its file)', () => {
+  const version = { id: 'v', steps: ['a'], strength: 'strong', start_ms: 0, end_ms: 9 }
+  assert.deepEqual(choiceNow(version, 'normal'), { steps: ['a'], strength: 'strong' })
+  assert.deepEqual(choiceNow(null, 'normal'), { steps: [], strength: 'normal' })
 })
 
 test('the suggested steps are the main button’s, and the same choice is known whatever its order', () => {

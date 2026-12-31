@@ -69,6 +69,19 @@ test('one step back at a time and to the original, for each tool alone, also aft
   makeGrade(null, null, 'No colour'); assert.equal(t().grade, null); setLook(goTo(t(), 'grade', 2)); assert.equal(t().grade!.strength, 40, 'taking it off is a step too')
 })
 
+test('Normal, then Light, then Normal again goes back to the version made: nothing is measured, made or asked for a second time; looks too', () => {
+  let calls = 0; globalThis.fetch = (async () => { calls++; throw new Error('no call') }) as unknown as typeof fetch
+  openLook({}, { enhance: true, colour: true })
+  const of = (t: 'enhance' | 'grade') => { const x = useLookStore.getState().look!.trail![t]!; return [x.at, x.made.map(m => m.name).join()] }
+  makeEnhance(null, ENH, 'Normal'); makeEnhance(null, { ...ENH, strength: 'light' }, 'Light')
+  openLook({ look: JSON.parse(JSON.stringify(useLookStore.getState().look)) }, { enhance: true, colour: true })
+  makeEnhance(null, { ...ENH }, 'Normal'); assert.deepEqual(of('enhance'), [1, 'Normal,Light']); assert.equal(useLookStore.getState().look!.enhance!.strength, 'normal')
+  makeEnhance({ a: 0, b: 500 }, { ...ENH }, 'Normal, one part'); assert.deepEqual(of('enhance'), [2, 'Normal,Normal, one part'], 'the same on one part only is another thing')
+  makeGrade(null, GRADE, 'Cinematic'); makeGrade(null, { look: 'vivid', strength: 70 }, 'Vivid'); makeGrade(null, { ...GRADE }, 'Cinematic'); assert.deepEqual(of('grade'), [1, 'Cinematic,Vivid'])
+  makeGrade(null, { ...GRADE, strength: 71 }, 'Strength', true); makeGrade(null, GRADE, 'Strength', true); assert.deepEqual(of('grade'), [2, 'Cinematic,Strength'], 'a slider passing an old value stays where it is')
+  assert.equal(calls, 0)
+})
+
 test('two suggested looks that come out almost the same on a picture are found, different ones are not', () => {
   const px = (f: (i: number) => number[]) => ({ data: Uint8ClampedArray.from({ length: 28 * 60 }, (_, i) => [...f(Math.floor(i / 28)), 255][i % 4]) })
   const night = px(i => [i / 6, i / 6, i / 5]), day = px(i => [60 + i * 3, 90 + i * 2, 200 - i * 2])

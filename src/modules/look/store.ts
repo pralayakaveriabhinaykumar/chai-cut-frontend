@@ -1,7 +1,7 @@
 'use client'
 
 import { create } from 'zustand'
-import { cleanLook, keepVersion, type ClipLook, type EnhanceChoice, type Grade, type LookRead } from '@/lib/shared/look'
+import { cleanLook, goTo, keepVersion, type ClipLook, type EnhanceChoice, type Grade, type LookRead } from '@/lib/shared/look'
 
 /** A clip's enhancement and colour (clips.look) as the editor holds it, and what the worker measured in its footage. Undo, auto-save and
  *  the preview's drawing all read this; the export reads what was saved */
@@ -45,11 +45,18 @@ export function changeLook(look: ClipLook | null, part: { a: number; b: number }
   return cleanLook({ ...l, parts: [...l.parts.filter(p => p !== own), { a, b, ...own, ...change }] })
 }
 
-/** A press in a panel: the change, kept as a version to step back and forward through. `sliding`: goes on with the last one of the same name */
+/** A press in a panel: the change, kept as a version to step back and forward through; one made before is gone back to, never made twice.
+ *  `sliding`: goes on with the last one of the same name */
+function make(tool: 'enhance' | 'grade', next: ClipLook | null, name: string, sliding = false) {
+  const look = useLookStore.getState().look, made = keepVersion(next, tool, name, sliding), t = made?.trail?.[tool]
+  const what = (m: { all: unknown; parts: unknown }) => JSON.stringify([m.all, m.parts])
+  const old = sliding || !t ? -1 : (look?.trail?.[tool]?.made ?? []).findIndex(m => what(m) === what(t.made[t.at - 1]))
+  setLook(old >= 0 ? goTo(look, tool, old + 1) : made)
+}
 export const makeEnhance = (part: { a: number; b: number } | null, enhance: EnhanceChoice | null, name: string) =>
-  setLook(keepVersion(changeLook(useLookStore.getState().look, part, { enhance }), 'enhance', name))
+  make('enhance', changeLook(useLookStore.getState().look, part, { enhance }), name)
 export const makeGrade = (part: { a: number; b: number } | null, grade: Grade | null, name: string, sliding = false) =>
-  setLook(keepVersion(changeLook(useLookStore.getState().look, part, { grade }), 'grade', name, sliding))
+  make('grade', changeLook(useLookStore.getState().look, part, { grade }), name, sliding)
 
 type ReadState = { status: string; error?: string | null; read: LookRead | null }
 

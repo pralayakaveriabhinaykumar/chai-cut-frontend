@@ -17,6 +17,9 @@ export interface EnhanceChoice { steps: string[]; strength: string }
 
 export const suggestedOf = (steps: EnhanceStep[], strength: string): EnhanceChoice => ({ steps: steps.filter(s => s.suggested).map(s => s.id), strength })
 
+/** What the clip has now, as a choice to change: only that, whatever else its version holds (its times must not be asked for again) */
+export const choiceNow = (now: EnhanceChoice | null, strength: string): EnhanceChoice => (now ? { steps: now.steps, strength: now.strength } : { steps: [], strength })
+
 /** The same thing asked for: the order of the steps says nothing */
 export const sameChoice = (a: EnhanceChoice | null, b: EnhanceChoice | null): boolean =>
   !!a && !!b && a.strength === b.strength && a.steps.length === b.steps.length && a.steps.every(s => b.steps.includes(s))
