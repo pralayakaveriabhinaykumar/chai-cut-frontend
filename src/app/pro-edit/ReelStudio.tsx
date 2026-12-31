@@ -2,14 +2,14 @@
 
 // "Edit video" for a reel cut to music (REEL_PANEL=on): its shots on a timeline over the beats of its song, its words and its song, changed by
 // hand and seen at once. Save makes a new version in the same chat; the one before it stays. What a change does is in reelCuts.ts.
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
 import './reel-panel.css'
-import { beatsIn, changesOf, cutAt, fewest, firstDraft, freeFor, fxOf, heardIn, laid, mostOf, move, nudge, roomOf, sameDraft, secs, setFx, setSpeed, setWay, slideTo, spanOf, speedOf, speedWhy, startOf, swap, takeOut, titlesIn, totalOf, trim, wayOf, wrongIn, SLOWEST, type Done, type Draft, type DraftTitle, type ReelPanel, type Spot } from './reelCuts'
-import { EFFECTS, FIRST_WAYS, SPEEDS, WAYS, fxName, fxWhy, wayName, withFx } from './reelFx'
+import { beatsIn, changesOf, cutAt, fewest, firstDraft, freeFor, fxOf, heardIn, laid, mostOf, move, nudge, roomOf, sameDraft, secs, ownLook, setFx, setLook, setReelLook, setSpeed, setWay, slideTo, spanOf, speedOf, speedWhy, startOf, swap, takeOut, titlesIn, totalOf, trim, wayOf, wrongIn, SLOWEST, type Done, type Draft, type DraftTitle, type Laid, type ReelPanel, type Spot } from './reelCuts'
+import { EFFECTS, FIRST_WAYS, SPEEDS, WAYS, fxName, fxWhy, lookOf, wayName, withFx } from './reelFx'
 import { ReelPreview, Thumb, type Player } from './ReelPreview'
 
 interface Open { edit_id: string; of: string; panel: ReelPanel; video_url: string | null; song_url: string | null; clips: Record<string, string | null>; pictures: Record<string, string | null> }
-type Tab = 'shots' | 'words' | 'song'
+type Tab = 'shots' | 'words' | 'colour' | 'song'
 const clock = (f: number) => { const s = Math.max(0, f / 30); return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}` }
 const nice = (t: string) => { const s = t.replace(/-/g, ' '); return s.charAt(0).toUpperCase() + s.slice(1) }
 const FONT = (f: string) => f.replace(/-.*/, '').replace(/([a-z])([A-Z])/g, '$1 $2')
@@ -100,19 +100,21 @@ export function Studio({ chatId, open, onClose, onApplied }: { chatId: string; o
             <button type="button" className="rk-play" onClick={() => playing ? player.current?.pause() : player.current?.play()} aria-label={playing ? 'Pause' : 'Play'}>{playing ? '❚❚' : '▶'}</button>
             <span>{clock(frame)} / {clock(total + (draft.end?.on ? panel.end?.frames ?? 0 : 0))}</span>
           </div>
-          <p className="rk-note">The colours are in the saved video, not here. The effects here are close to it, not exact.</p>
+          <p className="rk-note">Colours and effects here are close to the saved video, not exact.</p>
         </section>
 
         <Timeline panel={panel} draft={draft} base={past.all[past.at]} cuts={cuts} pictures={pictures} clips={clips} on={at} frame={frame} way={way} onPick={pick} onSeek={f => { player.current?.pause(); seek(f) }} onLive={setLive} onDone={act} onMoved={i => setOn(i)} onWords={() => { setTab('words') }} />
 
         <section className="es-panel rk-panel">
-          <nav className="es-tabs">{([['shots', `Shots`, draft.cuts.length], ['words', 'Words', titles.filter(t => t.on && !t.gone).length + (draft.end?.on ? 1 : 0)], ['song', 'Song', null]] as const).map(([id, label, n]) => <button key={id} type="button" className={`es-tab${tab === id ? ' es-tab--on' : ''}`} onClick={() => setTab(id)}>{label}{n !== null && <small>{n}</small>}</button>)}</nav>
+          <nav className="es-tabs">{([['shots', `Shots`, draft.cuts.length], ['words', 'Words', titles.filter(t => t.on && !t.gone).length + (draft.end?.on ? 1 : 0)], ...(panel.looks ? [['colour', 'Colour', null] as const] : []), ['song', 'Song', null]] as const).map(([id, label, n]) => <button key={id} type="button" className={`es-tab${tab === id ? ' es-tab--on' : ''}`} onClick={() => setTab(id)}>{label}{n !== null && <small>{n}</small>}</button>)}</nav>
           <div className="es-list">
             <p className={`rk-said${said?.bad ? ' rk-said--bad' : ''}`} role="status">{said?.text ?? ''}</p>
             {tab === 'shots' && here && (picking
               ? <Picker panel={panel} draft={draft} i={at} open={open} onPick={w => act(swap(panel, draft, at, w), () => { setPicking(false); seek(startOf(draft, at)) })} onClose={() => setPicking(false)} />
               : <Shot panel={panel} draft={draft} i={at} open={open} way={way} onWay={setWay} act={act} onLive={setLive} onOn={i => { setOn(i); requestAnimationFrame(() => seek(cuts[i]?.from ?? 0)) }} onSwap={() => setPicking(true)} seek={seek} />)}
             {tab === 'words' && <Words panel={panel} draft={draft} titles={titles} commit={commit} onLook={f => { player.current?.pause(); seek(f) }} />}
+            {tab === 'colour' && panel.looks && here && <div className="es-card"><div className="es-card-top"><b>Colours of the whole reel</b></div><Looks list={panel.looks} on={draft.look ?? panel.look} cut={here} open={open} onPick={l => commit(setReelLook(panel, draft, l))} />
+              {draft.cuts.some(c => ownLook(panel, c)) && <small className="rk-dim">Shots with colours of their own keep them. Change those under Shots.</small>}</div>}
             {tab === 'song' && <SongPart panel={panel} draft={draft} commit={commit} onLive={setLive} />}
           </div>
         </section>
@@ -178,7 +180,7 @@ function Timeline({ panel, draft, base, cuts, pictures, clips, on, frame, way, o
 // ── What can be done with one shot ───────────────────────────────────────────
 
 function Shot({ panel, draft, i, open, way, onWay, act, onLive, onOn, onSwap, seek }: { panel: ReelPanel; draft: Draft; i: number; open: Open; way: { beat: boolean; fill: boolean }; onWay: (w: { beat: boolean; fill: boolean }) => void; act: (d: Done, then?: () => void) => boolean; onLive: (d: Draft | null) => void; onOn: (i: number) => void; onSwap: () => void; seek: (f: number) => void }) {
-  const c = laid(panel, draft)[i], room = roomOf(panel, draft, i), span = spanOf(c.parts), free = room.end_ms - room.start_ms - (span.end_ms - span.start_ms), lock = panel.cuts[c.n].lock && !c.swapped ? panel.cuts[c.n].lock : null, moved = useRef<Draft | null>(null), [part, setPart] = useState<'cut' | 'fx'>('cut'), more = panel.cuts[c.n].enter !== undefined
+  const c = laid(panel, draft)[i], room = roomOf(panel, draft, i), span = spanOf(c.parts), free = room.end_ms - room.start_ms - (span.end_ms - span.start_ms), lock = panel.cuts[c.n].lock && !c.swapped ? panel.cuts[c.n].lock : null, moved = useRef<Draft | null>(null), [part, setPart] = useState<'cut' | 'fx' | 'look'>('cut'), more = panel.cuts[c.n].enter !== undefined
   const edge = (label: string, e: 'start' | 'end') => (
     <div className="rk-row"><span>{label}</span><div className="rk-pair">
       <button type="button" className="pe-btn" onClick={() => act(nudge(panel, draft, i, e, -1, way))} aria-label={`${label}: earlier`}>← Earlier</button><button type="button" className="pe-btn" onClick={() => act(nudge(panel, draft, i, e, 1, way))} aria-label={`${label}: later`}>Later →</button></div></div>)
@@ -193,8 +195,9 @@ function Shot({ panel, draft, i, open, way, onWay, act, onLive, onOn, onSwap, se
           <button type="button" className="pe-btn" onClick={onSwap}>Swap</button><button type="button" className="pe-btn rk-out" disabled={draft.cuts.length <= fewest(panel)} onClick={() => act(takeOut(panel, draft, i, way), () => onOn(Math.max(0, i - 1)))}>Take out</button>
         </div>
       </div>
-      {more && <div className="rk-seg rk-seg--two" role="group" aria-label="What to change on this shot">{([['cut', 'Length'], ['fx', 'Effects']] as const).map(([id, label]) => <button key={id} type="button" aria-pressed={part === id} onClick={() => setPart(id)}>{label}</button>)}</div>}
+      {more && <div className={`rk-seg${panel.looks ? '' : ' rk-seg--two'}`} role="group" aria-label="What to change on this shot">{([['cut', 'Length'], ['fx', 'Effects'], ...(panel.looks ? [['look', 'Colour'] as const] : [])] as const).map(([id, label]) => <button key={id} type="button" aria-pressed={part === id} onClick={() => setPart(id)}>{label}</button>)}</div>}
       {part === 'fx' && more && <Effects panel={panel} draft={draft} i={i} act={act} show={() => seek(Math.max(0, c.from - 1))} />}
+      {part === 'look' && panel.looks && <div className="es-card"><div className="es-card-top"><b>Colours of this shot</b></div><Looks list={['reel', ...panel.looks.filter(l => l !== 'auto' && l !== 'ref')]} on={ownLook(panel, draft.cuts[i]) ?? 'reel'} cut={c} reel={draft.look ?? panel.look} open={open} onPick={l => act({ draft: setLook(panel, draft, i, l) }, () => seek(c.from + (c.frames >> 1)))} /></div>}
       {part === 'cut' && <><div className="es-card">
         {edge('Starts', 'start')}{edge('Ends', 'end')}
         <label className="es-switch rk-switch"><input type="checkbox" checked={way.beat && draft.song.on} disabled={!draft.song.on} onChange={e => onWay({ ...way, beat: e.target.checked })} /><span />Stay on the beat</label>
@@ -210,6 +213,12 @@ function Shot({ panel, draft, i, open, way, onWay, act, onLive, onOn, onSwap, se
       </div></>}
     </>
   )
+}
+
+/** Looks to choose from, each on the shot that is chosen */
+function Looks({ list, on, cut, reel, open, onPick }: { list: string[]; on: string | undefined; cut: Laid; /** What “As the reel” is */ reel?: string; open: Open; onPick: (look: string) => void }) {
+  return <div className="rk-looks" role="group" aria-label="Colours">{list.map(l => { const look = lookOf(l === 'reel' ? reel : l); return (
+    <button key={l} type="button" aria-pressed={on === l} onClick={() => onPick(l)}><span style={{ filter: look.filter, '--tint': look.tint?.startsWith('linear') ? look.tint : `linear-gradient(${look.tint ?? 'transparent'}, ${look.tint ?? 'transparent'})` } as CSSProperties}><Thumb url={open.clips[cut.clip]} picture={open.pictures[cut.window]} ms={cut.parts[0].start_ms + 200} x={(cut.x[0] * cut.box[2]) + cut.box[0]} /></span><b>{l === 'reel' ? 'As the reel' : look.name}</b></button>) })}</div>
 }
 
 function Effects({ panel, draft, i, act, show }: { panel: ReelPanel; draft: Draft; i: number; act: (d: Done, then?: () => void) => boolean; /** The moment it comes in */ show: () => void }) {

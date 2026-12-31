@@ -1,10 +1,10 @@
 'use client'
 
 // The reel as it would be, played from its clips: each cut's stretch of film at its speed, framed as the renderer frames it, over the song,
-// with its words drawn by the renderer's own page. The ways from shot to shot and the effects are shown roughly (reelFx.ts seenAt); the colours are the finished video's.
+// with its words drawn by the renderer's own page. The ways from shot to shot and the effects are shown roughly (reelFx.ts seenAt); so are colours that are chosen here.
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { RENDERER_PAGE } from '@/components/editor/GraphicFrame'
-import { seenAt, type Seen } from './reelFx'
+import { lookOf, seenAt, type Seen } from './reelFx'
 import { dressed, filmAt, laid, titlesIn, totalOf, type Draft, type Laid, type ReelPanel, type Scene } from './reelCuts'
 
 export interface Player { seek: (frame: number) => void; play: () => void; pause: () => void }
@@ -60,7 +60,7 @@ export const ReelPreview = forwardRef<Player, { panel: ReelPanel; draft: Draft; 
     if (audio.current) audio.current.volume = gain(draft.song.db) * (c.leads ? 0.25 : 1)
     for (const e of s.hide.children as HTMLCollectionOf<HTMLElement>) e.style.display = film.ms >= Number(e.dataset.from) - 40 && film.ms <= Number(e.dataset.to) + 40 ? 'block' : 'none'
     frameIt(s, k, look)
-    const over = stage.current!.style; over.setProperty('--white', String(at < reel ? look.white : 0)); over.setProperty('--black', String(at < reel ? look.black : 0)); over.setProperty('--bars', `${look.bars * 100}%`); stage.current!.classList.toggle('rk-screen--photo', look.photo)
+    const over = stage.current!.style; over.setProperty('--white', String(at < reel ? look.white : 0)); over.setProperty('--black', String(at < reel ? look.black : 0)); { const l = lookOf(c.look); s.video.style.filter = l.filter ?? ''; over.setProperty('--tint', l.tint?.startsWith('linear') ? l.tint : `linear-gradient(${l.tint ?? 'transparent'}, ${l.tint ?? 'transparent'})`) }; over.setProperty('--bars', `${look.bars * 100}%`); stage.current!.classList.toggle('rk-screen--photo', look.photo)
     stage.current!.classList.toggle('rk-screen--card', at >= reel); stage.current!.classList.toggle('rk-screen--fit', !!c.fit)
     // the next cut waits in the other player
     const next = cuts[c.i + 1], other = s === a ? b : a
@@ -121,7 +121,7 @@ export const ReelPreview = forwardRef<Player, { panel: ReelPanel; draft: Draft; 
   return (
     <div className="rk-screen" ref={stage} onClick={() => playing.current ? stop() : begin()}>
       {[0, 1].map(i => <div key={i} className="rk-film"><video muted playsInline preload="auto" onLoadedData={() => go.current(frame.current)} onSeeked={() => go.current(frame.current)} onError={() => setLost(true)} /><div className="rk-hide" /></div>)}
-      <div className="rk-over" aria-hidden="true" />
+      <div className="rk-tint" aria-hidden="true" /><div className="rk-over" aria-hidden="true" />
       <iframe ref={iframe} src={RENDERER_PAGE} title="The words" sandbox="allow-scripts" aria-hidden="true" tabIndex={-1} onLoad={() => setLoaded(true)} style={{ transform: `scale(${size / 1080})` }} />
       {song && <audio ref={audio} src={song} preload="auto" />}
       {lost && <p className="rk-lost">A clip could not be played here. Your changes can still be saved.</p>}

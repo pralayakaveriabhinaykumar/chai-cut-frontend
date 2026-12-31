@@ -10,6 +10,13 @@ export const FIRST_WAYS = ['cut', 'punch', 'flash', 'shake']
 const OTHER: Record<string, string> = { match: 'Matching shapes', rush: 'Rush', 'whip up left': 'Swipe', 'whip up right': 'Swipe', 'whip down left': 'Swipe', 'whip down right': 'Swipe', 'slide right': 'Push right', 'slide down': 'Push down' }
 export const wayName = (id: string) => WAYS.find(([w]) => w === id)?.[1] ?? OTHER[id] ?? 'As it is'
 
+/** Looks by the worker's names. filter and tint: about how a picture looks with it, for the page only */
+const LOOKS: Record<string, { name: string; filter?: string; tint?: string }> = {
+  auto: { name: 'Our choice' }, ref: { name: 'Like your reel' }, natural: { name: 'Natural', filter: 'contrast(1.02) saturate(1.02)' }, clean_bright: { name: 'Bright', filter: 'brightness(1.07) contrast(1.05) saturate(1.1)' }, reel_warm: { name: 'Warm', filter: 'saturate(1.08)', tint: 'rgba(255,150,60,.2)' }, reel_gold: { name: 'Golden', filter: 'saturate(1.1)', tint: 'rgba(255,140,20,.42)' },
+  cool_tech: { name: 'Cool', tint: 'rgba(60,130,255,.26)' }, teal_orange: { name: 'Cinema', filter: 'contrast(1.04)', tint: 'linear-gradient(rgba(255,150,80,.2),rgba(0,120,140,.3))' }, moody_dark: { name: 'Moody', filter: 'brightness(.88) contrast(1.16) saturate(.82)' }, vintage_fade: { name: 'Faded film', filter: 'contrast(.86) saturate(.76) brightness(1.04)', tint: 'rgba(255,190,150,.16)' }, bw_punch: { name: 'Black and white', filter: 'grayscale(1) contrast(1.2)' },
+}
+export const lookOf = (id: string | undefined): { name: string; filter?: string; tint?: string } => LOOKS[id ?? 'auto'] ?? { name: 'As it is' }
+
 export const SPEEDS = [0.5, 0.7, 1, 1.5, 2, 3]
 
 const KINDS: Record<string, { name: string; least: number; need?: number; from?: number }> = {

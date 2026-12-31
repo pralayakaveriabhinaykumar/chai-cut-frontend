@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { changesOf, firstDraft, laid, move, setFx, setSpeed, setWay, speedOf, spanOf, totalOf, wayOf, wrongIn, type Done, type Draft, type ReelPanel } from './reelCuts'
+import { changesOf, firstDraft, laid, move, ownLook, setFx, setLook, setReelLook, setSpeed, setWay, speedOf, spanOf, totalOf, wayOf, wrongIn, type Done, type Draft, type ReelPanel } from './reelCuts'
 import { EFFECTS, FIRST_WAYS, WAYS, fxFor, fxWhy, seenAt, withFx } from './reelFx'
 
 const panel = (): ReelPanel => ({ v: 1, fps: 30, from_ms: 0, reel_frames: 240, fonts: [], song: { name: 's', on: true, db: 0, seconds: 100, key: 'k', beats: Array.from({ length: 180 }, (_, i) => i * 500), beside: true }, clips: {}, moments: [], titles: [], end: null,
@@ -41,4 +41,10 @@ test('speed: round the same moment, the length stays; as it was made is no chang
   assert.ok('why' in setSpeed(p, d, 0, 0.5)); assert.ok('why' in setSpeed(p, d, 5, 2), 'its sound is heard')
   p.cuts[1].room = { start_ms: 2500, end_ms: 5000 }; const y = setSpeed(p, d, 1, 3); assert.ok('why' in y && /film for 0\.8 s/.test(y.why), JSON.stringify(y))
   p.cuts[2].fx = [{ id: 'slow' }, { id: 'grain' }]; assert.equal(speedOf(p, d.cuts[2]), null); const z = ok(setSpeed(p, d, 2, 1)); assert.deepEqual(z.cuts[2].fx, ['grain']); assert.deepEqual(ok(setSpeed(p, z, 2, null)), d)
+})
+
+test('colours: the reel\'s, one shot\'s own, and back to no change', () => {
+  const p = { ...panel(), look: 'auto', looks: ['auto', 'natural', 'bw_punch'] }; p.cuts[3].look = 'natural'; const d = firstDraft(p), x = setLook(p, setReelLook(p, d, 'bw_punch'), 1, 'natural')
+  assert.deepEqual(laid(p, x).map(c => c.look), ['bw_punch', 'natural', 'bw_punch', 'natural', 'bw_punch', 'bw_punch']); assert.deepEqual(changesOf(p, x), ['the colours', '1 shot with other colours'])
+  assert.deepEqual(setLook(p, setReelLook(p, x, 'auto'), 1, 'reel'), d); const y = setLook(p, d, 3, 'reel'); assert.equal(ownLook(p, y.cuts[3]), undefined); assert.equal(y.cuts[3].look, 'reel'); assert.deepEqual(setLook(p, y, 3, 'natural'), d)
 })

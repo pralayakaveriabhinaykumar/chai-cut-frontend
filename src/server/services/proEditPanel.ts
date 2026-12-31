@@ -51,13 +51,13 @@ function effectsIn(c: Record<string, unknown>, p: ReelPanel): Pick<DraftCut, 'en
 /** Only what the page can send, in its limits and about this reel */
 export function cleanDraft(v: unknown, p: ReelPanel): Draft {
   const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>, list = (x: unknown): Record<string, unknown>[] => Array.isArray(x) ? x : []
-  const cuts = list(o.cuts).slice(0, 61).map((c): DraftCut => ({ n: whole(c?.n, 0, p.cuts.length - 1), window: String(c?.window ?? ''), skip: whole(c?.skip, -9000, 9000), frames: whole(c?.frames, 6, 1800), slide_ms: whole(c?.slide_ms, -4e7, 4e7), ...effectsIn(c, p), ...(SPEEDS.includes(c?.speed as number) && Object.values(p.clips).some(x => x.fps) ? { speed: c.speed as number } : {}) }))
+  const cuts = list(o.cuts).slice(0, 61).map((c): DraftCut => ({ n: whole(c?.n, 0, p.cuts.length - 1), window: String(c?.window ?? ''), skip: whole(c?.skip, -9000, 9000), frames: whole(c?.frames, 6, 1800), slide_ms: whole(c?.slide_ms, -4e7, 4e7), ...effectsIn(c, p), ...(SPEEDS.includes(c?.speed as number) && Object.values(p.clips).some(x => x.fps) ? { speed: c.speed as number } : {}), ...(p.looks && c?.look && (c.look === 'reel' || p.looks.slice(p.looks.indexOf('auto') + 1).includes(c.look as string)) ? { look: c.look as string } : {}) }))
   if (!cuts.length || cuts.length > 60 || new Set(cuts.map(c => c.n)).size < cuts.length || cuts.some(c => c.window !== p.cuts[c.n].window && !p.moments.some(m => m.window === c.window && !m.lock))) fail(BAD, 400)
   const was = firstDraft(p), sent = list(o.titles), title = (t: Record<string, unknown> | undefined, now: DraftTitle): DraftTitle => !t ? now : { n: now.n, on: t.on === true, text: words(t.text) || now.text, kicker: words(t.kicker), font: p.fonts.includes(t.font as string) ? t.font as string : now.font, color: /^#[0-9a-f]{6}$/i.test(String(t.color)) ? String(t.color).toUpperCase() : now.color, spot: (['high', 'mid', 'low'] as const).find(s => s === t.spot) ?? now.spot }
   const fresh = sent.find(t => t?.n === null && t.on === true && words(t.text)), end = o.end as Record<string, unknown> | null | undefined, song = (o.song ?? {}) as Record<string, unknown>
   return {
     cuts, from_ms: whole(o.from_ms, 0, 4e6), titles: [...was.titles.map(t => title(sent.find(s => s?.n === t.n), t)), ...(fresh && !p.titles.some(t => t.kind === 'opening') ? [title(fresh, { n: null, on: true, text: '', kicker: '', font: null, color: null, spot: 'low' })] : [])],
-    end: was.end && { on: end?.on === true, text: words(end?.text) || was.end.text }, song: { on: p.song ? song.on === true : was.song.on, db: whole(song.db, -10, 10) },
+    end: was.end && { on: end?.on === true, text: words(end?.text) || was.end.text }, song: { on: p.song ? song.on === true : was.song.on, db: whole(song.db, -10, 10) }, ...(p.looks?.includes(o.look as string) && o.look !== p.look ? { look: o.look as string } : {}),
   }
 }
 
