@@ -1,4 +1,4 @@
-// Copy of mobileR src/editor/subedit/auto.ts @ f258f53 (scripts/sync-subedit.mjs). KEEP IN STEP: change it in mobileR, never here.
+// Copy of mobileR src/editor/subedit/auto.ts @ f258f53 (scripts/sync-subedit.mjs), with TWO WEBSITE CHANGES (31 Dec 2026, owner: hands resting together are no namaste; a speaker facing the guest all shot is no turn; marked below, sent to Raj). KEEP IN STEP: change it in mobileR, never here.
 import type { People } from './presence'
 import type { AutoReason, Cast, CastSighting, FBox, ManualCutaway, PlanSection, SubEditOptions } from './types'
 
@@ -32,6 +32,9 @@ const MIN_FACE = 0.09
 /** Folded hands: wrists this near (shoulder widths), forearms lifted this much; a raised hand (a wave): this far above
  *  the shoulders, about head height (a microphone held to the mouth is lower) */
 const FOLDED_APART = 0.5, FOLDED_LIFT = 0.25, RAISED_UP = 0.8
+/** WEBSITE CHANGE (31 Dec 2026): hands resting together, not a gesture: the guest's hands seen in at least this share of
+ *  the shot's hand readings, their usual (median) wrists this near (shoulder widths) with the forearms lifted as folded */
+const RESTING_SEEN = 0.4, RESTING_APART = 0.75
 /** Readings of one gesture belong together this near in time; a gesture needs two readings */
 const GESTURE_JOIN_MS = 1500
 /** The crowd: applause, clapping, laughter or cheering at least this sure */
@@ -104,22 +107,50 @@ export function autoCutaways(sections: PlanSection[], cast: Cast, people: People
     }))
 
     // 1. Hands: folded (namaste, thanks) or raised, each reading given to the guest whose face is just above those shoulders
+    const handsOf = (i: number, x: number, sy: number, sw: number) => {
+      let who: number | null = null, best = Infinity
+      for (const id of guests) {
+        const f = box(id, i)
+        if (!f) continue
+        const dx = Math.abs(f.x + f.w / 2 - x), below = sy - (f.y + f.h)
+        if (dx < 0.5 * sw && below > -0.2 * sw && below < 1.2 * sw && dx < best) { best = dx; who = id }
+      }
+      return who
+    }
+    // WEBSITE CHANGE (owner, 31 Dec 2026; sent to Raj for mobileR): a guest who sits the shot through with the fingers
+    // clasped at the chest is resting, not folding the hands: their usual pose already reads as folded, so it is no gesture
+    const resting = new Set<number>()
+    {
+      let handFrames = 0
+      const seenIn = new Map<number, Set<number>>(), apartOf = new Map<number, number[]>(), liftOf = new Map<number, number[]>()
+      for (let i = a; i <= b; i++) {
+        const rows = cast.frames[i].hp
+        if (rows == null) continue
+        handFrames++
+        for (const [x, sy, sw, apart, lift] of rows) {
+          if (apart < 0) continue
+          const who = handsOf(i, x, sy, sw)
+          if (who == null) continue
+          if (!seenIn.has(who)) { seenIn.set(who, new Set()); apartOf.set(who, []); liftOf.set(who, []) }
+          seenIn.get(who)!.add(i); apartOf.get(who)!.push(apart); liftOf.get(who)!.push(lift)
+        }
+      }
+      for (const [who, frames] of seenIn) {
+        if (frames.size >= RESTING_SEEN * handFrames && median(apartOf.get(who)!) < RESTING_APART && median(liftOf.get(who)!) >= FOLDED_LIFT) resting.add(who)
+      }
+    }
     const readings: { i: number; who: number; reason: AutoReason }[] = []
     for (let i = a; i <= b; i++) {
       for (const row of cast.frames[i].hp ?? []) {
         const [x, sy, sw, apart, lift, up] = row
-        const folded = apart >= 0 && apart < FOLDED_APART && lift >= FOLDED_LIFT
         const raised = up >= RAISED_UP
+        const folded = apart >= 0 && apart < FOLDED_APART && lift >= FOLDED_LIFT
         if (!folded && !raised) continue
-        let who: number | null = null, best = Infinity
-        for (const id of guests) {
-          const f = box(id, i)
-          if (!f) continue
-          const dx = Math.abs(f.x + f.w / 2 - x), below = sy - (f.y + f.h)
-          if (dx < 0.5 * sw && below > -0.2 * sw && below < 1.2 * sw && dx < best) { best = dx; who = id }
-        }
+        const who = handsOf(i, x, sy, sw)
         // (a guest who is talking then is a speaker with a microphone, not someone reacting)
-        if (who != null && people.talking.who[i] !== who) readings.push({ i, who, reason: folded ? 'hands' : 'raised' })
+        if (who == null || people.talking.who[i] === who) continue
+        if (!raised && resting.has(who)) continue
+        readings.push({ i, who, reason: folded && !resting.has(who) ? 'hands' : 'raised' })
       }
     }
     for (const id of guests) {
@@ -161,12 +192,18 @@ export function autoCutaways(sections: PlanSection[], cast: Cast, people: People
     // 3. The speaker turned to a guest for a while, talking: talking about them
     let lastTurn = -Infinity
     for (const host of hosts) {
+      // WEBSITE CHANGE (owner, 31 Dec 2026; sent to Raj for mobileR): two people sitting face to face have the head turned
+      // to each other all shot: that is how they sit, not a turn. A turn is measured from the speaker's usual angle in the
+      // shot when that is itself turned (a speaker who usually faces the camera keeps the rule exactly as it was)
+      const yaws: number[] = []
+      for (let i = a; i <= b; i++) { const s = sight(host, i); if (s?.k === 'f' && s.yw != null) yaws.push(s.yw) }
+      const usual = median(yaws), base = Math.abs(usual) >= TURN_DEG ? usual : 0
       let start = -1, towards: number | null = null
       for (let i = a; i <= b + 1; i++) {
         let to: number | null = null
         if (i <= b && alone[i] === host && people.talking.who[i] === host) {
           const s = sight(host, i)
-          if (s?.k === 'f' && s.yw != null && Math.abs(s.yw) >= TURN_DEG) {
+          if (s?.k === 'f' && s.yw != null && Math.abs(s.yw) >= TURN_DEG && Math.abs(s.yw - base) >= TURN_DEG && Math.sign(s.yw - base) === Math.sign(s.yw)) {
             // the nearest guest on the side they face
             let near = Infinity
             for (const id of guests) {
