@@ -17,6 +17,7 @@ import { checkedSong, songFor, songShown, talkSongOn, withoutMute, type SongShow
 import { messageOf, moreAnswers, planMoreOn, shownMore, type SavedMore, type ShownMore } from './planMore'
 import { titleOf } from '@/app/pro-edit/message'
 import { REMEMBERED } from './people'
+import type { Aside, NextUp } from './proEditMore'
 import { chatRootOf } from '@/modules/editor/proSimple'
 import { manualFromClip, type ClipState } from '@/modules/editor/proManual'
 import { rowOf, same, type Place, type Shot, type ShotRow } from '@/app/pro-edit/shotRow'
@@ -51,6 +52,13 @@ export interface ChatMessage {
   /** Its clips are being watched for the brief: no edit is being made yet */
   briefing?: boolean
   brief?: ChatBrief | null
+  /** CHAT_MORE=on (proEditMore.ts): what they wrote about the plan after this message, and that it is being made again with it */
+  plan_said?: string[]
+  /** "wait" or "go", with our answer: nothing was made of them */
+  asides?: Aside[]
+  replanning?: boolean
+  /** Which plan it is: goes back with the answer */
+  round?: number
   /** What the creator answered, once they have */
   answered?: string[]
   /** When done */
@@ -289,15 +297,18 @@ export async function answerBrief(userId: string, chatId: string, input: unknown
   guard()
   if (!UUID.test(chatId)) fail('Not found', 404)
   // (one that never had a brief at all is not found, whatever else is wrong)
-  const [row] = await sql`SELECT status, brief FROM pro_edit_briefs WHERE edit_id = ${chatId} AND user_id = ${userId}`.catch(e => { if (e?.code === '42P01') return []; throw e })
+  const [row] = await sql`SELECT status, brief, coalesce((start->>'round')::int, 0) AS round FROM pro_edit_briefs WHERE edit_id = ${chatId} AND user_id = ${userId}`.catch(e => { if (e?.code === '42P01') return []; throw e })
   if (!row) fail('Not found', 404)
-  if (row.status === 'reading') fail('I am still watching your clips.', 409)
+  // (CHAT_MORE: a plan can be made again. What was tapped is for the one that was on the screen)
+  const round = Number((input as { round?: unknown } | null)?.round ?? 0) || 0, newer = 'The plan has changed. Look at the new one, then press the button.'
+  if (row.status === 'reading') fail(row.round ? 'I am making a new plan with what you said.' : 'I am still watching your clips.', 409)
+  if (row.status !== 'answered' && row.round !== round) fail(newer, 409)
   const answers = cleanAnswers(row.brief as SavedBrief | null, input)
   await sql.begin(async tx => {
     const [mine] = await tx`UPDATE pro_edit_briefs SET status = 'answered', answers = ${tx.json(answers as never)}, answered_at = now()
-      WHERE edit_id = ${chatId} AND user_id = ${userId} AND status IN ('ready', 'failed') RETURNING start`
-    // (tapped twice: the edit is on its way already)
-    if (!mine) return
+      WHERE edit_id = ${chatId} AND user_id = ${userId} AND status IN ('ready', 'failed') AND coalesce((start->>'round')::int, 0) = ${round} RETURNING start`
+    // (tapped twice: the edit is on its way already. Or they wrote something in another tab in this moment)
+    if (!mine) { const [now] = await tx`SELECT status FROM pro_edit_briefs WHERE edit_id = ${chatId}`; if (now && now.status !== 'answered') fail(newer, 409); return }
     await tx`UPDATE pro_edit_jobs SET stage = NULL, progress = 0 WHERE id = ${chatId}`
     await tx`INSERT INTO jobs (type, payload, status) VALUES ('pro_edit', ${tx.json(mine.start)}, 'queued')`
   })
@@ -339,9 +350,11 @@ export async function thread(userId: string, chatId: string, q = sql) {
   return rows
 }
 
+/** Done with the new version or not at all */
+export type Also = (tx: typeof sql, id: string) => Promise<void>
 /** A new version of the chat's edit, and its job. One at a time: of two sent at once (two tabs) the second is told to wait, or it
  *  would be made from the version without the first */
-export async function addVersion(userId: string, chatId: string, busy: string, v: { ids: string[]; prompt: string; parent: string }, payload: Record<string, unknown>): Promise<string> {
+export async function addVersion(userId: string, chatId: string, busy: string, v: { ids: string[]; prompt: string; parent: string }, payload: Record<string, unknown>, also?: Also): Promise<string> {
   await (await import('./spendLimits')).checkBeforePaidJob(userId, 'pro_edit')   // (spec 015: SPEND_LIMITS / SPEND_GUARD; off = nothing)
   return sql.begin(async t => {
     const tx = t as unknown as typeof sql
@@ -350,6 +363,7 @@ export async function addVersion(userId: string, chatId: string, busy: string, v
     const [job] = await tx`INSERT INTO pro_edit_jobs (video_id, user_id, prompt, video_ids, parent_id)
       VALUES (${v.ids[0]}, ${userId}, ${v.prompt}, ${tx.json(v.ids as never)}, ${v.parent}) RETURNING id`
     await queue({ pro_edit_job_id: job.id, video_id: v.ids[0], user_id: userId, parent_id: v.parent, ...payload, ...(v.ids.length > 1 ? { video_ids: v.ids } : {}) }, tx)
+    await also?.(tx, job.id as string)
     return job.id as string
   }) as Promise<string>
 }
@@ -362,7 +376,7 @@ export function stillSaving(result: unknown, createdAt: unknown, now = Date.now(
 }
 
 /** A chat's messages: each edit with what was asked, how far it is, and when done the video and the answer */
-export async function getChat(userId: string, chatId: string): Promise<{ id: string; messages: ChatMessage[] }> {
+export async function getChat(userId: string, chatId: string): Promise<{ id: string; messages: ChatMessage[]; /** CHAT_MORE on: they can write at any time; and what waits for the video being made */ more?: true; next?: NextUp[] }> {
   guard()
   const rows = await thread(userId, chatId)
   const allIds = [...new Set(rows.flatMap(r => (Array.isArray(r.video_ids) && r.video_ids.length ? r.video_ids : [r.video_id]) as string[]))]
@@ -423,7 +437,13 @@ export async function getChat(userId: string, chatId: string): Promise<{ id: str
     if (song) m.song = song
     return m
   }))
-  return { id: chatId, messages }
+  const { asidesIn, chatMoreOn, saidIn } = await import('./proEditMore')
+  if (!chatMoreOn()) return { id: chatId, messages }
+  const { first, plan, next, round, replanning } = await saidIn(chatId), m = messages[0]
+  m.round = round
+  if (plan.length) Object.assign(m, { prompt: first, plan_said: plan, ...(m.briefing && replanning ? { replanning } : {}) })
+  for (const a of await asidesIn(chatId, messages.map((x, i) => ({ id: x.id, status: x.status, at: rows[i].created_at })), brief?.status === 'answered' ? brief.answered_at : null)) (messages.find(x => x.id === a.on)!.asides ??= []).push(a)
+  return { id: chatId, messages, more: true, next }
 }
 
 /** The chat a Pro edit's editor clip came from (spec 008: the editor's "Back to chat"); null when not found */
@@ -479,7 +499,7 @@ export async function handEditsOf(userId: string, edit: { id: string; result: un
 }
 
 /** The next message: a change to the chat's latest finished edit */
-export async function sendChange(userId: string, chatId: string, prompt: string, songIn?: unknown): Promise<{ id: string; kept: boolean; notKept: string[]; older: boolean }> {
+export async function sendChange(userId: string, chatId: string, prompt: string, songIn?: unknown, also?: Also): Promise<{ id: string; kept: boolean; notKept: string[]; older: boolean }> {
   guard()
   const song = await checkedSong(userId, songIn)
   // (a song may be the whole message)
@@ -502,7 +522,7 @@ export async function sendChange(userId: string, chatId: string, prompt: string,
     .catch(e => { console.warn('[pro-edit] hand edits not read:', e instanceof Error ? e.message : e); return { manual: {} as ManualEdits, notKept: [] as string[], older: false } })
   if (song) hand.manual = withoutMute(hand.manual)
   const kept = Object.keys(hand.manual).length > 0
-  const id = await addVersion(userId, chatId, busy, { ids, prompt: change, parent: last!.id }, { language, about, style: change, ...(kept ? { manual: hand.manual } : {}), ...(song ? { song_key: song.key, song_name: song.name } : {}) })
+  const id = await addVersion(userId, chatId, busy, { ids, prompt: change, parent: last!.id }, { language, about, style: change, ...(kept ? { manual: hand.manual } : {}), ...(song ? { song_key: song.key, song_name: song.name } : {}) }, also)
   return { id, kept, notKept: hand.notKept, older: hand.older }
 }
 
