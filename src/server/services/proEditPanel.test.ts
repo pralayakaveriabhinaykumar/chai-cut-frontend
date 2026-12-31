@@ -1,7 +1,9 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
-import { firstDraft, type Draft, type ReelPanel } from '@/app/pro-edit/reelCuts'
+import { firstDraft, swap, type Draft, type ReelPanel } from '@/app/pro-edit/reelCuts'
+import { bringStep, cover, takeStep, uncover } from '@/app/pro-edit/reelKinds'
+import { dance, steps, vlog, voice } from '@/app/pro-edit/reelKinds.fixture'
 
 // "Edit video" for a reel, the site's side. A throwaway Postgres (it makes its own stand-in tables, so never the site's):
 //   DATABASE_URL=postgres://postgres@127.0.0.1:55482/web DB_SSL=off npx tsx --test src/server/services/proEditPanel.test.ts
@@ -88,4 +90,24 @@ test('stage 2: ways, effects, speed, colours and a song go to the worker only as
     files[mine] = 'x'; const { id: next } = await svc.sendPanel(U, e, e, sent(mine)), [j] = await sql`SELECT payload FROM jobs WHERE payload->>'pro_edit_job_id' = ${next}`
     assert.equal(j.payload.song_key, mine); assert.deepEqual(j.payload.panel.song, { on: true, db: 0, use: { own: true } }); assert.doesNotMatch(j.payload.song_name, /</)
   } finally { delete process.env.TALK_SONG; delete process.env.REEL_SONG }
+})
+
+test('the other kinds: what the page can make of them is sent as it is, and nothing the page cannot make', opts, async () => {
+  // (their clips are the ones of this person)
+  const its = (p: ReelPanel, as: Record<string, string>): ReelPanel => JSON.parse(JSON.stringify(p).replace(/"clip":"(\w+)"/g, (_, c) => `"clip":"${as[c]}"`).replace(/"clips":\{.*?\}\}/, `"clips":${JSON.stringify(Object.fromEntries(Object.entries(p.clips).map(([k, v]) => [as[k], v])))}`)), to = (d: object) => { assert.ok('draft' in d, JSON.stringify(d)); return d.draft as Draft }
+  const as = { v: V[0], a: V[0], b: V[1], c: V[2], d: V[3] }, kinds: [ReelPanel, (p: ReelPanel, d: Draft) => Draft, RegExp][] = [
+    [its(voice(), as), (p, d) => to(swap(p, d, 0, 'e@1')), /1 shot swapped/], [its(vlog(), as), (p, d) => to(cover(p, to(uncover(p, d, 3)), 0, 'e@1', 30, [])), /shot/],
+    [its(dance(), { main: V[1], phone: V[2], sky: V[3] }), (p, d) => to(cover(p, d, 3, 'look3s0', 190, [])), /1 shot put in/], [its(steps(), as), (p, d) => to(bringStep(p, to(takeStep(p, d, 'step1')), 'step2')), /1 step out, 1 step back in/]]
+  for (const [p, change, says] of kinds) {
+    const e = await made({ panel: true, final_key: 'f' }, null, p), o = await svc.getPanel(U, e, e), d = change(p, firstDraft(p)), junk = { ...d, look: 'natural', cuts: d.cuts.map(c => ({ ...c, enter: 'flash', fx: ['grain'], speed: 2, look: 'reel' })), song: { ...d.song, use: { name: 'funk' } } }
+    assert.match(o.song_url!, p.kind === 'dance' ? /raw\/1_proxy\.mp4/ : /panel_song\.mp3/, `${p.kind}: what is heard`); assert.ok(Object.values(o.clips).every(Boolean))
+    const { id: next } = await svc.sendPanel(U, e, e, junk), [j] = await sql`SELECT payload FROM jobs WHERE payload->>'pro_edit_job_id' = ${next}`, [r] = await sql`SELECT prompt FROM pro_edit_jobs WHERE id = ${next}`
+    assert.deepEqual(j.payload.panel, JSON.parse(JSON.stringify(d)), p.kind); assert.match(r.prompt, says)
+  }
+  const [v, g, k, s] = kinds.map(x => x[0]), send = async (p: ReelPanel, f: (d: Draft) => void) => { const e = await made({ panel: true, final_key: 'f' }, null, p), d = firstDraft(p); f(d); return svc.sendPanel(U, e, e, d) }
+  await assert.rejects(send(v, d => { d.cuts.pop() }), status(400, /every moment of it needs a picture/)); await assert.rejects(send(v, d => { d.cuts[0].window = 'face' }), status(400, /could not be read/)); await assert.rejects(send(g, d => { d.cuts[1].window = 'l@1' }), status(400, /could not be read/))
+  await assert.rejects(send(k, d => { d.from_ms = 15000 }), status(400, /recording ends/)); await assert.rejects(send(k, d => { d.song = { on: false, db: 5 } }), status(400, /Nothing was changed/)); await assert.rejects(send(s, d => { d.cuts[3].frames = 60 }), status(400, /result is seen/)); await assert.rejects(send(s, d => { d.cuts[1].frames = 36_001 }), status(400, /could not be read/))
+  // the clip that is heard was deleted: nothing taken out can help, and that is said
+  await sql`UPDATE videos SET user_id = ${U2} WHERE id = ${V[1]}`
+  try { await assert.rejects(send(k, d => { d.cuts.pop() }), status(409, /with the recording was deleted/)) } finally { await sql`UPDATE videos SET user_id = ${U} WHERE id = ${V[1]}` }
 })
