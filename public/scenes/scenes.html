@@ -1927,19 +1927,54 @@ let VOICE = TYPE_VOICES.editorial, afterFonts = []
 // a font file: on disk (the renderer here and on Modal) or on the website (the editor's live preview: an https folder)
 const fontUrl = (dir, file) => /^https?:/.test(dir || '') ? `${dir}/${file}.ttf` : `file:///${String(dir).replace(/\\/g, '/').replace(/^\//, '')}/${file}.ttf`
 
+// One file of an Indian family, and our Noto file of that script behind it when the file is not there. EVERY file of a family must describe
+// itself in the same words (`as`): the browser takes one description, the closest, and never looks into the family's other files. The rupee
+// sign's file without the font-stretch the others had took all six scripts away, and the server drew the captions in its last-resort pixel
+// font (QA 31933c4e, 31 Dec 2026; a Mac hides it, its own Telugu font steps in: test_indic_fonts.cjs asks which file drew the letters).
+const WHOLE = 'font-weight: 100 900; font-stretch: 75% 125%;'
+const indicFile = (dir, fam, file, script, range, as) => `@font-face { font-family: '${fam}'; src: ${[file, ...(script ? [`NotoSans${script}-Bold`] : [])].map(f => `url('${fontUrl(dir, f)}')`).join(', ')}; ${as} unicode-range: ${range}; }`
+
+/** Before anything is measured or drawn: every Indian letter of the page has a file of ours, loaded. An element whose own font names none
+ *  (a numeral, a tag, a one-off animation's own CSS) gets ours behind it, and its letters keep their joins. No file: an error, and the
+ *  scene is asked for again — never the computer's own font. (In the editor's live preview the page goes on, and says so.) */
+const INDIC = /[\u0900-\u097F\u0980-\u09FF\u0B80-\u0BFF\u0C00-\u0D7F\uA8E0-\uA8FF]/gu
+async function indicReady(doc, all) {
+  const said = [...new Set(String(all || '').match(INDIC) || [])].join(''); if (!said) return
+  const win = doc.defaultView, ask = new Map([["400 40px IndicH", ''], ["400 40px IndicB", '']])
+  for (const e of doc.body.querySelectorAll('*')) {
+    const own = [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('').match(INDIC)
+    if (!own && !e.style.fontFamily) continue
+    const c = win.getComputedStyle(e)
+    if (!/Indic[HB]|Ty[HSPC]i/.test(c.fontFamily)) { const f = c.fontFamily.split(/,\s*/), g = /^(sans-serif|serif|monospace|cursive)$/.test(f.at(-1)) ? f.pop() : 'sans-serif'; e.style.setProperty('font-family', [...f, "'IndicB'", g].join(', '), 'important') }
+    if (own && !/^(normal|0px)$/.test(c.letterSpacing)) e.style.setProperty('letter-spacing', '0', 'important')
+    const k = `${c.fontStyle} ${c.fontWeight} ${c.fontStretch === '75%' ? 'condensed ' : ''}40px ${c.fontFamily}`
+    ask.set(k, (ask.get(k) || '') + (own || []).join(''))
+  }
+  const span = f => f.unicodeRange.split(',').map(x => x.trim().slice(2).split('-').map(h => parseInt(h, 16))), missing = new Set()
+  await Promise.all([...ask].map(async ([font, own]) => {
+    const got = (await doc.fonts.load(font, said).catch(() => [])).filter(f => f.status === 'loaded' && !/^U\+0+-10FFFF$/i.test(f.unicodeRange)).flatMap(span)
+    for (const ch of new Set(own)) if (!got.some(([a, z]) => ch.codePointAt(0) >= a && ch.codePointAt(0) <= (z ?? a))) missing.add(`${ch} (${font})`)
+  }))
+  if (!missing.size) return
+  const why = `no font of ours for these letters: ${[...missing].slice(0, 6).join(', ')}`
+  if (/^https?:/.test(location.protocol)) return console.error(why)
+  throw new Error(why)
+}
+
 function typeFaces(fontDir, voiceName) {
   // ('web': the creator's reference reel's own fonts, fetched from Google Fonts — pro_edit.ts webFonts)
   const wf = look.web_fonts || {}
   VOICE = voiceName === 'web' && wf.head ? { H: [wf.head.url, 400], S: (wf.small || wf.body || wf.head).url, P: (wf.body || wf.head).url, C: wf.head.url, upper: false }
     : TYPE_VOICES[voiceName] || TYPE_VOICES.editorial
   const vf = f => /-VF$/.test(f) ? 'font-weight: 100 900; font-stretch: 75% 125%;' : ''
-  const face = (fam, file, range) => /^https:/.test(file) ? `@font-face { font-family: '${fam}'; src: url('${file}'); font-weight: 100 900; }`
-    : `@font-face { font-family: '${fam}'; src: url('${fontUrl(fontDir, file)}'); ${range && look.indic === 'mood' ? 'font-weight: 100 900; font-stretch: 75% 125%;' : vf(file)} ${range ? `unicode-range: ${range};` : ''} }`
+  const face = (fam, file) => /^https:/.test(file) ? `@font-face { font-family: '${fam}'; src: url('${file}'); font-weight: 100 900; }`
+    : `@font-face { font-family: '${fam}'; src: url('${fontUrl(fontDir, file)}'); ${vf(file)} }`
   const latin = { H: VOICE.H[0], S: VOICE.S, P: VOICE.P, C: VOICE.C }
   const out = []
   for (const role of ['H', 'S', 'P', 'C']) {
     out.push(face(`Ty${role}`, latin[role]))
-    for (const [s, rg] of SCRIPTS) out.push(face(`Ty${role}i`, indicFace(role, s, voiceName), rg + ', U+200C-200D, U+25CC, U+0964-0965'))
+    for (const [s, rg] of SCRIPTS) out.push(indicFile(fontDir, `Ty${role}i`, indicFace(role, s, voiceName), s, rg + ', U+200C-200D, U+25CC, U+0964-0965', WHOLE))
+    if (look.indic === 'mood') out.push(indicFile(fontDir, `Ty${role}i`, 'Inter-Bold', null, 'U+20B9', WHOLE))
   }
   return out.join('\n')
 }
@@ -1979,7 +2014,7 @@ function lightUnder(under) {
 function capWord(w, size, ink, acc, accOn, plated) {
   // (hero_solid: the word that matters in the same heavy face and in the accent: a thin italic in Telugu or Hindi is lost over moving footage)
   const way = w.hero && accOn && look.kit ? look.kit.hero : '', swipe = way === 'marker'
-  const mark = !!w.hero && (swipe || way === 'colour' || ((!!look.hero_solid || !!look.kit) && NON_LATIN.test(w.text))), hero = !!w.hero && !mark && VOICE.S && VOICE.S !== VOICE.H[0]
+  const mark = !!w.hero && (swipe || way === 'colour' || ((!!look.hero_solid || !!look.kit || (look.indic === 'mood' && !plated)) && NON_LATIN.test(w.text))), hero = !!w.hero && !mark && VOICE.S && VOICE.S !== VOICE.H[0]
   const e = tyWord(w.text, hero ? 'S' : 'H', hero ? Math.round(size * (way === 'big' ? 1.7 : 1.22)) : mark ? Math.round(size * 1.08) : size, mark || (hero && accOn) ? acc : ink)
   Object.assign(e.style, { textTransform: 'none', letterSpacing: '0' })
   if (look.caption_upper && !e.classList.contains('indic')) e.style.textTransform = 'uppercase'   // (REF_CLOSE=on: their reference reel has its words in capitals)
@@ -2108,7 +2143,7 @@ T.custom = (d, dur) => {
   const vars = ['--bg', '--card', '--text', '--accent', '--accent2', '--onAccent'].map(v => `${v}:${own.getPropertyValue(v)}`).join(';')
   f.srcdoc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src file: https://fonts.gstatic.com ${/^https?:/.test(location.origin) ? location.origin : ''}">` +
     `<style>${document.getElementById('fonts').textContent}</style><style>:root{${vars}}*{box-sizing:border-box;margin:0;padding:0}html,body{width:100%;height:100%;overflow:hidden;background:transparent;color:var(--text);font-family:'Body','IndicB',sans-serif}</style><body>${d._html || ''}</body>`
-  waits.push(new Promise(res => { f.onload = () => { void f.contentDocument.body.offsetHeight; f.contentDocument.fonts.ready.then(res) } }))
+  waits.push(new Promise((res, no) => { f.onload = () => { void f.contentDocument.body.offsetHeight; Promise.resolve(indicReady(f.contentDocument, d._html)).then(() => f.contentDocument.fonts.ready).then(res, no) } }))
   r.append(f)
   let moves = null
   return t => { moves = moves || (f.contentDocument ? f.contentDocument.getAnimations() : []); for (const a of moves) { a.pause(); a.currentTime = t } }
@@ -2569,19 +2604,18 @@ function applyLook(lk, fontDir) {
   F = FEELS[look.motion] || FEELS.bouncy
   const wf = look.web_fonts || {}
   const head = wf.head?.url || String(look.head_font || 'SpaceGrotesk-Bold').replace(/[^\w-]/g, ''), body = (wf.body || wf.head)?.url || String(look.body_font || 'Poppins-Regular').replace(/[^\w-]/g, '')
-  const face = (fam, file, range) => /^https:/.test(file) ? `@font-face { font-family: '${fam}'; src: url('${file}'); font-weight: 100 900; }`
-    : `@font-face { font-family: '${fam}'; src: url('${fontUrl(fontDir, file)}'); ${range ? `unicode-range: ${range};` : ''} }`
+  const face = (fam, file) => /^https:/.test(file) ? `@font-face { font-family: '${fam}'; src: url('${file}'); font-weight: 100 900; }`
+    : `@font-face { font-family: '${fam}'; src: url('${fontUrl(fontDir, file)}'); }`
   const moody = look.indic === 'mood', voice = ((scene || {}).data || {}).voice || look.type_voice
-  // (every file of a family says the same weights: the browser takes the letters only from those that fit the weight best, so beside Anek's
-  // 100 to 900 a face of one weight was never read, and Khand and Tiro came out as the computer's own font)
-  const whole = (fam, file, range) => face(fam, file, range).replace(/ }$/, ' font-weight: 100 900; }')
+  // (every file of a family says the same: indicFile)
+  const cards = (fam, file, s, range) => indicFile(fontDir, fam, file, s, range, moody && fam === 'IndicH' ? WHOLE : '')
   document.getElementById('fonts').textContent = [face('Head', head), face('Body', body), face('Mono', 'SpaceMono-Bold'), face('Hand', 'GochiHand-Regular'),
     face('NumSerif', 'DMSerifDisplay-Italic'), face('Paper', 'InstrumentSerif-Regular'),
-    ...SCRIPTS.map(([s, rg]) => moody ? whole('IndicH', indicFace('', s, voice), rg + ', U+200C-200D, U+25CC') : face('IndicH', `NotoSans${s}-ExtraBold`, rg + ', U+200C-200D, U+25CC')),
-    ...SCRIPTS.map(([s, rg]) => face('IndicB', `NotoSans${s}-Bold`, rg + ', U+200C-200D, U+25CC')),
+    ...SCRIPTS.map(([s, rg]) => cards('IndicH', moody ? indicFace('', s, voice) : `NotoSans${s}-ExtraBold`, s, rg + ', U+200C-200D, U+25CC')),
+    ...SCRIPTS.map(([s, rg]) => cards('IndicB', `NotoSans${s}-Bold`, s, rg + ', U+200C-200D, U+25CC')),
     // (a thick face is drawn as it is, never thickened again; half our Latin faces have no rupee sign: one that has)
     moody ? `#stage { font-synthesis: none } .head.indic, .head .indic { font-weight: ${SERIF_HEAD.test(look.head_font || '') && /Bold/.test(look.head_font) ? 820 : SERIF_HEAD.test(look.head_font || '') ? 500 : 760} }` : '',
-    ...(moody ? ['IndicH', 'IndicB', 'TyHi', 'TySi', 'TyPi', 'TyCi'].map(f => (f === 'IndicB' ? face : whole)(f, 'Inter-Bold', 'U+20B9')) : []),
+    ...(moody ? ['IndicH', 'IndicB'].map(f => cards(f, 'Inter-Bold', null, 'U+20B9')) : []),
     typeFaces(fontDir, voice),
     metalStyle(pal),
     // (a card has its own colours: a white card on a dark page, over a dark shirt)
@@ -2796,7 +2830,7 @@ window.setup = (sc, w, h, fontDir) => {
   // then stood half a line too high on a plate too wide, one run in three, 27 Dec 2026)
   const letters = new Map()
   if (sc.quick) for (const e of document.querySelectorAll('#stage *')) { const t = [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim(); if (t) { const c = getComputedStyle(e), f = `${c.fontStyle} ${c.fontWeight} 40px ${c.fontFamily}`; letters.set(f, (letters.get(f) || '') + t) } }
-  return Promise.all([...waits, ...[...letters].map(([f, t]) => document.fonts.load(f, t).catch(() => {}))]).then(() => document.fonts.ready).then(() => {
+  return Promise.all([...waits, indicReady(document, JSON.stringify(sc.data || {}) + r.textContent), ...[...letters].map(([f, t]) => document.fonts.load(f, t).catch(() => {}))]).then(() => document.fonts.ready).then(() => {
     fitAll()
     // (the type layouts measure their words in their real fonts: line widths first, then each phrase's place)
     for (const f of afterFonts.filter(f => f.name !== 'placeLater')) f()

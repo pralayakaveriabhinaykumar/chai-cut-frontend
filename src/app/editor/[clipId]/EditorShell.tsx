@@ -2233,6 +2233,17 @@ export function EditorShell({
       confirmLabel: 'Get captions', cancelLabel: 'Not now', onCancel: notNow, tone: 'warning',
     }, go)
   }
+  /** "Get captions" in Edit caption words (a clip with none): the price asked as the Captions card shows it, then made */
+  function askGetCaptions() {
+    const go = () => { setShowCaptions(true); setRetranscribeError(null); void makeCaptions() }
+    if (!credits) { go(); return }
+    const q = captionQuote()
+    confirm({
+      title: `Get captions for ${q.credits} credits?`,
+      body: `This clip's speech is read from its main video. You have ${credits.balance} credits.`,
+      confirmLabel: 'Get captions', cancelLabel: 'Not now', tone: 'warning',
+    }, go)
+  }
   /** Regenerate reads all of the clip again, words or no words */
   function askRegenerate() {
     const clipMs = trim.kept.length ? trim.kept[trim.kept.length - 1][1] - trim.kept[0][0] : clip.end_ms - clip.start_ms
@@ -9440,7 +9451,8 @@ export function EditorShell({
                   <a href="/pricing" className="px-4 py-2 rounded-lg text-xs font-bold" style={{ background: ACCENT, color: '#000' }}>See plans</a>
                 </div>
               ) : editingTranscript ? (
-                <TranscriptPanel words={displayWords} clipStartMs={clip.start_ms} clipEndMs={clip.end_ms} currentTimeMs={currentTimeMs} onSeek={seekToMs} onWordChange={changeWord} />
+                <TranscriptPanel words={displayWords} clipStartMs={clip.start_ms} clipEndMs={clip.end_ms} currentTimeMs={currentTimeMs} onSeek={seekToMs} onWordChange={changeWord}
+                  busy={transcribing || retranscribing} onGetCaptions={askGetCaptions} />
               ) : (
                 <div className="flex flex-col">
                   {/* Pinned at the top while the panel scrolls (user, 2026-11-06): the preview and the sub-bar */}
