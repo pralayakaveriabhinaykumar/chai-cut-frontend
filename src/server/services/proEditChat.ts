@@ -13,7 +13,7 @@ import { GetObjectCommand, HeadObjectCommand, PutObjectCommand } from '@aws-sdk/
 import { randomUUID } from 'node:crypto'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { clips60On, mostTakes, overTakes, proBriefOn, proEditOn, proVoiceoverOn, proWideOn, readAhead, readAheadOn } from './proEdit'
-import { checkedSong, songShown, talkSongOn, withoutMute, type SongShown } from './talkSong'
+import { checkedSong, songFor, songShown, talkSongOn, withoutMute, type SongShown } from './talkSong'
 import { messageOf, moreAnswers, planMoreOn, shownMore, type SavedMore, type ShownMore } from './planMore'
 import { titleOf } from '@/app/pro-edit/message'
 import { REMEMBERED } from './people'
@@ -112,7 +112,7 @@ export const sign = (key?: string | null) => key
   : Promise.resolve(null)
 
 /** The chats (newest first) and the account's videos to send (its projects, newest first) */
-export async function listChats(userId: string): Promise<{ chats: ChatSummary[]; videos: ChatVideo[]; /** VOICEOVER on: a sound file may be sent, and so many clips */ voiceover?: { most: number }; /** CLIPS_60 on: any edit takes so many, with a list and one count for all uploads */ clips?: { most: number }; /** Each upload is handed over as it comes in (api/pro-edit/ahead) */ ahead?: boolean; /** TALK_SONG on: they may add their own song */ song?: boolean; /** PLAN_MORE on: a message may be as long as a script */ long?: boolean }> {
+export async function listChats(userId: string): Promise<{ chats: ChatSummary[]; videos: ChatVideo[]; /** VOICEOVER on: a sound file may be sent, and so many clips */ voiceover?: { most: number }; /** CLIPS_60 on: any edit takes so many, with a list and one count for all uploads */ clips?: { most: number }; /** Each upload is handed over as it comes in (api/pro-edit/ahead) */ ahead?: boolean; /** TALK_SONG on: they may add their own song */ song?: boolean; /** …and a reel takes it too, a finished one as well */ reel_song?: boolean; /** PLAN_MORE on: a message may be as long as a script */ long?: boolean }> {
   guard()
   const chats = await sql`
     WITH RECURSIVE thread AS (
@@ -129,7 +129,7 @@ export async function listChats(userId: string): Promise<{ chats: ChatSummary[];
     FROM videos v WHERE v.user_id = ${userId} AND v.role IS DISTINCT FROM 'asset' AND v.status IN ('ready', 'transcribing', 'uploaded')
     ORDER BY v.created_at DESC LIMIT ${proVoiceoverOn() || clips60On() ? 100 : 40}`
   return {
-    ...(clips60On() ? { clips: { most: mostTakes() } } : {}), ...(proVoiceoverOn() ? { voiceover: { most: mostTakes() } } : {}), ...(readAheadOn() ? { ahead: true } : {}), ...(talkSongOn() ? { song: true } : {}), ...(planMoreOn() ? { long: true } : {}), ...(proWideOn() ? { wide: true } : {}),
+    ...(clips60On() ? { clips: { most: mostTakes() } } : {}), ...(proVoiceoverOn() ? { voiceover: { most: mostTakes() } } : {}), ...(readAheadOn() ? { ahead: true } : {}), ...(talkSongOn() ? { song: true, ...(songFor('music') ? { reel_song: true } : {}) } : {}), ...(planMoreOn() ? { long: true } : {}), ...(proWideOn() ? { wide: true } : {}),
     chats: chats.map(c => ({ id: c.id, title: planMoreOn() ? titleOf(String(c.title)) : String(c.title).slice(0, 80), created_at: c.created_at, status: c.status, edits: c.edits })),
     videos: await Promise.all(videos.map(async v => ({
       id: v.id, title: v.title, duration_ms: v.duration_ms, created_at: v.created_at, status: v.status, words_ready: v.words_ready,
@@ -492,7 +492,7 @@ export async function sendChange(userId: string, chatId: string, prompt: string,
   if (!last) fail('There is no finished edit to change yet. Start a new one.', 409)
   if (stillSaving(last!.result, last!.created_at)) fail('Your video is ready, and I am still saving it so that it can be changed. Send this again in a minute.', 409)
   if ((last!.result as { changeable?: boolean } | null)?.changeable === false) fail('This edit was made before changes were possible: start a new chat with the same videos.', 409)
-  if (song && kindOf(last!.result)) fail('Your own song works only in an edit where someone talks to the camera. Remove it and send again.', 409)
+  if (song && !songFor(kindOf(last!.result))) fail(kindOf(last!.result) === 'vlog' && songFor('music') ? 'This video keeps the sound it was filmed with, so your song cannot go in it. Remove it and send again.' : 'Your own song works only in an edit where someone talks to the camera. Remove it and send again.', 409)
   const ids = (Array.isArray(last!.video_ids) && last!.video_ids.length ? last!.video_ids : [last!.video_id]) as string[]
   const language = await languageOf(ids[0])
   const [v] = await sql`SELECT title FROM videos WHERE id = ${ids[0]}`

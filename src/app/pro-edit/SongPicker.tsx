@@ -33,7 +33,7 @@ export function useSong(page: string | null): { song: SongState; upload: SongUpl
   return { song, upload }
 }
 
-export function SongPicker({ song, upload, locked, talking }: { song: SongState; upload: SongUpload; /** The edit is known to be of someone talking */ talking: boolean; /** The message is being sent */ locked: boolean }) {
+export function SongPicker({ song, upload, locked, talking, reels, isNew }: { /** Reels are cut to it too (REEL_SONG) */ reels?: boolean; isNew?: boolean; song: SongState; upload: SongUpload; /** The edit is known to be of someone talking */ talking: boolean; /** The message is being sent */ locked: boolean }) {
   const input = useRef<HTMLInputElement>(null), choose = () => input.current?.click(), bad = song?.phase === 'failed'
   return (
     <div className="pe-song">
@@ -52,7 +52,7 @@ export function SongPicker({ song, upload, locked, talking }: { song: SongState;
         <p className="pe-song-error" role="alert">{song.error}{' '}
           {bad && (song.canRetry ? <button type="button" onClick={() => void upload.retry()}>Try again</button> : <button type="button" onClick={choose}>Choose another file</button>)}</p>
       )}
-      {!song?.error && <p className="pe-song-note">{song?.phase === 'uploading' ? 'Keep this page open until your song is added.' : `${talking ? '' : 'Plays under your voice when you talk to the camera. '}Only add music you have the right to use.`}</p>}
+      {!song?.error && <p className="pe-song-note">{song?.phase === 'uploading' ? 'Keep this page open until your song is added.' : `${talking ? '' : !reels ? 'Plays under your voice when you talk to the camera. ' : isNew ? 'A reel is cut to its beat; when you talk, it plays under your voice. ' : 'Your reel is cut again to its beat. '}Only add music you have the right to use.`}</p>}
     </div>
   )
 }

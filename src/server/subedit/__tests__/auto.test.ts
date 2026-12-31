@@ -1,4 +1,4 @@
-// Copy of mobileR src/editor/subedit/__tests__/auto.test.ts @ f258f53 (scripts/sync-subedit.mjs). KEEP IN STEP: change it in mobileR, never here.
+// Copy of mobileR src/editor/subedit/__tests__/auto.test.ts @ f258f53 (scripts/sync-subedit.mjs), with TWO WEBSITE TESTS added (31 Dec 2026: hands resting together, sitting face to face; marked below). KEEP IN STEP: change it in mobileR, never here.
 /// <reference types="node" />
 /**
  * Automatic cutaways (auto.ts): a second or two on the guest beside the speaker when they fold their hands, raise a
@@ -67,6 +67,18 @@ test('crossed arms and hands clasped low are not a namaste', () => {
   assert.equal(cutaways(subEdit(low, opts(), PORTRAIT)).length, 0)
 })
 
+// WEBSITE CHANGE (31 Dec 2026, sent to Raj): QA clip a7e6a551, the listener with his fingers clasped at the chest all along
+test('a guest sitting with the fingers clasped at the chest all shot is not making a namaste', () => {
+  const apart = [0.45, 0.55, 0.6, 0.48, 0.58, 0.52]
+  const c = makeCast(144, { 0: speaker, 1: guest }, { hp: (i) => [guestHands(apart[(i / 3) % apart.length], 0.8)] })
+  assert.equal(cutaways(subEdit(c, opts(), PORTRAIT)).length, 0)
+  // the same guest raising a hand is still a reaction
+  const wave = makeCast(144, { 0: speaker, 1: guest }, { hp: (i) => [guestHands(apart[(i / 3) % apart.length], 0.8, between(4000, 5500)(i) ? 1.2 : -0.5)] })
+  const cut = cutaways(subEdit(wave, opts(), PORTRAIT))
+  assert.equal(cut.length, 1)
+  assert.equal(cut[0].cutaway!.auto, 'raised')
+})
+
 test('the crowd clapping cuts to the guest, never to a face printed on the backdrop', () => {
   const crowd = Array.from({ length: 24 }, (_, k) => [k * 500, k === 10 || k === 11 ? 0.8 : 0.05, 0, 0, 0, 0])
   // a big soft face high up (the backdrop) and the real guest beside the speaker
@@ -95,6 +107,12 @@ test('the speaker turning to the guest for a while, talking, shows the guest', (
   // turned the other way (away from the guest): nothing
   const away = makeCast(144, { 0: (i) => ({ ...speaker(), yw: turned(i) ? -30 : 5 }), 1: guest })
   assert.equal(cutaways(subEdit(away, opts(), PORTRAIT)).length, 0)
+})
+
+// WEBSITE CHANGE (31 Dec 2026, sent to Raj): QA clip a7e6a551, two people sitting face to face
+test('a speaker facing the guest all shot (sitting face to face) is not turning to them', () => {
+  const c = makeCast(144, { 0: (i) => ({ ...speaker(), yw: 50 + (i % 5) }), 1: guest })
+  assert.equal(cutaways(subEdit(c, opts(), PORTRAIT)).length, 0)
 })
 
 test('the speaker keeps the screen between two, none right after a camera cut, and off means off', () => {

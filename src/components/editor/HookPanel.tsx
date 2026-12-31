@@ -21,6 +21,7 @@ export interface HookItem {
   kind: 'make' | 'another' | 'restyle'
   status: 'queued' | 'running' | 'ready' | 'none' | 'failed'
   progress: number
+  /** Why nothing was made; while it is made, what is being done (a weak clip's second step); beside a finished hook, that it is only the best there was */
   user_message: string | null
   mood: string | null
   style: string | null
@@ -96,6 +97,7 @@ const leftOnes = (): string[] => { try { const v = JSON.parse(localStorage.getIt
 // "Loading…" each time, user's recording 2026-12-09) and is refreshed behind it; and a hook asked for here is
 // still put in the clip by itself when it's ready, though the panel was closed meanwhile.
 const lastState = new Map<string, HooksState>()
+export const keepHooks = (clipId: string, state: HooksState) => { lastState.set(clipId, state) }
 const waitingFor = new Set<string>()
 const making = (h: HookItem | undefined) => !!h && (h.status === 'queued' || h.status === 'running')
 
@@ -283,7 +285,7 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
         <div className="flex flex-col gap-2 p-3 rounded-xl" style={{ background: fg(0.04), border: `1px solid ${fg(0.1)}` }} aria-live="polite">
           <div className="flex items-center gap-2 text-[13px] font-semibold" style={{ color: 'var(--ed-text)' }}>
             <Spinner size={14} />
-            {latest.kind === 'make' ? 'Finding the best moment…' : latest.kind === 'another' ? 'Making another hook…' : 'Changing the style…'}
+            {latest.kind === 'make' ? `${latest.user_message ?? 'Finding the best moment'}…` : latest.kind === 'another' ? 'Making another hook…' : 'Changing the style…'}
             <span className="ml-auto tabular-nums text-[12px]" style={{ color: fg(0.55) }}>{Math.max(1, latest.progress)}%</span>
           </div>
           <div className="h-1 rounded-full overflow-hidden" style={{ background: fg(0.1) }}>
@@ -318,9 +320,11 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
                 onClick={() => { if (onStartLater?.(later.start_later!.cut_ms)) setStartedLater(later.id); else setError('The start could not be trimmed. Trim it on the timeline.') }}>
                 Start the clip there
               </button>
-              <button type="button" disabled={busy} className={quietBtn} style={{ color: fg(0.85), border: `1px solid ${fg(0.14)}` }} onClick={() => void ask('', { anyway: true })}>
-                {busy && <Spinner size={14} />} Make a hook anyway <span style={{ opacity: 0.7 }}>· {prices.make} credits</span>
-              </button>
+              {/* (with a note: a hook was looked for already, and this is better) */}
+              {later.user_message ? <p className="text-[11px]" style={{ color: fg(0.6) }}>{later.user_message}</p>
+                : <button type="button" disabled={busy} className={quietBtn} style={{ color: fg(0.85), border: `1px solid ${fg(0.14)}` }} onClick={() => void ask('', { anyway: true })}>
+                  {busy && <Spinner size={14} />} Make a hook anyway <span style={{ opacity: 0.7 }}>· {prices.make} credits</span>
+                </button>}
             </>}
         </div>
       )}
@@ -341,6 +345,7 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
               <span className="text-[11px]" style={{ color: fg(0.5) }}>
                 {shownLook?.duration_ms ? `${(shownLook.duration_ms / 1000).toFixed(1)} s` : ''}{current ? ' · at the start of your clip' : ' · not in your clip'}
               </span>
+              {shown.user_message && <span role="note" className="text-[11px] leading-snug" style={{ color: fg(0.7) }}>{shown.user_message}</span>}
               {!!shown.risks?.length && (
                 <span role="note" className="text-[11px] leading-snug break-words" style={{ color: '#fbbf24' }}>
                   Check before you keep it: {shown.risks.join('. ')}
@@ -433,7 +438,7 @@ export function HookPanel({ clipId, clipMs, inClipVideoId, onCreditsChanged, onR
           {!shown.stale && shown.choices_left < 1 && (
             <p className="-mt-1 text-[11px] leading-snug" style={{ color: fg(0.55) }}>
               {shown.kind === 'make'
-                ? <>Only one strong moment in this clip, so there&apos;s no other hook to try.</>
+                ? <>{shown.user_message ? 'Nothing else in this clip came close' : 'Only one strong moment in this clip'}, so there&apos;s no other hook to try.</>
                 : <>You&apos;ve seen every strong moment in this clip, so there&apos;s no other hook to try.</>}
             </p>
           )}
