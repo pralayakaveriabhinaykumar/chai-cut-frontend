@@ -23,6 +23,11 @@ test('suggested on top with its reason and the one button; everything below', ()
   assert.match(text({ steps: null, measureError: 'No luck.' }), /No luck\. Try again/)
 })
 
+test('how much of the clip needs it, and where, is said above the button; not when nothing is suggested', () => {
+  assert.match(text({ where: '6 of 58 parts, first at 0:12.' }), /There is an a\. 6 of 58 parts, first at 0:12\. Fix it/)
+  assert.doesNotMatch(text({ where: '6 of 58 parts.', steps: steps.map(s => ({ ...s, suggested: false })) }), /6 of 58/)
+})
+
 test('the price is on the button before the press, with the word on undo once; a version made already costs nothing', () => {
   const t = text({ price: 2 })
   assert.match(t, /Fix it · 2 credits/)

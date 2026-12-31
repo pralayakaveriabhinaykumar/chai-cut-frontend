@@ -23,6 +23,8 @@ export interface EnhancePanelProps {
   /** Measuring did not work: what to say, and trying again */
   measureError?: string | null
   onMeasure: () => void
+  /** How much of the clip needs it, and where, said before the press */
+  where?: string | null
   /** Said on top when nothing is suggested */
   nothing: string
   strengths: EnhanceStrength[]
@@ -72,9 +74,15 @@ export function EnhancePanel(p: EnhancePanelProps) {
   const suggested = p.steps && suggestedOf(p.steps, p.suggestedStrength)
   const working = p.working != null
   const off = working || p.busy || !p.steps
-  // (a press from the bottom of the panel: what it is doing, Stop and what came of it are brought into view)
-  const status = useRef<HTMLDivElement>(null), was = useRef(working)
-  useEffect(() => { if (was.current !== working) status.current?.scrollIntoView({ block: 'nearest' }); was.current = working }, [working])
+  // (a press from the bottom of the panel: what it is doing and Stop, then what came of it with its before and after, are brought into view)
+  const status = useRef<HTMLDivElement>(null), result = useRef<HTMLDivElement>(null)
+  const came = p.said?.join('|') ?? '', was = useRef({ working, came })
+  useEffect(() => {
+    const w = was.current
+    was.current = { working, came }
+    if (working && !w.working) status.current?.scrollIntoView({ block: 'nearest' })
+    else if ((w.working && !working) || (came && came !== w.came)) result.current?.scrollIntoView({ block: 'start' })
+  }, [working, came])
   const cost = (c: EnhanceChoice) => (p.price && !p.made(c) ? ` · ${p.price} credit${p.price === 1 ? '' : 's'}` : '')
   const apply = (c: EnhanceChoice) => { setDraft(null); p.onApply(c) }
   const go = (at: number) => { setDraft(null); p.onGo(at) }
@@ -116,6 +124,7 @@ export function EnhancePanel(p: EnhancePanelProps) {
                 <li key={s.id} className="text-[12.5px] leading-snug" style={{ color: 'var(--ed-text)' }}>{s.name}{s.why && <span className="block text-xs" style={{ color: soft }}>{s.why}</span>}</li>
               ))}
             </ul>
+            {p.where && <p className="text-xs" style={{ color: 'var(--ed-text)' }}>{p.where}</p>}
             <button type="button" disabled={off || isSuggested} onClick={() => apply(suggested!)} className={BIG} style={isSuggested ? quiet : main}>
               {isSuggested ? 'Done' : <>{p.action}<span className="font-semibold">{cost(suggested!)}</span></>}
             </button>
@@ -124,6 +133,7 @@ export function EnhancePanel(p: EnhancePanelProps) {
         {!!p.price && <p className="text-xs" style={{ color: soft }}>Credits aren’t returned if you undo.</p>}
       </section>
 
+      <div ref={result} className="flex flex-col gap-4 scroll-mt-3 empty:hidden">
       <div ref={status} className="flex flex-col gap-2 empty:hidden">
       {working && (
         <div className="flex items-center gap-2">
@@ -149,6 +159,7 @@ export function EnhancePanel(p: EnhancePanelProps) {
           <button type="button" disabled={p.busy || working || at === 0} onClick={() => go(0)} className={SMALL} style={quiet}>{p.original}</button>
         </section>
       )}
+      </div>
 
       {p.steps && (
         <section aria-label="Everything you can do" className="flex flex-col gap-2.5">
