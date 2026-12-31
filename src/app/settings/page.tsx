@@ -56,6 +56,7 @@ export default function SettingsPage() {
             <ProfileCard account={account} onSaved={async name => { setAccount(a => a && { ...a, name }); await update({ name }) }}
               onPhoto={async image => { setAccount(a => a && { ...a, image }); await update({ image }) }} />
             {account.hasPassword && <PasswordCard />}
+            <PeopleCard />
             <DangerCard hasPassword={account.hasPassword} />
           </>
         )}
@@ -302,6 +303,51 @@ function PasswordCard() {
 }
 
 /** Delete the account: password + typing DELETE */
+/** The people Pro edit remembers (faces and the names given to them), cleared at once. Shown only where it remembers any */
+function PeopleCard() {
+  const [on, setOn] = useState(false)
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => { fetch('/api/account/people').then(r => r.json()).then(d => setOn(d.on === true)).catch(() => {}) }, [])
+
+  async function forget() {
+    if (busy) return
+    setBusy(true); setError(null)
+    try {
+      const r = await fetch('/api/account/people', { method: 'DELETE' })
+      const d = await r.json()
+      if (!r.ok) throw new Error(d.error ?? 'Could not clear this. Try again.')
+      setOpen(false); toast({ tone: 'ok', text: 'The people in your videos are forgotten' })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not clear this. Try again.')
+    } finally { setBusy(false) }
+  }
+
+  if (!on) return null
+  return (
+    <section className="st-card">
+      <h2 className="st-card-title">People in your videos</h2>
+      <p className="st-sub" style={{ marginTop: 0 }}>
+        Pro edit remembers the faces in your videos and the names you give them, so your next edit is faster. They are used for your edits only.
+      </p>
+      {!open ? (
+        <div><button type="button" className="st-btn st-btn-ghost" onClick={() => setOpen(true)}>Forget the people in my videos…</button></div>
+      ) : (
+        <div className="flex flex-col gap-4">
+          <p className="st-sub" style={{ marginTop: 0 }}>The faces and names are cleared now, for good. Your videos and finished edits stay. The next edit will ask who the main person is again.</p>
+          {error && <FieldMessage>{error}</FieldMessage>}
+          <div className="flex gap-2">
+            <button type="button" className="st-btn st-btn-ghost" onClick={() => { setOpen(false); setError(null) }} disabled={busy}>Cancel</button>
+            <button type="button" className="st-btn st-btn-danger-solid" onClick={forget} disabled={busy}>{busy ? 'Clearing…' : 'Forget them'}</button>
+          </div>
+        </div>
+      )}
+    </section>
+  )
+}
+
 function DangerCard({ hasPassword }: { hasPassword: boolean }) {
   const [open, setOpen] = useState(false)
   const [password, setPassword] = useState('')

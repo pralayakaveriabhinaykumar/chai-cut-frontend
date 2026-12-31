@@ -539,7 +539,7 @@ export async function saveClip(userId: string, clipId: string, input: SaveClipIn
  * export afterwards), nothing is deleted.
  */
 export async function deleteClips(userId: string, clipIds: unknown) {
-  const { cleanIds, deleteR2Keys, MAX_BULK_DELETE, uploadsOnlyUsedBy, deleteUploads } = await import('./videos')
+  const { cleanIds, MAX_BULK_DELETE, uploadsOnlyUsedBy, deleteUploads } = await import('./videos')
   const ids = cleanIds(clipIds)
   if (ids.length === 0) throw Object.assign(new Error('No clips selected'), { status: 400 })
   if (ids.length > MAX_BULK_DELETE) throw Object.assign(new Error(`You can delete up to ${MAX_BULK_DELETE} clips at a time`), { status: 400 })
@@ -556,8 +556,6 @@ export async function deleteClips(userId: string, clipIds: unknown) {
       : `${rendering} of these clips are still rendering. Wait for them to finish, then delete them.`), { status: 409 })
   }
 
-  const { thumbnailKeys } = await import('./thumbnails')
-  await deleteR2Keys([...clips.map(c => c.output_storage_path as string | null).filter((k): k is string => !!k), ...await thumbnailKeys(ids)])
   // Formats, captions, overlays… go with their clip (foreign keys cascade)
   // Before the rows go (it reads them); it never throws
   const { logClipEvents } = await import('./suggestionEvents')
@@ -566,17 +564,11 @@ export async function deleteClips(userId: string, clipIds: unknown) {
   const uploads = await uploadsOnlyUsedBy(userId, ids)
   const songs = await sql<{ storage_path: string }[]>`
     SELECT DISTINCT storage_path FROM audio_tracks WHERE clip_id = ANY(${ids}) AND storage_path LIKE ${`audio/${userId}/%`}`
-  await sql`DELETE FROM clips WHERE id = ANY(${ids})`
+  // The rows first, with their files written down (fileDeletions.ts: a song that another clip or a brand kit uses stays)
+  const { thumbnailKeys } = await import('./thumbnails'), { deleteWithFiles } = await import('./fileDeletions')
+  await deleteWithFiles([...clips.flatMap(c => (c.output_storage_path as string | null) ?? []), ...await thumbnailKeys(ids), ...songs.map(s => s.storage_path)],
+    tx => tx`DELETE FROM clips WHERE id = ANY(${ids})`)
   await deleteUploads(uploads)
-  // Songs uploaded for these clips (stored per upload; another clip can't share one)
-  const stillUsed = new Set((await sql<{ storage_path: string }[]>`
-    SELECT storage_path FROM audio_tracks WHERE storage_path = ANY(${songs.map(s => s.storage_path)})`).map(r => r.storage_path))
-  // (a brand kit's music or sound logo stays: the kit still uses it)
-  if (songs.length) {
-    const kits = await sql<{ d: string }[]>`SELECT data::text AS d FROM brand_kits WHERE user_id = ${userId}`.catch(() => [])
-    for (const s of songs) if (kits.some(k => k.d.includes(s.storage_path))) stillUsed.add(s.storage_path)
-  }
-  await deleteR2Keys(songs.map(s => s.storage_path).filter(p => !stillUsed.has(p)))
   return { deleted: ids.length }
 }
 

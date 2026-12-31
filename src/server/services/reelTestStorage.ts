@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net'
 
 // A tiny stand-in for R2 on 127.0.0.1, for tests only (never imported by the website): files are kept in memory.
 // It answers just what ingest.ts and account.ts send: HEAD a file, PUT a file, list a folder (ListObjectsV2),
-// delete many (DeleteObjects). Both path style (/bucket/key) and host style are read. Anything else answers 501
+// delete one or many (DeleteObjects). Both path style (/bucket/key) and host style are read. Anything else answers 501
 // and is written to `unknown`, so a test can see a call it did not expect.
 
 export interface FakeR2 {
@@ -23,7 +23,7 @@ function body(req: IncomingMessage): Promise<Buffer> {
 }
 
 export async function startFakeR2(bucket = 'test-bucket'): Promise<FakeR2> {
-  const files = new Map<string, number>()
+  const files = new Map<string, number>(), at = new Map<string, Date>()
   const unknown: string[] = []
 
   async function answer(req: IncomingMessage, res: ServerResponse) {
@@ -41,9 +41,9 @@ export async function startFakeR2(bucket = 'test-bucket'): Promise<FakeR2> {
     if (req.method === 'HEAD' && path) {
       const size = files.get(path)
       if (size == null) { res.writeHead(404).end(); return }
-      res.writeHead(200, { 'Content-Length': String(size), 'Content-Type': 'video/mp4', ETag: '"x"' }).end(); return
+      res.writeHead(200, { 'Content-Length': String(size), 'Content-Type': 'video/mp4', ETag: '"x"', 'Last-Modified': (at.get(path) ?? new Date()).toUTCString() }).end(); return
     }
-    if (req.method === 'PUT' && path) { files.set(path, data.length); res.writeHead(200, { ETag: '"x"' }).end(); return }
+    if (req.method === 'PUT' && path) { files.set(path, data.length); at.set(path, new Date()); res.writeHead(200, { ETag: '"x"' }).end(); return }
     if (req.method === 'GET' && !path && u.searchParams.get('list-type') === '2') {
       const prefix = u.searchParams.get('prefix') ?? ''
       const keys = [...files.keys()].filter(k => k.startsWith(prefix)).sort()
@@ -57,6 +57,7 @@ export async function startFakeR2(bucket = 'test-bucket'): Promise<FakeR2> {
       xml(`<DeleteResult>${keys.map(k => `<Deleted><Key>${xmlEscape(k)}</Key></Deleted>`).join('')}</DeleteResult>`)
       return
     }
+    if (req.method === 'DELETE' && path) { files.delete(path); res.writeHead(204).end(); return }
     unknown.push(`${req.method} ${req.url}`)
     res.writeHead(501).end()
   }
@@ -66,7 +67,7 @@ export async function startFakeR2(bucket = 'test-bucket'): Promise<FakeR2> {
   const { port } = server.address() as AddressInfo
   return {
     url: `http://127.0.0.1:${port}`, bucket, files, unknown,
-    put: (key, size = 1000) => { files.set(key, size) },
+    put: (key, size = 1000) => { files.set(key, size); at.set(key, new Date()) },
     close: () => new Promise(ok => server.close(() => ok())),
   }
 }
