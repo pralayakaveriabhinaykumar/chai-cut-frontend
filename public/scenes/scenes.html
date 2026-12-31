@@ -576,7 +576,7 @@ T.checklist = (d, dur) => {
   const rows = (d.items || []).slice(0, d.fit ? 7 : 5).map((it, i) => {
     const row = el('div', 'card'); Object.assign(row.style, { display: 'flex', alignItems: 'center', gap: px(28), padding: `${px(24)} ${px(30)}` })
     const ok = it.ok !== false
-    const m = el('div', 'head', ok ? '✓' : '✕'); Object.assign(m.style, { width: px(70), height: px(70), flex: 'none', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center',
+    const m = el('div', 'head', !ok ? '✕' : d.numbered ? String(i + 1) : '✓'); Object.assign(m.style, { width: px(70), height: px(70), flex: 'none', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center',
       fontSize: px(46), background: ok ? 'var(--accent)' : '#E5484D', color: ok ? 'var(--onAccent)' : '#fff', fontFamily: 'sans-serif', fontWeight: 900 })
     const tx = el('div', 'head', it.text); tx.style.fontSize = px(46 * big()); tx.style.textAlign = 'left'
     if (!ok) tx.style.color = 'var(--mute)'
@@ -1034,10 +1034,11 @@ T.side_card = (d, dur) => {
   // (user, 11 Dec 2026: the cards' words were too small to read on a phone — title 66, lines 50 at 1080 wide)
   // (no heading: none drawn — an empty one left a gap above the lines)
   if (d.title) { const ti = el('div', 'head', d.title); ti.style.fontSize = px(66); ti.style.textAlign = 'left'; c.append(ti) }
-  const ls = (d.lines || []).slice(0, 3).map(x => {
+  const ls = (d.lines || []).slice(0, 3).map((x, n) => {
     const it = typeof x === 'string' ? { text: x } : x
     const row = el('div'); Object.assign(row.style, { display: 'flex', alignItems: 'center', gap: px(16) })
-    const dt = iconEl(it._icon, 52 * U) || el('span', 'dot'); const tx = el('span', 'body', it.text); tx.style.fontSize = px(50)
+    const dt = d.numbered ? el('span', 'head', `${n + 1}.`) : iconEl(it._icon, 52 * U) || el('span', 'dot'); if (d.numbered) Object.assign(dt.style, { fontSize: px(50), color: 'var(--accent)' })
+    const tx = el('span', 'body', it.text); tx.style.fontSize = px(50)
     row.append(dt, tx); c.append(row); return [row, it.at_ms]
   })
   r.append(c)
@@ -2026,7 +2027,7 @@ T.type = (d, dur) => {
     // dark words on the shirt, QA 9c9e907f, 21 Dec 2026)
     const fitted = fitColours(ph.under, ink0, acc0), plated = (style === 'chip' || style === 'mini') && !ph.panel && (d.boxes ? d.boxes === 'all' : lightUnder(ph.under) || !!ph.mixed || !!look.caption_box)
     const { stroke, darkInk } = plated ? { stroke: null, darkInk: false } : fitted
-    const mine = !!(look.palette || {}).caption, ink = plated || mine ? ink0 : fitted.ink, acc = plated || mine ? acc0 : fitted.acc,   // (a colour the creator asked for is never swapped)
+    const mine = !!(look.palette || {}).caption, ink = plated || mine ? ink0 : fitted.ink, acc = plated || mine || (look.palette || {}).accent_asked ? acc0 : fitted.acc,   // (a colour the creator asked for is never swapped)
       acc_ = acc
     const ws = (ph.words || []).filter(w => String(w.text || '').trim())
     if (!ws.length) continue
@@ -2425,6 +2426,8 @@ function applyLook(lk, fontDir) {
   // light wall — the name card and "BACKEND API" vanished on a cream wall at 9 %, 11 Dec 2026)
   if (kit) { const k = KIT_CARDS[kit.card]; if (k) Object.assign(S, k(kit, pal)) }
   else if (scene && scene.transparent && !scene.card && (shape === 'glass' || shape === 'outline')) S[1] = rgba(pal.bg || '#0B0B0E', 0.74)
+  // (their own colours: the asked one round every card, looks.py asked_look)
+  if (look.accent_edge && hexRgb(pal.accent)) S[2] = `${px(3)} solid ${rgba(pal.accent, 0.7)}`
   css.setProperty('--radius', px(S[0])); css.setProperty('--cardBg', S[1]); css.setProperty('--cardBorder', S[2]); css.setProperty('--cardShadow', S[3])
   if (shape === 'glass') document.querySelectorAll('.card').forEach(e => e.classList.add('glass'))
   F = FEELS[look.motion] || FEELS.bouncy
