@@ -1954,7 +1954,7 @@ function tyEven(blk, ws, maxW, close) {
 // from that colour and not be the same colour family (yellow words on a yellow wall), else the look's second colour, a
 // lighter or darker shade of the accent, then gold or white; white words on a very light background get a thin dark
 // outline. (User, 12 Dec 2026: a reference reel's caption colour may not show on our video's background.)
-function fitColours(under, ink, acc) {
+function fitColours(under, ink, acc, lit = false) {
   if (!under || !/^#[0-9a-f]{6}$/i.test(under)) return { ink, acc, stroke: null }
   const rgbOf = c => String(c).startsWith('rgb') ? String(c).match(/\d+(\.\d+)?/g).slice(0, 3).map(Number) : hexRgb(c)
   const lin = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }
@@ -1973,6 +1973,8 @@ function fitColours(under, ink, acc) {
   let best = null, bestR = 0
   for (const c of tries) {
     if (sameFamily(c)) continue
+    // (lit: beside light words the accent is never the dark one: black words on a dark blue wall, QA prompt test, 31 Dec 2026)
+    if (lit && L(under) <= 0.55 && L(ink) > L(under) && L(c) < L(under)) continue
     const r = ratio(c, under)
     if (r >= 4) { best = c; break }   // (4:1 against the footage: 2.6 let a dim olive through on a black shirt, 12 Dec 2026)
     if (r > bestR) { best = c; bestR = r }
@@ -2025,7 +2027,7 @@ T.type = (d, dur) => {
     // words is light: white words with a shadow vanished on a cream wall)
     // (or part light, part dark — a white desk under a black shirt: no one colour reads on both, the average grey chose
     // dark words on the shirt, QA 9c9e907f, 21 Dec 2026)
-    const fitted = fitColours(ph.under, ink0, acc0), plated = (style === 'chip' || style === 'mini') && !ph.panel && (d.boxes ? d.boxes === 'all' : lightUnder(ph.under) || !!ph.mixed || !!look.caption_box)
+    const fitted = fitColours(ph.under, ink0, acc0, !!ph.even), plated = (style === 'chip' || style === 'mini') && !ph.panel && (d.boxes ? d.boxes === 'all' : lightUnder(ph.under) || !!ph.mixed || !!look.caption_box)
     const { stroke, darkInk } = plated ? { stroke: null, darkInk: false } : fitted
     const mine = !!(look.palette || {}).caption, ink = plated || mine ? ink0 : fitted.ink, acc = plated || mine || (look.palette || {}).accent_asked ? acc0 : fitted.acc,   // (a colour the creator asked for is never swapped)
       acc_ = acc
@@ -2310,7 +2312,7 @@ function tyPlace(it, layer) {
     const top = highH > bh * k * 0.9
     cy = top ? safeT + bh * k / 2 + 0.01 * H : Math.min(safeB - bh * k / 2, lowTop + bh * k / 2 + 0.01 * H)
     // (its colours for where it landed: the band above the head or the chest — dark words on a light ground, light on dark)
-    const { ink: i0, acc: a0 } = inkColours(), fc = fitColours(top ? (ph.under_hi || ph.under) : ph.under, i0, a0)
+    const { ink: i0, acc: a0 } = inkColours(), fc = fitColours(top ? (ph.under_hi || ph.under) : ph.under, i0, a0, !!ph.even)
     for (const [e, , , kind] of it.parts) {
       if (e.tagName === 'SPAN' && !e.textContent) continue   // (the accent square keeps its colour)
       e.style.color = fc.ink
