@@ -1,6 +1,6 @@
 'use client'
 
-import { enhanceTable, ENHANCE_N, shotAt, through, type ClipLook, type LookRead } from '@/lib/shared/look'
+import { enhanceTable, enhanceTables, ENHANCE_N, gradeTable, lab, shotAt, through, type ClipLook, type LookRead } from '@/lib/shared/look'
 
 /** A small picture to measure or to show a look on */
 export interface Pic { data: Uint8ClampedArray; w: number; h: number; ms: number }
@@ -51,8 +51,8 @@ export function enhanced(pics: Pic[], look: ClipLook | null, read: LookRead | nu
   const e = look?.enhance
   if (!e || !read) return pics
   return pics.map(p => {
-    const s = shotAt(read, p.ms), t = s && read.kinds[s.kind]?.table
-    return t ? { ...p, data: recolour(p.data, enhanceTable(t, e.strength), ENHANCE_N) } : p
+    const s = shotAt(read, p.ms), t = s ? enhanceTables(read, read.kinds[s.kind], e) : []
+    return t.length ? { ...p, data: recolour(p.data, enhanceTable(t, e.strength), ENHANCE_N) } : p
   })
 }
 export function recolour(d: Uint8ClampedArray, t: Float32Array, n: number): Uint8ClampedArray {
@@ -62,4 +62,14 @@ export function recolour(d: Uint8ClampedArray, t: Float32Array, n: number): Uint
     out[i] = c[0] * 255; out[i + 1] = c[1] * 255; out[i + 2] = c[2] * 255; out[i + 3] = 255
   }
   return out
+}
+/** Two looks further apart than this on a picture (mean ΔE) are seen as two looks */
+const APART = 5
+/** Of some looks, the first two that come out almost the same on this picture; null: all of them differ */
+export function almostSame(pic: Pick<Pic, 'data'>, looks: string[]): [string, string] | null {
+  const seen = looks.map(look => { const d = recolour(pic.data, gradeTable({ look, strength: 100 }, 17), 17), out: number[][] = []; for (let i = 0; i < d.length; i += 28) out.push(lab([d[i] / 255, d[i + 1] / 255, d[i + 2] / 255])); return out })
+  for (let i = 0; i < looks.length; i++) for (let j = i + 1; j < looks.length; j++) {
+    if (seen[i].reduce((x, c, k) => x + Math.hypot(c[0] - seen[j][k][0], c[1] - seen[j][k][1], c[2] - seen[j][k][2]), 0) / seen[i].length < APART) return [looks[i], looks[j]]
+  }
+  return null
 }

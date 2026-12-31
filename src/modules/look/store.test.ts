@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { ClipLook, LookRead } from '@/lib/shared/look'
+import { goTo, type ClipLook, type EnhanceChoice, type LookRead } from '@/lib/shared/look'
 import { redo, startHistory, undo } from '@/modules/editor/history'
-import { changeLook, checkFootage, openLook, setLook, useLookStore } from './store'
+import { almostSame } from './sample'
+import { changeLook, checkFootage, makeEnhance, makeGrade, openLook, setLook, useLookStore } from './store'
 
 ;(globalThis as { window?: unknown }).window ??= { addEventListener() {}, removeEventListener() {} }
-const GRADE = { look: 'cinema', strength: 70 }, ENH = { strength: 'normal' as const, steady: true }
+const GRADE = { look: 'cinema', strength: 70 }, ENH: EnhanceChoice = { strength: 'normal', steps: ['steady', 'light'], anyway: [] }
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms))
 
 test('undo brings back exactly what was there, step by step; redo too', async () => {
@@ -31,7 +32,7 @@ test('one part changes alone; the whole clip takes its parts with it, but not th
 })
 
 test('a switch that is off shows nothing of its tool, and measurements of another video are not used', () => {
-  const look = { enhance: ENH, grade: GRADE, parts: [] }, read = { v: 1, shots: [], kinds: [], start_ms: 0, end_ms: 1 } as unknown as LookRead
+  const look = { enhance: ENH, grade: GRADE, parts: [] }, read = { v: 2, shots: [], kinds: [], start_ms: 0, end_ms: 1 } as unknown as LookRead
   openLook({ look, video_id: 'a', look_read: { status: 'done', video_id: 'a', read } }, { enhance: false, colour: false })
   assert.equal(useLookStore.getState().look, null); assert.equal(useLookStore.getState().read, null)
   openLook({ look, video_id: 'a', look_read: { status: 'done', video_id: 'b', read } }, { enhance: true, colour: false })
@@ -39,17 +40,38 @@ test('a switch that is off shows nothing of its tool, and measurements of anothe
 })
 
 test('the check goes on with the panel closed, keeps a colour picked meanwhile, and never lands in another clip', async () => {
-  const kind = { faults: ['dark'], noise: 0, table: 'x' }, read = { v: 1, start_ms: 0, end_ms: 4000, shots: [{ a: 0, b: 4000, kind: 0, steady: null }], kinds: [kind] } as unknown as LookRead
+  const kind = { faults: ['dark'], noise: 0, cast: null, light: 'x', depth: null }, read = { v: 2, start_ms: 0, end_ms: 4000, shots: [{ a: 0, b: 4000, kind: 0, steady: null }], kinds: [kind] } as unknown as LookRead
   let calls = 0
   globalThis.fetch = (async () => ({ ok: true, json: async () => (++calls < 3 ? { status: 'running', error: null, read: null } : { status: 'done', error: null, read }) })) as unknown as typeof fetch
   openLook({}, { enhance: true, colour: true })
-  const going = checkFootage('c', [0, 4000], null, 5)
+  const going = checkFootage('c', [0, 4000], 5)
   setLook(changeLook(null, null, { grade: GRADE })); await going
-  assert.deepEqual(useLookStore.getState().look, { enhance: ENH, grade: GRADE, parts: [] }); assert.equal(useLookStore.getState().checking, false)
+  assert.deepEqual(useLookStore.getState().look, { enhance: null, grade: GRADE, parts: [] }, 'measuring changes nothing'); assert.ok(useLookStore.getState().read); assert.equal(useLookStore.getState().checking, false)
   calls = 0
-  const left = checkFootage('c', [0, 4000], null, 5); openLook({}, { enhance: true, colour: true }); await left
+  const left = checkFootage('c', [0, 4000], 5); openLook({}, { enhance: true, colour: true }); await left
   assert.equal(useLookStore.getState().look, null); assert.equal(useLookStore.getState().read, null)
   globalThis.fetch = (async () => ({ ok: true, json: async () => ({ status: 'failed', error: 'No.', read: null }) })) as unknown as typeof fetch
-  await checkFootage('c', [0, 4000], null, 5)
+  await checkFootage('c', [0, 4000], 5)
   assert.equal(useLookStore.getState().failed, 'No.'); assert.equal(useLookStore.getState().look, null); assert.equal(useLookStore.getState().checking, false)
+})
+
+test('one step back at a time and to the original, for each tool alone, also after the clip is opened again; a slider moved is one step', () => {
+  openLook({}, { enhance: true, colour: true })
+  makeEnhance(null, ENH, 'Brighten'); makeGrade(null, GRADE, 'Cinematic')
+  for (const strength of [60, 50, 40]) makeGrade(null, { ...GRADE, strength }, 'Strength', true)
+  const saved = JSON.parse(JSON.stringify(useLookStore.getState().look))
+  openLook({ look: saved }, { enhance: true, colour: true })
+  const t = () => useLookStore.getState().look!
+  assert.deepEqual(t().trail!.grade!.made.map(m => m.name), ['Cinematic', 'Strength'])
+  setLook(goTo(t(), 'grade', 1)); assert.equal(t().grade!.strength, 70)
+  setLook(goTo(t(), 'grade', 0)); assert.equal(t().grade, null); assert.deepEqual(t().enhance, ENH, 'the other tool stays')
+  setLook(goTo(t(), 'grade', 2)); assert.equal(t().grade!.strength, 40)
+  makeGrade(null, null, 'No colour'); assert.equal(t().grade, null); setLook(goTo(t(), 'grade', 2)); assert.equal(t().grade!.strength, 40, 'taking it off is a step too')
+})
+
+test('two suggested looks that come out almost the same on a picture are found, different ones are not', () => {
+  const px = (f: (i: number) => number[]) => ({ data: Uint8ClampedArray.from({ length: 28 * 60 }, (_, i) => [...f(Math.floor(i / 28)), 255][i % 4]) })
+  const night = px(i => [i / 6, i / 6, i / 5]), day = px(i => [60 + i * 3, 90 + i * 2, 200 - i * 2])
+  assert.ok(almostSame(night, ['reel', 'reel_warm']), 'in the dark')
+  assert.equal(almostSame(day, ['cinema', 'bw_punch']), null)
 })

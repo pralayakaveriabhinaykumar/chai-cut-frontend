@@ -1,7 +1,7 @@
 'use client'
 
 import { create } from 'zustand'
-import { cleanLook, whatWasDone, type ClipLook, type EnhanceChoice, type LookRead } from '@/lib/shared/look'
+import { cleanLook, keepVersion, type ClipLook, type EnhanceChoice, type Grade, type LookRead } from '@/lib/shared/look'
 
 /** A clip's enhancement and colour (clips.look) as the editor holds it, and what the worker measured in its footage. Undo, auto-save and
  *  the preview's drawing all read this; the export reads what was saved */
@@ -24,11 +24,11 @@ let opened = 0
 export function openLook(clip: { video_id?: unknown; look?: unknown; look_read?: unknown }, on: { enhance: boolean; colour: boolean }) {
   const r = clip.look_read as { status?: string; video_id?: string; read?: LookRead } | null | undefined
   const l = on.enhance || on.colour ? cleanLook(clip.look) : null
-  useLookStore.setState({ look: l && !(on.enhance && on.colour) ? only(l, on) : l, read: on.enhance && r?.status === 'done' && r.video_id === clip.video_id ? r.read ?? null : null, before: false, checking: false, failed: null })
+  useLookStore.setState({ look: l && !(on.enhance && on.colour) ? only(l, on) : l, read: on.enhance && r?.status === 'done' && r.video_id === clip.video_id && r.read?.v === 2 ? r.read : null, before: false, checking: false, failed: null })
   opened++
 }
 function only(l: ClipLook, on: { enhance: boolean; colour: boolean }): ClipLook | null {
-  return cleanLook({ enhance: on.enhance ? l.enhance : null, grade: on.colour ? l.grade : null,
+  return cleanLook({ enhance: on.enhance ? l.enhance : null, grade: on.colour ? l.grade : null, trail: { ...(on.enhance ? { enhance: l.trail?.enhance } : {}), ...(on.colour ? { grade: l.trail?.grade } : {}) },
     parts: l.parts.map(p => ({ a: p.a, b: p.b, ...(on.enhance && p.enhance !== undefined ? { enhance: p.enhance } : {}), ...(on.colour && p.grade !== undefined ? { grade: p.grade } : {}) })) })
 }
 
@@ -45,12 +45,16 @@ export function changeLook(look: ClipLook | null, part: { a: number; b: number }
   return cleanLook({ ...l, parts: [...l.parts.filter(p => p !== own), { a, b, ...own, ...change }] })
 }
 
-export const FIRST_ENHANCE: EnhanceChoice = { strength: 'normal', steady: true }
+/** A press in a panel: the change, kept as a version to step back and forward through. `sliding`: goes on with the last one of the same name */
+export const makeEnhance = (part: { a: number; b: number } | null, enhance: EnhanceChoice | null, name: string) =>
+  setLook(keepVersion(changeLook(useLookStore.getState().look, part, { enhance }), 'enhance', name))
+export const makeGrade = (part: { a: number; b: number } | null, grade: Grade | null, name: string, sliding = false) =>
+  setLook(keepVersion(changeLook(useLookStore.getState().look, part, { grade }), 'grade', name, sliding))
+
 type ReadState = { status: string; error?: string | null; read: LookRead | null }
 
-/** Enhance pressed on footage not measured yet: has the worker measure it, then sets the enhancement if there is something to put right.
- *  part: the part of the video it was pressed for, null the whole clip */
-export async function checkFootage(clipId: string, range: [number, number], part: { a: number; b: number } | null, every = 2000): Promise<void> {
+/** Has the worker measure the footage (nothing is changed by it); what it found is in the store */
+export async function checkFootage(clipId: string, range: [number, number], every = 2000): Promise<void> {
   if (useLookStore.getState().checking) return
   const mine = opened, here = () => mine === opened, url = `/api/clips/${clipId}/look`
   useLookStore.setState({ checking: true, failed: null })
@@ -71,7 +75,6 @@ export async function checkFootage(clipId: string, range: [number, number], part
     if (d.status === 'unavailable') throw new Error('Enhancing isn’t ready on our side yet. Nothing was changed.')
     if (d.status !== 'done' || !d.read) throw new Error(d.error ?? 'This is taking too long. Nothing was changed. Try again in a few minutes.')
     useLookStore.setState({ read: d.read })
-    if (whatWasDone(d.read, FIRST_ENHANCE, ...(part ? [part.a, part.b] as const : range))) setLook(changeLook(useLookStore.getState().look, part, { enhance: FIRST_ENHANCE }))
   } catch (e) {
     if (here()) useLookStore.setState({ failed: e instanceof TypeError ? 'The connection dropped. Nothing was changed. Try again.' : e instanceof Error ? e.message : String(e) })
   } finally { if (here()) useLookStore.setState({ checking: false }) }

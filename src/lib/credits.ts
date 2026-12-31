@@ -238,3 +238,7 @@ export function allocate(grants: SpendableGrant[], amount: number, now: Date): {
   }
   return need > 0 ? null : out
 }
+
+/** Enhance video and Colour, a press each: not decided yet (owner, 31 Dec 2026), so free, and nothing charges them. Above 0 the panel shows it: the server must charge it then */
+export const ENHANCE_VIDEO_CREDITS: number = 0
+export const COLOUR_CREDITS: number = 0

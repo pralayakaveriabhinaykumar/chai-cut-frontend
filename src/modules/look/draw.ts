@@ -1,6 +1,6 @@
 'use client'
 
-import { enhanceTable, ENHANCE_N, gradeIsOn, gradeTable, lookAt, sharpenAt, shotAt, steadyAt, TABLE_N, type ClipLook, type Grade, type LookRead } from '@/lib/shared/look'
+import { enhanceTable, enhanceTables, ENHANCE_N, gradeIsOn, gradeTable, holds, lookAt, sharpenAt, shotAt, steadyAt, TABLE_N, type ClipLook, type Grade, type LookRead } from '@/lib/shared/look'
 import { useLookStore } from './store'
 
 /**
@@ -85,6 +85,7 @@ export const setShownAt = (el: object, ms: number) => { shownAt.set(el, ms) }
 
 let serial = 0
 const names = new WeakMap<object, number>()
+const idOf = (o: object) => { let id = names.get(o); if (id === undefined) { id = ++serial; names.set(o, id) } return id }
 
 /**
  * A video's picture with the clip's look on it, as big as the video: draw it at once (the next call draws over it). The video itself when
@@ -101,17 +102,16 @@ export function looked<T extends HTMLVideoElement>(el: T, main: boolean): T | HT
 export function drawLook(src: TexImageSource & object, w: number, h: number, look: ClipLook, read: LookRead | null, ms: number | null, still: string): HTMLCanvasElement | null {
   const here: { enhance: ClipLook['enhance']; grade: Grade | null } = ms === null ? { enhance: null, grade: look.grade } : lookAt(look, ms)
   const shot = here.enhance && ms !== null ? shotAt(read, ms) : null, kind = shot && read ? read.kinds[shot.kind] : null
-  const e = here.enhance, move = e?.steady && ms !== null ? steadyAt(shot, ms) : null, sharp = kind && e ? sharpenAt(kind, e.strength) : 0
-  const own = kind?.table && e ? { key: `e${read!.start_ms}|${kind.table.length}|${kind.table.slice(3000, 3400)}|${e.strength}`, make: () => enhanceTable(kind.table!, e.strength) } : null
+  const e = here.enhance, move = shot && e && ms !== null && holds(shot, e) ? steadyAt(shot, ms) : null, sharp = kind && e ? sharpenAt(kind, e) : 0
+  const laid = kind && e ? enhanceTables(read!, kind, e) : []
+  const own = laid.length ? { key: `e${idOf(read!)}|${shot!.kind}|${JSON.stringify(e)}`, make: () => enhanceTable(laid, e!.strength) } : null
   const grade = gradeIsOn(here.grade) ? here.grade : null
   if (!own && !grade && !move && !sharp) return null
   const g = start()
   if (!g || g.isContextLost()) return null
   const c = g.canvas as HTMLCanvasElement
-  let id = names.get(src)
-  if (id === undefined) { id = ++serial; names.set(src, id) }
   const gk = grade ? `g${JSON.stringify(grade)}` : ''
-  const key = `${id}|${still}|${w}x${h}|${own?.key ?? ''}|${gk}|${sharp}|${move ? `${move.x},${move.y},${move.turn},${move.zoom}` : ''}`
+  const key = `${idOf(src)}|${still}|${w}x${h}|${own?.key ?? ''}|${gk}|${sharp}|${move ? `${move.x},${move.y},${move.turn},${move.zoom}` : ''}`
   // (a split shows one frame twice: drawn once. A playing video's frame can be new at the same time: only when paused)
   if (key === drawn && (src as HTMLVideoElement).paused !== false) return c
   try {

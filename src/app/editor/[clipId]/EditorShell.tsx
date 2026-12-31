@@ -70,7 +70,7 @@ import { putBrandOn, takeBrandOff, brandNewFrames, updateBrand, brandChanged, fi
 import { EditorBrandMenu } from '@/components/brand/EditorBrandMenu'
 import { KitStyleBar, KitStyleBack } from '@/components/brand/KitStyleBar'
 import { CleanupPanel, type CleanupRow } from '@/components/editor/CleanupPanel'
-import { ColourPanel, EnhancePanel } from '@/components/editor/LookPanels'
+import { ColourPanel, EnhanceVideoPanel } from '@/components/editor/LookPanels'
 import { openLook, useLookStore } from '@/modules/look/store'
 import { cleanupCards, isDeleted } from '@/modules/editor/cleanup'
 import { BRAND_ENDS_ON, textBand, brandPalette, brandLockOf, brandTextStyle, brandCaptionLooks, brandCaptionStyleOn, captionCaseOf, captionBand, sameEndVideo, type FrameRect, type BrandKit, type BrandTextKind } from '@/lib/shared/brandKit'
@@ -9612,8 +9612,8 @@ export function EditorShell({
                 onUndo={undo} />
             )}
             {(tool === 'enhance' || tool === 'colour') && (() => {
-              const P = tool === 'enhance' ? EnhancePanel : ColourPanel
-              return <P clipId={clip.id} range={[rawClip.start_ms, rawClip.end_ms]} part={lookPart} videoUrl={clipVideoUrl} videoRef={videoRef} onUndo={undo} />
+              const P = tool === 'enhance' ? EnhanceVideoPanel : ColourPanel
+              return <P clipId={clip.id} range={[rawClip.start_ms, rawClip.end_ms]} part={lookPart} videoUrl={clipVideoUrl} videoRef={videoRef} />
             })()}
             {tool === 'brand' && (
               <BrandKitPanel brand={brand} onEdit={() => setKitStudio(true)} />

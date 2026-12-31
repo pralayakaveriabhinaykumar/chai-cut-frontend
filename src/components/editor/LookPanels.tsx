@@ -3,12 +3,16 @@
 import { Spinner } from '@/components/ui/spinner'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  FINE_KEYS, gradeTable, lookAt, LOOKS, measureColours, NO_FINE, suggestLooks, whatWasDone,
-  type EnhanceChoice, type Fine, type Grade, type Strength, type Tone,
+  enhanceSteps, enhanceWith, FINE_KEYS, goTo, gradeTable, lookAt, lookOf, LOOKS, measureColours, NO_FINE, NO_LOOK, suggestLooks, whatWasDone,
+  type Fine, type Grade, type Tone,
 } from '@/lib/shared/look'
 import { canDrawLooks } from '@/modules/look/draw'
-import { enhanced, picOf, picsOf, picsOfFile, recolour, type Pic } from '@/modules/look/sample'
-import { changeLook, checkFootage, FIRST_ENHANCE, setLook, useLookStore } from '@/modules/look/store'
+import { COLOUR_CREDITS, ENHANCE_VIDEO_CREDITS } from '@/lib/credits'
+import { agree, askBeforeStep, sameChoice } from '@/modules/editor/enhance'
+import { useConfirm } from './ConfirmDialog'
+import { EnhancePanel } from './EnhancePanel'
+import { almostSame, enhanced, picOf, picsOf, picsOfFile, recolour, type Pic } from '@/modules/look/sample'
+import { checkFootage, makeEnhance, makeGrade, setLook, useLookStore } from '@/modules/look/store'
 
 /**
  * Enhance video and Colour (owner, 31 Dec 2026): two tools, one on top of the other. Enhance puts right what is wrong with the footage, shot by
@@ -24,7 +28,6 @@ export interface LookPanelProps {
   part: { a: number; b: number } | null
   videoUrl: string
   videoRef: React.RefObject<HTMLVideoElement | null>
-  onUndo: () => void
 }
 
 const muted = 'rgb(var(--ed-fg) / 0.55)'
@@ -64,58 +67,45 @@ const NoPreview = () => (canDrawLooks() ? null : <p role="status" className="tex
 
 // ── Enhance video ────────────────────────────────────────────────────────────
 
-export function EnhancePanel({ clipId, range, part, onUndo }: LookPanelProps) {
-  const look = useLookStore(s => s.look), read = useLookStore(s => s.read)
+const HOW = [
+  { id: 'light', name: 'Light', says: 'About half as far. The place keeps its own light.' },
+  { id: 'normal', name: 'Normal', says: 'Right for most clips.' },
+  { id: 'strong', name: 'Strong', says: 'A third further than was measured.' },
+]
+export function EnhanceVideoPanel({ clipId, range, part }: LookPanelProps) {
+  const look = useLookStore(s => s.look), read = useLookStore(s => s.read), checking = useLookStore(s => s.checking), failed = useLookStore(s => s.failed)
   const [whole, setWhole] = useState(true)
-  const working = useLookStore(s => s.checking), error = useLookStore(s => s.failed)
-
+  const [said, setSaid] = useState<string[]>()
   const at = !whole && part ? part : null
   const [from, to] = at ? [at.a, at.b] : range
-  const on = at ? lookAt(look ?? { enhance: null, grade: null, parts: [] }, (from + to) / 2).enhance : look?.enhance ?? null
+  const now = at ? lookAt(look ?? NO_LOOK, (from + to) / 2).enhance : look?.enhance ?? null
   // (a second of the video more than was measured: the clip was made longer since)
   const covers = !!read && read.start_ms <= range[0] + 1000 && read.end_ms >= Math.min(range[1], range[0] + 6 * 60_000) - 1000
-  const choose = (enhance: EnhanceChoice | null) => setLook(changeLook(useLookStore.getState().look, at, { enhance }))
-  const shaky = read ? read.shots.filter(s => s.steady && s.b > from && s.a < to) : []
-  const said = read ? whatWasDone(read, on ?? { strength: 'normal', steady: true }, from, to) : ''
-  // (the check goes on when another tool is opened: it lives in the store, not here)
-  const enhance = () => { if (covers) { if (whatWasDone(read!, FIRST_ENHANCE, from, to)) choose(FIRST_ENHANCE) } else void checkFootage(clipId, range, at) }
+  const measure = () => void checkFootage(clipId, range)
+  // (opened: measured right away, once. It goes on when another tool is opened: it lives in the store, not here)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!covers && !checking && !failed) measure() }, [covers])
+  const steps = useMemo(() => (covers ? enhanceSteps(read!, from, to) : null), [covers, read, from, to])
+  const trail = look?.trail?.enhance
 
   return (
-    <div className="flex flex-col gap-3 p-4 min-h-0">
-      <p className="text-xs leading-relaxed" style={{ color: muted }}>
-        Checks every shot and puts right only what is wrong: too dark or washed out, a colour cast, grain, softness, shake. Faces stay as they are.
-      </p>
-      {part && <Where whole={whole} onPick={setWhole} />}
-      {(!on || !covers) && (
-        <button type="button" onClick={enhance} disabled={working} className={BIG} style={main}>
-          {working && <Spinner />}{working ? 'Checking the video…' : on ? 'The clip is longer now: check it again' : at ? 'Enhance this part' : 'Enhance video'}
-        </button>
-      )}
-      {working && <p role="status" className="-mt-1 text-[11.5px] leading-relaxed" style={{ color: 'var(--ed-accent-text)' }}>Looking at each shot. A minute of video takes about half a minute; you can keep editing.</p>}
-      {error && <p role="alert" className="-mt-1 text-[11.5px]" style={{ color: '#f87171' }}>{error}</p>}
-
-      {covers && !working && (said ? on && (
-        <>
-          <p role="status" className="text-[13px] leading-relaxed" style={{ color: 'var(--ed-text)' }}>{said}</p>
-          {read!.kinds.some(k => k.noise > 0) && <p className="-mt-1 text-[11px]" style={{ color: muted }}>The cleaner grain shows in the exported video.</p>}
-          <Choice<Strength> label="How strong" value={on.strength} onPick={strength => choose({ ...on, strength })} options={[{ id: 'light', name: 'Light' }, { id: 'normal', name: 'Normal' }, { id: 'strong', name: 'Strong' }]} />
-          {shaky.length > 0 && (
-            <label className="flex items-start gap-2.5 min-h-10 text-xs leading-relaxed cursor-pointer" style={{ color: 'var(--ed-text)' }}>
-              <input type="checkbox" checked={on.steady} onChange={e => choose({ ...on, steady: e.target.checked })} className="mt-0.5 w-4 h-4 accent-[#c8ff00]" />
-              <span>Hold shaky shots still
-                <span className="block" style={{ color: muted }}>{shaky.length} shot{shaky.length > 1 ? 's' : ''}. It cuts up to {Math.max(1, Math.round(Math.max(...shaky.map(s => (1 - 1 / s.steady!.zoom) * 50))))}% off each edge.</span>
-              </span>
-            </label>
-          )}
-          <NoPreview />
-          <Before />
-          <button type="button" onClick={() => choose(null)} className={BIG} style={plain}>Remove</button>
-        </>
-      ) : (
-        <p role="status" className="text-[13px] leading-relaxed" style={{ color: 'var(--ed-text)' }}>{at ? 'This part' : 'This clip'} already looks good. Nothing was changed.</p>
-      ))}
-      {on && <button type="button" onClick={onUndo} className="self-start text-xs font-semibold hover:underline min-h-8" style={{ color: 'var(--ed-accent-text)' }}>Undo</button>}
-    </div>
+    <>
+      {part && <div className="px-4 pt-4"><Where whole={whole} onPick={w => { setWhole(w); setSaid(undefined) }} /></div>}
+      <EnhancePanel key={at ? `${at.a}-${at.b}` : 'all'} id={`video:${clipId}`} action={at ? 'Enhance this part' : 'Enhance video'} steps={steps}
+        measuring="Looking at each shot. A minute of video takes about half a minute; you can go on editing." measureError={failed} onMeasure={measure}
+        nothing={`${at ? 'This part' : 'This clip'} already looks good. Nothing needs to be changed.`}
+        strengths={HOW} suggestedStrength="normal" risk="It can change the feel of the picture." now={now} price={ENHANCE_VIDEO_CREDITS}
+        busy={false} working={null} onStop={() => {}} error={null} made={c => !!trail?.made.some(m => sameChoice(m.all, c))}
+        onApply={c => {
+          const e = enhanceWith(read!, from, to, c.steps, c.strength), names = steps!.filter(s => c.steps.includes(s.id)).map(s => s.name).join(', ')
+          makeEnhance(at, e, `${names}${c.strength === 'normal' ? '' : ` (${HOW.find(s => s.id === c.strength)?.name.toLowerCase()})`}${at ? ', one part' : ''}`)
+          setSaid([(e && whatWasDone(read!, e, from, to)) || 'There was nothing here for it to change.'])
+        }}
+        trail={{ at: trail?.at ?? 0, names: trail?.made.map(m => m.name) ?? [] }} onGo={n => { setLook(goTo(useLookStore.getState().look, 'enhance', n)); setSaid(undefined) }}
+        original="Back to the original picture" said={said}>
+        <Before /><NoPreview />
+      </EnhancePanel>
+    </>
   )
 }
 
@@ -145,20 +135,26 @@ function Thumb({ pic, look }: { pic: Pic | null; look: string | null }) {
   return <canvas ref={ref} aria-hidden="true" className="w-full block" style={{ aspectRatio: '4 / 3', objectFit: 'cover', background: 'rgb(var(--ed-fg) / 0.08)' }} />
 }
 
-export function ColourPanel({ range, part, videoUrl, videoRef, onUndo }: LookPanelProps) {
+const box = { background: 'rgb(var(--ed-fg) / 0.04)', boxShadow: 'inset 0 0 0 1px rgb(var(--ed-fg) / 0.08)' }
+const HEAD = 'text-[13px] font-semibold'
+const small = 'min-h-9 px-2.5 rounded-lg text-[12.5px] font-semibold transition-colors disabled:opacity-40'
+
+// (in the order and with the rules of EnhancePanel: a look is one of many and is picked by its picture, which its list of ticks cannot show)
+export function ColourPanel({ clipId, range, part, videoUrl, videoRef }: LookPanelProps) {
   const look = useLookStore(s => s.look)
+  const { confirm, dialog } = useConfirm()
   const [whole, setWhole] = useState(true)
   const [pic, setPic] = useState<Pic | null>(null)
   const [fineOpen, setFineOpen] = useState(false)
-  const [ideas, setIdeas] = useState<{ look: string; why: string }[] | null>(null)
-  const [busy, setBusy] = useState<'ideas' | 'match' | null>(null)
+  const [ideas, setIdeas] = useState<{ look: string; why: string }[] | 'failed' | null>(null)
+  const [matching, setMatching] = useState(false)
   const [note, setNote] = useState<{ bad: boolean; text: string } | null>(null)
   const file = useRef<HTMLInputElement>(null)
   const at = !whole && part ? part : null
   const [from, to] = at ? [at.a, at.b] : range
-  const g = at ? lookAt(look ?? { enhance: null, grade: null, parts: [] }, (from + to) / 2).grade : look?.grade ?? null
+  const g = at ? lookAt(look ?? NO_LOOK, (from + to) / 2).grade : look?.grade ?? null
   const fine = { ...NO_FINE, ...g?.fine }
-  const change = (c: Partial<Grade> | null) => setLook(changeLook(useLookStore.getState().look, at, { grade: c && { look: null, strength: 100, ...g, ...c } }))
+  const change = (c: Partial<Grade>, name: string, sliding = false) => makeGrade(at, { look: null, strength: 100, ...g, ...c }, at ? `${name}, one part` : name, sliding)
   // The looks on the picture at the playhead, as enhanced
   const enhanceOn = JSON.stringify(look?.enhance ?? null)
   useEffect(() => {
@@ -176,18 +172,25 @@ export function ColourPanel({ range, part, videoUrl, videoRef, onUndo }: LookPan
     return measureColours(enhanced(pics, useLookStore.getState().look, useLookStore.getState().read))
   }
   const CANT = 'The colours of this video could not be read just now. Try again in a moment.'
-  async function suggest() {
-    setBusy('ideas'); setNote(null)
-    try { const m = await own(); if (m) setIdeas(suggestLooks(m)); else setNote({ bad: true, text: CANT }) } catch { setNote({ bad: true, text: CANT }) } finally { setBusy(null) }
-  }
+  const [again, setAgain] = useState(0)
+  useEffect(() => {
+    let here = true
+    setIdeas(null)
+    own().then(m => { if (here) setIdeas(m ? suggestLooks(m) : 'failed') }, () => { if (here) setIdeas('failed') })
+    return () => { here = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [videoUrl, from, to, enhanceOn, again])
+  const suggested = Array.isArray(ideas) ? ideas : []
+  const close = useMemo(() => (pic && Array.isArray(ideas) ? almostSame(pic, ideas.map(i => i.look)) : null), [pic, ideas])
+
   async function match(get: () => Promise<{ tone: Tone | null; name: string }>) {
-    setBusy('match'); setNote(null)
+    setMatching(true); setNote(null)
     try {
       const [ref, m] = await Promise.all([get(), own()])
       if (!ref.tone) setNote({ bad: true, text: 'That file could not be read. Pick a photo (JPG, PNG) or an MP4 video.' })
       else if (!m) setNote({ bad: true, text: CANT })
-      else { change({ match: { from: { mean: m.mean, spread: m.spread }, to: { mean: ref.tone.mean, spread: ref.tone.spread }, name: ref.name } }); setNote({ bad: false, text: `Took the colour of ${ref.name}.` }) }
-    } catch { setNote({ bad: true, text: CANT }) } finally { setBusy(null) }
+      else { change({ match: { from: { mean: m.mean, spread: m.spread }, to: { mean: ref.tone.mean, spread: ref.tone.spread }, name: ref.name } }, `The colour of ${ref.name}`); setNote({ bad: false, text: `Took the colour of ${ref.name}.` }) }
+    } catch { setNote({ bad: true, text: CANT }) } finally { setMatching(false) }
   }
   const [copied, setCopied] = useState<{ tone: Tone } | null>(null)
   useEffect(() => { try { setCopied(JSON.parse(localStorage.getItem(COPIED) ?? 'null')) } catch { /* nothing copied */ } }, [])
@@ -200,59 +203,86 @@ export function ColourPanel({ range, part, videoUrl, videoRef, onUndo }: LookPan
     try { localStorage.setItem(COPIED, JSON.stringify(c)) } catch { /* private mode: for this visit */ }
     setCopied(c); setNote({ bad: false, text: 'Copied. Open another clip and press “Match the copied colour”.' })
   }
-  const rows = useMemo(() => [{ id: null as string | null, name: 'Original', about: 'As filmed' }, ...LOOKS], [])
-  const small = 'min-h-9 px-2.5 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50'
+
+  const pick = (id: string | null) => {
+    const name = lookOf(id)?.name ?? 'No look', yes = () => change({ look: id, strength: g?.look ? g.strength : 100 }, name)
+    // (asked once a clip, not once a look: all of them are there to be tried)
+    const q = id && ideas !== 'failed' ? askBeforeStep(`colour:${clipId}`, { id: 'look', name, says: '', suggested: suggested.some(i => i.look === id), why: null }) : null
+    if (!q) { yes(); return }
+    confirm({ title: `${name} isn’t suggested for this clip`, body: 'It can change the feel of the picture. You can step back at any time.', tone: 'warning', confirmLabel: 'Do it anyway', cancelLabel: 'Keep the suggested' }, () => { agree(`colour:${clipId}`, 'look'); yes() })
+  }
+  const card = (id: string | null, name: string, about: string, why?: string) => {
+    const picked = (g?.look ?? null) === id
+    return (
+      <button key={id ?? 'none'} type="button" role="radio" aria-checked={picked} title={about} onClick={() => pick(id)}
+        className="rounded-lg overflow-hidden text-left transition-shadow flex flex-col" style={{ boxShadow: picked ? '0 0 0 2px #c8ff00' : 'inset 0 0 0 1px rgb(var(--ed-fg) / 0.1)', background: 'rgb(var(--ed-fg) / 0.04)' }}>
+        <Thumb pic={pic} look={id} />
+        <span className="block px-1.5 py-1 text-[11.5px] font-semibold" style={{ color: 'var(--ed-text)' }}>{name}{why && <span className="block pt-0.5 font-normal leading-snug" style={{ color: muted }}>{why}</span>}</span>
+      </button>
+    )
+  }
+  const trail = look?.trail?.grade, names = trail?.made.map(m => m.name) ?? [], v = trail?.at ?? 0
+  const go = (n: number) => { setLook(goTo(useLookStore.getState().look, 'grade', n)); setNote(null) }
 
   return (
-    <div className="flex flex-col gap-3 p-4 min-h-0">
+    <div className="flex flex-col gap-4 p-4 min-h-0">
+      {dialog}
       {part && <Where whole={whole} onPick={setWhole} />}
-      <div role="radiogroup" aria-label="Look" className="grid grid-cols-3 gap-2">
-        {rows.map(l => {
-          const picked = (g?.look ?? null) === l.id
-          return (
-            <button key={l.id ?? 'none'} type="button" role="radio" aria-checked={picked} title={l.about} onClick={() => change({ look: l.id, strength: g?.look ? g.strength : 100 })}
-              className="rounded-lg overflow-hidden text-left transition-shadow" style={{ boxShadow: picked ? '0 0 0 2px #c8ff00' : 'inset 0 0 0 1px rgb(var(--ed-fg) / 0.1)', background: 'rgb(var(--ed-fg) / 0.04)' }}>
-              <Thumb pic={pic} look={l.id} />
-              <span className="block px-1.5 py-1 text-[11px] font-semibold truncate" style={{ color: 'var(--ed-text)' }}>{l.name}</span>
-            </button>
-          )
-        })}
-      </div>
-      {g?.look && <Slider label="Strength" min={0} value={g.strength} onChange={strength => change({ strength: Math.max(1, strength) })} />}
+      <section aria-label="Suggested for this clip" className="flex flex-col gap-2.5 p-3 rounded-xl" style={box}>
+        <h3 className={HEAD} style={{ color: 'var(--ed-text)' }}>Suggested for this clip</h3>
+        {ideas === null ? <p role="status" className="flex items-center gap-2 text-xs" style={{ color: muted }}><Spinner size={14} /> Looking at the colours…</p>
+          : ideas === 'failed' ? (
+            <>
+              <p role="alert" className="text-xs" style={{ color: '#f87171' }}>{CANT}</p>
+              <button type="button" onClick={() => setAgain(n => n + 1)} className={small} style={plain}>Try again</button>
+            </>
+          ) : (
+            <>
+              <div role="radiogroup" aria-label="Suggested looks" className="grid grid-cols-2 gap-2">{suggested.map(i => card(i.look, lookOf(i.look)!.name, lookOf(i.look)!.about, i.why))}</div>
+              {close && <p className="text-xs leading-snug" style={{ color: 'var(--ed-text)' }}>{lookOf(close[0])!.name} and {lookOf(close[1])!.name} come out almost the same on this clip. Pick the one you like.</p>}
+            </>
+          )}
+        {COLOUR_CREDITS > 0 && <p className="text-xs" style={{ color: muted }}>{COLOUR_CREDITS} credit{COLOUR_CREDITS === 1 ? '' : 's'}. Credits aren’t returned if you undo.</p>}
+      </section>
+      {g?.look && <Slider label="Strength" min={0} value={g.strength} onChange={strength => change({ strength: Math.max(1, strength) }, 'Strength', true)} />}
       <NoPreview />
-      {g && <Before />}
 
-      <button type="button" onClick={suggest} disabled={!!busy} className={BIG} style={plain}>{busy === 'ideas' && <Spinner />}{busy === 'ideas' ? 'Looking at the footage…' : 'Suggest a look'}</button>
-      {ideas && (
-        <ul className="flex flex-col gap-1.5" aria-label="Suggested looks">
-          {ideas.map(i => (
-            <li key={i.look}><button type="button" onClick={() => change({ look: i.look, strength: 100 })} className="w-full text-left px-2.5 py-2 rounded-lg text-xs leading-relaxed" style={plain}>
-              <b>{LOOKS.find(l => l.id === i.look)?.name}</b><span className="block" style={{ color: muted }}>{i.why}</span>
-            </button></li>
-          ))}
-        </ul>
+      {names.length > 0 && (
+        <section aria-label="Your changes" className="flex flex-col gap-2.5 p-3 rounded-xl" style={box}>
+          <h3 className={HEAD} style={{ color: 'var(--ed-text)' }}>Your changes</h3>
+          <p role="status" className="text-xs leading-snug" style={{ color: muted }}>{v ? `Change ${v} of ${names.length}: ${names[v - 1]}` : `The original, before ${names.length === 1 ? 'your change' : `your ${names.length} changes`}`}</p>
+          {g && <Before />}
+          <div className="grid grid-cols-2 gap-1.5">
+            <button type="button" disabled={v === 0} onClick={() => go(v - 1)} className={small} style={plain}>Step back</button>
+            <button type="button" disabled={v === names.length} onClick={() => go(v + 1)} className={small} style={plain}>Step forward</button>
+          </div>
+          <button type="button" disabled={v === 0} onClick={() => go(0)} className={small} style={plain}>Back to the original colours</button>
+        </section>
       )}
 
-      <button type="button" aria-expanded={fineOpen} onClick={() => setFineOpen(o => !o)} className={BIG} style={plain}>Fine-tune {fineOpen ? '−' : '+'}</button>
-      {fineOpen && <div className="flex flex-col gap-2">{FINE_KEYS.map(k => <Slider key={k} label={FINE_NAMES[k]} min={k === 'fade' ? 0 : -100} value={fine[k]} onChange={v => change({ fine: { ...fine, [k]: v } })} />)}</div>}
-
-      <div className="flex flex-col gap-1.5">
-        <p className="text-xs font-semibold" style={{ color: 'var(--ed-text)' }}>Match a colour</p>
-        <p className="text-[11px] leading-relaxed" style={{ color: muted }}>Take the colour of a picture or video you like, or of another clip.</p>
-        <input ref={file} type="file" accept="image/*,video/*" className="hidden" aria-label="Picture or video to match"
-          onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void match(async () => ({ tone: measureColours(await picsOfFile(f)), name: f.name })) }} />
-        <div className="flex flex-wrap gap-1.5">
-          <button type="button" className={small} style={plain} disabled={!!busy} onClick={() => file.current?.click()}>{busy === 'match' ? 'Matching…' : 'Pick a picture or video'}</button>
-          <button type="button" className={small} style={plain} disabled={!!busy || !pic} onClick={copy}>Copy this clip&rsquo;s colour</button>
-          {copied && <button type="button" className={small} style={plain} disabled={!!busy} onClick={() => void match(async () => ({ tone: copied.tone, name: 'the copied clip' }))}>Match the copied colour</button>}
-          {g?.match && <button type="button" className={small} style={plain} onClick={() => { change({ match: null }); setNote(null) }}>Stop matching</button>}
+      <section aria-label="Everything you can do" className="flex flex-col gap-3">
+        <h3 className={HEAD} style={{ color: 'var(--ed-text)' }}>Everything you can do</h3>
+        <div role="radiogroup" aria-label="Every look" className="grid grid-cols-3 gap-2">
+          {card(null, 'Original', 'As filmed')}
+          {LOOKS.map(l => card(l.id, l.name, l.about))}
         </div>
-      </div>
-      {note && <p role={note.bad ? 'alert' : 'status'} className="text-[11.5px] leading-relaxed" style={{ color: note.bad ? '#f87171' : 'var(--ed-accent-text)' }}>{note.text}</p>}
-      <div className="flex gap-3">
-        <button type="button" onClick={onUndo} className="text-xs font-semibold hover:underline min-h-8" style={{ color: 'var(--ed-accent-text)' }}>Undo</button>
-        {g && <button type="button" onClick={() => { change(null); setNote(null) }} className="text-xs font-semibold hover:underline min-h-8" style={{ color: muted }}>Remove all colour</button>}
-      </div>
+        <button type="button" aria-expanded={fineOpen} onClick={() => setFineOpen(o => !o)} className={BIG} style={plain}>Fine-tune {fineOpen ? '−' : '+'}</button>
+        {fineOpen && <div className="flex flex-col gap-2">{FINE_KEYS.map(k => <Slider key={k} label={FINE_NAMES[k]} min={k === 'fade' ? 0 : -100} value={fine[k]} onChange={n => change({ fine: { ...fine, [k]: n } }, FINE_NAMES[k], true)} />)}</div>}
+
+        <div className="flex flex-col gap-1.5">
+          <p className="text-xs font-semibold" style={{ color: 'var(--ed-text)' }}>Match a colour</p>
+          <p className="text-xs leading-relaxed" style={{ color: muted }}>Take the colour of a picture or video you like, or of another clip.</p>
+          <input ref={file} type="file" accept="image/*,video/*" className="hidden" aria-label="Picture or video to match"
+            onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void match(async () => ({ tone: measureColours(await picsOfFile(f)), name: f.name })) }} />
+          <div className="flex flex-wrap gap-1.5">
+            <button type="button" className={small} style={plain} disabled={matching} onClick={() => file.current?.click()}>{matching ? 'Matching…' : 'Pick a picture or video'}</button>
+            <button type="button" className={small} style={plain} disabled={matching || !pic} onClick={copy}>Copy this clip&rsquo;s colour</button>
+            {copied && <button type="button" className={small} style={plain} disabled={matching} onClick={() => void match(async () => ({ tone: copied.tone, name: 'the copied clip' }))}>Match the copied colour</button>}
+            {g?.match && <button type="button" className={small} style={plain} onClick={() => { change({ match: null }, 'No matching'); setNote(null) }}>Stop matching</button>}
+          </div>
+        </div>
+        {note && <p role={note.bad ? 'alert' : 'status'} className="text-xs leading-relaxed" style={{ color: note.bad ? '#f87171' : 'var(--ed-accent-text)' }}>{note.text}</p>}
+      </section>
     </div>
   )
 }

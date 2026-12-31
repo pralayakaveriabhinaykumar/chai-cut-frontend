@@ -245,18 +245,26 @@ export function cubeFile(t: Float32Array, n: number): string {
 
 export type Strength = 'light' | 'normal' | 'strong'
 export const STRENGTHS: Record<Strength, number> = { light: 0.55, normal: 1, strong: 1.35 }
-export interface EnhanceChoice { strength: Strength; steady: boolean }
+/** What enhancing can do, in the order it is done */
+export const ENHANCE_STEPS = ['steady', 'grain', 'sharp', 'cast', 'light', 'depth'] as const
+export type EnhanceStepId = (typeof ENHANCE_STEPS)[number]
+/** `anyway`: steps asked for although nothing was found for them: they do a little everywhere, not only where something was found */
+export interface EnhanceChoice { strength: Strength; steps: EnhanceStepId[]; anyway: EnhanceStepId[] }
 /** `parts`: moments of the source video (ms) with their own choice. A key left out: as the whole clip; null: none there */
-export interface ClipLook { enhance: EnhanceChoice | null; grade: Grade | null; parts: { a: number; b: number; enhance?: EnhanceChoice | null; grade?: Grade | null }[] }
+export interface ClipLook { enhance: EnhanceChoice | null; grade: Grade | null; parts: { a: number; b: number; enhance?: EnhanceChoice | null; grade?: Grade | null }[]; /** What was made with each tool, to step back and forward through; never drawn */ trail?: { enhance?: Trail<EnhanceChoice>; grade?: Trail<Grade> } }
+/** Oldest first. `at`: the version the clip has (0: none of them, as filmed) */
+export interface Trail<T> { at: number; made: Version<T>[] }
+export interface Version<T> { name: string; all: T | null; parts: { a: number; b: number; on: T | null }[] }
 export const NO_LOOK: ClipLook = { enhance: null, grade: null, parts: [] }
 
 export type Fault = 'dark' | 'washed' | 'yellow' | 'orange' | 'green' | 'blue' | 'pink' | 'noise' | 'soft'
 /** One kind of shot (all shots filmed alike share one, so the picture never jumps between them) */
-export interface ReadKind { faults: Fault[]; /** 17³ colours, bytes, base64; null: its colour is right as it is */ table: string | null; /** Grain, grey levels (0: none to take out) */ noise: number; /** 0-1 */ sharpen: number }
+export interface ReadKind { faults: Fault[]; /** 17³ colours, bytes, base64; null: nothing to put right */ cast: string | null; light: string | null; depth: string | null; /** Grain, grey levels (0: none to take out) */ noise: number; /** 0-1 */ sharpen: number }
 /** The small move that holds each picture still: [across, down (parts of the width / height), turned (radians)] × 1e5, `fps` a second from `a` */
-export interface ReadSteady { zoom: number; fps: number; path: [number, number, number][] }
+export interface ReadSteady { zoom: number; fps: number; path: [number, number, number][]; /** The camera shakes, and it shows */ shaky: boolean }
 export interface ReadShot { a: number; b: number; kind: number; steady: ReadSteady | null }
-export interface LookRead { v: 1; start_ms: number; end_ms: number; kinds: ReadKind[]; shots: ReadShot[] }
+/** `mild`: what a step does where nothing was found, when asked for all the same */
+export interface LookRead { v: 2; start_ms: number; end_ms: number; mild: Record<'cast' | 'light' | 'depth', string | null>; kinds: ReadKind[]; shots: ReadShot[] }
 
 const num = (v: unknown, a: number, b: number, d: number) => { const n = Number(v); return v !== null && v !== '' && Number.isFinite(n) ? Math.max(a, Math.min(b, n)) : d }
 const tone = (v: unknown): Tone | null => {
@@ -267,7 +275,8 @@ const tone = (v: unknown): Tone | null => {
 function cleanEnhance(v: unknown): EnhanceChoice | null {
   if (!v || typeof v !== 'object') return null
   const e = v as EnhanceChoice
-  return { strength: e.strength in STRENGTHS ? e.strength : 'normal', steady: e.steady === true }
+  const steps = ENHANCE_STEPS.filter(s => Array.isArray(e.steps) && e.steps.includes(s))
+  return steps.length ? { strength: e.strength in STRENGTHS ? e.strength : 'normal', steps, anyway: steps.filter(s => Array.isArray(e.anyway) && e.anyway.includes(s)) } : null
 }
 export function cleanGrade(v: unknown): Grade | null {
   if (!v || typeof v !== 'object') return null
@@ -278,20 +287,31 @@ export function cleanGrade(v: unknown): Grade | null {
     ...(from && to ? { match: { from, to, ...(typeof g.match?.name === 'string' ? { name: g.match.name.slice(0, 80) } : {}) } } : {}) }
   return gradeIsOn(out) ? out : null
 }
+/** Versions kept of each tool: the last ones */
+const VERSIONS = 20
+const span = (p: { a?: unknown; b?: unknown } | null | undefined): { a: number; b: number } | null => { const a = Math.round(num(p?.a, 0, 1e9, -1)), b = Math.round(num(p?.b, 0, 1e9, -1)); return a < 0 || b <= a ? null : { a, b } }
+function cleanTrail<T>(v: unknown, clean: (x: unknown) => T | null): Trail<T> | null {
+  const t = v as Trail<T> | null
+  if (!t || !Array.isArray(t.made) || !t.made.length) return null
+  const lost = Math.max(0, t.made.length - VERSIONS)
+  const made = t.made.slice(lost).map(m => ({ name: String(m?.name ?? '').slice(0, 80), all: clean(m?.all), parts: (Array.isArray(m?.parts) ? m.parts : []).slice(0, 200).flatMap(p => { const s = span(p); return s ? [{ ...s, on: clean(p.on) }] : [] }) }))
+  return { at: Math.max(0, Math.min(made.length, Math.round(num(t.at, 0, 1e6, 0)) - lost)), made }
+}
 /** A look as sent or saved, made safe; null: none (nothing kept) */
 export function cleanLook(v: unknown): ClipLook | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null
   const l = v as ClipLook
   const parts = (Array.isArray(l.parts) ? l.parts : []).slice(0, 200).flatMap(p => {
-    const a = Math.round(num(p?.a, 0, 1e9, -1)), b = Math.round(num(p?.b, 0, 1e9, -1))
-    if (a < 0 || b <= a) return []
-    const out: ClipLook['parts'][number] = { a, b }
+    const s = span(p)
+    if (!s) return []
+    const out: ClipLook['parts'][number] = s
     if (p.enhance !== undefined) out.enhance = cleanEnhance(p.enhance)
     if (p.grade !== undefined) out.grade = cleanGrade(p.grade)
     return out.enhance === undefined && out.grade === undefined ? [] : [out]
   })
-  const out = { enhance: cleanEnhance(l.enhance), grade: cleanGrade(l.grade), parts }
-  return out.enhance || out.grade || parts.some(p => p.enhance || p.grade) ? out : null
+  const te = cleanTrail(l.trail?.enhance, cleanEnhance), tg = cleanTrail(l.trail?.grade, cleanGrade)
+  const out: ClipLook = { enhance: cleanEnhance(l.enhance), grade: cleanGrade(l.grade), parts, ...(te || tg ? { trail: { ...(te ? { enhance: te } : {}), ...(tg ? { grade: tg } : {}) } } : {}) }
+  return out.enhance || out.grade || out.trail || parts.some(p => p.enhance || p.grade) ? out : null
 }
 /** What is on at a moment of the source video (ms). A part put later wins */
 export function lookAt(l: ClipLook, ms: number): { enhance: EnhanceChoice | null; grade: Grade | null } {
@@ -300,17 +320,29 @@ export function lookAt(l: ClipLook, ms: number): { enhance: EnhanceChoice | null
   return { enhance, grade }
 }
 
-/** An enhancement's table at a strength: between the picture as it is and as enhance.py makes it (strong: a third further) */
-export function enhanceTable(b64: string, strength: Strength): Float32Array {
-  const raw = atob(b64), n = ENHANCE_N, k = STRENGTHS[strength], out = new Float32Array(n * n * n * 3)
-  if (raw.length !== out.length) throw new Error('a broken enhancement table')
+/** The tables an enhancement lays on a kind of shot, in order */
+export const enhanceTables = (r: LookRead, k: ReadKind, e: EnhanceChoice): string[] =>
+  (['cast', 'light', 'depth'] as const).flatMap(s => (e.steps.includes(s) ? k[s] ?? (e.anyway.includes(s) ? r.mild[s] : null) ?? [] : []))
+/** …as one table at a strength: between the picture as it is and what was measured (strong: a third further) */
+export function enhanceTable(tables: string[], strength: Strength): Float32Array {
+  const n = ENHANCE_N, k = STRENGTHS[strength], own = new Float32Array(n * n * n * 3)
   let i = 0
-  for (let b = 0; b < n; b++) for (let g = 0; g < n; g++) for (let r = 0; r < n; r++) for (const v of [r, g, b]) { const own = v / (n - 1); out[i] = clip01(own + (raw.charCodeAt(i) / 255 - own) * k); i++ }
-  return out
+  for (let b = 0; b < n; b++) for (let g = 0; g < n; g++) for (let r = 0; r < n; r++) for (const v of [r, g, b]) own[i++] = v / (n - 1)
+  let out: Float32Array | null = null
+  for (const b64 of tables) {
+    const raw = atob(b64)
+    if (raw.length !== own.length) throw new Error('a broken enhancement table')
+    const t = own.map((v, j) => clip01(v + (raw.charCodeAt(j) / 255 - v) * k)), last: Float32Array | null = out
+    out = t
+    if (last) { out = new Float32Array(t.length); for (let j = 0; j < t.length; j += 3) out.set(through(t, n, [last[j], last[j + 1], last[j + 2]]), j) }
+  }
+  return out ?? own
 }
 /** Taking the grain out, and sharpening, at a strength */
-export const noiseAt = (kind: ReadKind, s: Strength) => Math.min(8, kind.noise * STRENGTHS[s])
-export const sharpenAt = (kind: ReadKind, s: Strength) => Math.min(0.6, kind.sharpen * STRENGTHS[s])
+export const noiseAt = (kind: ReadKind, e: EnhanceChoice) => (e.steps.includes('grain') ? Math.min(8, (kind.noise || (e.anyway.includes('grain') ? 2 : 0)) * STRENGTHS[e.strength]) : 0)
+export const sharpenAt = (kind: ReadKind, e: EnhanceChoice) => (e.steps.includes('sharp') ? Math.min(0.6, (kind.sharpen || (e.anyway.includes('sharp') ? 0.25 : 0)) * STRENGTHS[e.strength]) : 0)
+/** Whether a shot is held still */
+export const holds = (s: ReadShot, e: EnhanceChoice) => !!s.steady && e.steps.includes('steady') && (s.steady.shaky || e.anyway.includes('steady'))
 
 /** The shot at a moment (ms of the source) */
 export const shotAt = (r: LookRead | null | undefined, ms: number): ReadShot | null => r?.shots.find(s => ms >= s.a && ms < s.b) ?? null
@@ -329,23 +361,71 @@ export function lookSpans(l: ClipLook, from: number, to: number): { a: number; b
   return at.slice(1).map((b, i) => ({ a: at[i], b, ...lookAt(l, at[i]) }))
 }
 
+const CASTS = ['yellow', 'orange', 'green', 'blue', 'pink'] as const
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1)
+const aCast = (c: string) => `${c === 'orange' ? 'an' : 'a'} ${c} cast`
+/** What each step found in [from, to]: in how many shots */
+function found(r: LookRead, from: number, to: number) {
+  const shots = r.shots.filter(s => s.b > from && s.a < to), n = (f: (s: ReadShot) => boolean) => shots.filter(f).length, has = (x: Fault) => n(s => r.kinds[s.kind].faults.includes(x))
+  const casts = CASTS.flatMap(c => { const k = has(c); return k ? [{ c, k }] : [] }), shaky = shots.filter(s => s.steady?.shaky)
+  const count: Record<EnhanceStepId, number> = { steady: shaky.length, grain: has('noise'), sharp: has('soft'), cast: casts.reduce((x, c) => x + c.k, 0), light: has('dark'), depth: has('washed') }
+  return { shots, many: shots.length > 1, casts, shaky, n: count }
+}
+/** These steps as a choice: the ones nothing was found for are done all the same */
+export function enhanceWith(r: LookRead, from: number, to: number, steps: string[], strength: string): EnhanceChoice | null {
+  const f = found(r, from, to)
+  return cleanEnhance({ strength, steps, anyway: ENHANCE_STEPS.filter(s => !f.n[s]) })
+}
+/** Every step for the panel: its name, whether it is suggested, and why (or why not) */
+export function enhanceSteps(r: LookRead, from: number, to: number): { id: EnhanceStepId; name: string; says: string; suggested: boolean; why: string }[] {
+  const f = found(r, from, to), of = (n: number, one: string, many: string) => (f.many ? `${n} of ${f.shots.length} shots ${n === 1 ? one : many}.` : `The picture ${one}.`)
+  const edge = Math.max(1, ...f.shaky.map(s => Math.round((1 - 1 / s.steady!.zoom) * 50)))
+  const row = (id: EnhanceStepId, name: string, says: string, yes: string, no: string) => ({ id, name, says, suggested: f.n[id] > 0, why: f.n[id] ? yes : no })
+  return [
+    row('light', 'Brighten', 'Lifts dark shots. Faces are never lit too far.', of(f.n.light, 'is dark', 'are dark'), 'The light is good as it is.'),
+    row('depth', 'Put depth back', 'Real blacks and whites for a flat, washed-out picture.', of(f.n.depth, 'is washed out', 'are washed out'), 'The picture has its depth already.'),
+    row('cast', 'Fix the colour', 'Takes out the colour of the light, so white is white.', f.casts.map(c => of(c.k, `has ${aCast(c.c)}`, `have ${aCast(c.c)}`)).join(' '), 'White things already look white.'),
+    row('grain', 'Clean the grain', 'Takes out the dancing dots of a dark room. It shows in the exported video.', of(f.n.grain, 'is grainy', 'are grainy'), 'There is no grain to see.'),
+    row('sharp', 'Sharpen', 'A little crisper. Skin stays as it is.', of(f.n.sharp, 'is a little soft', 'are a little soft'), 'The picture is sharp already.'),
+    row('steady', 'Hold it steady', 'Takes the shake of the hand out. It cuts a little off each edge.', `${of(f.n.steady, 'shakes', 'shake')} This cuts up to ${edge}% off each edge.`, 'The camera does not shake.'),
+  ]
+}
 /** What the enhancement did to the shots inside [from, to], in plain words, from the measurements; '' = nothing needed */
 export function whatWasDone(r: LookRead, e: EnhanceChoice, from: number, to: number): string {
-  const shots = r.shots.filter(s => s.b > from && s.a < to), many = shots.length > 1
-  const n = (f: (s: ReadShot) => boolean) => shots.filter(f).length, has = (...f: Fault[]) => n(s => r.kinds[s.kind].faults.some(x => f.includes(x)))
-  const of = (k: number) => (many ? plural(k, 'shot') : 'the shot')
+  const { shots, many, casts, n } = found(r, from, to), of = (k: number) => (many ? plural(k, 'shot') : 'the shot'), on = (s: EnhanceStepId) => e.steps.includes(s) && n[s] > 0
   const out: string[] = []
-  const dark = has('dark'), washed = has('washed'), noisy = has('noise'), soft = has('soft'), shaky = e.steady ? n(s => !!s.steady) : 0
-  if (dark) out.push(many ? `brightened ${plural(dark, 'dark shot')}` : 'brightened a dark shot')
-  if (washed) out.push(many ? `put depth back in ${plural(washed, 'washed-out shot')}` : 'put depth back in a washed-out shot')
-  for (const c of ['yellow', 'orange', 'green', 'blue', 'pink'] as const) { const k = has(c); if (k) out.push(`removed ${c === 'orange' ? 'an' : 'a'} ${c} cast${many ? ` from ${plural(k, 'shot')}` : ''}`) }
-  if (noisy) out.push(`cleaned the grain in ${of(noisy)}`)
-  if (soft) out.push(`sharpened ${many ? plural(soft, 'soft shot') : 'a soft shot'} a little`)
-  if (shaky) out.push(`steadied ${of(shaky)}`)
-  if (!out.length) return ''
-  const s = out.join(', ')
-  return s[0].toUpperCase() + s.slice(1) + '.'
+  if (on('light')) out.push(many ? `brightened ${plural(n.light, 'dark shot')}` : 'brightened a dark shot')
+  if (on('depth')) out.push(many ? `put depth back in ${plural(n.depth, 'washed-out shot')}` : 'put depth back in a washed-out shot')
+  if (on('cast')) for (const { c, k } of casts) out.push(`removed ${aCast(c)}${many ? ` from ${plural(k, 'shot')}` : ''}`)
+  if (on('grain')) out.push(`cleaned the grain in ${of(n.grain)}`)
+  if (on('sharp')) out.push(`sharpened ${many ? plural(n.sharp, 'soft shot') : 'a soft shot'} a little`)
+  if (on('steady')) out.push(`steadied ${of(n.steady)}`)
+  const extra: Record<EnhanceStepId, string> = { light: 'a little brighter', depth: 'a little more depth', cast: 'colours nearer to neutral', grain: 'a little smoother', sharp: 'a little sharper', steady: 'held steady' }
+  // (asked for, and there is something it can do)
+  const asked = ENHANCE_STEPS.filter(s => e.anyway.includes(s) && !n[s] && (s !== 'cast' || r.mild.cast) && (s !== 'steady' || shots.some(x => x.steady))).map(s => extra[s])
+  return [out.length ? `${cap(out.join(', '))}.` : '', asked.length ? `As you asked: ${asked.join(', ')}.` : ''].filter(Boolean).join(' ')
+}
+
+// ── What was made, step by step (the panels' "Your changes") ─────────────────
+
+type Tool = 'enhance' | 'grade'
+type On<K extends Tool> = K extends 'enhance' ? EnhanceChoice : Grade
+/** The clip's look with a tool at one of its versions (0: as filmed); the other tool stays */
+export function goTo(look: ClipLook | null, tool: Tool, at: number): ClipLook | null {
+  const l = look ?? NO_LOOK, t = l.trail?.[tool]
+  if (!t) return look
+  const to = Math.max(0, Math.min(t.made.length, at)), v = to ? t.made[to - 1] : null
+  const parts = l.parts.map(p => { const q = { ...p }; delete q[tool]; return q })
+  for (const p of v?.parts ?? []) { const own = parts.find(x => x.a === p.a && x.b === p.b); if (own) Object.assign(own, { [tool]: p.on }); else parts.push({ a: p.a, b: p.b, [tool]: p.on }) }
+  return cleanLook({ ...l, [tool]: v?.all ?? null, parts, trail: { ...l.trail, [tool]: { ...t, at: to } } })
+}
+/** `next` (the look just changed with a tool) with that change kept as a version. `same`: a slider still being moved, its version goes on */
+export function keepVersion<K extends Tool>(next: ClipLook | null, tool: K, name: string, same = false): ClipLook | null {
+  const l = next ?? NO_LOOK, t = l.trail?.[tool] as Trail<On<K>> | undefined, before = t?.made.slice(0, t.at) ?? []
+  const v = { name, all: l[tool] as On<K> | null, parts: l.parts.flatMap(p => (p[tool] !== undefined ? [{ a: p.a, b: p.b, on: p[tool] as On<K> | null }] : [])) }
+  if (same && before[before.length - 1]?.name === name) before.pop()
+  return cleanLook({ ...l, trail: { ...l.trail, [tool]: { at: before.length + 1, made: [...before, v] } } })
 }
 
 // ── Colour measured from pictures: Match and Suggest ─────────────────────────
