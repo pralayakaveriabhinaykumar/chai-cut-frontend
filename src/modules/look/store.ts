@@ -13,8 +13,10 @@ interface LookState {
   /** The footage is being measured; what went wrong with it, in words for the creator */
   checking: boolean
   failed: string | null
+  /** The last picture could not be drawn: the preview shows the footage as filmed (draw.ts) */
+  broken: boolean
 }
-export const useLookStore = create<LookState>(() => ({ look: null, read: null, before: false, checking: false, failed: null }))
+export const useLookStore = create<LookState>(() => ({ look: null, read: null, before: false, checking: false, failed: null, broken: false }))
 export const setLook = (look: ClipLook | null) => useLookStore.setState({ look: cleanLook(look) })
 
 /** Counts clips opened: a check that ends after its clip was left changes nothing in the next one */
@@ -24,7 +26,7 @@ let opened = 0
 export function openLook(clip: { video_id?: unknown; look?: unknown; look_read?: unknown }, on: { enhance: boolean; colour: boolean }) {
   const r = clip.look_read as { status?: string; video_id?: string; read?: LookRead } | null | undefined
   const l = on.enhance || on.colour ? cleanLook(clip.look) : null
-  useLookStore.setState({ look: l && !(on.enhance && on.colour) ? only(l, on) : l, read: on.enhance && r?.status === 'done' && r.video_id === clip.video_id && r.read?.v === 2 ? r.read : null, before: false, checking: false, failed: null })
+  useLookStore.setState({ look: l && !(on.enhance && on.colour) ? only(l, on) : l, read: on.enhance && r?.status === 'done' && r.video_id === clip.video_id && r.read?.v === 2 ? r.read : null, before: false, checking: false, failed: null, broken: false })
   opened++
 }
 function only(l: ClipLook, on: { enhance: boolean; colour: boolean }): ClipLook | null {

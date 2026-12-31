@@ -70,7 +70,7 @@ import { putBrandOn, takeBrandOff, brandNewFrames, updateBrand, brandChanged, fi
 import { EditorBrandMenu } from '@/components/brand/EditorBrandMenu'
 import { KitStyleBar, KitStyleBack } from '@/components/brand/KitStyleBar'
 import { CleanupPanel, type CleanupRow } from '@/components/editor/CleanupPanel'
-import { ColourPanel, EnhanceVideoPanel } from '@/components/editor/LookPanels'
+import { ColourPanel, EnhanceVideoPanel, type LookView } from '@/components/editor/LookPanels'
 import { openLook, useLookStore } from '@/modules/look/store'
 import { CleanSoundPanel } from '@/components/editor/CleanSoundPanel'
 import { useCleanSound } from '@/modules/editor/useCleanSound'
@@ -1760,6 +1760,23 @@ export function EditorShell({
       return g
     }
   }, [playParts, uncovered, mainVideoId, clipLengthMs]) // eslint-disable-line react-hooks/exhaustive-deps
+  // For Enhance and Colour: where a moment of the clip's own video is on the timeline as edited, and what shows there
+  const lookView = useMemo<LookView>(() => {
+    const source = (at: number) => (timelineToVideo ? timelineToVideo(at) : rawClip.start_ms + at)
+    const shows = (at: number) => {
+      const s = viewAt(at), box = s?.crop_boxes[0]
+      if (box?.graphic) return 'graphic' as const
+      return !s || s.hidden || isMediaFrame(s) || (box?.source_video_id && box.source_video_id !== mainVideoId) ? 'added' as const : 'own' as const
+    }
+    return {
+      source, shows, seek: at => { pause(); seekToMs(at) },
+      place: ms => {
+        const at = videoToTimeline ? videoToTimeline(ms) : ms - rawClip.start_ms
+        // (cut out: the timeline has another moment there)
+        return at >= 0 && at < clipLengthMs && Math.abs(source(at) - ms) < 40 && shows(at) === 'own' ? at : null
+      },
+    }
+  }, [viewAt, timelineToVideo, videoToTimeline, rawClip.start_ms, clipLengthMs, mainVideoId]) // eslint-disable-line react-hooks/exhaustive-deps
   const viewGetPositionAt = useMemo(
     () => (boxId: string, t: number) => boxId === DEFAULT_BOX_ID || boxId.endsWith(STAND_IN_SUFFIX) ? inFramePicture(defaultCropForSlot('vertical', 0, getVideoAR())) : getPositionAt(boxId, t),
     [getPositionAt], // eslint-disable-line react-hooks/exhaustive-deps
@@ -9652,7 +9669,7 @@ export function EditorShell({
             )}
             {(tool === 'enhance' || tool === 'colour') && (() => {
               const P = tool === 'enhance' ? EnhanceVideoPanel : ColourPanel
-              return <P clipId={clip.id} range={[rawClip.start_ms, rawClip.end_ms]} part={lookPart} videoUrl={clipVideoUrl} videoRef={videoRef} />
+              return <P clipId={clip.id} range={[rawClip.start_ms, rawClip.end_ms]} part={lookPart} videoUrl={clipVideoUrl} videoRef={videoRef} view={lookView} />
             })()}
             {tool === 'brand' && (
               <BrandKitPanel brand={brand} onEdit={() => setKitStudio(true)} />
