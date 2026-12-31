@@ -11,6 +11,10 @@ interface Props {
   currentTimeMs: number
   onSeek: (ms: number) => void
   onWordChange?: (id: string, text: string) => void
+  /** Captions are being made for this clip now (their words show here when ready) */
+  busy?: boolean
+  /** Makes the clip's captions (the price is asked first); without it, no button is shown */
+  onGetCaptions?: () => void
 }
 
 interface Sentence {
@@ -18,7 +22,7 @@ interface Sentence {
   speaker_id: string | null
 }
 
-export function TranscriptPanel({ words, clipStartMs, clipEndMs, currentTimeMs, onSeek, onWordChange }: Props) {
+export function TranscriptPanel({ words, clipStartMs, clipEndMs, currentTimeMs, onSeek, onWordChange, busy, onGetCaptions }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingText, setEditingText] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
@@ -47,10 +51,26 @@ export function TranscriptPanel({ words, clipStartMs, clipEndMs, currentTimeMs, 
     setEditingId(null)
   }
 
+  // No words in this clip (31 Dec 2026, user): "Transcript loading…" was shown for ever on a clip whose
+  // captions were never made. It says what is true: being made now, or none yet and how to get them
   if (!clipped.length) {
+    if (busy) {
+      return (
+        <div className="p-4 text-sm" style={{ color: 'var(--text-muted)' }}>
+          Making captions… the words show here when they’re ready.
+        </div>
+      )
+    }
     return (
-      <div className="p-4 text-sm" style={{ color: 'var(--text-muted)' }}>
-        Transcript loading…
+      <div className="flex flex-col items-start gap-3 p-4 text-sm" style={{ color: 'var(--text-muted)' }}>
+        <p>No captions for this clip yet. Get captions first, then you can fix their words here.</p>
+        {onGetCaptions && (
+          <button type="button" onClick={onGetCaptions}
+            className="rounded-lg px-3 py-1.5 text-xs font-bold"
+            style={{ background: '#c8ff00', color: '#000' }}>
+            Get captions
+          </button>
+        )}
       </div>
     )
   }
