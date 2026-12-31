@@ -50,6 +50,9 @@ export interface Design {
  * A painted cover (shortcut-b jobs/coverArt.ts): Google painted a world round the clip's real cut-outs, and left room for
  * the title, which we write: it stays the user's to change
  */
+/** How one line of a graphic cover stands: behind the person, turned (degrees), on a label that hugs it with a hard shadow under it,
+ *  with an edge round its letters (px of the 1080 x 1920 cover) */
+export interface LineLook { align?: 'left'; behind?: boolean; turn?: number; box?: string; drop?: string; edge?: { c: string; w: number } }
 export interface Painted {
   /** The picture (signed by the server from the worker's key) */
   url: string
@@ -72,7 +75,10 @@ export interface Painted {
   shade?: boolean | number
   /** More words in places of their own (a checklist's things, phase 2): drawn left-aligned, each row typed over as a line
    *  after the title's */
-  blocks?: Array<{ zone: { cx: number; cy: number; w: number; h: number }; rows: Painted['rows'] }>
+  blocks?: Array<{ zone: { cx: number; cy: number; w: number; h: number }; rows: Painted['rows'] } & LineLook>
+  /** A graphic cover (the worker's python/cover_graphic.py): every line has a place and a look of its own; this is the first
+   *  line's, the others are its blocks */
+  lines?: LineLook
   /** Covers v2: letters as they are, no outline and no shadow (what they are on is checked by the worker), from the left or
    *  in the middle; holder 'bars': each line on a strip of holderColor */
   plain?: boolean
