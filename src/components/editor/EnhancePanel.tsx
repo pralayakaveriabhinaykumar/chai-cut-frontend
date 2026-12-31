@@ -1,6 +1,7 @@
 'use client'
 
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Spinner } from '@/components/ui/spinner'
 import { useConfirm } from './ConfirmDialog'
 import { agree, askBeforeStep, askBeforeStrength, sameChoice, suggestedOf, type EnhanceChoice, type EnhanceStep, type EnhanceStrength } from '@/modules/editor/enhance'
@@ -30,6 +31,8 @@ export interface EnhancePanelProps {
   risk: string
   /** What the clip has now (null: the original) */
   now: EnhanceChoice | null
+  /** Why the same choice can be made again (the clip changed since), said under the versions. null: it cannot */
+  again?: string | null
   /** What a press costs; null or 0: nothing is shown */
   price: number | null
   busy: boolean
@@ -69,6 +72,9 @@ export function EnhancePanel(p: EnhancePanelProps) {
   const suggested = p.steps && suggestedOf(p.steps, p.suggestedStrength)
   const working = p.working != null
   const off = working || p.busy || !p.steps
+  // (a press from the bottom of the panel: what it is doing, Stop and what came of it are brought into view)
+  const status = useRef<HTMLDivElement>(null), was = useRef(working)
+  useEffect(() => { if (was.current !== working) status.current?.scrollIntoView({ block: 'nearest' }); was.current = working }, [working])
   const cost = (c: EnhanceChoice) => (p.price && !p.made(c) ? ` · ${p.price} credit${p.price === 1 ? '' : 's'}` : '')
   const apply = (c: EnhanceChoice) => { setDraft(null); p.onApply(c) }
   const go = (at: number) => { setDraft(null); p.onGo(at) }
@@ -87,12 +93,13 @@ export function EnhancePanel(p: EnhancePanelProps) {
     if (askBeforeStrength(p.id, p.strengths, p.suggestedStrength, s.id)) ask(s.name, null, `strength:${s.id}`, next); else next()
   }
 
-  const hasSuggested = !!suggested?.steps.length, isSuggested = sameChoice(p.now, suggested)
-  const changed = !sameChoice(choice, is) && !(choice.steps.length === 0 && !p.now)
+  const hasSuggested = !!suggested?.steps.length, isSuggested = !p.again && sameChoice(p.now, suggested)
+  const changed = (!!p.again || !sameChoice(choice, is)) && !(choice.steps.length === 0 && !p.now)
   const { at, names } = p.trail
   return (
     <div className="flex flex-col gap-4 p-4 min-h-0">
-      {dialog}
+      {/* (over the whole page: inside the panel it is cut off at the panel's edge) */}
+      {dialog && createPortal(dialog, document.body)}
       <section aria-label="Suggested for this clip" className="flex flex-col gap-2.5 p-3 rounded-xl" style={box}>
         <h3 className={HEAD} style={{ color: 'var(--ed-text)' }}>Suggested for this clip</h3>
         {!p.steps ? (
@@ -117,6 +124,7 @@ export function EnhancePanel(p: EnhancePanelProps) {
         {!!p.price && <p className="text-xs" style={{ color: soft }}>Credits aren’t returned if you undo.</p>}
       </section>
 
+      <div ref={status} className="flex flex-col gap-2 empty:hidden">
       {working && (
         <div className="flex items-center gap-2">
           <Spinner size={14} />
@@ -126,12 +134,14 @@ export function EnhancePanel(p: EnhancePanelProps) {
       )}
       {p.error && <p role="alert" className="text-xs" style={{ color: '#f87171' }}>{p.error}</p>}
       {!working && !!p.said?.length && <ul role="status" className="flex flex-col gap-1 text-[12.5px]" style={{ color: 'var(--ed-text)' }}>{p.said.map(s => <li key={s}>{s}</li>)}</ul>}
+      </div>
 
       {names.length > 0 && (
         <section aria-label="Your changes" className="flex flex-col gap-2.5 p-3 rounded-xl" style={box}>
           <h3 className={HEAD} style={{ color: 'var(--ed-text)' }}>Your changes</h3>
           <p role="status" className="text-xs leading-snug" style={{ color: soft }}>{at ? `Change ${at} of ${names.length}: ${names[at - 1]}` : `The original, before ${names.length === 1 ? 'your change' : `your ${names.length} changes`}`}</p>
           {at > 0 && p.children}
+          {at > 0 && p.again && <p className="text-xs" style={{ color: '#fbbf24' }}>{p.again}</p>}
           <div className="grid grid-cols-2 gap-1.5">
             <button type="button" disabled={p.busy || working || at === 0} onClick={() => go(at - 1)} className={SMALL} style={quiet}>Step back</button>
             <button type="button" disabled={p.busy || working || at === names.length} onClick={() => go(at + 1)} className={SMALL} style={quiet}>Step forward</button>
@@ -147,7 +157,7 @@ export function EnhancePanel(p: EnhancePanelProps) {
             {p.steps.map(s => (
               <li key={s.id}>
                 <label className="flex items-start gap-2.5 py-2 cursor-pointer text-[12.5px]" style={{ color: 'var(--ed-text)' }}>
-                  <input type="checkbox" checked={choice.steps.includes(s.id)} disabled={off} onChange={() => pickStep(s)} aria-label={s.name} aria-describedby={`enh-${s.id}`} className="mt-0.5 h-4 w-4 accent-[#c8ff00]" />
+                  <input type="checkbox" checked={choice.steps.includes(s.id)} disabled={off} onChange={() => pickStep(s)} aria-label={s.name} aria-describedby={`enh-${s.id}`} className="mt-0.5 h-4 w-4 shrink-0 accent-[#c8ff00]" />
                   <span>{s.name}{s.suggested && <span className="ml-1.5 text-[11px] font-semibold" style={{ color: 'var(--ed-accent-text)' }}>Suggested</span>}
                     <span id={`enh-${s.id}`} className="block text-xs" style={{ color: soft }}>{s.says}</span></span>
                 </label>

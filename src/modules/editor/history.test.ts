@@ -55,3 +55,24 @@ test('key words arriving after the user edited (in the middle of a step): kept b
   assert.deepEqual(useCaptionStore.getState().captionStyle.emphasis, { '1000': true })
   stop()
 })
+
+test('a cleaned sound put on is one step: undo names the version before it, redo the one after, other edits keep theirs', async () => {
+  const { useCaptionStore } = await import('@/modules/captions/store')
+  const { useSoundVersion } = await import('./soundVersion')
+  const h = await import('./history')
+  useCaptionStore.setState({ captionStyle: { color: '#fff' } })
+  useSoundVersion.setState({ id: null })
+  const stop = h.startHistory()
+  for (const id of ['v1', 'v2']) { useSoundVersion.setState({ id }); await wait(700) }
+  useCaptionStore.getState().updateCaptionStyle({ color: '#0f0' })
+  await wait(700)
+  useSoundVersion.setState({ id: 'v3' })
+  await wait(700)
+  const now = () => [useSoundVersion.getState().id, useCaptionStore.getState().captionStyle.color]
+  const seen = [now()]
+  for (let i = 0; i < 4; i++) { h.undo(); seen.push(now()) }
+  assert.deepEqual(seen, [['v3', '#0f0'], ['v2', '#0f0'], ['v2', '#fff'], ['v1', '#fff'], [null, '#fff']])
+  for (let i = 0; i < 4; i++) h.redo()
+  assert.deepEqual(now(), ['v3', '#0f0'])
+  stop()
+})

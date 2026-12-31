@@ -72,7 +72,7 @@ import { KitStyleBar, KitStyleBack } from '@/components/brand/KitStyleBar'
 import { CleanupPanel, type CleanupRow } from '@/components/editor/CleanupPanel'
 import { CleanSoundPanel } from '@/components/editor/CleanSoundPanel'
 import { useCleanSound } from '@/modules/editor/useCleanSound'
-import { reachesPast, type CleanSoundView } from '@/lib/shared/cleanSound'
+import type { CleanSoundView } from '@/lib/shared/cleanSound'
 import { cleanupCards, isDeleted } from '@/modules/editor/cleanup'
 import { BRAND_ENDS_ON, textBand, brandPalette, brandLockOf, brandTextStyle, brandCaptionLooks, brandCaptionStyleOn, captionCaseOf, captionBand, sameEndVideo, type FrameRect, type BrandKit, type BrandTextKind } from '@/lib/shared/brandKit'
 import { brandTextLook } from '@/modules/editor/textStyle'
@@ -337,7 +337,7 @@ const TOOLS: { id: Tool; label: string; title: string; hint: React.ReactNode; ic
   },
   {
     id: 'sound', label: 'Clean sound', title: 'Clean sound',
-    hint: 'Measures the clip\u2019s own sound and fixes only what is wrong: noise, hum, echo, sharp or uneven voices. Your original sound is kept: Undo brings it back.',
+    hint: 'Listens to the clip\u2019s own sound, suggests what it needs, and lets you choose each step yourself. Your original sound is always kept: you can go back to it at any time.',
     icon: <path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />,
   },
   {
@@ -2804,7 +2804,7 @@ export function EditorShell({
   const soundClean = useCleanSound({
     clipId: clip.id, initial: cleanSound, videoRef,
     bars: () => mainBars.flatMap(id => musicEls.current.get(id) ?? []), barsKey: mainBars.join(),
-    range: () => ({ start_ms: rawClip.start_ms, end_ms: rawClip.end_ms }),
+    range: () => ({ start_ms: rawClip.start_ms, end_ms: rawClip.end_ms }), onEnd: refreshCredits,
   })
   // (the before and after listen belongs to its panel: elsewhere the clip plays as it will be exported)
   const { setListen: setSoundListen } = soundClean
@@ -9597,10 +9597,9 @@ export function EditorShell({
             )}
 
             {tool === 'sound' && soundClean.view && (
-              <CleanSoundPanel view={soundClean.view} running={soundClean.running} busy={soundClean.busy} error={soundClean.error}
-                listen={soundClean.listen} playing={playing} muted={mainAllMuted && !hasMainAudio}
-                longer={!!soundClean.view.sound && reachesPast(soundClean.view.sound, rawClip)}
-                onStart={(s, v) => { void soundClean.start(s, v) }} onStop={() => { void soundClean.stop() }} onUse={on => { void soundClean.use(on) }}
+              <CleanSoundPanel clipId={clip.id} view={soundClean.view} clip={rawClip} running={soundClean.running} busy={soundClean.busy} error={soundClean.error}
+                listen={soundClean.listen} playing={playing} muted={mainAllMuted && !hasMainAudio} onMeasure={soundClean.measure}
+                onStart={c => { void soundClean.start(c).then(refreshCredits) }} onStop={() => { void soundClean.stop() }} onGo={at => { void soundClean.go(at) }}
                 onListen={l => { soundClean.setListen(l); if (!playing) togglePlay() }} />
             )}
             {tool === 'cleanup' && (

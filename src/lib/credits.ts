@@ -65,6 +65,11 @@ export const SUBJECTS_CREDITS_PER_MINUTE = 2
  */
 export const HOOK_CREDITS = 3
 export const HOOK_REDO_CREDITS = 1
+/**
+ * Clean sound, a press that makes a new sound (listening for what to suggest is free, and so is going back to one made before). Not
+ * decided yet (the owner): 0 takes nothing and shows no price. About ₹0.02-0.10 a clip minute to run, a clip is 5 minutes at the most
+ */
+export const CLEAN_SOUND_CREDITS = 0
 /** "Use template" (spec 014; owner, 2026-12-28): reading one reel into a template, once. About ₹2-3 to run. Using it again is free */
 export const REEL_TEMPLATE_CREDITS = 5
 export const subjectsCredits = (newMs: number) => (newMs > 0 ? SUBJECTS_CREDITS_PER_MINUTE * minutesStarted(newMs) : 0)
@@ -179,7 +184,7 @@ export function findTopupPack(key: unknown, { test }: { test: boolean }): TopupP
 
 const SPENT_ON: Record<string, string> = {
   render: 'Export', caption: 'Captions', transcribe: 'Captions', subjects: 'Subjects (follow people)', ask_ai: 'Ask AI', rewrite: 'Rewrite',
-  search: 'New moment search', ai_clips: 'AI clips (Make my clips)', reading: 'Reading a video', hook: 'Hook', reel: 'Template from a reel', broll_files: 'Your files read for B-roll',
+  search: 'New moment search', ai_clips: 'AI clips (Make my clips)', reading: 'Reading a video', hook: 'Hook', reel: 'Template from a reel', broll_files: 'Your files read for B-roll', clean_sound: 'Clean sound',
 }
 
 /** A length in words for the credit history: "40 s", "3 min", "1 hr 20 min" */

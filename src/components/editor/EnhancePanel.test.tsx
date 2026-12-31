@@ -41,6 +41,14 @@ test('back, forward and the original, from wherever the clip is', () => {
   assert.match(html({ trail: { at: 0, names: ['one'] }, working: 'Busy.' }), /Stop</)
 })
 
+test('what is on is said to be done, and can be done again only when the clip changed since', () => {
+  const on = { now: { steps: ['a'], strength: 'n' }, trail: { at: 1, names: ['one'] } }
+  assert.match(html(on), /disabled=""[^>]*>Done</)
+  const again = html({ ...on, again: 'The clip is longer now.' })
+  assert.match(again, /The clip is longer now\./)
+  assert.doesNotMatch(again, />Done</)
+})
+
 test('no word of any one tool is in it', () => {
   for (const f of ['src/components/editor/EnhancePanel.tsx', 'src/modules/editor/enhance.ts']) {
     const code = readFileSync(join(process.cwd(), f), 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')
