@@ -1212,7 +1212,7 @@ export function EditorShellMobile({
                     {showCaptions && words.length > 0 && (
                       <TranscriptPanel words={displayWords} clipStartMs={clip.start_ms} clipEndMs={clip.end_ms}
                         currentTimeMs={currentTimeMs} onSeek={seekToMs}
-                        onWordChange={changeWord} />
+                        onWordChange={changeWord} busy={transcribing || retranscribing} />
                     )}
                   </>
                 )}

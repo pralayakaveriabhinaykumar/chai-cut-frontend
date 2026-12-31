@@ -12,10 +12,18 @@ import { r2, R2_BUCKET } from '@/lib/r2'
 import { GetObjectCommand, HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
 import { randomUUID } from 'node:crypto'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
-import { mostTakes, proBriefOn, proEditOn, proVoiceoverOn, readAhead, readAheadOn } from './proEdit'
+import { clips60On, mostTakes, overTakes, proBriefOn, proEditOn, proVoiceoverOn, proWideOn, readAhead, readAheadOn } from './proEdit'
+import { checkedSong, songFor, songShown, talkSongOn, withoutMute, type SongShown } from './talkSong'
+import { messageOf, moreAnswers, planMoreOn, shownMore, type SavedMore, type ShownMore } from './planMore'
+import { lacksSong, planMusic, songPicksOn, USE, type PlanMusic } from './planMusic'
+import { titleOf } from '@/app/pro-edit/message'
+import { highlightAnswer, highlightSays } from './highlight'
+import { REMEMBERED } from './people'
+import type { Aside, NextUp } from './proEditMore'
 import { chatRootOf } from '@/modules/editor/proSimple'
 import { manualFromClip, type ClipState } from '@/modules/editor/proManual'
 import { rowOf, same, type Place, type Shot, type ShotRow } from '@/app/pro-edit/shotRow'
+import { answeredSays, stillPicked, whoAnswer, type Tapped } from './whoAnswer'
 
 const LANGUAGES: Record<string, string> = {
   te: 'Telugu', hi: 'Hindi', ta: 'Tamil', kn: 'Kannada', ml: 'Malayalam', bn: 'Bengali', mr: 'Marathi',
@@ -32,6 +40,8 @@ export interface ChatMessage {
   takes: { id: string; title: string | null }[]
   /** The creator's style reference reel, when one was sent */
   reference_name?: string | null
+  /** Their own song (TALK_SONG): sent with this message, playing in its video, or why not */
+  song?: SongShown
   /** Every step so far with when it started (the progress card), and the takes' total length (to size the steps) */
   history?: { text: string; at: string }[]
   stage_at?: string | null
@@ -45,15 +55,26 @@ export interface ChatMessage {
   /** Its clips are being watched for the brief: no edit is being made yet */
   briefing?: boolean
   brief?: ChatBrief | null
+  /** CHAT_MORE=on (proEditMore.ts): what they wrote about the plan after this message, and that it is being made again with it */
+  plan_said?: string[]
+  /** "wait" or "go", with our answer: nothing was made of them */
+  asides?: Aside[]
+  replanning?: boolean
+  /** Which plan it is: goes back with the answer */
+  round?: number
   /** What the creator answered, once they have */
   answered?: string[]
   /** When done */
+  /** Made in wide, 16:9 (PRO_WIDE). Not there: upright */
+  wide?: true
   video_url?: string | null
   reply?: string | null
   /** Why a reel cut to music was made so, line by line (worker: result.montage.says) */
   why?: { label: string; text: string }[]
   /** The shots a name may be for, when we asked which one (worker: result.which) */
   which?: { what: string; url: string | null }[]
+  /** The pictures are people: whom the reel is to be about, or nobody (worker: result.which.who) */
+  who?: true
   clip_id?: string | null
   changeable?: boolean
   /** The video is there, what a change needs is still being saved (1-2 minutes): the page asks again until it is */
@@ -67,6 +88,9 @@ export interface ChatMessage {
   kind?: 'music' | 'voice' | 'vlog' | 'dance' | 'tutorial'
   /** That row, to go on from */
   cards_sent?: Place[] | null
+  /** Someone talking to camera: its lines and shots can be changed as cards ('soon': they are being saved); and the question that is open, when a part was changed in the chat and by hand (proEditTalkCards.ts) */
+  talk_cards?: boolean | 'soon'
+  clash?: { part: string; name: string }[] | null
   length_s?: number | null
   seconds?: number | null
   look?: string | null
@@ -79,24 +103,31 @@ export interface ChatBrief {
   seen: { shot: string; line: string; url: string | null; doubt?: { field: string; is: string; near: string[]; options: string[] } }[]
   more_shots: number
   notes: string[]
-  questions: { id: string; ask: string; why: string; guess: number; choices: { say: string; does: string; person?: string; url: string | null; song_url: string | null }[] }[]
+  /** The first time they are asked who someone is: what is remembered, and where to clear it (services/people.ts) */
+  remembered?: string
+  questions: { id: string; ask: string; why: string; guess: number; /** Tapped on the plan before this one: of `highlight` the shots, of `main` the people (none of them: nobody in particular) */ picked?: string[]; /** Nothing is made before they answer: they asked for one person and did not say whom */ must?: true; choices: { say: string; does: string; person?: string; /** One of two shots that look alike; its picture is url */ photo?: { shape: number }; /** A moment to highlight */ shot?: string; url: string | null; song_url: string | null }[] }[]
+  /** PLAN_MORE=on: what cannot be done, and a talking head part by part (planMore.ts) */
+  more?: ShownMore
+  /** SONG_PICKS=on: the Music part (planMusic.ts) */
+  music?: PlanMusic
 }
-interface SavedBrief extends Omit<ChatBrief, 'seen' | 'questions'> {
+interface SavedBrief extends Omit<ChatBrief, 'seen' | 'questions' | 'more' | 'music'> {
+  more?: SavedMore
   seen: Omit<ChatBrief['seen'][number], 'url'>[]
-  questions: (Omit<ChatBrief['questions'][number], 'choices'> & { choices: { say: string; does: string; person?: string; song?: string }[] })[]
+  questions: (Omit<ChatBrief['questions'][number], 'choices'> & { choices: { say: string; does: string; person?: string; song?: string; photo?: { id: string; shape: number }; shot?: string; pic?: string }[] })[]
 }
-export interface BriefAnswers { choices: Record<string, number>; fixes: { shot: string; field: string; value: string }[]; names: Record<string, string> }
+export interface BriefAnswers { choices: Record<string, Tapped>; fixes: { shot: string; field: string; value: string }[]; names: Record<string, string>; /** Shots to highlight (highlight.ts) */ highlight?: string[]; more?: true; parts?: string[] }
 
-const fail = (message: string, status: number): never => { throw Object.assign(new Error(message), { status }) }
-const guard = () => { if (!proEditOn()) fail('Not found', 404) }
+export const fail = (message: string, status: number): never => { throw Object.assign(new Error(message), { status }) }
+export const guard = () => { if (!proEditOn()) fail('Not found', 404) }
 const clean = (s: unknown) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, PROMPT_MAX)
 
-const sign = (key?: string | null) => key
+export const sign = (key?: string | null) => key
   ? getSignedUrl(r2, new GetObjectCommand({ Bucket: R2_BUCKET, Key: key }), { expiresIn: 43200 }).catch(() => null)
   : Promise.resolve(null)
 
 /** The chats (newest first) and the account's videos to send (its projects, newest first) */
-export async function listChats(userId: string): Promise<{ chats: ChatSummary[]; videos: ChatVideo[]; /** VOICEOVER on: a sound file may be sent, and so many clips */ voiceover?: { most: number }; /** Each upload is handed over as it comes in (api/pro-edit/ahead) */ ahead?: boolean }> {
+export async function listChats(userId: string): Promise<{ chats: ChatSummary[]; videos: ChatVideo[]; /** VOICEOVER on: a sound file may be sent, and so many clips */ voiceover?: { most: number }; /** CLIPS_60 on: any edit takes so many, with a list and one count for all uploads */ clips?: { most: number }; /** Each upload is handed over as it comes in (api/pro-edit/ahead) */ ahead?: boolean; /** TALK_SONG on: they may add their own song */ song?: boolean; /** …and a reel takes it too, a finished one as well */ reel_song?: boolean; /** PLAN_MORE on: a message may be as long as a script */ long?: boolean }> {
   guard()
   const chats = await sql`
     WITH RECURSIVE thread AS (
@@ -111,10 +142,10 @@ export async function listChats(userId: string): Promise<{ chats: ChatSummary[];
     SELECT v.id, v.title, v.duration_ms, v.created_at, v.status, to_jsonb(v)->>'poster_path' AS poster,
       EXISTS (SELECT 1 FROM transcripts t WHERE t.video_id = v.id AND EXISTS (SELECT 1 FROM transcript_words tw WHERE tw.transcript_id = t.id)) AS words_ready
     FROM videos v WHERE v.user_id = ${userId} AND v.role IS DISTINCT FROM 'asset' AND v.status IN ('ready', 'transcribing', 'uploaded')
-    ORDER BY v.created_at DESC LIMIT ${proVoiceoverOn() ? 100 : 40}`
+    ORDER BY v.created_at DESC LIMIT ${proVoiceoverOn() || clips60On() ? 100 : 40}`
   return {
-    ...(proVoiceoverOn() ? { voiceover: { most: mostTakes() } } : {}), ...(readAheadOn() ? { ahead: true } : {}),
-    chats: chats.map(c => ({ id: c.id, title: String(c.title).slice(0, 80), created_at: c.created_at, status: c.status, edits: c.edits })),
+    ...(clips60On() ? { clips: { most: mostTakes() } } : {}), ...(proVoiceoverOn() ? { voiceover: { most: mostTakes() } } : {}), ...(readAheadOn() ? { ahead: true } : {}), ...(talkSongOn() ? { song: true, ...(songFor('music') ? { reel_song: true } : {}) } : {}), ...(planMoreOn() ? { long: true } : {}), ...(proWideOn() ? { wide: true } : {}),
+    chats: chats.map(c => ({ id: c.id, title: planMoreOn() ? titleOf(String(c.title)) : String(c.title).slice(0, 80), created_at: c.created_at, status: c.status, edits: c.edits })),
     videos: await Promise.all(videos.map(async v => ({
       id: v.id, title: v.title, duration_ms: v.duration_ms, created_at: v.created_at, status: v.status, words_ready: v.words_ready,
       thumb_url: await sign(v.poster as string | null),
@@ -122,10 +153,17 @@ export async function listChats(userId: string): Promise<{ chats: ChatSummary[];
   }
 }
 
+/** A worker without CLIPS_60 looks at the first twelve and says nothing: said here. (One that has it, or a voiceover's, wrote down how many it took) */
+export function notTaken(sent: number, result: unknown): string | null {
+  const r = (result ?? {}) as { clips_taken?: number; clips_not_taken?: number; montage?: { taken?: number }; voiceover?: { taken?: number } }
+  if (!clips60On() || sent <= 12 || r.clips_taken || r.clips_not_taken || (r.montage?.taken ?? r.voiceover?.taken ?? 0) >= sent) return null
+  return `You sent ${sent} clips and this edit looked at the first 12: ${sent - 12} ${sent === 13 ? 'was' : 'were'} left out.`
+}
+
 async function ownedTakes(userId: string, ids: string[]) {
   const sent = [...new Set(ids.filter(t => typeof t === 'string' && UUID.test(t)))], most = mostTakes()
   // (never dropped without a word. With the switch off, as it was)
-  if (sent.length > most && proVoiceoverOn()) fail(`One edit takes up to ${most} clips and you added ${sent.length}. Take ${sent.length - most} out and send again.`, 400)
+  if (sent.length > most && (proVoiceoverOn() || clips60On())) fail(overTakes(sent.length)!, 400)
   const uniq = sent.slice(0, most)
   if (!uniq.length) fail('Add a video first.', 400)
   const rows = await sql`SELECT id, user_id, title, status FROM videos WHERE id = ANY(${uniq})`
@@ -160,7 +198,7 @@ export async function uploadIn(userId: string, videoId: string): Promise<boolean
   return true
 }
 
-async function languageOf(videoId: string) {
+export async function languageOf(videoId: string) {
   const [t] = await sql`SELECT language FROM transcripts WHERE video_id = ${videoId} ORDER BY created_at DESC LIMIT 1`
   return LANGUAGES[String(t?.language ?? 'en').toLowerCase().split(/[-_]/)[0]] ?? 'English'
 }
@@ -221,21 +259,20 @@ async function checkedReference(userId: string, ref: unknown): Promise<{ key: st
 }
 
 /** A new chat: these videos (in order: several are edited into one) and what to make of them */
-export async function startChat(userId: string, takeIds: string[], prompt: string, contactIn?: unknown, referenceIn?: unknown): Promise<{ id: string }> {
+export async function startChat(userId: string, takeIds: string[], prompt: string, contactIn?: unknown, referenceIn?: unknown, songIn?: unknown, shapeIn?: unknown): Promise<{ id: string }> {
   guard()
-  const takes = await ownedTakes(userId, takeIds)
+  const style = messageOf(prompt, clean), takes = await ownedTakes(userId, takeIds)
   await readWords(takes.map(t => t.id))
-  const style = clean(prompt)
   const language = await languageOf(takes[0].id)
   const about = `${language}, one speaker talking to camera${takes.length > 1 ? ` (${takes.length} takes)` : ''}${takes[0].title ? `: ${takes[0].title}` : ''}`
   const ids = takes.map(t => t.id)
-  const reference = await checkedReference(userId, referenceIn)
+  const reference = await checkedReference(userId, referenceIn), song = await checkedSong(userId, songIn)
   await (await import('./spendLimits')).checkBeforePaidJob(userId, 'pro_edit')   // (spec 015: SPEND_LIMITS / SPEND_GUARD; off = nothing)
   const [job] = await sql`INSERT INTO pro_edit_jobs (video_id, user_id, prompt, video_ids)
     VALUES (${ids[0]}, ${userId}, ${style || null}, ${sql.json(ids as never)}) RETURNING id`
   const contact = cleanContact(contactIn)
   const start = { pro_edit_job_id: job.id, video_id: ids[0], user_id: userId, language, about, ...(style ? { style } : {}), ...(ids.length > 1 ? { video_ids: ids } : {}), ...(contact ? { contact } : {}),
-    ...(reference ? { reference_key: reference.key, reference_name: reference.name } : {}) }
+    ...(reference ? { reference_key: reference.key, reference_name: reference.name } : {}), ...(song ? { song_key: song.key, song_name: song.name } : {}), ...(shapeIn === 'wide' && proWideOn() ? { shape: 'wide' } : {}) }
   // (first only watched: the edit's own job is kept beside the brief until it is answered. No place to keep it, because the
   // worker never had its switch on: the edit starts at once, as without a brief)
   const asks = proBriefOn() && await sql`INSERT INTO pro_edit_briefs (edit_id, user_id, start) VALUES (${job.id}, ${userId}, ${sql.json(start as never)})`
@@ -251,15 +288,15 @@ export function cleanAnswers(b: SavedBrief | null, input: unknown): BriefAnswers
   const o = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>, out: BriefAnswers = { choices: {}, fixes: [], names: {} }
   const map = (v: unknown) => (v && typeof v === 'object' ? v : {}) as Record<string, unknown>
   for (const q of b?.questions ?? []) {
-    const n = map(o.choices)[q.id]
-    if (typeof n === 'number' && q.choices[n]) out.choices[q.id] = n
+    const n = whoAnswer(q, map(o.choices)[q.id])
+    if (n !== undefined) out.choices[q.id] = n
     for (const c of q.choices) if (c.person) { const name = text(map(o.names)[c.person], 40); if (name) out.names[c.person] = name }
   }
   for (const s of b?.seen ?? []) {
     const f = (Array.isArray(o.fixes) ? o.fixes : []).find(x => x?.shot === s.shot && x?.field === s.doubt?.field)
     if (s.doubt && s.doubt.options.includes(f?.value)) out.fixes.push({ shot: s.shot, field: s.doubt.field, value: f.value })
   }
-  return out
+  return Object.assign(out, highlightAnswer(b, o), moreAnswers(b?.more, o))
 }
 
 /** The brief answered, or "Go with your plan" (nothing in it): now, and only once, the edit starts */
@@ -267,41 +304,53 @@ export async function answerBrief(userId: string, chatId: string, input: unknown
   guard()
   if (!UUID.test(chatId)) fail('Not found', 404)
   // (one that never had a brief at all is not found, whatever else is wrong)
-  const [row] = await sql`SELECT status, brief FROM pro_edit_briefs WHERE edit_id = ${chatId} AND user_id = ${userId}`.catch(e => { if (e?.code === '42P01') return []; throw e })
+  const [row] = await sql`SELECT status, brief, coalesce((start->>'round')::int, 0) AS round FROM pro_edit_briefs WHERE edit_id = ${chatId} AND user_id = ${userId}`.catch(e => { if (e?.code === '42P01') return []; throw e })
   if (!row) fail('Not found', 404)
-  if (row.status === 'reading') fail('I am still watching your clips.', 409)
-  const answers = cleanAnswers(row.brief as SavedBrief | null, input)
+  // (CHAT_MORE: a plan can be made again. What was tapped is for the one that was on the screen)
+  const round = Number((input as { round?: unknown } | null)?.round ?? 0) || 0, newer = 'The plan has changed. Look at the new one, then press the button.'
+  if (row.status === 'reading') fail(row.round ? 'I am making a new plan with what you said.' : 'I am still watching your clips.', 409)
+  if (row.status !== 'answered' && row.round !== round) fail(newer, 409)
+  const answers = cleanAnswers(row.brief as SavedBrief | null, input), open = row.status === 'answered' ? undefined : (row.brief as SavedBrief | null)?.questions.find(q => q.must && answers.choices[q.id] === undefined && !stillPicked(q))
+  if (open) fail(`Tap your answer first: ${open.ask}`, 400)
   await sql.begin(async tx => {
     const [mine] = await tx`UPDATE pro_edit_briefs SET status = 'answered', answers = ${tx.json(answers as never)}, answered_at = now()
-      WHERE edit_id = ${chatId} AND user_id = ${userId} AND status IN ('ready', 'failed') RETURNING start`
-    // (tapped twice: the edit is on its way already)
-    if (!mine) return
+      WHERE edit_id = ${chatId} AND user_id = ${userId} AND status IN ('ready', 'failed') AND coalesce((start->>'round')::int, 0) = ${round} RETURNING start`
+    // (tapped twice: the edit is on its way already. Or they wrote something in another tab in this moment)
+    if (!mine) { const [now] = await tx`SELECT status FROM pro_edit_briefs WHERE edit_id = ${chatId}`; if (now && now.status !== 'answered') fail(newer, 409); return }
     await tx`UPDATE pro_edit_jobs SET stage = NULL, progress = 0 WHERE id = ${chatId}`
     await tx`INSERT INTO jobs (type, payload, status) VALUES ('pro_edit', ${tx.json(mine.start)}, 'queued')`
   })
   return { id: chatId }
 }
-async function shownBrief(b: SavedBrief, media: Record<string, string>): Promise<ChatBrief> {
-  const url = (id?: string) => sign(id ? media[id] : null)
+/** Nobody is remembered for them, and no other plan ever asked who someone is */
+async function firstAsked(userId: string, chatId: string): Promise<boolean> {
+  const [other] = await sql`SELECT 1 FROM pro_edit_briefs WHERE user_id = ${userId} AND edit_id <> ${chatId} AND status = 'answered' AND brief @> '{"questions": [{"id": "main"}]}' LIMIT 1`
+  return !other && !(await sql`SELECT 1 FROM footage_people WHERE user_id = ${userId} LIMIT 1`.catch(e => { if (e?.code === '42P01') return []; throw e })).length
+}
+async function shownBrief(b: SavedBrief, media: Record<string, string>, start?: { song_key?: string; song_name?: string }): Promise<ChatBrief> {
+  const url = (id?: string) => sign(id ? media[id] : null), more = await shownMore(b.more, url), music = planMusic(b as Parameters<typeof planMusic>[0], start)
+  if (more && music?.song) more.cannot = more.cannot.filter(c => !lacksSong(c))
   return {
     understood: b.understood, says: b.says, more_shots: b.more_shots, notes: b.notes,
     seen: await Promise.all(b.seen.map(async ({ shot, line, doubt }) => ({ shot, line, doubt, url: await url(shot) }))),
-    questions: await Promise.all(b.questions.map(async q => ({ id: q.id, ask: q.ask, why: q.why, guess: q.guess,
-      choices: await Promise.all(q.choices.map(async c => ({ say: c.say, does: c.does, person: c.person, url: await url(c.person), song_url: await url(c.song) }))) }))),
+    questions: await Promise.all(b.questions.map(async q => ({ id: q.id, ask: q.ask, why: q.why, guess: q.guess, ...(q.picked ? { picked: q.picked } : {}), ...(q.must ? { must: true as const } : {}),
+      choices: await Promise.all(q.choices.map(async c => ({ say: c.say, does: c.does, person: c.person, ...(c.photo ? { photo: { shape: c.photo.shape } } : {}), ...(c.shot ? { shot: c.shot } : {}), url: await url(c.person ?? c.photo?.id ?? c.pic), song_url: await url(c.song) }))) }))),
+    ...(more ? { more } : {}), ...(music ? { music } : {}),
   }
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-async function thread(userId: string, chatId: string, q = sql) {
+export async function thread(userId: string, chatId: string, q = sql) {
   if (!UUID.test(chatId)) fail('Not found', 404)
   const rows = await q`
     WITH RECURSIVE t AS (
       SELECT p.*, 0 AS depth FROM pro_edit_jobs p WHERE p.id = ${chatId} AND p.user_id = ${userId} AND p.parent_id IS NULL
       UNION ALL SELECT p.*, t.depth + 1 FROM pro_edit_jobs p JOIN t ON p.parent_id = t.id
     )
-    SELECT t.id, t.parent_id, t.video_id, t.status, t.progress, t.stage->>'text' AS stage, t.stage AS stage_json, t.error, t.result, t.created_at,
+    SELECT t.id, t.parent_id, t.prompt AS typed, t.video_id, t.status, t.progress, t.stage->>'text' AS stage, t.stage AS stage_json, t.error, t.result, t.created_at,
       (SELECT payload->>'reference_name' FROM jobs WHERE type = 'pro_edit' AND payload->>'pro_edit_job_id' = t.id::text ORDER BY created_at DESC LIMIT 1) AS reference_name,
+      (SELECT payload->>'song_name' FROM jobs WHERE type = 'pro_edit' AND payload->>'pro_edit_job_id' = t.id::text ORDER BY created_at DESC LIMIT 1) AS song_name,
       (SELECT payload->'cards' FROM jobs WHERE type = 'pro_edit' AND payload->>'pro_edit_job_id' = t.id::text ORDER BY created_at DESC LIMIT 1) AS cards,
       coalesce(t.prompt, (SELECT payload->>'style' FROM jobs WHERE type = 'pro_edit' AND payload->>'pro_edit_job_id' = t.id::text ORDER BY created_at DESC LIMIT 1)) AS prompt,
       coalesce(t.video_ids, (SELECT payload->'video_ids' FROM jobs WHERE type = 'pro_edit' AND payload->>'pro_edit_job_id' = t.id::text ORDER BY created_at DESC LIMIT 1)) AS video_ids
@@ -310,9 +359,11 @@ async function thread(userId: string, chatId: string, q = sql) {
   return rows
 }
 
+/** Done with the new version or not at all */
+export type Also = (tx: typeof sql, id: string) => Promise<void>
 /** A new version of the chat's edit, and its job. One at a time: of two sent at once (two tabs) the second is told to wait, or it
  *  would be made from the version without the first */
-async function addVersion(userId: string, chatId: string, busy: string, v: { ids: string[]; prompt: string; parent: string }, payload: Record<string, unknown>): Promise<string> {
+export async function addVersion(userId: string, chatId: string, busy: string, v: { ids: string[]; prompt: string; parent: string }, payload: Record<string, unknown>, also?: Also): Promise<string> {
   await (await import('./spendLimits')).checkBeforePaidJob(userId, 'pro_edit')   // (spec 015: SPEND_LIMITS / SPEND_GUARD; off = nothing)
   return sql.begin(async t => {
     const tx = t as unknown as typeof sql
@@ -321,6 +372,7 @@ async function addVersion(userId: string, chatId: string, busy: string, v: { ids
     const [job] = await tx`INSERT INTO pro_edit_jobs (video_id, user_id, prompt, video_ids, parent_id)
       VALUES (${v.ids[0]}, ${userId}, ${v.prompt}, ${tx.json(v.ids as never)}, ${v.parent}) RETURNING id`
     await queue({ pro_edit_job_id: job.id, video_id: v.ids[0], user_id: userId, parent_id: v.parent, ...payload, ...(v.ids.length > 1 ? { video_ids: v.ids } : {}) }, tx)
+    await also?.(tx, job.id as string)
     return job.id as string
   }) as Promise<string>
 }
@@ -333,7 +385,7 @@ export function stillSaving(result: unknown, createdAt: unknown, now = Date.now(
 }
 
 /** A chat's messages: each edit with what was asked, how far it is, and when done the video and the answer */
-export async function getChat(userId: string, chatId: string): Promise<{ id: string; messages: ChatMessage[] }> {
+export async function getChat(userId: string, chatId: string): Promise<{ id: string; messages: ChatMessage[]; /** CHAT_MORE on: they can write at any time; and what waits for the video being made */ more?: true; next?: NextUp[] }> {
   guard()
   const rows = await thread(userId, chatId)
   const allIds = [...new Set(rows.flatMap(r => (Array.isArray(r.video_ids) && r.video_ids.length ? r.video_ids : [r.video_id]) as string[]))]
@@ -342,7 +394,7 @@ export async function getChat(userId: string, chatId: string): Promise<{ id: str
   const lengthMs = new Map(vids.map(v => [v.id as string, Number(v.duration_ms ?? 0)]))
   // (a chat that was being asked when the switch went off is still answered: the brief's rows say so, not the switch)
   const stage = rows[0].stage_json as { waiting?: boolean; briefing?: boolean } | null
-  const [brief] = proBriefOn() || stage?.waiting || stage?.briefing ? await sql`SELECT status, brief, media, answers, answered_at FROM pro_edit_briefs WHERE edit_id = ${chatId}`.catch(e => { if (e?.code === '42P01') return []; throw e }) : []
+  const [brief] = proBriefOn() || stage?.waiting || stage?.briefing ? await sql`SELECT status, brief, media, answers, answered_at, start FROM pro_edit_briefs WHERE edit_id = ${chatId}`.catch(e => { if (e?.code === '42P01') return []; throw e }) : []
   const messages = await Promise.all(rows.map(async (r): Promise<ChatMessage> => {
     const ids = (Array.isArray(r.video_ids) && r.video_ids.length ? r.video_ids : [r.video_id]) as string[]
     const res = (r.result ?? {}) as { final_key?: string; reply?: string; clip_id?: string; changeable?: boolean; editable?: boolean; length_s?: number; seconds?: number; look?: { name?: string } }
@@ -354,15 +406,17 @@ export async function getChat(userId: string, chatId: string): Promise<{ id: str
       stage_at: (r.stage_json as { at?: string } | null)?.at ?? null,
       source_s: Math.round(ids.reduce((a, id) => a + (lengthMs.get(id) ?? 0), 0) / 1000),
     }
+    // (they typed nothing: the words that go with a song put in on the plan card are ours)
+    if (songPicksOn() && !r.parent_id && r.typed == null && m.prompt === USE) m.prompt = null
     if (brief && !r.parent_id) {
       // (a worker with its switch off makes the edit at once: its own steps take the place of this one)
       if (brief.status === 'reading') m.briefing = !!stage?.briefing
-      else if (brief.status !== 'answered') { m.status = 'asking'; m.brief = brief.brief ? await shownBrief(brief.brief as SavedBrief, (brief.media ?? {}) as Record<string, string>) : null }
+      else if (brief.status !== 'answered') { m.status = 'asking'; m.brief = brief.brief ? await shownBrief(brief.brief as SavedBrief, (brief.media ?? {}) as Record<string, string>, brief.start) : null; if (m.brief?.questions.some(q => q.id === 'main') && await firstAsked(userId, chatId)) m.brief.remembered = REMEMBERED }
       else {
         // (the clock of the edit starts at the answer, not at the upload)
         m.created_at = brief.answered_at
         const chosen = ((brief.answers as BriefAnswers | null)?.choices ?? {})
-        m.answered = ((brief.brief as SavedBrief | null)?.questions ?? []).flatMap(q => q.choices[chosen[q.id] ?? -1]?.say ?? [])
+        m.answered = ((brief.brief as SavedBrief | null)?.questions ?? []).flatMap(q => q.id === 'highlight' ? highlightSays(brief.brief as SavedBrief, brief.answers as BriefAnswers | null) : answeredSays(q, chosen[q.id]))
       }
     }
     if (r.status === 'done') {
@@ -371,8 +425,11 @@ export async function getChat(userId: string, chatId: string): Promise<{ id: str
       m.why = Array.isArray(why) ? why.map(w => ({ label: String(w.label), text: String(w.text) })) : undefined
       // (the reasons are shown as a list of their own: the reply keeps what comes before them)
       m.reply = (m.why && !r.parent_id ? res.reply?.split('\n')[0] : res.reply) ?? null
+      const unseen = r.parent_id ? null : notTaken(ids.length, r.result)
+      if (unseen) m.reply = [m.reply, unseen].filter(Boolean).join(' ')
       const which = (r.result as { which?: { shots?: { what?: string }[]; pictures?: (string | null)[] } | null } | null)?.which
       if (which?.shots) m.which = await Promise.all(which.shots.map(async (s, i) => ({ what: String(s.what ?? ''), url: await sign(which.pictures?.[i]) })))
+      if (Array.isArray((which as { who?: unknown } | null | undefined)?.who)) m.who = true
       m.clip_id = res.clip_id ?? null
       m.changeable = res.changeable !== false && !!res.final_key
       m.saving = stillSaving(r.result, r.created_at)
@@ -381,13 +438,26 @@ export async function getChat(userId: string, chatId: string): Promise<{ id: str
       m.cards = (res as { cards?: boolean }).cards === true
       m.cards_refused = (res as { cards_refused?: string | null }).cards_refused ?? null
       m.cards_sent = m.cards_refused ? (r.cards as Place[] | null) ?? null : null
+      const talk = (res as { talk_cards?: boolean | 'soon' }).talk_cards
+      if (talk) { m.talk_cards = talk; m.clash = (await import('./proEditTalkCards')).askedIn(r.result) }
       m.length_s = res.length_s ?? null
       m.seconds = res.seconds ?? null
       m.look = res.look?.name ?? null
+      if ((res as { shape?: string }).shape === 'wide') m.wide = true
     }
+    // (put in or taken out on the plan card: the edit that waits has it, its first job does not)
+    const sent = m.status === 'asking' && songPicksOn() ? brief.start?.song_name : r.song_name
+    const song = talkSongOn() ? songShown(sent ?? null, r.result, kindOf(r.result), r.status === 'done') : undefined
+    if (song) m.song = song
     return m
   }))
-  return { id: chatId, messages }
+  const { asidesIn, chatMoreOn, saidIn } = await import('./proEditMore')
+  if (!chatMoreOn()) return { id: chatId, messages }
+  const { first, plan, next, round, replanning } = await saidIn(chatId), m = messages[0]
+  m.round = round
+  if (plan.length) Object.assign(m, { prompt: first, plan_said: plan, ...(m.briefing && replanning ? { replanning } : {}) })
+  for (const a of await asidesIn(chatId, messages.map((x, i) => ({ id: x.id, status: x.status, at: rows[i].created_at })), brief?.status === 'answered' ? brief.answered_at : null)) (messages.find(x => x.id === a.on)!.asides ??= []).push(a)
+  return { id: chatId, messages, more: true, next }
 }
 
 /** The chat a Pro edit's editor clip came from (spec 008: the editor's "Back to chat"); null when not found */
@@ -443,9 +513,11 @@ export async function handEditsOf(userId: string, edit: { id: string; result: un
 }
 
 /** The next message: a change to the chat's latest finished edit */
-export async function sendChange(userId: string, chatId: string, prompt: string): Promise<{ id: string; kept: boolean; notKept: string[]; older: boolean }> {
+export async function sendChange(userId: string, chatId: string, prompt: string, songIn?: unknown, also?: Also): Promise<{ id: string; kept: boolean; notKept: string[]; older: boolean }> {
   guard()
-  const change = clean(prompt)
+  const song = await checkedSong(userId, songIn)
+  // (a song may be the whole message)
+  const change = messageOf(prompt, clean) || (song ? 'Use my song.' : '')
   if (!change) fail('Say what to change.', 400)
   const rows = await thread(userId, chatId)
   const busy = 'Wait for this edit to finish, then ask for the change.'
@@ -454,6 +526,9 @@ export async function sendChange(userId: string, chatId: string, prompt: string)
   if (!last) fail('There is no finished edit to change yet. Start a new one.', 409)
   if (stillSaving(last!.result, last!.created_at)) fail('Your video is ready, and I am still saving it so that it can be changed. Send this again in a minute.', 409)
   if ((last!.result as { changeable?: boolean } | null)?.changeable === false) fail('This edit was made before changes were possible: start a new chat with the same videos.', 409)
+  // (a vlog is changed as a voiceover is, from what was saved of it: one without that has nowhere for a song)
+  if (song && kindOf(last!.result) === 'vlog' && !(last!.result as { voiceover?: unknown }).voiceover) fail('Your song cannot be put in this video any more. Start a new edit with the same clips and add your song there.', 409)
+  if (song && !songFor(kindOf(last!.result))) fail('Your own song works only in an edit where someone talks to the camera. Remove it and send again.', 409)
   const ids = (Array.isArray(last!.video_ids) && last!.video_ids.length ? last!.video_ids : [last!.video_id]) as string[]
   const language = await languageOf(ids[0])
   const [v] = await sql`SELECT title FROM videos WHERE id = ${ids[0]}`
@@ -461,8 +536,9 @@ export async function sendChange(userId: string, chatId: string, prompt: string)
   // (what the creator changed by hand in this version's clip goes with the change: kept, not lost — spec 008 stage 7)
   const hand = await handEditsOf(userId, last! as unknown as { id: string; result: unknown })
     .catch(e => { console.warn('[pro-edit] hand edits not read:', e instanceof Error ? e.message : e); return { manual: {} as ManualEdits, notKept: [] as string[], older: false } })
+  if (song) hand.manual = withoutMute(hand.manual)
   const kept = Object.keys(hand.manual).length > 0
-  const id = await addVersion(userId, chatId, busy, { ids, prompt: change, parent: last!.id }, { language, about, style: change, ...(kept ? { manual: hand.manual } : {}) })
+  const id = await addVersion(userId, chatId, busy, { ids, prompt: change, parent: last!.id }, { language, about, style: change, ...(kept ? { manual: hand.manual } : {}), ...(song ? { song_key: song.key, song_name: song.name } : {}) }, also)
   return { id, kept, notKept: hand.notKept, older: hand.older }
 }
 
@@ -489,17 +565,17 @@ export interface ManualEdits {
 }
 
 /** What is in one finished edit of this chat, for the edit screen, with its video */
-export async function getElements(userId: string, chatId: string, editId: string): Promise<{ edit_id: string; video_url: string | null; elements: Elements }> {
+export async function getElements(userId: string, chatId: string, editId: string): Promise<{ edit_id: string; video_url: string | null; wide?: true; elements: Elements }> {
   guard()
   const rows = await thread(userId, chatId)
   const edit = rows.find(r => r.id === editId)
   if (!edit || edit.status !== 'done') fail('Not found', 404)
-  const res = (edit!.result ?? {}) as { final_key?: string; editable?: boolean }
+  const res = (edit!.result ?? {}) as { final_key?: string; editable?: boolean; shape?: string }
   if (!res.editable) fail('This edit was made before the edit screen existed: ask for the change in the chat instead.', 409)
   const obj = await r2.send(new GetObjectCommand({ Bucket: R2_BUCKET, Key: `pro_edits/${editId}/elements.json` })).catch(() => null)
   const text = await obj?.Body?.transformToString().catch(() => null)
   if (!text) fail('This edit cannot be opened in the edit screen.', 409)
-  return { edit_id: editId, video_url: await sign(res.final_key), elements: JSON.parse(text!) as Elements }
+  return { edit_id: editId, video_url: await sign(res.final_key), ...(res.shape === 'wide' ? { wide: true as const } : {}), elements: JSON.parse(text!) as Elements }
 }
 
 const str = (v: unknown, max: number) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max)

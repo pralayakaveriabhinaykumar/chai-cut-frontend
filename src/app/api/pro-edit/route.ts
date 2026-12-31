@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireUser } from '@/server/auth'
 import { listChats, startChat } from '@/server/services/proEditChat'
+import { waitsFirst } from '@/server/services/proEditMore'
 import { proEditOn } from '@/server/services/proEdit'
 import { apiError } from '@/lib/api-error'
 
@@ -20,14 +21,17 @@ export async function GET(req: NextRequest) {
   }
 }
 
-// A new chat: { takes: [video ids, in order], prompt, contact?: { phone, handle, website } }
+// A new chat: { takes: [video ids, in order], prompt, contact?: { phone, handle, website }, song?: { key, name }, shape?: 'wide' }
 export async function POST(req: NextRequest) {
   const user = await requireUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const body = await req.json().catch(() => null)
   try {
+    // (CHAT_MORE: only "wait" starts no chat)
+    const waits = waitsFirst(body?.prompt)
+    if (waits) return NextResponse.json({ waits })
     const takes = Array.isArray(body?.takes) ? body.takes.filter((t: unknown) => typeof t === 'string') : []
-    return NextResponse.json(await startChat(user.id, takes, typeof body?.prompt === 'string' ? body.prompt : '', body?.contact, body?.reference))
+    return NextResponse.json(await startChat(user.id, takes, typeof body?.prompt === 'string' ? body.prompt : '', body?.contact, body?.reference, body?.song, body?.shape))
   } catch (err: unknown) {
     return apiError(err)
   }

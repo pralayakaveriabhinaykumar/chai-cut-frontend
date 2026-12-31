@@ -18,6 +18,15 @@ export const proBriefOn = () => proEditOn() && (process.env.PRO_BRIEF ?? '').tri
 export const proVoiceoverOn = () => proBriefOn() && (process.env.VOICEOVER ?? '').trim().toLowerCase() === 'on'
 /** READ_AHEAD=on (here and on the worker): the clips of a chat being written are read as they come in, before it is sent */
 export const readAheadOn = () => proBriefOn() && (process.env.READ_AHEAD ?? '').trim().toLowerCase() === 'on'
+/** TALK_SONG=on: "Add your song" in the chat, for an edit of someone talking to the camera (talkSong.ts). The worker's own switch
+ *  (TALK_FEATURES has song) goes on before this one */
+export const talkSongOn = () => proEditOn() && (process.env.TALK_SONG ?? '').trim().toLowerCase() === 'on'
+/** REEL_SONG=on, with TALK_SONG: a reel takes their own song too, new or finished. The worker's own REEL_SONG goes on before this one.
+ *  (Under a vlog it plays low, under what is said.) */
+export const songFor = (kind: string | undefined): boolean => talkSongOn() && (!kind || (process.env.REEL_SONG ?? '').trim().toLowerCase() === 'on')
+/** PRO_WIDE=on: a new edit may be asked for in wide, 16:9 (upright unless they choose it). The worker's own switch goes on before
+ *  this one: without it the edit would come out upright */
+export const proWideOn = () => proEditOn() && (process.env.PRO_WIDE ?? '').trim().toLowerCase() === 'on'
 /** A finished upload handed to the worker to read: the creator's own, once. False: not read ahead */
 export async function readAhead(userId: string, videoId: string): Promise<boolean> {
   if (!readAheadOn() || !/^[0-9a-f-]{36}$/i.test(videoId)) return false
@@ -28,8 +37,12 @@ export async function readAhead(userId: string, videoId: string): Promise<boolea
     RETURNING 1`
   return made.length > 0
 }
+/** CLIPS_60=on: every kind of edit takes up to 60 clips. The worker's own CLIPS_60 goes on before this one; should it not, the chat says how many were looked at */
+export const clips60On = () => proEditOn() && (process.env.CLIPS_60 ?? '').trim().toLowerCase() === 'on'
 /** Clips one edit takes (the worker's OTHER_CLIPS and VOICEOVER_CLIPS: keep them in step) */
-export const mostTakes = () => proVoiceoverOn() ? 60 : 12
+export const mostTakes = () => proVoiceoverOn() || clips60On() ? 60 : 12
+/** Null: they fit */
+export const overTakes = (n: number, most = mostTakes()) => n > most ? `One edit takes up to ${most} clips and you added ${n}. Take ${n - most} out and send again.` : null
 
 const LANGUAGES: Record<string, string> = {
   te: 'Telugu', hi: 'Hindi', ta: 'Tamil', kn: 'Kannada', ml: 'Malayalam', bn: 'Bengali', mr: 'Marathi',
@@ -82,7 +95,9 @@ export async function startProEdit(userId: string, videoId: string, prompt?: str
   if (video.status !== 'ready') throw Object.assign(new Error('The video is still being prepared. Try again in a moment.'), { status: 409 })
   if (!(await wordsReady(videoId))) throw Object.assign(new Error("The video's words aren't read yet. Wait for them, then start."), { status: 409 })
   // more takes, edited into one with this video (in the order given)
-  const extra = [...new Set(moreTakes.filter(t => typeof t === 'string' && t !== videoId))].slice(0, MAX_TAKES - 1)
+  const more = [...new Set(moreTakes.filter(t => typeof t === 'string' && t !== videoId))], over = clips60On() ? overTakes(more.length + 1) : null
+  if (over) throw Object.assign(new Error(over), { status: 400 })
+  const extra = clips60On() ? more : more.slice(0, MAX_TAKES - 1)
   const reading: string[] = []
   for (const t of extra) {
     const v = await ownedVideo(userId, t)
@@ -101,7 +116,7 @@ export async function startProEdit(userId: string, videoId: string, prompt?: str
   const [t] = await sql`SELECT language FROM transcripts WHERE video_id = ${videoId} ORDER BY created_at DESC LIMIT 1`
   const code = String(t?.language ?? 'en').toLowerCase().split(/[-_]/)[0]
   const language = LANGUAGES[code] ?? 'English'
-  const style = (prompt ?? '').replace(/\s+/g, ' ').trim().slice(0, PROMPT_MAX)
+  const style = (await import('./planMore')).messageOf(prompt, s => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, PROMPT_MAX))
   const about = `${language}, one speaker talking to camera${extra.length ? ` (${extra.length + 1} takes)` : ''}${video.title ? `: ${video.title}` : ''}`
 
   await (await import('./spendLimits')).checkBeforePaidJob(userId, 'pro_edit')   // (spec 015: SPEND_LIMITS / SPEND_GUARD; off = nothing)
