@@ -4,7 +4,7 @@
  * are the same there: keep them so).
  */
 import { onBeats } from './reelSongs'
-import { FIRST_WAYS, fxFor, fxWhy, tooManyFlashes, type Fx } from './reelFx'
+import { FIRST_WAYS, fxFor, fxName, fxWhy, tooManyFlashes, type Fx } from './reelFx'
 
 export interface Part { start_ms: number; end_ms: number; frames: number }
 export interface Span { start_ms: number; end_ms: number }
@@ -298,7 +298,16 @@ export function pickSong(p: ReelPanel, d: Draft, name: string): Done {
   const next: Draft = { ...d, from_ms: x.from_ms, song: { ...own, on: true, ...(back ? {} : { use: { name } }) }, cuts: d.cuts.map((c, i) => ({ ...c, frames: x.frames[i] })) }
   // (back to its own song with nothing else done to it: as it was made)
   if (back) { const first = firstDraft(p), bare = { ...next, from_ms: first.from_ms, cuts: next.cuts.map((c, i) => ({ ...c, frames: first.cuts[i]?.frames ?? c.frames, slide_ms: 0 })) }; if (next.cuts.length === first.cuts.length && sameDraft(bare, { ...first, titles: next.titles, end: next.end, song: next.song, ...(next.look ? { look: next.look } : {}) })) return { draft: { ...bare } } }
-  return { draft: settle(p, next, ...next.cuts.map((_, i) => i)) }
+  // (what they had chosen on a shot that has no room for it at its new length: off, and said. The worker does the same for a song of theirs)
+  const lost: string[] = []
+  next.cuts = next.cuts.map((c, i) => {
+    if (!c.fx) return c
+    const had = p.cuts[c.n].fx?.map(f => f.id) ?? [], fx = c.fx.filter(id => had.includes(id) || !fxWhy(id, { frames: c.frames, enter: wayOf(p, next, i), heard: false })), { fx: _f, ...bare } = c
+    lost.push(...c.fx.filter(id => !fx.includes(id)).map(id => `“${fxName(id)}” is off shot ${i + 1}: the shot got too short for it.`))
+    return fx.length === c.fx.length ? c : fx.length === had.length && fx.every(id => had.includes(id)) ? bare : { ...c, fx }
+  })
+  if (next.cuts.some(c => c.enter)) for (let k; (k = flashes(p, next)) !== null;) { next.cuts = next.cuts.map((c, i) => i === k ? { ...c, enter: 'cut' } : c); lost.push(`Shot ${k + 1} has a plain cut now: more than three flashes in a second hurt the eyes.`) }
+  return { draft: settle(p, next, ...next.cuts.map((_, i) => i)), ...(lost.length ? { note: lost.join(' ') } : {}) }
 }
 /** A song of theirs, sent with this change */
 export const sendSong = (d: Draft, song: { key: string; name: string } | null): Draft => { const { use: _, ...own } = d.song; return { ...d, song: song ? { ...own, on: true, use: { own: true, ...song } } : own } }

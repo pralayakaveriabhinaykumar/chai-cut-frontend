@@ -56,3 +56,9 @@ test('another song: the same shots on its beats, the hit on its hit; its own aga
   assert.equal(ok(pickSong(p, x, 's')).song.use, undefined); assert.ok('why' in pickSong(p, d, 'nope'))
   const s = sendSong(d, { key: 'k1', name: 'Naa paata' }); assert.equal(songOf(p, s)!.name, 'Naa paata'); assert.equal(wrongIn(p, s), null); assert.deepEqual(changesOf(p, s), ['another song']); assert.deepEqual(sendSong(s, null), d)
 })
+
+test('another song leaves a shot too short for the effect chosen on it: the effect goes and is said, the song stays', () => {
+  const p = panel(), beats = Array.from({ length: 110 }, (_, i) => i * 700); p.songs = [{ name: 'funk', moods: [], seconds: 80, bpm: 86, key: 'k', beats, downbeats: [0], drop_ms: null }]
+  const d0 = firstDraft(p), d: Draft = { ...d0, cuts: d0.cuts.map((c, i) => ({ ...c, frames: i === 1 ? 31 : c.frames, ...(i === 1 ? { fx: ['photo', 'grain'] } : {}) })) }, r = pickSong(p, d, 'funk')
+  assert.ok('draft' in r); assert.deepEqual([r.draft.cuts[1].frames < 30, r.draft.cuts[1].fx], [true, ['grain']]); assert.match(r.note!, /“Photo” is off shot 2/); assert.equal(wrongIn(p, r.draft), null)
+})

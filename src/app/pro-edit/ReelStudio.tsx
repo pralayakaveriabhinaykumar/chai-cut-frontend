@@ -307,11 +307,11 @@ function SongPart({ panel, draft, open, commit, act, onLive, quiet, sent, upload
     </div>
     {!!names.length && <div className="es-card"><div className="es-card-top"><b>Another song</b></div>
       <small className="rk-dim">The shots stay in their order. The cuts move to the beat of the new song.</small>
+      {open.own_song && <SongPicker song={sent} upload={{ ...upload, pick: async f => { onFile(URL.createObjectURL(f)); await upload.pick(f) }, remove: () => { onFile(null); upload.remove() } }} locked={false} note="Only add music you have the right to use." />}
       <ul className="rk-songs">{names.map(x => { const on = picked ? !picked.own && picked.name === x.name : x.now; return (
         <li key={x.name} className={on ? 'rk-songs-on' : ''}><button type="button" className="rk-hear" disabled={!(x.now ? open.song_url : open.songs?.[x.name])} onClick={() => listen(x.name)} aria-label={`${heard === x.name ? 'Stop' : 'Listen to'} ${nice(x.name)}`}>{heard === x.name ? '❚❚' : '▶'}</button>
           <span>{nice(x.name)}<small>{x.now ? 'In the reel now' : 'own' in x && x.own ? 'Your song' : x.moods.map(m => MOODS[m] ?? m).join(', ')}</small></span>
           <button type="button" className="pe-btn" disabled={on} onClick={() => { box.current?.pause(); setHeard(null); if (act(pickSong(panel, draft, x.name)) && sent) upload.remove() }}>{on ? 'Chosen' : 'Use'}</button></li>) })}</ul>
-      {open.own_song && <SongPicker song={sent} upload={{ ...upload, pick: async f => { onFile(URL.createObjectURL(f)); await upload.pick(f) }, remove: () => { onFile(null); upload.remove() } }} locked={false} note="Only add music you have the right to use." />}
       <audio ref={box} onEnded={() => setHeard(null)} />
     </div>}
   </>)
