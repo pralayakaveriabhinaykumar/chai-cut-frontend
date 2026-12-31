@@ -4,7 +4,6 @@
 import { useState } from 'react'
 import type { ChatBrief } from '@/server/services/proEditChat'
 import { toggled } from './highlightPick'
-import './highlight.css'
 
 type Question = ChatBrief['questions'][number]
 

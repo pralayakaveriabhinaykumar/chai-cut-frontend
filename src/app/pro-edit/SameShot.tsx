@@ -5,7 +5,6 @@
 import { useState } from 'react'
 import type { ChatBrief } from '@/server/services/proEditChat'
 import { canShow } from './twoPictures'
-import './same-shot.css'
 
 type Question = ChatBrief['questions'][number]
 

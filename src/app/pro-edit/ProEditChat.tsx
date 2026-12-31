@@ -29,6 +29,8 @@ import { Asides, NextUp, takeAlong, takenAlong } from './NextUp'
 import type { NextUp as Next } from '@/server/services/proEditMore'
 import './chat-more.css'
 import './music-part.css'
+import './highlight.css'
+import './same-shot.css'
 import { MOST, NEAR, count, lengthOf, phoneIn, tooLong } from './message'
 
 type Chat = { id: string; title: string; created_at: string; status: string; edits: number }
