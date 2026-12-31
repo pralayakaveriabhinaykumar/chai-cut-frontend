@@ -2,8 +2,15 @@
 // (fonts.google.com/metadata/fonts, 2026-12-10): each in its heaviest weight, with the scripts it has. All OFL / Apache.
 // English: a choice of ~70 for thumbnails; every Indian script: all of Google's fonts for it.
 export type FontKind = 'display' | 'sans' | 'serif' | 'hand'
-export interface FontInfo { name: string; weight: number; kind: FontKind; scripts: string[] }
+/** `family`: Google's name for it, where ours is that family in its narrow width */
+export interface FontInfo { name: string; weight: number; kind: FontKind; scripts: string[]; family?: string }
 export const FONT_LIST: FontInfo[] = [
+  { name: "Archivo Heavy", family: "Archivo", weight: 900, kind: 'sans', scripts: ["en"] },
+  { name: "Anek Telugu Narrow", family: "Anek Telugu", weight: 800, kind: 'sans', scripts: ["te", "en"] },
+  { name: "Anek Devanagari Narrow", family: "Anek Devanagari", weight: 800, kind: 'sans', scripts: ["hi", "en"] },
+  { name: "Anek Tamil Narrow", family: "Anek Tamil", weight: 800, kind: 'sans', scripts: ["ta", "en"] },
+  { name: "Anek Malayalam Narrow", family: "Anek Malayalam", weight: 800, kind: 'sans', scripts: ["ml", "en"] },
+  { name: "Anek Kannada Narrow", family: "Anek Kannada", weight: 800, kind: 'sans', scripts: ["kn", "en"] },
   { name: "Anton", weight: 400, kind: 'sans', scripts: ["en"] },
   { name: "Bebas Neue", weight: 400, kind: 'sans', scripts: ["en"] },
   { name: "Oswald", weight: 700, kind: 'sans', scripts: ["en"] },

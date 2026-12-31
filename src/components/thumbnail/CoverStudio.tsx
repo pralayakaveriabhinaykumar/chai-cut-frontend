@@ -540,7 +540,7 @@ function FontMenu({ s, el, value, onPick }: { s: CoverStudio; el: El; value: str
     <div ref={box} className="relative min-w-0">
       <button type="button" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(o => !o)}
         className="w-full h-9 px-2.5 flex items-center gap-2 rounded-lg text-left" style={{ background: fg(0.06), border: `1px solid ${open ? '#c8ff00' : fg(0.14)}` }}>
-        <span className="flex-1 min-w-0 truncate text-[14px]" style={now ? { fontFamily: `"${now.name}"`, fontWeight: now.weight } : { fontWeight: 600 }}>
+        <span className="flex-1 min-w-0 truncate text-[14px]" style={now ? { fontFamily: `"${now.family ?? now.name}"`, fontWeight: now.weight, fontStretch: now.family && 'condensed' } : { fontWeight: 600 }}>
           {now ? now.name : value ? FACE_NAMES[value] ?? 'The style’s font' : 'The style’s font'}
         </span>
         <span className="shrink-0 text-[10px]" style={{ color: fg(0.6) }}>{open ? '▲' : '▼'}</span>
@@ -566,7 +566,7 @@ function FontMenu({ s, el, value, onPick }: { s: CoverStudio; el: El; value: str
                   {list.map(f => (
                     <button key={f.name} type="button" role="option" aria-selected={value === f.name} className={item} onClick={() => void choose(f.name)} style={value === f.name ? { background: 'rgba(200,255,0,0.08)' } : undefined}>
                       <span className="flex-1 min-w-0">
-                        <span className="block truncate text-[17px] leading-tight" style={{ fontFamily: `"${f.name}"`, fontWeight: f.weight }}>{sample(f.name)}</span>
+                        <span className="block truncate text-[17px] leading-tight" style={{ fontFamily: `"${f.family ?? f.name}"`, fontWeight: f.weight, fontStretch: f.family && 'condensed' }}>{sample(f.name)}</span>
                         {script !== 'en' && <span className="block text-[10.5px]" style={{ color: fg(0.5) }}>{f.name}</span>}
                       </span>
                       {loading === f.name ? <Spinner /> : value === f.name && <span style={{ color: '#c8ff00' }}>✓</span>}

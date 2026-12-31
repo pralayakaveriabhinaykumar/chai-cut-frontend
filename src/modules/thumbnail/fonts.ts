@@ -17,6 +17,8 @@ const SETS: Record<string, { re: RegExp; sample: string; fonts: Record<Face, [fa
 }
 export const scriptOf = (text: string) => Object.keys(SETS).find(k => SETS[k].re.test(text)) ?? 'en'
 
+/** A font's weight and width, as a canvas and a browser are told them */
+const cut = (f: { weight: number; family?: string }) => `${f.weight}${f.family ? ' condensed' : ''}`
 const INFO = new Map(FONT_LIST.map(f => [f.name, f]))
 /** A font of the list (not one of the four faces) */
 export const listFont = (v: string | undefined) => (v ? INFO.get(v) : undefined)
@@ -27,11 +29,11 @@ export const rowFont = (font: string, was: string, now: string) => (scriptOf(was
 /** A canvas font: the script's, then the English one for letters and signs it lacks. `family`: a font of the list, first */
 export function fontOf(text: string, face: Face, px: number, family?: string): string {
   const [own, weight] = SETS[scriptOf(text)].fonts[face], f = listFont(family)
-  if (f) return `${f.weight} ${px}px "${f.name}", "${own}", "${SETS.en.fonts[face][0]}", "Anek Latin", sans-serif`
+  if (f) return `${cut(f)} ${px}px "${f.family ?? f.name}", "${own}", "${SETS.en.fonts[face][0]}", "Anek Latin", sans-serif`
   return `${weight} ${px}px "${own}", "${SETS.en.fonts[face][0]}", "Anek Latin", sans-serif`
 }
 const cssOf = (names: string[], display: string) =>
-  `https://fonts.googleapis.com/css2?${names.map(n => { const w = INFO.get(n)!.weight; return `family=${n.replace(/ /g, '+')}${w === 400 ? '' : `:wght@${w}`}` }).join('&')}&display=${display}`
+  `https://fonts.googleapis.com/css2?${names.map(n => { const { weight: w, family } = INFO.get(n)!; if (family) return `family=${family.replace(/ /g, '+')}:wdth,wght@75,${w}`; return `family=${n.replace(/ /g, '+')}${w === 400 ? '' : `:wght@${w}`}` }).join('&')}&display=${display}`
 function sheet(href: string): Promise<void> {
   if (document.querySelector(`link[href="${CSS.escape(href)}"]`)) return Promise.resolve()
   return new Promise<void>(done => {
@@ -50,11 +52,11 @@ export function loadFamilies(names: string[], texts: string[]): Promise<unknown>
   return Promise.race([Promise.all(need.map(n => {
     let p = families.get(n)
     if (!p) {
-      p = sheet(cssOf([n], 'block')).then(() => document.fonts.load(`${INFO.get(n)!.weight} 80px "${n}"`, sample)).then(() => {}, () => { families.delete(n) })
+      p = sheet(cssOf([n], 'block')).then(() => document.fonts.load(`${cut(INFO.get(n)!)} 80px "${INFO.get(n)!.family ?? n}"`, sample)).then(() => {}, () => { families.delete(n) })
       families.set(n, p)
     }
     // (letters not asked for before come in their own file)
-    return p.then(() => document.fonts.load(`${INFO.get(n)!.weight} 80px "${n}"`, sample).catch(() => []))
+    return p.then(() => document.fonts.load(`${cut(INFO.get(n)!)} 80px "${INFO.get(n)!.family ?? n}"`, sample).catch(() => []))
   })), new Promise(r => setTimeout(r, 10_000))])
 }
 /** The dropdown's fonts, each shown in itself (letters as needed; 25 to a request) */
