@@ -12,6 +12,7 @@ import { sortPicked, tooMany } from '@/modules/upload/pickedFiles'
 import { useUploadQueue } from '@/modules/upload/useUploadQueue'
 import { SentTakes, TakesList } from './TakesList'
 import { EditStudio } from './EditStudio'
+import { ReelStudio } from './ReelStudio'
 import { ProgressCard } from './ProgressCard'
 import { BriefCard } from './BriefCard'
 import { WhoAsked } from './WhoQuestion'
@@ -46,7 +47,7 @@ type Message = {
   id: string; parent_id: string | null; prompt: string | null; takes: { id: string; title: string | null }[]
   kind?: ChatMessage['kind']; status: 'queued' | 'running' | 'done' | 'failed' | 'asking'; briefing?: boolean; plan_said?: string[]; asides?: ChatMessage['asides']; replanning?: boolean; round?: number; brief?: ChatBrief | null; answered?: string[]; progress: number; stage: string | null; error: string | null; created_at: string
   song?: ChatMessage['song']; reference_name?: string | null; history?: { text: string; at: string }[]; stage_at?: string | null; source_s?: number
-  video_url?: string | null; reply?: string | null; why?: { label: string; text: string }[]; which?: { what: string; url: string | null }[]; who?: true; clip_id?: string | null; changeable?: boolean; saving?: boolean; editable?: boolean; wide?: boolean; cards?: boolean; cards_refused?: string | null; cards_sent?: Place[] | null; length_s?: number | null; seconds?: number | null; look?: string | null
+  video_url?: string | null; reply?: string | null; why?: { label: string; text: string }[]; which?: { what: string; url: string | null }[]; who?: true; clip_id?: string | null; changeable?: boolean; saving?: boolean; editable?: boolean; panel?: true; wide?: boolean; cards?: boolean; cards_refused?: string | null; cards_sent?: Place[] | null; length_s?: number | null; seconds?: number | null; look?: string | null
 }
 
 const START_EXAMPLES = [
@@ -319,7 +320,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
             <div className="pe-thread">
               {messages.map((m, i) => <Turn key={m.id} m={m} tapped={tapped} desk={{ song, upload: songUp, onChanged: loadChat, asksReel: refAsks && !m.reference_name && !m.brief?.ref_song }} folded={!!clips} first={i === 0} onStarted={() => { loadChat(); loadList() }} onAnswer={i === messages.length - 1 && !sending ? send : undefined}
                 shots={!working && m.id === lastDone?.id && m.cards ? <ShotCards key={m.id} chatId={chatId!} editId={m.id} refused={m.cards_refused} sent={m.cards_sent} onSent={() => { loadChat(); loadList() }} /> : !working && m.id === lastDone?.id && m.talk_cards ? talkCards(m) : undefined}
-                onEdit={!working && m.id === lastDone?.id && m.editable ? () => setEditing(m.id) : undefined} />)}
+                onEdit={!working && m.id === lastDone?.id && (m.editable || m.panel) ? () => setEditing(m.id) : undefined} />)}
               <NextUp chatId={chatId!} items={next} making={working || saving} canSend={working || !!lastDone} onChanged={() => { loadChat(); loadList() }}
                 onNew={t => { takeAlong({ text: [messages[0]?.prompt, ...(messages[0]?.plan_said ?? []), t].filter(Boolean).join('\n'), takes: messages[0]?.takes.map(x => x.id) ?? [] }); router.push('/pro-edit') }} />
               <div ref={endRef} />
@@ -440,7 +441,9 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
         </div>
       </main>
       {editing && chatId && (
-        <EditStudio chatId={chatId} editId={editing} onClose={() => setEditing(null)}
+        lastDone?.id === editing && lastDone.panel
+          ? <ReelStudio chatId={chatId} editId={editing} onClose={() => setEditing(null)} onApplied={() => { setEditing(null); loadChat(); loadList() }} />
+          : <EditStudio chatId={chatId} editId={editing} onClose={() => setEditing(null)}
           onApplied={() => { setEditing(null); loadChat(); loadList() }} />
       )}
     </div>

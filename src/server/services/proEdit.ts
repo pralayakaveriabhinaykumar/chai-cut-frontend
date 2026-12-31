@@ -30,6 +30,8 @@ export const proWideOn = () => proEditOn() && (process.env.PRO_WIDE ?? '').trim(
 /** REF_FOLLOW=on: a new edit with a reference reel is asked whether the reel's song is used. The worker's own REF_FOLLOW (with its REF_CLOSE and
  *  REEL_SONG) goes on before this one: without it the answer is not read */
 export const refFollowOn = () => proEditOn() && (process.env.REF_FOLLOW ?? '').trim().toLowerCase() === 'on'
+/** REEL_PANEL=on: “Edit video” opens for a reel cut to music too (services/proEditPanel.ts). The worker's own REEL_PANEL goes on before this one */
+export const reelPanelOn = () => proEditOn() && (process.env.REEL_PANEL ?? '').trim().toLowerCase() === 'on'
 /** A finished upload handed to the worker to read: the creator's own, once. False: not read ahead */
 export async function readAhead(userId: string, videoId: string): Promise<boolean> {
   if (!readAheadOn() || !/^[0-9a-f-]{36}$/i.test(videoId)) return false

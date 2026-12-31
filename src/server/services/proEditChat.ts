@@ -12,7 +12,7 @@ import { r2, R2_BUCKET } from '@/lib/r2'
 import { GetObjectCommand, HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
 import { randomUUID } from 'node:crypto'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
-import { clips60On, mostTakes, overTakes, proBriefOn, proEditOn, proVoiceoverOn, proWideOn, readAhead, readAheadOn, refFollowOn } from './proEdit'
+import { clips60On, mostTakes, overTakes, proBriefOn, proEditOn, proVoiceoverOn, proWideOn, readAhead, readAheadOn, reelPanelOn, refFollowOn } from './proEdit'
 import { checkedSong, songFor, songShown, talkSongOn, withoutMute, type SongShown } from './talkSong'
 import { messageOf, moreAnswers, planMoreOn, shownMore, type SavedMore, type ShownMore } from './planMore'
 import { lacksSong, planMusic, songPicksOn, USE, type PlanMusic } from './planMusic'
@@ -81,6 +81,8 @@ export interface ChatMessage {
   saving?: boolean
   /** The edit screen can open it (the worker saved what is in it: elements.json) */
   editable?: boolean
+  /** REEL_PANEL=on: a reel “Edit video” can open (proEditPanel.ts) */
+  panel?: true
   /** Its shots can be shown as a row of cards (the worker saved cards.json); and why the last row sent made no reel */
   cards?: boolean
   cards_refused?: string | null
@@ -438,6 +440,7 @@ export async function getChat(userId: string, chatId: string): Promise<{ id: str
       m.changeable = res.changeable !== false && !!res.final_key
       m.saving = stillSaving(r.result, r.created_at)
       m.editable = res.editable === true
+      if (reelPanelOn() && (res as { panel?: boolean }).panel) m.panel = true
       m.kind = kindOf(r.result)
       m.cards = (res as { cards?: boolean }).cards === true
       m.cards_refused = (res as { cards_refused?: string | null }).cards_refused ?? null
