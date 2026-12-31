@@ -3,6 +3,7 @@
 // What the worker saw in the clips, the edit it would make, and at most three questions. The edit starts with the button:
 // as proposed, or with what was tapped. The defaults are already in the proposal, so nothing has to be answered.
 import { useEffect, useState, type RefObject } from 'react'
+import { HighlightQuestion } from './HighlightQuestion'
 import { CannotList, PartsList, holdsNow, secondsOf } from './PlanMore'
 import type { ChatBrief } from '@/server/services/proEditChat'
 
@@ -10,13 +11,15 @@ export function BriefCard({ chatId, brief, round, tapped, onStarted }: { chatId:
   const [choices, setChoices] = useState<Record<string, number>>({})
   const [fixes, setFixes] = useState<Record<string, string>>({})
   const [names, setNames] = useState<Record<string, string>>({})
+  // (what to highlight: null until it is touched)
+  const [lit, setLit] = useState<string[] | null>(null)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // (PLAN_MORE=on: the parts still in it, in their order; null as they were)
   const more = brief?.more, now = more && holdsNow(more, choices), [kept, setKept] = useState<string[] | null>(null)
-  const touched = Object.keys(choices).length + Object.keys(fixes).length > 0 || !!(kept && now?.list)
+  const touched = Object.keys(choices).length + Object.keys(fixes).length > 0 || lit !== null || !!(kept && now?.list)
 
-  const body = { ...(round ? { round } : {}), choices, names, fixes: Object.entries(fixes).map(([shot, value]) => ({ shot, value, field: brief?.seen.find(s => s.shot === shot)?.doubt?.field })), ...(kept && now?.list ? { parts: kept } : {}) }
+  const body = { ...(round ? { round } : {}), choices, ...(lit ? { highlight: lit } : {}), names, fixes: Object.entries(fixes).map(([shot, value]) => ({ shot, value, field: brief?.seen.find(s => s.shot === shot)?.doubt?.field })), ...(kept && now?.list ? { parts: kept } : {}) }
   useEffect(() => { if (!tapped) return; tapped.current = body; return () => { tapped.current = null } })
   async function go() {
     setSending(true); setError(null)
@@ -72,7 +75,7 @@ export function BriefCard({ chatId, brief, round, tapped, onStarted }: { chatId:
         <dl className="br-plan">{brief.says.map(s => <div key={s.label}><dt>{s.label}</dt><dd>{kept && now?.list && s.label === 'Length' ? `About ${secondsOf(more!.parts, kept)} seconds` : s.text}</dd></div>)}</dl>
       </section>}
       {now?.list && <PartsList parts={more!.parts} out={more!.out} kept={kept ?? more!.parts.map(p => p.id)} onKept={setKept} disabled={sending} />}
-      {brief.questions.map(q => (
+      {brief.questions.map(q => q.id === 'highlight' ? <HighlightQuestion key={q.id} q={q} picked={lit ?? q.picked ?? []} onPicked={setLit} disabled={sending} /> : (
         <fieldset key={q.id} className="br-q" data-brief-question={q.id}>
           <legend>{q.ask}</legend>
           {q.why && <p>{q.why}</p>}
