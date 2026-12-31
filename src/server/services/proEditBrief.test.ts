@@ -57,6 +57,21 @@ test('the question about a voiceover is asked in the chat, and the answer goes b
   } finally { delete process.env.VOICEOVER; await sql`DROP TABLE pro_edit_briefs` }
 })
 
+test('the first time they are asked who someone is they are told it is remembered and where to clear it; not again, until it was cleared', opts, async () => {
+  await table()
+  try {
+    const { REMEMBERED } = await import('./people'), ask = async (b: unknown = BRIEF) => { const { id } = await on(() => chat.startChat(U, [V], '')); await ready(id); await sql`UPDATE pro_edit_briefs SET brief = ${sql.json(b as never)} WHERE edit_id = ${id}`; return { id, told: async () => (await on(() => chat.getChat(U, id))).messages[0].brief!.remembered } }
+    const none = await ask({ ...BRIEF, questions: BRIEF.questions.slice(1) }), first = await ask()
+    assert.deepEqual([await none.told(), await first.told(), await first.told()], [undefined, REMEMBERED, REMEMBERED], 'only where it asks, and still there when the page is opened again')
+    assert.equal(REMEMBERED, 'We remember the people in your videos so your next edit is faster. You can clear this any time in settings.')
+    await chat.answerBrief(U, first.id, { choices: { main: 0 } })
+    const second = await ask(); assert.equal(await second.told(), undefined, 'told once')
+    // (somebody is remembered, from a plan long cleared)
+    await sql`DELETE FROM pro_edit_briefs WHERE edit_id = ${first.id}`; await sql`CREATE TABLE footage_people (user_id uuid, name text)`; await sql`INSERT INTO footage_people VALUES (${U}, 'Priya')`
+    assert.equal(await second.told(), undefined)
+    await sql`DELETE FROM footage_people`; assert.equal(await second.told(), REMEMBERED, 'cleared: asked anew, told anew')
+  } finally { await sql`DROP TABLE IF EXISTS pro_edit_briefs, footage_people` }
+})
 test('switch off: the edit starts at once, its job as it always was', opts, async () => {
   const { id } = await chat.startChat(U, [V], 'calm', contact), [m] = (await chat.getChat(U, id)).messages
   assert.deepEqual(await jobs(id), [{ pro_edit_job_id: id, video_id: V, user_id: U, language: 'Telugu', about: 'Telugu, one speaker talking to camera: beach', style: 'calm', contact }])

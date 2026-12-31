@@ -250,12 +250,13 @@ export async function uploadsOnlyUsedBy(userId: string, clipIds: string[]): Prom
   `
 }
 
-/** Deletes the uploads found by uploadsOnlyUsedBy: their files, then their rows */
+/** Deletes the uploads found by uploadsOnlyUsedBy: their rows, and their files with them (fileDeletions.ts) */
 export async function deleteUploads(uploads: Array<{ id: string; storage_path: string | null }>) {
   if (!uploads.length) return
-  await deleteR2Keys(uploads.flatMap(u => u.storage_path
-    ? [u.storage_path, u.storage_path.replace(/\.[^.]+$/, '_audio.flac'), u.storage_path.replace(/\.[^.]+$/, '_reading.json'), proxyKeyFor(u.storage_path), posterKeyFor(u.storage_path)] : []))
-  await sql`DELETE FROM videos WHERE id = ANY(${uploads.map(u => u.id)}) AND role = 'asset' AND stock_ref IS NULL`
+  const { deleteWithFiles } = await import('./fileDeletions')
+  await deleteWithFiles(uploads.flatMap(u => u.storage_path
+    ? [u.storage_path, u.storage_path.replace(/\.[^.]+$/, '_audio.flac'), u.storage_path.replace(/\.[^.]+$/, '_reading.json'), proxyKeyFor(u.storage_path), posterKeyFor(u.storage_path)] : []),
+    tx => tx`DELETE FROM videos WHERE id = ANY(${uploads.map(u => u.id)}) AND role = 'asset' AND stock_ref IS NULL`)
 }
 
 export async function deleteVideos(userId: string, videoIds: string[]) {
@@ -295,10 +296,14 @@ export async function deleteVideos(userId: string, videoIds: string[]) {
   // The creator's own songs in the Pro edits made from them
   const { songKeysOfVideos } = await import('./talkSong')
   keysToDelete.push(...await songKeysOfVideos(userId, ids))
+  // What Pro edit kept of them: cut pieces, the plan's pictures, what its edits were made from
+  const { proEditKeys } = await import('./proEditFiles')
+  keysToDelete.push(...await proEditKeys(userId, ids))
 
-  await deleteR2Keys(keysToDelete)
-  // Clips, formats, captions, overlays… go with their video (foreign keys cascade)
-  await sql`DELETE FROM videos WHERE id = ANY(${ids}) AND user_id = ${userId}`
+  // The rows first, with their files written down: a video that could not be deleted keeps its files, and files that could not
+  // are tried again (fileDeletions.ts). Clips, formats, captions, overlays… go with their video (foreign keys cascade)
+  const { deleteWithFiles } = await import('./fileDeletions')
+  await deleteWithFiles(keysToDelete, tx => tx`DELETE FROM videos WHERE id = ANY(${ids}) AND user_id = ${userId}`)
   await deleteUploads(uploads)
   return { deleted: ids.length }
 }

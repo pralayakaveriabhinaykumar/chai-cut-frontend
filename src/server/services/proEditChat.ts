@@ -16,6 +16,7 @@ import { mostTakes, proBriefOn, proEditOn, proVoiceoverOn, readAhead, readAheadO
 import { checkedSong, songShown, talkSongOn, withoutMute, type SongShown } from './talkSong'
 import { messageOf, moreAnswers, planMoreOn, shownMore, type SavedMore, type ShownMore } from './planMore'
 import { titleOf } from '@/app/pro-edit/message'
+import { REMEMBERED } from './people'
 import { chatRootOf } from '@/modules/editor/proSimple'
 import { manualFromClip, type ClipState } from '@/modules/editor/proManual'
 import { rowOf, same, type Place, type Shot, type ShotRow } from '@/app/pro-edit/shotRow'
@@ -87,6 +88,8 @@ export interface ChatBrief {
   seen: { shot: string; line: string; url: string | null; doubt?: { field: string; is: string; near: string[]; options: string[] } }[]
   more_shots: number
   notes: string[]
+  /** The first time they are asked who someone is: what is remembered, and where to clear it (services/people.ts) */
+  remembered?: string
   questions: { id: string; ask: string; why: string; guess: number; choices: { say: string; does: string; person?: string; url: string | null; song_url: string | null }[] }[]
   /** PLAN_MORE=on: what cannot be done, and a talking head part by part (planMore.ts) */
   more?: ShownMore
@@ -291,6 +294,11 @@ export async function answerBrief(userId: string, chatId: string, input: unknown
   })
   return { id: chatId }
 }
+/** Nobody is remembered for them, and no other plan ever asked who someone is */
+async function firstAsked(userId: string, chatId: string): Promise<boolean> {
+  const [other] = await sql`SELECT 1 FROM pro_edit_briefs WHERE user_id = ${userId} AND edit_id <> ${chatId} AND status = 'answered' AND brief @> '{"questions": [{"id": "main"}]}' LIMIT 1`
+  return !other && !(await sql`SELECT 1 FROM footage_people WHERE user_id = ${userId} LIMIT 1`.catch(e => { if (e?.code === '42P01') return []; throw e })).length
+}
 async function shownBrief(b: SavedBrief, media: Record<string, string>): Promise<ChatBrief> {
   const url = (id?: string) => sign(id ? media[id] : null), more = await shownMore(b.more, url)
   return {
@@ -369,7 +377,7 @@ export async function getChat(userId: string, chatId: string): Promise<{ id: str
     if (brief && !r.parent_id) {
       // (a worker with its switch off makes the edit at once: its own steps take the place of this one)
       if (brief.status === 'reading') m.briefing = !!stage?.briefing
-      else if (brief.status !== 'answered') { m.status = 'asking'; m.brief = brief.brief ? await shownBrief(brief.brief as SavedBrief, (brief.media ?? {}) as Record<string, string>) : null }
+      else if (brief.status !== 'answered') { m.status = 'asking'; m.brief = brief.brief ? await shownBrief(brief.brief as SavedBrief, (brief.media ?? {}) as Record<string, string>) : null; if (m.brief?.questions.some(q => q.id === 'main') && await firstAsked(userId, chatId)) m.brief.remembered = REMEMBERED }
       else {
         // (the clock of the edit starts at the answer, not at the upload)
         m.created_at = brief.answered_at

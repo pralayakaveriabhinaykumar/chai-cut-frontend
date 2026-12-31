@@ -73,6 +73,7 @@ export function BriefCard({ chatId, brief, onStarted }: { chatId: string; brief:
         <fieldset key={q.id} className="br-q" data-brief-question={q.id}>
           <legend>{q.ask}</legend>
           {q.why && <p>{q.why}</p>}
+          {q.id === 'main' && brief.remembered && <p data-remembered>{brief.remembered}</p>}
           <div className="br-choices">
             {q.choices.map((c, i) => {
               const on = (choices[q.id] ?? q.guess) === i
