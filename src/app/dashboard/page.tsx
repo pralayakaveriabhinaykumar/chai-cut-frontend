@@ -28,7 +28,7 @@ import { AlertCard, FieldMessage } from '@/components/notices/Notices'
 import { AccountBanner } from '@/components/notices/AccountBanner'
 import { watchActivity } from '@/components/notices/store'
 import { friendlyError } from '@/lib/friendlyError'
-import { Clapperboard } from 'lucide-react'
+import { Clapperboard, LayoutTemplate } from 'lucide-react'
 import type { Currency } from '@/lib/currency'
 import { newUploadId, uploadIdHeaders } from '@/lib/uploadId'
 
@@ -126,6 +126,9 @@ export default function DashboardPage() {
   // Pro edit (the chat at /pro-edit) where it is switched on (PRO_EDIT=on: QA)
   const [proEdit, setProEdit] = useState(false)
   useEffect(() => { fetch('/api/pro-edit?check=1').then(r => setProEdit(r.ok)).catch(() => {}) }, [])
+  // Ready templates: a test page that is only on a local dev server (server/dev/readyTemplates.ts)
+  const [readyTemplates, setReadyTemplates] = useState(false)
+  useEffect(() => { if (process.env.NODE_ENV === 'development') fetch('/api/dev/ready-templates?check=1').then(r => setReadyTemplates(r.ok)).catch(() => {}) }, [])
   const upload = useVideoUpload((_id, paid) => { fetchVideos(); fetchPlan(); if (paid) applyCredits(paid); else refreshCredits(); watchActivity() })
   const uploading = upload.state.phase === 'uploading' || upload.state.phase === 'finishing'
   const [uploadError, setUploadError] = useState<string | null>(null)
@@ -362,6 +365,13 @@ export default function DashboardPage() {
             {/* (user, 2026-11-11: the count was said twice — the top bar's "1 / 30 videos" says it) */}
             <h1><span className="dash-title">Your videos</span></h1>
             <div className="dash-tools">
+              {/* Ready templates: another way to make a video, with the page's tools (owner, 2026-12-31). Phones, and the page with no videos yet, have it in the upload box */}
+              {readyTemplates && (
+                <a className="dash-rt-top" href="/ready-templates">
+                  <LayoutTemplate size={17} aria-hidden="true" />
+                  <span>Ready templates<small>Your video in a ready style</small></span>
+                </a>
+              )}
               <label className="dash-search">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                   <circle cx="11" cy="11" r="7" stroke="currentColor" strokeWidth="2" />
@@ -490,6 +500,9 @@ export default function DashboardPage() {
           </>)}
           {proEdit && upload.state.phase === 'idle' && !linkJob && (
             <a className="dash-upload-btn dash-upload-btn--plain" href="/pro-edit">✦ Pro edit</a>
+          )}
+          {readyTemplates && upload.state.phase === 'idle' && !linkJob && (
+            <a className={`dash-upload-btn dash-upload-btn--plain dash-rt-drop${isEmpty ? ' is-only' : ''}`} href="/ready-templates">Ready templates</a>
           )}
           {!atLimit && upload.state.phase === 'idle' && !linkJob && (
             <button className="dash-upload-btn" disabled={uploading} aria-haspopup="dialog" onClick={() => { setUploadError(null); if (noPlan) { toPlans(); return } setChooserOpen(true) }}>
