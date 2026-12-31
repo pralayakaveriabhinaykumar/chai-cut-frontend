@@ -883,7 +883,7 @@ function kitNumber(d, dur) {
   Object.assign(num.style, { lineHeight: NON_LATIN.test(n.pre + n.sign) ? '1.1' : '0.98', letterSpacing: '-0.02em', fontVariantNumeric: SET ? 'lining-nums tabular-nums' : 'tabular-nums', textTransform: 'none' }); num.classList.remove('indic')
   line.append(num); if (scale) { Object.assign(scale.style, { fontSize: '0.42em', lineHeight: '1.1' }); line.append(scale) }
   if (way === 'plain' || way === 'bar') { num.style.color = acc; if (scale) scale.style.color = acc }
-  const unit = n.unit ? say(n.unit, ink, true) : null, label = n.label ? say(n.label, ink, false) : null
+  const unit = n.unit ? say(n.unit, ink, true) : null, label = n.label ? say(n.label.replace(/(?<=\p{L})-(?=\p{L})/gu, '\u2060-\u2060'), ink, false) : null   // ("SHED-" / "KI" is no line)
   // (the words beside the numeral where its place is wide, under it where it is tall)
   const across = bw / bh > 2.1 && !!(unit || label) && way !== 'ring' && `${n.pre}${n.say(n.v)}${n.sign}`.length <= 7, ringRow = way === 'ring' && bw / bh > 1.5
   const box = el('div'), words = el('div'), lead = el('div')
@@ -937,13 +937,14 @@ function kitNumber(d, dur) {
     num.style.minWidth = `${Math.ceil(num.getBoundingClientRect().width / (parseFloat(box.style.zoom) || 1))}px`   // (nothing beside it moves while it counts)
     if (side === 'right' && !beside) num.style.textAlign = 'right'
   })
-  // how it counts: from a number as long as itself (1,000 from 300: it would stand still), never from a nought; a small one is counted off
-  const small = n.dec === 0 && n.v >= 2 && n.v <= 12, from = n.kind === 'year' ? n.v - 16 : n.v < 10 ? n.v * 0.4 : Math.max(n.v < 1.5 * 10 ** (String(Math.floor(n.v)).length - 1) ? 0 : 10 ** (String(Math.floor(n.v)).length - 1), n.v * 0.3)
+  // how it counts: from a number as long as itself (1,000 from 300: it would stand still), never from a nought; a small one is counted off.
+  // With words beside it, never by way of one: "1 MONTHS" stood there on its way to "2 MONTHS" (QA, 1 Jan 2027). A 2 stands at once, its bar fills
+  const least = n.unit || n.label || n.scale ? 2 : 1, small = n.dec === 0 && n.v >= 2 && n.v <= 12, from = Math.max(n.v < least ? n.v : n.v < 10 ? least : 0, n.kind === 'year' ? n.v - 16 : n.v < 10 ? n.v * 0.4 : Math.max(n.v < 1.5 * 10 ** (String(Math.floor(n.v)).length - 1) ? 0 : 10 ** (String(Math.floor(n.v)).length - 1), n.v * 0.3))
   const at = Math.max(0, Math.min(Number(d.at_ms) || 0, dur - 1500)), run = small ? Math.min(900, 170 * n.v) : 950, start = at + 60, end = start + run
   let last = settled
   const write = s => { if (num.textContent !== last) return; if (s !== last) { num.textContent = s; if (way === 'fill') plate.textContent = s } last = s }   // (words changed by hand stay)
   return t => {
-    const p = clamp((t - start) / run), e = 1 - Math.pow(1 - p, 3), now = p >= 1 || n.v <= 1 ? n.v : small ? Math.min(n.v, 1 + Math.floor(p * n.v)) : from + (n.v - from) * e
+    const p = clamp((t - start) / run), e = 1 - Math.pow(1 - p, 3), now = p >= 1 || n.v <= 1 ? n.v : small ? Math.min(n.v, least + Math.floor(p * (n.v - least + 1))) : from + (n.v - from) * e
     write(p >= 1 ? settled : `${n.pre}${n.say(n.dec ? now : Math.round(now))}${n.sign}`)
     // (it lands from a little larger, and gives once as the count ends)
     const q = expoOut(prog(t, at - (page ? 200 : 0), 420)), hit = prog(t, end - 30, 260), kick = Math.sin(hit * Math.PI) * 0.035 * (hit < 1 ? 1 : 0)
