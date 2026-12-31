@@ -98,14 +98,14 @@ export interface ChatBrief {
   notes: string[]
   /** The first time they are asked who someone is: what is remembered, and where to clear it (services/people.ts) */
   remembered?: string
-  questions: { id: string; ask: string; why: string; guess: number; choices: { say: string; does: string; person?: string; url: string | null; song_url: string | null }[] }[]
+  questions: { id: string; ask: string; why: string; guess: number; choices: { say: string; does: string; person?: string; /** A shot to look at; its picture is url */ shot?: { shape: number }; url: string | null; song_url: string | null }[] }[]
   /** PLAN_MORE=on: what cannot be done, and a talking head part by part (planMore.ts) */
   more?: ShownMore
 }
 interface SavedBrief extends Omit<ChatBrief, 'seen' | 'questions' | 'more'> {
   more?: SavedMore
   seen: Omit<ChatBrief['seen'][number], 'url'>[]
-  questions: (Omit<ChatBrief['questions'][number], 'choices'> & { choices: { say: string; does: string; person?: string; song?: string }[] })[]
+  questions: (Omit<ChatBrief['questions'][number], 'choices'> & { choices: { say: string; does: string; person?: string; song?: string; shot?: { id: string; shape: number } }[] })[]
 }
 export interface BriefAnswers { choices: Record<string, number>; fixes: { shot: string; field: string; value: string }[]; names: Record<string, string>; more?: true; parts?: string[] }
 
@@ -323,7 +323,7 @@ async function shownBrief(b: SavedBrief, media: Record<string, string>): Promise
     understood: b.understood, says: b.says, more_shots: b.more_shots, notes: b.notes,
     seen: await Promise.all(b.seen.map(async ({ shot, line, doubt }) => ({ shot, line, doubt, url: await url(shot) }))),
     questions: await Promise.all(b.questions.map(async q => ({ id: q.id, ask: q.ask, why: q.why, guess: q.guess,
-      choices: await Promise.all(q.choices.map(async c => ({ say: c.say, does: c.does, person: c.person, url: await url(c.person), song_url: await url(c.song) }))) }))),
+      choices: await Promise.all(q.choices.map(async c => ({ say: c.say, does: c.does, person: c.person, ...(c.shot ? { shot: { shape: c.shot.shape } } : {}), url: await url(c.person ?? c.shot?.id), song_url: await url(c.song) }))) }))),
     ...(more ? { more } : {}),
   }
 }
