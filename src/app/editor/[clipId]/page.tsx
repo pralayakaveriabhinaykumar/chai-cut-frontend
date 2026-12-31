@@ -14,6 +14,7 @@ import { listBrandKits } from '@/server/services/brandKits'
 import { toolGuides } from '@/server/services/toolGuides'
 import { freeExports } from '@/server/services/export'
 import { burstOn, getHooks, hooksOn } from '@/server/services/hooks'
+import { colourGradeOn, videoEnhanceOn } from '@/server/services/look'
 import { cleanBrandOn } from '@/lib/shared/brandOn'
 import { brandCaptionWords } from '@/lib/brandWords'
 import { transcriptWindow } from '@/modules/editor/transcriptWindow'
@@ -302,6 +303,7 @@ export default async function EditorPage({
     initialBrand: cleanBrandOn((clip as { brand?: unknown }).brand),
     initialTransitions: transitions ?? [],
     initialOverlays: overlays ?? [],
+    lookTools: { enhance: videoEnhanceOn(), colour: colourGradeOn() },
   }
 
   const [initialCredits, initialBrandKits, toolGuideLoops, exportIncluded, initialHooks] = await headStart

@@ -7,6 +7,7 @@ import { useCaptionStore } from '@/modules/captions/store'
 import { useBrandStore } from './brandState'
 import { useGroupStore } from './groups'
 import { useSubEditStore } from './subedit'
+import { useLookStore } from '@/modules/look/store'
 import { describeEdits } from './editTracking'
 import { track } from '@/lib/analytics'
 
@@ -36,6 +37,8 @@ interface Snapshot {
   groups: ReturnType<typeof useGroupStore.getState>['groups']
   /** Sub-edit's choices (subedit.ts): undone with the parts they planned */
   subedit: ReturnType<typeof useSubEditStore.getState>['options']
+  /** The clip's enhancement and colour (modules/look/store.ts) */
+  look: ReturnType<typeof useLookStore.getState>['look']
 }
 
 const LIMIT = 100
@@ -57,6 +60,7 @@ function take(): Snapshot {
     brand: useBrandStore.getState().on,
     groups: useGroupStore.getState().groups,
     subedit: useSubEditStore.getState().options,
+    look: useLookStore.getState().look,
   }
 }
 
@@ -73,6 +77,7 @@ function restore(s: Snapshot) {
   useBrandStore.setState({ on: s.brand })
   useGroupStore.setState({ groups: s.groups })
   useSubEditStore.setState({ options: s.subedit })
+  useLookStore.setState({ look: s.look })
 }
 
 export const useHistory = create<{ canUndo: boolean; canRedo: boolean }>(() => ({ canUndo: false, canRedo: false }))
@@ -169,7 +174,7 @@ export function addToCaptionStyleQuietly(patch: Partial<Snapshot['captionStyle']
 export function startHistory(): () => void {
   past = []; future = []; inBurst = false; committed = take()
   sync()
-  const unsubs = [useEditorStore.subscribe(onChange), useMediaStore.subscribe(onChange), useCaptionStore.subscribe(onChange), useBrandStore.subscribe(onChange), useGroupStore.subscribe(onChange), useSubEditStore.subscribe(onChange)]
+  const unsubs = [useEditorStore.subscribe(onChange), useMediaStore.subscribe(onChange), useCaptionStore.subscribe(onChange), useBrandStore.subscribe(onChange), useGroupStore.subscribe(onChange), useSubEditStore.subscribe(onChange), useLookStore.subscribe(onChange)]
   const down = () => { pointerDown = true }
   const up = () => { pointerDown = false }
   window.addEventListener('pointerdown', down, true)

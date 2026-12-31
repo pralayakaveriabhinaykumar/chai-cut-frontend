@@ -1,5 +1,6 @@
 'use client'
 
+import { openLook } from '@/modules/look/store'
 import { EffectsPanel } from '@/components/editor/EffectsPanel'
 import { GraphicPanel } from '@/components/editor/GraphicPanel'
 import { lookInUse, timedGraphic } from '@/lib/shared/graphicLibrary'
@@ -55,6 +56,8 @@ interface SegmentRow extends Omit<Segment, never> {
 }
 
 interface Props {
+  /** Enhance video and Colour: shown as saved (this older phone editor has no tools for them; phones open the full editor) */
+  lookTools?: { enhance: boolean; colour: boolean }
   clip: Clip
   videoUrl: string
   words: TranscriptWord[]
@@ -95,7 +98,7 @@ const SEG_COLORS = ['#22c55e', '#3b82f6', '#a855f7', '#f59e0b', '#ef4444', '#06b
 
 export function EditorShellMobile({
   clip, videoUrl, words: initialWords, initialSegments,
-  initialCaptionStyles, initialTextOverlays, initialAudioTracks, initialTransitions, initialOverlays, addedPlay = false,
+  initialCaptionStyles, initialTextOverlays, initialAudioTracks, initialTransitions, initialOverlays, addedPlay = false, lookTools,
 }: Props) {
   // The picture inside the video's black bars (none: the whole frame): the views the editor makes keep inside it
   setFramePicture(pictureOrWhole((clip as { picture_box?: Parameters<typeof pictureOrWhole>[0] }).picture_box))
@@ -249,6 +252,7 @@ export function EditorShellMobile({
     const savedStyle = initialCaptionStyles[0]
     const hasCaptions = savedStyle ? savedStyle.enabled !== false : initialWords.length > 0
     hydrateCaptions(initialWords, savedStyle ?? { color: '#FFE700' }, savedStyle ? hasCaptions : false)
+    openLook(clip as unknown as Parameters<typeof openLook>[0], lookTools ?? { enhance: false, colour: false })
     hydrateMedia({
       overlays: initialOverlays,
       textOverlays: initialTextOverlays,

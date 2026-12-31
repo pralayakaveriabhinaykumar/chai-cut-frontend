@@ -15,6 +15,7 @@ export interface EditParts {
   audioTracks: unknown
   transitions: unknown
   filters: unknown
+  look?: unknown
   captionStyle: object
   captionParts: unknown
   brand: unknown
@@ -60,6 +61,7 @@ export function describeEdits(a: EditParts, b: EditParts, mainVideoId: string | 
   if (a.audioTracks !== b.audioTracks) out.push({ area: 'music', change: countChange(a.audioTracks, b.audioTracks) })
   if (a.transitions !== b.transitions) out.push({ area: 'transitions', change: countChange(a.transitions, b.transitions) })
   if (a.filters !== b.filters) out.push({ area: 'filters', change: 'change' })
+  if (a.look !== b.look) out.push({ area: 'look', change: 'change' })
   if (a.captionStyle !== b.captionStyle) out.push({ area: 'captions', change: 'change', detail: changedKeys(a.captionStyle, b.captionStyle) })
   if (a.captionParts !== b.captionParts) out.push({ area: 'captions', change: countChange(a.captionParts, b.captionParts), detail: 'parts' })
   if (a.brand !== b.brand) out.push({ area: 'brand_kit', change: b.brand ? 'on' : 'off' })
