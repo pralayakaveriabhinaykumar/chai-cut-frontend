@@ -2,6 +2,7 @@
 
 import { Spinner } from '@/components/ui/spinner'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   enhanceSteps, enhanceWith, FINE_KEYS, goTo, gradeTable, lookAt, lookOf, LOOKS, measureColours, NO_FINE, NO_LOOK, suggestLooks, whatWasDone,
   type Fine, type Grade, type Tone,
@@ -226,7 +227,8 @@ export function ColourPanel({ clipId, range, part, videoUrl, videoRef }: LookPan
 
   return (
     <div className="flex flex-col gap-4 p-4 min-h-0">
-      {dialog}
+      {/* (on the page: inside a long panel it would open out of sight) */}
+      {dialog && createPortal(dialog, document.body)}
       {part && <Where whole={whole} onPick={setWhole} />}
       <section aria-label="Suggested for this clip" className="flex flex-col gap-2.5 p-3 rounded-xl" style={box}>
         <h3 className={HEAD} style={{ color: 'var(--ed-text)' }}>Suggested for this clip</h3>
