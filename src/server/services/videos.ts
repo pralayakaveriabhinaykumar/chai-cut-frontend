@@ -292,6 +292,10 @@ export async function deleteVideos(userId: string, videoIds: string[]) {
   const { thumbnailKeys } = await import('./thumbnails')
   keysToDelete.push(...await thumbnailKeys(clipIds))
 
+  // The creator's own songs in the Pro edits made from them
+  const { songKeysOfVideos } = await import('./talkSong')
+  keysToDelete.push(...await songKeysOfVideos(userId, ids))
+
   await deleteR2Keys(keysToDelete)
   // Clips, formats, captions, overlays… go with their video (foreign keys cascade)
   await sql`DELETE FROM videos WHERE id = ANY(${ids}) AND user_id = ${userId}`

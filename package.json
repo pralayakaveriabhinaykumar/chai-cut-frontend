@@ -27,6 +27,7 @@
     "test:editor-words": "npx tsx --test src/modules/editor/transcriptWindow.test.ts",
     "test:notices": "npx tsx --test src/lib/notices.test.ts src/server/services/notices.test.ts",
     "test:pro-brief": "npx tsx --test src/server/services/proEditBrief.test.ts",
+    "test:song": "npx tsx --test src/modules/upload/songUpload.test.ts src/server/services/talkSong.test.ts",
     "test:voiceover": "npx tsx --test src/server/services/voiceoverUpload.test.ts",
     "test:gemini": "npx tsx --test src/lib/aiPrices.test.mts src/lib/geminiPriority.test.mts src/lib/geminiVertexModel.test.mts src/lib/geminiWif.test.mts src/lib/geminiUsage.test.ts src/lib/geminiKey.test.ts",
     "predev": "node scripts/build-subedit-reader.mjs"

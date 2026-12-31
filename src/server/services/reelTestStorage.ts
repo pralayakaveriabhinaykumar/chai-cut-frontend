@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net'
 
 // A tiny stand-in for R2 on 127.0.0.1, for tests only (never imported by the website): files are kept in memory.
 // It answers just what ingest.ts and account.ts send: HEAD a file, PUT a file, list a folder (ListObjectsV2),
-// delete many (DeleteObjects). Both path style (/bucket/key) and host style are read. Anything else answers 501
+// delete one or many (DeleteObjects). Both path style (/bucket/key) and host style are read. Anything else answers 501
 // and is written to `unknown`, so a test can see a call it did not expect.
 
 export interface FakeR2 {
@@ -57,6 +57,7 @@ export async function startFakeR2(bucket = 'test-bucket'): Promise<FakeR2> {
       xml(`<DeleteResult>${keys.map(k => `<Deleted><Key>${xmlEscape(k)}</Key></Deleted>`).join('')}</DeleteResult>`)
       return
     }
+    if (req.method === 'DELETE' && path) { files.delete(path); res.writeHead(204).end(); return }
     unknown.push(`${req.method} ${req.url}`)
     res.writeHead(501).end()
   }

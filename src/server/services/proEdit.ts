@@ -18,6 +18,9 @@ export const proBriefOn = () => proEditOn() && (process.env.PRO_BRIEF ?? '').tri
 export const proVoiceoverOn = () => proBriefOn() && (process.env.VOICEOVER ?? '').trim().toLowerCase() === 'on'
 /** READ_AHEAD=on (here and on the worker): the clips of a chat being written are read as they come in, before it is sent */
 export const readAheadOn = () => proBriefOn() && (process.env.READ_AHEAD ?? '').trim().toLowerCase() === 'on'
+/** TALK_SONG=on: "Add your song" in the chat, for an edit of someone talking to the camera (talkSong.ts). The worker's own switch
+ *  (TALK_FEATURES has song) goes on before this one */
+export const talkSongOn = () => proEditOn() && (process.env.TALK_SONG ?? '').trim().toLowerCase() === 'on'
 /** A finished upload handed to the worker to read: the creator's own, once. False: not read ahead */
 export async function readAhead(userId: string, videoId: string): Promise<boolean> {
   if (!readAheadOn() || !/^[0-9a-f-]{36}$/i.test(videoId)) return false
@@ -101,7 +104,7 @@ export async function startProEdit(userId: string, videoId: string, prompt?: str
   const [t] = await sql`SELECT language FROM transcripts WHERE video_id = ${videoId} ORDER BY created_at DESC LIMIT 1`
   const code = String(t?.language ?? 'en').toLowerCase().split(/[-_]/)[0]
   const language = LANGUAGES[code] ?? 'English'
-  const style = (prompt ?? '').replace(/\s+/g, ' ').trim().slice(0, PROMPT_MAX)
+  const style = (await import('./planMore')).messageOf(prompt, s => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, PROMPT_MAX))
   const about = `${language}, one speaker talking to camera${extra.length ? ` (${extra.length + 1} takes)` : ''}${video.title ? `: ${video.title}` : ''}`
 
   await (await import('./spendLimits')).checkBeforePaidJob(userId, 'pro_edit')   // (spec 015: SPEND_LIMITS / SPEND_GUARD; off = nothing)

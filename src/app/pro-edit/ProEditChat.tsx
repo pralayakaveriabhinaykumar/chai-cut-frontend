@@ -13,16 +13,22 @@ import { EditStudio } from './EditStudio'
 import { ProgressCard } from './ProgressCard'
 import { BriefCard } from './BriefCard'
 import { ShotCards } from './ShotCards'
+import { SongPicker, useSong } from './SongPicker'
 import type { Place } from './shotRow'
 import type { ChatBrief, ChatMessage } from '@/server/services/proEditChat'
 import './pro-edit.css'
+import { ClashChoice, TalkCards } from './TalkCards'
+import './talk-cards.css'
+import './plan-more.css'
+import { MOST, NEAR, count, lengthOf, phoneIn, tooLong } from './message'
 
 type Chat = { id: string; title: string; created_at: string; status: string; edits: number }
 type Video = { id: string; title: string | null; duration_ms: number | null; created_at: string; status: string; words_ready: boolean; thumb_url: string | null }
 type Message = {
+  talk_cards?: ChatMessage['talk_cards']; clash?: ChatMessage['clash'];
   id: string; parent_id: string | null; prompt: string | null; takes: { id: string; title: string | null }[]
   kind?: ChatMessage['kind']; status: 'queued' | 'running' | 'done' | 'failed' | 'asking'; briefing?: boolean; brief?: ChatBrief | null; answered?: string[]; progress: number; stage: string | null; error: string | null; created_at: string
-  reference_name?: string | null; history?: { text: string; at: string }[]; stage_at?: string | null; source_s?: number
+  song?: ChatMessage['song']; reference_name?: string | null; history?: { text: string; at: string }[]; stage_at?: string | null; source_s?: number
   video_url?: string | null; reply?: string | null; why?: { label: string; text: string }[]; which?: { what: string; url: string | null }[]; clip_id?: string | null; changeable?: boolean; saving?: boolean; editable?: boolean; cards?: boolean; cards_refused?: string | null; cards_sent?: Place[] | null; length_s?: number | null; seconds?: number | null; look?: string | null
 }
 
@@ -73,6 +79,11 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
   // (the server's VOICEOVER on: a sound file may come with the clips, and tens of them)
   const [voiceover, setVoiceover] = useState<{ most: number } | null>(null)
   const aheadRef = useRef(false)
+  // (the server's TALK_SONG on: they may add their own song)
+  // (null: not known yet, and nothing pasted meanwhile is cut)
+  const [long, setLong] = useState<boolean | null>(null)
+  const [songOn, setSongOn] = useState(false)
+  const { song, upload: songUp } = useSong(chatId)
   const [sideOpen, setSideOpen] = useState(false)
   const [contactOpen, setContactOpen] = useState(false)
   const [contact, setContact] = useState<Contact>({ phone: '', handle: '', website: '' })
@@ -105,7 +116,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
 
   const loadList = useCallback(async () => {
     const r = await fetch('/api/pro-edit').then(x => (x.ok ? x.json() : null)).catch(() => null)
-    if (r) { setChats(r.chats); setVideos(r.videos); setVoiceover(r.voiceover ?? null); aheadRef.current = !!r.ahead }
+    if (r) { setChats(r.chats); setVideos(r.videos); setVoiceover(r.voiceover ?? null); aheadRef.current = !!r.ahead; setSongOn(!!r.song); setLong(!!r.long); if (!r.long) setText(t => t.slice(0, 800)) }
   }, [])
   const loadChat = useCallback(async () => {
     if (!chatId) return
@@ -124,6 +135,14 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
     const t = setInterval(() => { loadChat(); tick(n => n + 1) }, 4000)
     return () => clearInterval(t)
   }, [working, saving, loadChat])
+  // (the lines of a talking head edit come a minute after its video: looked for, for five minutes at the most)
+  const soon = !working && [...(messages ?? [])].reverse().find(m => m.status === 'done')?.talk_cards === 'soon'
+  useEffect(() => {
+    if (!soon) return
+    let n = 0
+    const t = setInterval(() => { if (++n > 75) clearInterval(t); else loadChat() }, 4000)
+    return () => clearInterval(t)
+  }, [soon, loadChat])
   // (a brief is read from its top)
   useEffect(() => { if (messages?.[messages.length - 1]?.status !== 'asking') endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }) }, [messages?.length, messages?.[messages.length - 1]?.status])
 
@@ -158,31 +177,43 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
   const lastDone = [...(messages ?? [])].reverse().find(m => m.status === 'done')
   const asking = !!messages?.some(m => m.status === 'asking')
   const canChange = !isNew && !working && !!lastDone && lastDone.changeable !== false
+  // (a new edit may turn out to be of any kind; a finished one says what it is, and only a talking head has room for their song)
+  const songHere = songOn && (isNew || (canChange && !lastDone?.kind)), songBusy = songHere && song?.phase === 'uploading', songReady = songHere && song?.phase === 'ready'
 
   async function send(prompt = text) {
     setError(null); setHandNote(null)
     if (isNew && !attached.length) { setError('Add a video first: upload one, or pick from your videos.'); return }
     const over = isNew && voiceover ? tooMany(attached.length, voiceover.most) : null
     if (over) { setError(over); return }
-    if (!isNew && !prompt.trim()) return
-    setSending(true)
+    if (!isNew && !prompt.trim() && !songReady) return
+    const lengthy = long ? tooLong(prompt) : null
+    if (lengthy) { setError(lengthy); return }
+    if (songHere && song && !songReady) { setError(songBusy ? 'Your song is still uploading. Wait a moment, then send.' : 'Your song was not added. Try it again, or remove it.'); return }
+    setSending(true); songUp.sending(true)
+    const withSong = songReady ? { song: { key: song!.key, name: song!.name } } : {}
     try {
       const res = await fetch(isNew ? '/api/pro-edit' : `/api/pro-edit/${chatId}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(isNew ? { takes: attached, prompt, ...(hasContact ? { contact } : {}), ...(ref?.key ? { reference: { key: ref.key, name: ref.name } } : {}) } : { prompt }),
+        body: JSON.stringify(isNew ? { takes: attached, prompt, ...(hasContact ? { contact } : {}), ...(ref?.key ? { reference: { key: ref.key, name: ref.name } } : {}), ...withSong } : { prompt, ...withSong }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) { setError(data.error ?? 'Could not send. Try again.'); return }
       // (a tapped answer leaves what they were typing)
       setText(t => t === prompt ? '' : t)
+      songUp.sent()
       if (isNew) { router.push(`/pro-edit/${data.id}`); return }
       setHandNote(handEditsNote(data))
       await loadChat(); loadList()
-    } finally { setSending(false) }
+    } finally { setSending(false); songUp.sending(false) }
   }
 
+  const talkCards = (m: Message) => {
+    const sent = (r: object) => { setHandNote(handEditsNote({ kept: false, notKept: [], older: false, ...r })); loadChat(); loadList() }
+    if (m.talk_cards === 'soon') return <p className="pe-meta" role="status">In a minute you can change the lines of this video here.</p>
+    return m.clash?.length ? <ClashChoice key={m.id} chatId={chatId!} editId={m.id} items={m.clash} onSent={sent} /> : <TalkCards key={m.id} chatId={chatId!} editId={m.id} onSent={sent} />
+  }
   const hasContact = !!(contact.phone.trim() || contact.handle.trim() || contact.website.trim())
-  const found = useMemo(() => (isNew ? contactInPrompt(text) : {}), [isNew, text])
+  const found = useMemo(() => (isNew ? { ...contactInPrompt(text), ...(long ? { phone: phoneIn(text) } : {}) } : {}), [isNew, text, long])
   const shown: Partial<Contact> = {
     ...found, ...(contact.phone.trim() ? { phone: contact.phone.trim() } : {}), ...(contact.handle.trim() ? { handle: `@${contact.handle.trim().replace(/^@+/, '')}` } : {}),
     ...(contact.website.trim() ? { website: contact.website.trim() } : {}),
@@ -214,7 +245,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
           <span className="pe-head-title">✦ {chatTitle}</span>
         </header>
 
-        <div className="pe-scroll">
+        <div className={long ? 'pe-scroll pm-reach' : 'pe-scroll'}>
           {isNew ? (
             <div className="pe-hello">
               <h1>What should I make?</h1>
@@ -225,7 +256,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
           ) : (
             <div className="pe-thread">
               {messages.map((m, i) => <Turn key={m.id} m={m} first={i === 0} onStarted={() => { loadChat(); loadList() }} onAnswer={i === messages.length - 1 && !sending ? send : undefined}
-                shots={!working && m.id === lastDone?.id && m.cards ? <ShotCards key={m.id} chatId={chatId!} editId={m.id} refused={m.cards_refused} sent={m.cards_sent} onSent={() => { loadChat(); loadList() }} /> : undefined}
+                shots={!working && m.id === lastDone?.id && m.cards ? <ShotCards key={m.id} chatId={chatId!} editId={m.id} refused={m.cards_refused} sent={m.cards_sent} onSent={() => { loadChat(); loadList() }} /> : !working && m.id === lastDone?.id && m.talk_cards ? talkCards(m) : undefined}
                 onEdit={!working && m.id === lastDone?.id && m.editable ? () => setEditing(m.id) : undefined} />)}
               <div ref={endRef} />
             </div>
@@ -301,14 +332,16 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
                 </div>
               )}
               <textarea
-                className="pe-input" rows={1} value={text} maxLength={800}
+                className="pe-input" rows={1} value={text} maxLength={long === false ? 800 : undefined}
                 placeholder={isNew ? 'Describe the edit you want (optional)…' : working ? 'Working on it…' : asking ? 'Answer above, or go with the plan' : canChange ? 'Ask for a change…' : saving ? 'Saving your edit: ask for a change in a minute…' : lastDone?.cards && !isNew ? 'Change its cards above, or start a new edit' : 'Start a new edit to make another'}
                 disabled={!isNew && !canChange}
                 onChange={e => { setText(e.target.value); e.target.style.height = 'auto'; e.target.style.height = `${Math.min(200, e.target.scrollHeight)}px` }}
-                onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!sending && !uploading && !refBusy) send() } }}
+                onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!sending && !uploading && !refBusy && !songBusy) send() } }}
               />
-              <button type="button" className="pe-send" disabled={sending || uploading || refBusy || (isNew ? !attached.length : !canChange || !text.trim())} onClick={() => send()} aria-label="Send">↑</button>
+              <button type="button" className="pe-send" disabled={sending || uploading || refBusy || songBusy || (isNew ? !attached.length : !canChange || (!text.trim() && !songReady))} onClick={() => send()} aria-label="Send">↑</button>
             </div>
+            {long && lengthOf(text) >= NEAR && <p className={`pm-count${lengthOf(text) > MOST ? ' pm-count--over' : ''}`} role="status">{count(lengthOf(text))} of {count(MOST)} characters{lengthOf(text) > MOST ? `: make it ${count(lengthOf(text) - MOST)} shorter` : ''}</p>}
+            {songHere && <SongPicker song={song} upload={songUp} locked={sending} talking={!isNew} />}
             {isNew && (
               <div className="pe-contact">
                 <button type="button" className={`pe-contact-toggle${contactOpen ? ' pe-contact-toggle--on' : ''}`} onClick={() => setContactOpen(o => !o)}>
@@ -334,7 +367,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
               </div>
             )}
           </div>
-          <p className="pe-foot">{isNew ? 'Several videos are edited into one, in this order.' : asking ? 'Your edit starts when you press the button above.' : lastDone?.cards ? canChange ? 'Ask for a change here, or change its shots above.' : 'You can change its cards above, or start a new edit.' : 'Ask for a change here, or press Edit video to change anything yourself.'}</p>
+          <p className="pe-foot">{isNew ? 'Several videos are edited into one, in this order.' : asking ? 'Your edit starts when you press the button above.' : lastDone?.cards ? canChange ? 'Ask for a change here, or change its shots above.' : 'You can change its cards above, or start a new edit.' : lastDone?.talk_cards === true ? 'Ask for a change here, or change its lines above.' : 'Ask for a change here, or press Edit video to change anything yourself.'}</p>
         </div>
       </main>
       {editing && chatId && (
@@ -355,7 +388,8 @@ function Turn({ m, first, onStarted, onAnswer, onEdit, shots }: { m: Message; /*
             <div className="pe-bubble-takes">{m.takes.map((t, k) => <span key={t.id} className="pe-chip pe-chip--small"><span className="pe-chip-n">{k + 1}</span>{t.title ?? 'Video'}</span>)}</div>
           )}
           {m.reference_name && <div className="pe-bubble-ref"><span className="pe-chip-ref">✦ Style</span>{m.reference_name}</div>}
-          <div>{m.prompt || (first ? <i>No prompt: watch it and decide.</i> : '')}</div>
+          {m.song?.sent && <div className="pe-bubble-ref"><span className="pe-chip-ref">Song</span>{m.song.sent}</div>}
+          <div className={m.prompt?.includes('\n') ? 'pm-lines' : undefined}>{m.prompt || (first ? <i>No prompt: watch it and decide.</i> : '')}</div>
         </div>
       </div>
       <div className="pe-ai">
@@ -373,7 +407,7 @@ function Turn({ m, first, onStarted, onAnswer, onEdit, shots }: { m: Message; /*
             <ProgressCard status={m.status as 'queued' | 'running'} stage={m.stage} history={m.history ?? []} createdAt={m.created_at} sourceS={m.source_s ?? 60}
               flow={first ? 'new' : m.prompt?.startsWith('Edited by hand') ? 'manual' : 'change'} reference={m.reference_name} />
           )}
-          {m.status === 'failed' && <div className="pe-failed">{m.error}</div>}
+          {m.status === 'failed' && <div className="pe-failed">{m.error}{m.song?.sent ? ' To use your song, add it again when you try again.' : ''}</div>}
           {m.status === 'done' && (
             <>
               {m.reply && <p className={m.kind ? 'pe-reply pe-reply--reel' : 'pe-reply'}>{m.reply}</p>}
@@ -384,6 +418,8 @@ function Turn({ m, first, onStarted, onAnswer, onEdit, shots }: { m: Message; /*
                   {[...m.which.map((_, i) => String(i + 1)), m.which.length === 2 ? 'Both' : 'All', 'Neither'].map(a => <button key={a} type="button" className="pe-btn pe-btn--edit pe-answer" onClick={() => onAnswer(a)}>{a}</button>)}
                 </div>
               )}
+              {m.song?.problem && <p className="pe-song-said pe-song-said--bad" data-song-problem>{m.song.problem}</p>}
+              {m.song?.playing && <p className="pe-song-said" data-song><span className="pe-chip-ref">Song</span>{m.song.playing}</p>}
               {m.video_url && <video className="pe-video" src={m.video_url} controls playsInline preload="metadata" />}
               <div className="pe-actions">
                 {m.video_url && <a className="pe-btn pe-btn--main" href={m.video_url} download>Download</a>}
