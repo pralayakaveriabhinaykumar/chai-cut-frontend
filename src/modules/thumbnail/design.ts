@@ -177,7 +177,8 @@ function drawWords(p: Pen, P: Painted, prows: Painted['rows'], z: Painted['zone'
   const c = p.c, rows = prows.flatMap((row, kk) => {
     const k = offset + kk, id: TitleField = titleField(at, k), ch = p.changeOf(id), typed = (p.o.texts[id] ?? '').trim(), words = colorsOf(row, typed)
     let n = 0
-    return ([...typed].length > 26 ? wrapRow(typed) : typed ? [typed] : []).map(line => {
+    // (a line of a graphic cover was fitted to its place as one line by the maker: only a longer one typed over it is broken)
+    return ([...typed].length > (P.lines ? Math.max(26, [...row.words.map(w => w.t).join(' ')].length) : 26) ? wrapRow(typed) : typed ? [typed] : []).map(line => {
       const fam = listFont(ch?.font)?.name ?? (ch?.font ? undefined : !P.plain ? listFont(row.font)?.name : rowFont(row.font, row.words.map(w => w.t).join(' '), line)), face = (listFont(ch?.font) ? 'heavy' : ch?.font as Face | undefined) ?? 'heavy'
       const list = line.split(/\s+/).map(() => words[n++]).filter(Boolean).map(w => ({ ...w, sign: SIGNS[w.t], t: ch?.caps === 'upper' ? w.t.toUpperCase() : ch?.caps === 'lower' ? w.t.toLowerCase() : w.t }))
       const t = list.map(w => w.t).join(' '), only = list.filter(w => !w.sign).map(w => w.t).join(' ')

@@ -2,11 +2,13 @@
 // (fonts.google.com/metadata/fonts, 2026-12-10): each in its heaviest weight, with the scripts it has. All OFL / Apache.
 // English: a choice of ~70 for thumbnails; every Indian script: all of Google's fonts for it.
 export type FontKind = 'display' | 'sans' | 'serif' | 'hand'
-/** `family`: Google's name for it, where ours is that family in its narrow width */
-export interface FontInfo { name: string; weight: number; kind: FontKind; scripts: string[]; family?: string }
+/** `family`: Google's name for it, where ours is that family in its narrow width, or (`italic`) in its italics */
+export interface FontInfo { name: string; weight: number; kind: FontKind; scripts: string[]; family?: string; italic?: true }
 export const FONT_LIST: FontInfo[] = [
   { name: "Noto Serif Telugu", weight: 900, kind: 'serif', scripts: ["te", "en"] },
   { name: "Noto Serif Malayalam", weight: 900, kind: 'serif', scripts: ["ml", "en"] },
+  { name: "Instrument Serif", weight: 400, kind: 'serif', scripts: ["en"] },
+  { name: "Instrument Serif Italic", family: "Instrument Serif", italic: true, weight: 400, kind: 'serif', scripts: ["en"] },
   { name: "Archivo Heavy", family: "Archivo", weight: 900, kind: 'sans', scripts: ["en"] },
   { name: "Anek Telugu Narrow", family: "Anek Telugu", weight: 800, kind: 'sans', scripts: ["te", "en"] },
   { name: "Anek Devanagari Narrow", family: "Anek Devanagari", weight: 800, kind: 'sans', scripts: ["hi", "en"] },

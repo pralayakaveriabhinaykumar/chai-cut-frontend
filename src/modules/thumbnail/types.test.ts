@@ -137,4 +137,13 @@ test('a graphic cover: the words behind the person are drawn before them, the ot
   assert.deepEqual(did.filter(x => !x.startsWith('rect #0')), ['PICTURE', 'turn -3', 'కార్తికేయ', 'PERSON', 'turn 4', 'rect #111111', 'rect #e0261c', 'turn 4', 'తెలియదు'])
   assert.match(fontOf('తెలియదు', 'heavy', 80, 'Anek Telugu Narrow'), /^800 condensed 80px "Anek Telugu", /)
   assert.match(fontOf('BODY', 'heavy', 80, 'Archivo Heavy'), /^900 condensed 80px "Archivo", /)
+  assert.match(fontOf('rare', 'heavy', 80, 'Instrument Serif Italic'), /^italic 400 80px "Instrument Serif", /)
+  // (a line fitted by the maker stays one line however many letters it has; a longer one typed over it is broken)
+  const long = 'ప్యూరిఫికేషన్ లేకుండా ఆ వాటర్', wide = { ...d, paint: { ...paint, rows: [row(long)], blocks: [] } } as unknown as Design, heights = (t0r0: string) => {
+    const ys = new Set<number>(), cc = new Proxy(c, { get: (t, k) => k === 'fillText' ? (_: string, __: number, y: number) => { ys.add(Math.round(y)) } : (t as never)[k] })
+    const p = new Pen(cc as never, 1, { texts: { ...textsOf({ ...plan, designs: [wide] }, null, null), t0r0 }, stickers: new Map() } as never)
+    drawDesign(p, { d: wide, people: [], bg: null, frame: 'PICTURE' as never, front: null } as never, 0); p.finish()
+    return ys.size
+  }
+  assert.equal(heights(long), 1); assert.ok(heights(`${long} ${long}`) > 1)
 })

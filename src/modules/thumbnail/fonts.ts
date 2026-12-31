@@ -18,7 +18,7 @@ const SETS: Record<string, { re: RegExp; sample: string; fonts: Record<Face, [fa
 export const scriptOf = (text: string) => Object.keys(SETS).find(k => SETS[k].re.test(text)) ?? 'en'
 
 /** A font's weight and width, as a canvas and a browser are told them */
-const cut = (f: { weight: number; family?: string }) => `${f.weight}${f.family ? ' condensed' : ''}`
+const cut = (f: { weight: number; family?: string; italic?: true }) => `${f.italic ? 'italic ' : ''}${f.weight}${f.family && !f.italic ? ' condensed' : ''}`
 const INFO = new Map(FONT_LIST.map(f => [f.name, f]))
 /** A font of the list (not one of the four faces) */
 export const listFont = (v: string | undefined) => (v ? INFO.get(v) : undefined)
@@ -33,7 +33,7 @@ export function fontOf(text: string, face: Face, px: number, family?: string): s
   return `${weight} ${px}px "${own}", "${SETS.en.fonts[face][0]}", "Anek Latin", sans-serif`
 }
 const cssOf = (names: string[], display: string) =>
-  `https://fonts.googleapis.com/css2?${names.map(n => { const { weight: w, family } = INFO.get(n)!; if (family) return `family=${family.replace(/ /g, '+')}:wdth,wght@75,${w}`; return `family=${n.replace(/ /g, '+')}${w === 400 ? '' : `:wght@${w}`}` }).join('&')}&display=${display}`
+  `https://fonts.googleapis.com/css2?${names.map(n => { const { weight: w, family, italic } = INFO.get(n)!; if (italic) return `family=${family!.replace(/ /g, '+')}:ital@1`; if (family) return `family=${family.replace(/ /g, '+')}:wdth,wght@75,${w}`; return `family=${n.replace(/ /g, '+')}${w === 400 ? '' : `:wght@${w}`}` }).join('&')}&display=${display}`
 function sheet(href: string): Promise<void> {
   if (document.querySelector(`link[href="${CSS.escape(href)}"]`)) return Promise.resolve()
   return new Promise<void>(done => {
