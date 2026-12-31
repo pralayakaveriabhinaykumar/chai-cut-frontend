@@ -13,7 +13,8 @@ import { useUploadQueue } from '@/modules/upload/useUploadQueue'
 import { SentTakes, TakesList } from './TakesList'
 import { EditStudio } from './EditStudio'
 import { ProgressCard } from './ProgressCard'
-import { BriefCard, WhoAsked } from './BriefCard'
+import { BriefCard } from './BriefCard'
+import { WhoAsked } from './WhoQuestion'
 import { ShotCards } from './ShotCards'
 import { SongPicker, useSong } from './SongPicker'
 import { songWaits, type SongDesk } from './MusicPart'
@@ -31,6 +32,7 @@ import './chat-more.css'
 import './music-part.css'
 import './highlight.css'
 import './same-shot.css'
+import './who.css'
 import { MOST, NEAR, count, lengthOf, phoneIn, tooLong } from './message'
 
 type Chat = { id: string; title: string; created_at: string; status: string; edits: number }
@@ -295,7 +297,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
           <span className="pe-head-title">✦ {chatTitle}</span>
         </header>
 
-        <div className={long ? 'pe-scroll pm-reach' : 'pe-scroll'}>
+        <div className="pe-scroll pm-reach">
           {isNew ? (
             <div className="pe-hello">
               <h1>What should I make?</h1>
