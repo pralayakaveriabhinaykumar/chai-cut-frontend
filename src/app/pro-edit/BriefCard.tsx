@@ -2,11 +2,12 @@
 
 // What the worker saw in the clips, the edit it would make, and at most three questions. The edit starts with the button:
 // as proposed, or with what was tapped. The defaults are already in the proposal, so nothing has to be answered.
-import { useEffect, useState, type RefObject } from 'react'
+import { useEffect, useState, type ReactElement, type RefObject } from 'react'
 import { CannotList, PartsList, holdsNow, secondsOf } from './PlanMore'
+import { MusicPart, songWaits, type SongDesk } from './MusicPart'
 import type { ChatBrief } from '@/server/services/proEditChat'
 
-export function BriefCard({ chatId, brief, round, tapped, onStarted }: { chatId: string; brief: ChatBrief | null; /** Which plan it is, when it was made again */ round?: number; /** What is tapped, for a message typed under the card ("ok" starts the edit with it) */ tapped?: RefObject<object | null>; onStarted: () => void }) {
+export function BriefCard({ chatId, brief, round, tapped, desk, onStarted }: { /** Their song, for the Music part (SONG_PICKS) */ desk?: SongDesk; chatId: string; brief: ChatBrief | null; /** Which plan it is, when it was made again */ round?: number; /** What is tapped, for a message typed under the card ("ok" starts the edit with it) */ tapped?: RefObject<object | null>; onStarted: () => void }) {
   const [choices, setChoices] = useState<Record<string, number>>({})
   const [fixes, setFixes] = useState<Record<string, string>>({})
   const [names, setNames] = useState<Record<string, string>>({})
@@ -16,9 +17,15 @@ export function BriefCard({ chatId, brief, round, tapped, onStarted }: { chatId:
   const more = brief?.more, now = more && holdsNow(more, choices), [kept, setKept] = useState<string[] | null>(null)
   const touched = Object.keys(choices).length + Object.keys(fixes).length > 0 || !!(kept && now?.list)
 
-  const body = { ...(round ? { round } : {}), choices, names, fixes: Object.entries(fixes).map(([shot, value]) => ({ shot, value, field: brief?.seen.find(s => s.shot === shot)?.doubt?.field })), ...(kept && now?.list ? { parts: kept } : {}) }
+  // (their own song is in: none of ours is chosen, whatever was tapped before)
+  const music = desk && brief?.music, picked = music?.song ? Object.fromEntries(Object.entries(choices).filter(([q]) => q !== 'song')) : choices
+  const body = { ...(round ? { round } : {}), choices: picked, names, fixes: Object.entries(fixes).map(([shot, value]) => ({ shot, value, field: brief?.seen.find(s => s.shot === shot)?.doubt?.field })), ...(kept && now?.list ? { parts: kept } : {}) }
   useEffect(() => { if (!tapped) return; tapped.current = body; return () => { tapped.current = null } })
+  // (what was said of their song is over once it is in, or off)
+  useEffect(() => { setError(null) }, [desk?.song?.phase])
   async function go() {
+    const wait = music ? songWaits(desk.song) : null
+    if (wait) { setError(wait); return }
     setSending(true); setError(null)
     const res = await fetch(`/api/pro-edit/${chatId}/brief`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null)
     if (res?.ok) { onStarted(); return }
@@ -33,6 +40,13 @@ export function BriefCard({ chatId, brief, round, tapped, onStarted }: { chatId:
     </div>
   )
   if (!brief) return <><p className="pe-reply">I couldn’t look through your clips first. I can still make the edit from what you typed.</p>{button('Make the edit')}</>
+
+  // (the question about the library's songs stands in the Music part, the last thing before the button)
+  const withMusic = (qs: ReactElement[]) => {
+    if (!music) return qs
+    const ours = brief.questions.find(q => q.id === 'song'), tap = choices.song
+    return <>{qs.filter(q => q.key !== 'song')}<MusicPart chatId={chatId} round={round} music={music} desk={desk} disabled={sending} library={qs.find(q => q.key === 'song')} chosen={tap !== undefined && tap !== ours?.guess ? ours?.choices[tap]?.say : undefined} /></>
+  }
 
   return (
     <div className="br">
@@ -69,10 +83,10 @@ export function BriefCard({ chatId, brief, round, tapped, onStarted }: { chatId:
       )}
       {brief.says.length > 0 && <section aria-label="The edit I’d make">
         <h2>The edit I’d make</h2>
-        <dl className="br-plan">{brief.says.map(s => <div key={s.label}><dt>{s.label}</dt><dd>{kept && now?.list && s.label === 'Length' ? `About ${secondsOf(more!.parts, kept)} seconds` : s.text}</dd></div>)}</dl>
+        <dl className="br-plan">{brief.says.filter(s => !music || s.label !== 'Music').map(s => <div key={s.label}><dt>{s.label}</dt><dd>{kept && now?.list && s.label === 'Length' ? `About ${secondsOf(more!.parts, kept)} seconds` : s.text}</dd></div>)}</dl>
       </section>}
       {now?.list && <PartsList parts={more!.parts} out={more!.out} kept={kept ?? more!.parts.map(p => p.id)} onKept={setKept} disabled={sending} />}
-      {brief.questions.map(q => (
+      {withMusic(brief.questions.map(q => (
         <fieldset key={q.id} className="br-q" data-brief-question={q.id}>
           <legend>{q.ask}</legend>
           {q.why && <p>{q.why}</p>}
@@ -97,7 +111,7 @@ export function BriefCard({ chatId, brief, round, tapped, onStarted }: { chatId:
             })}
           </div>
         </fieldset>
-      ))}
+      )))}
       {button(touched || !brief.says.length ? 'Make the edit' : 'Go with your plan')}
     </div>
   )

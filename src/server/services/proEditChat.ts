@@ -15,6 +15,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { clips60On, mostTakes, overTakes, proBriefOn, proEditOn, proVoiceoverOn, proWideOn, readAhead, readAheadOn } from './proEdit'
 import { checkedSong, songFor, songShown, talkSongOn, withoutMute, type SongShown } from './talkSong'
 import { messageOf, moreAnswers, planMoreOn, shownMore, type SavedMore, type ShownMore } from './planMore'
+import { lacksSong, planMusic, songPicksOn, type PlanMusic } from './planMusic'
 import { titleOf } from '@/app/pro-edit/message'
 import { REMEMBERED } from './people'
 import type { NextUp } from './proEditMore'
@@ -101,8 +102,10 @@ export interface ChatBrief {
   questions: { id: string; ask: string; why: string; guess: number; choices: { say: string; does: string; person?: string; url: string | null; song_url: string | null }[] }[]
   /** PLAN_MORE=on: what cannot be done, and a talking head part by part (planMore.ts) */
   more?: ShownMore
+  /** SONG_PICKS=on: the Music part (planMusic.ts) */
+  music?: PlanMusic
 }
-interface SavedBrief extends Omit<ChatBrief, 'seen' | 'questions' | 'more'> {
+interface SavedBrief extends Omit<ChatBrief, 'seen' | 'questions' | 'more' | 'music'> {
   more?: SavedMore
   seen: Omit<ChatBrief['seen'][number], 'url'>[]
   questions: (Omit<ChatBrief['questions'][number], 'choices'> & { choices: { say: string; does: string; person?: string; song?: string }[] })[]
@@ -317,14 +320,15 @@ async function firstAsked(userId: string, chatId: string): Promise<boolean> {
   const [other] = await sql`SELECT 1 FROM pro_edit_briefs WHERE user_id = ${userId} AND edit_id <> ${chatId} AND status = 'answered' AND brief @> '{"questions": [{"id": "main"}]}' LIMIT 1`
   return !other && !(await sql`SELECT 1 FROM footage_people WHERE user_id = ${userId} LIMIT 1`.catch(e => { if (e?.code === '42P01') return []; throw e })).length
 }
-async function shownBrief(b: SavedBrief, media: Record<string, string>): Promise<ChatBrief> {
-  const url = (id?: string) => sign(id ? media[id] : null), more = await shownMore(b.more, url)
+async function shownBrief(b: SavedBrief, media: Record<string, string>, start?: { song_key?: string; song_name?: string }): Promise<ChatBrief> {
+  const url = (id?: string) => sign(id ? media[id] : null), more = await shownMore(b.more, url), music = planMusic(b as Parameters<typeof planMusic>[0], start)
+  if (more && music?.song) more.cannot = more.cannot.filter(c => !lacksSong(c))
   return {
     understood: b.understood, says: b.says, more_shots: b.more_shots, notes: b.notes,
     seen: await Promise.all(b.seen.map(async ({ shot, line, doubt }) => ({ shot, line, doubt, url: await url(shot) }))),
     questions: await Promise.all(b.questions.map(async q => ({ id: q.id, ask: q.ask, why: q.why, guess: q.guess,
       choices: await Promise.all(q.choices.map(async c => ({ say: c.say, does: c.does, person: c.person, url: await url(c.person), song_url: await url(c.song) }))) }))),
-    ...(more ? { more } : {}),
+    ...(more ? { more } : {}), ...(music ? { music } : {}),
   }
 }
 
@@ -383,7 +387,7 @@ export async function getChat(userId: string, chatId: string): Promise<{ id: str
   const lengthMs = new Map(vids.map(v => [v.id as string, Number(v.duration_ms ?? 0)]))
   // (a chat that was being asked when the switch went off is still answered: the brief's rows say so, not the switch)
   const stage = rows[0].stage_json as { waiting?: boolean; briefing?: boolean } | null
-  const [brief] = proBriefOn() || stage?.waiting || stage?.briefing ? await sql`SELECT status, brief, media, answers, answered_at FROM pro_edit_briefs WHERE edit_id = ${chatId}`.catch(e => { if (e?.code === '42P01') return []; throw e }) : []
+  const [brief] = proBriefOn() || stage?.waiting || stage?.briefing ? await sql`SELECT status, brief, media, answers, answered_at, start FROM pro_edit_briefs WHERE edit_id = ${chatId}`.catch(e => { if (e?.code === '42P01') return []; throw e }) : []
   const messages = await Promise.all(rows.map(async (r): Promise<ChatMessage> => {
     const ids = (Array.isArray(r.video_ids) && r.video_ids.length ? r.video_ids : [r.video_id]) as string[]
     const res = (r.result ?? {}) as { final_key?: string; reply?: string; clip_id?: string; changeable?: boolean; editable?: boolean; length_s?: number; seconds?: number; look?: { name?: string } }
@@ -398,7 +402,7 @@ export async function getChat(userId: string, chatId: string): Promise<{ id: str
     if (brief && !r.parent_id) {
       // (a worker with its switch off makes the edit at once: its own steps take the place of this one)
       if (brief.status === 'reading') m.briefing = !!stage?.briefing
-      else if (brief.status !== 'answered') { m.status = 'asking'; m.brief = brief.brief ? await shownBrief(brief.brief as SavedBrief, (brief.media ?? {}) as Record<string, string>) : null; if (m.brief?.questions.some(q => q.id === 'main') && await firstAsked(userId, chatId)) m.brief.remembered = REMEMBERED }
+      else if (brief.status !== 'answered') { m.status = 'asking'; m.brief = brief.brief ? await shownBrief(brief.brief as SavedBrief, (brief.media ?? {}) as Record<string, string>, brief.start) : null; if (m.brief?.questions.some(q => q.id === 'main') && await firstAsked(userId, chatId)) m.brief.remembered = REMEMBERED }
       else {
         // (the clock of the edit starts at the answer, not at the upload)
         m.created_at = brief.answered_at
@@ -431,7 +435,9 @@ export async function getChat(userId: string, chatId: string): Promise<{ id: str
       m.look = res.look?.name ?? null
       if ((res as { shape?: string }).shape === 'wide') m.wide = true
     }
-    const song = talkSongOn() ? songShown(r.song_name ?? null, r.result, kindOf(r.result), r.status === 'done') : undefined
+    // (put in or taken out on the plan card: the edit that waits has it, its first job does not)
+    const sent = m.status === 'asking' && songPicksOn() ? brief.start?.song_name : r.song_name
+    const song = talkSongOn() ? songShown(sent ?? null, r.result, kindOf(r.result), r.status === 'done') : undefined
     if (song) m.song = song
     return m
   }))

@@ -16,6 +16,7 @@ import { ProgressCard } from './ProgressCard'
 import { BriefCard } from './BriefCard'
 import { ShotCards } from './ShotCards'
 import { SongPicker, useSong } from './SongPicker'
+import { songWaits, type SongDesk } from './MusicPart'
 import type { Place } from './shotRow'
 import type { ChatBrief, ChatMessage } from '@/server/services/proEditChat'
 import './pro-edit.css'
@@ -27,6 +28,7 @@ import { ShapeChoice } from './ShapeChoice'
 import { NextUp, takeAlong, takenAlong } from './NextUp'
 import type { NextUp as Next } from '@/server/services/proEditMore'
 import './chat-more.css'
+import './music-part.css'
 import { MOST, NEAR, count, lengthOf, phoneIn, tooLong } from './message'
 
 type Chat = { id: string; title: string; created_at: string; status: string; edits: number }
@@ -213,7 +215,9 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
   // (the plan is on the screen or being made: what they write goes into it. A video is being made: it is done next)
   const planning = more && !!messages?.some(m => m.status === 'asking' || m.briefing), after = more && !planning && (working || saving), open = isNew || canChange || planning || after
   // (a new edit may turn out to be of any kind; a finished one says what it is, and a talking head has room for their song, a reel with REEL_SONG on)
-  const songHere = songOn && (isNew || planning || (canChange && (!lastDone?.kind || (reelSong && lastDone.kind !== 'vlog')))), songBusy = songHere && song?.phase === 'uploading', songReady = songHere && song?.phase === 'ready'
+  // (the plan on the screen has a Music part: the song is added there, and not here as well)
+  const onCard = !!messages?.some(m => m.brief?.music)
+  const songHere = songOn && !onCard && (isNew || planning || (canChange && (!lastDone?.kind || (reelSong && lastDone.kind !== 'vlog')))), songBusy = songHere && song?.phase === 'uploading', songReady = songHere && song?.phase === 'ready'
 
   async function send(prompt = text) {
     setError(null); setHandNote(null)
@@ -226,6 +230,8 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
     const lengthy = long ? tooLong(prompt) : null
     if (lengthy) { setError(lengthy); return }
     if (songHere && song && !songReady) { setError(songBusy ? 'Your song is still uploading. Wait a moment, then send.' : 'Your song was not added. Try it again, or remove it.'); return }
+    const wait = onCard ? songWaits(song) : null
+    if (wait) { setError(wait); return }
     setSending(true); songUp.sending(true)
     const withSong = songReady ? { song: { key: song!.key, name: song!.name } } : {}
     try {
@@ -292,7 +298,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
             <div className="pe-hello"><p>Loading…</p></div>
           ) : (
             <div className="pe-thread">
-              {messages.map((m, i) => <Turn key={m.id} m={m} tapped={tapped} folded={!!clips} first={i === 0} onStarted={() => { loadChat(); loadList() }} onAnswer={i === messages.length - 1 && !sending ? send : undefined}
+              {messages.map((m, i) => <Turn key={m.id} m={m} tapped={tapped} desk={{ song, upload: songUp, onChanged: loadChat }} folded={!!clips} first={i === 0} onStarted={() => { loadChat(); loadList() }} onAnswer={i === messages.length - 1 && !sending ? send : undefined}
                 shots={!working && m.id === lastDone?.id && m.cards ? <ShotCards key={m.id} chatId={chatId!} editId={m.id} refused={m.cards_refused} sent={m.cards_sent} onSent={() => { loadChat(); loadList() }} /> : !working && m.id === lastDone?.id && m.talk_cards ? talkCards(m) : undefined}
                 onEdit={!working && m.id === lastDone?.id && m.editable ? () => setEditing(m.id) : undefined} />)}
               <NextUp chatId={chatId!} items={next} making={working || saving} canSend={working || !!lastDone} onChanged={() => { loadChat(); loadList() }}
@@ -419,7 +425,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
   )
 }
 
-function Turn({ m, tapped, folded, first, onStarted, onAnswer, onEdit, shots }: { m: Message; /** Many clips are shown a few at first */ folded?: boolean; /** The row of its shots, on the reel that can be changed */ shots?: React.ReactNode; tapped?: React.RefObject<object | null>; first: boolean; onStarted: () => void; /** The last message only: sends the tapped answer as it is */ onAnswer?: (answer: string) => void; onEdit?: () => void }) {
+function Turn({ m, tapped, desk, folded, first, onStarted, onAnswer, onEdit, shots }: { m: Message; /** Many clips are shown a few at first */ folded?: boolean; /** The row of its shots, on the reel that can be changed */ shots?: React.ReactNode; tapped?: React.RefObject<object | null>; desk?: SongDesk; first: boolean; onStarted: () => void; /** The last message only: sends the tapped answer as it is */ onAnswer?: (answer: string) => void; onEdit?: () => void }) {
   const working = m.status === 'queued' || m.status === 'running'
   return (
     <>
@@ -437,7 +443,7 @@ function Turn({ m, tapped, folded, first, onStarted, onAnswer, onEdit, shots }: 
       <div className="pe-ai">
         <div className="pe-avatar">✦</div>
         <div className="pe-ai-body">
-          {m.status === 'asking' && <BriefCard key={m.round ?? 0} chatId={m.id} brief={m.brief ?? null} round={m.round} tapped={tapped} onStarted={onStarted} />}
+          {m.status === 'asking' && <BriefCard key={m.round ?? 0} chatId={m.id} brief={m.brief ?? null} round={m.round} tapped={tapped} desk={desk} onStarted={onStarted} />}
           {working && m.briefing && (
             <div className="pe-progress" role="status">
               <div className="pe-progress-line"><span className="pe-dot" />{m.replanning ? 'Making a new plan' : 'Watching your clips'}</div>
