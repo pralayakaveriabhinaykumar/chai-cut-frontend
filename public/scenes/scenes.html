@@ -437,7 +437,7 @@ T.diagram = (d, dur) => {
   // (two of them and short words only: with more, or longer, the page is full already)
   const g = look.kit && !wide && nN <= 2 && d.nodes.every(n => String(n.text || '').length <= 20 && String(n.sub || '').length <= 26) ? clamp((H / U - 200) / 560, 1, 1.4) : 1
   r.style.gap = px(40 * g)
-  const h = el('div', 'head', d.title || ''); h.style.fontSize = px(84); h.style.maxWidth = px(980)
+  const h = el('div', 'head', d.title || ''); h.style.fontSize = px(84); h.style.maxWidth = px(980); h.dataset.least = '2'
   const row = el('div'); Object.assign(row.style, { display: 'flex', flexDirection: wide ? 'row' : 'column', alignItems: 'center', gap: px(wide ? 14 : 12) })
   const nodes = (d.nodes || []).slice(0, 4)
   const parts = []
@@ -452,11 +452,13 @@ T.diagram = (d, dur) => {
     const ic = iconEl(n._icon, (wide ? Math.min(64, boxW / 4) : 72 * g) * U); if (ic) { ic.style.margin = `0 auto ${px(10)}`; ic.style.display = 'block'; c.append(ic) }
     const a = el('div', 'head', n.text || ''); a.style.fontSize = px(wide ? Math.max(46, Math.min(60, boxW / 5)) : 66 * g)
     // (the sub-line at least 48 px as drawn: at 36–42 it came out ~30 px once the diagram shrank into a split, 21 Dec 2026)
-    const b = el('div', 'body', n.sub || ''); Object.assign(b.style, { fontSize: px(wide ? Math.max(48, Math.min(52, boxW / 7)) : g > 1 ? 56 * g : 52), color: 'var(--mute)', marginTop: px(8) })
+    const b = el('div', 'body', n.sub || ''); Object.assign(b.style, { fontSize: px(wide ? Math.max(48, Math.min(52, boxW / 7)) : g > 1 ? 56 * g : 52), color: 'var(--mute)', marginTop: px(8) }); b.dataset.least = '1'
     c.append(a, b); row.append(c); parts.push(['node', c, n.at_ms])
   })
   r.append(h, row)
+  const own_ = parts.filter(p => p[0] === 'node'), make = d.fit && stays() && !d._edits && own_.every(p => p[2] != null) ? growRow(row, own_.map(p => p[1]), own_.map(p => p[2]), 1.15) : () => {}
   return t => {
+    make(t)
     slideIn(h, t, 0, 400, 0)
     let k = 0
     parts.forEach(([kind, e, at]) => {
@@ -472,7 +474,7 @@ T.versus = (d, dur) => {
   const r = root(); r.style.gap = px(34)
   const h = el('div', 'head', d.title || ''); h.style.fontSize = px(68 * big()); h.style.maxWidth = px(980)
   const row = el('div'); Object.assign(row.style, { display: 'flex', alignItems: 'stretch', gap: px(24), width: px(990) })
-  const fill = !!d.fit && !d._edits && !scene.wide, longest = Math.max(...[d.left, d.right].flatMap(x => String((x || {}).label || '').split(/\s+/)).map(_len)), tall = fill && (H > W * 1.15 || longest > 10 && H / U > 420), roomH = H / U - 48 - (d.title ? 130 : 0)   // (a talk with an edit map: as large as its card)
+  const grown = !!d.fit && !d._edits, fill = grown && !scene.wide, longest = Math.max(...[d.left, d.right].flatMap(x => String((x || {}).label || '').split(/\s+/)).map(_len)), tall = fill && (H > W * 1.15 || longest > 10 && H / U > 420), roomH = H / U - 48 - (d.title ? 130 : 0)   // (a talk with an edit map: as large as its card)
   const under = tall || !!scene.wide && W < 1150   // (a wide edit, beside the speaker: one under the other, or the words are too small)
   if (under) Object.assign(row.style, { flexDirection: 'column', gap: px(76), width: px(700) })
   if (fill) Object.assign(row.style, { width: px(W / U - 48), gap: px(tall ? 44 : 28), minHeight: px(roomH * (tall ? 0.8 : 0.86)) })
@@ -486,7 +488,7 @@ T.versus = (d, dur) => {
     if (look.kit && !under) { col.style[i ? 'paddingLeft' : 'paddingRight'] = px(64); lab.style.fontSize = px(46 * big()) }
     if (fill) Object.assign(col.style, { justifyContent: 'center', minWidth: 0 })
     col.append(lab)
-    const items = (sd.items || []).slice(0, 4).map(x => { const e = el('div', 'body', typeof x === 'string' ? x : x.text); Object.assign(e.style, { fontSize: px((under ? 46 : 34) * big()), color: 'var(--mute)', textAlign: 'center' }); col.append(e); return e })
+    const items = (sd.items || []).slice(0, 4).map(x => { const e = el('div', 'body', typeof x === 'string' ? x : x.text); Object.assign(e.style, { fontSize: px(Math.max(d.fit ? 50 : 0, (under ? 46 : 34) * big())), color: 'var(--mute)', textAlign: 'center' }); col.append(e); return e })
     return [col, sd.at_ms ?? (i ? dur * 0.4 : 150), items]
   })
   // (VS only between two that are set against each other; two that are joined: a plus. lib/talkWays.ts rightlyLinked)
@@ -501,11 +503,14 @@ T.versus = (d, dur) => {
     labs.forEach((l, i) => { l.style.overflowWrap = 'normal'; if (!tall) sides[i][0].style[i ? 'paddingLeft' : 'paddingRight'] = px(62) })
     for (let f = tall ? 150 : 128; f >= 30; f -= 4) { labs.forEach(l => { l.style.fontSize = px(f) }); if (labs.every(l => l.scrollWidth <= l.parentElement.clientWidth - parseFloat(getComputedStyle(l.parentElement).paddingLeft) - parseFloat(getComputedStyle(l.parentElement).paddingRight) + 1) && row.getBoundingClientRect().height <= room) break }
   })
+  // (the sign comes with the second of the two: "VS" and then nothing is a card with a hole)
+  const both = Math.max(sides[0][1], sides[1][1]), make = grown ? growRow(row, sides.map(s => s[0]), sides.map(s => s[1])) : () => {}
   return t => {
+    make(t)
     slideIn(h, t, 0, 400, 0)
-    slideIn(sides[0][0], t, sides[0][1], 520, -120); slideIn(sides[1][0], t, sides[1][1], 520, 120)
+    slideIn(sides[0][0], t, sides[0][1], 520, grown ? -40 : -120); slideIn(sides[1][0], t, sides[1][1], 520, grown ? 40 : 120)
     sides.forEach(([, at, items]) => items.forEach((e, j) => pop(e, t, at + 200 + j * 160, 400, 20)))
-    pop(vs, t, Math.min(sides[0][1], sides[1][1]) + 250, 500, 0)
+    pop(vs, t, grown ? both + 60 : Math.min(sides[0][1], sides[1][1]) + 250, 500, 0)
   }
 }
 
@@ -801,6 +806,7 @@ function kitTrend(d, dur) {
   const l = el('div', 'head', d.label || ''); Object.assign(l.style, { textAlign: 'left', lineHeight: l.classList.contains('indic') ? '1.35' : '1.08' }); kitFit(l, 62, 48, 546, 108)
   const sign = el('div'); Object.assign(sign.style, { width: px(76), height: px(76), borderRadius: '50%', background: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 'none' })
   const ar = iconEl({ svg: down ? '<path d="M7 7l10 10M17 8v9H8"/>' : '<path d="M7 17L17 7M8 7h9v9"/>' }, 46 * U); ar.setAttribute('stroke', 'var(--onAccent)'); ar.setAttribute('stroke-width', '2.6'); sign.append(ar); top.append(l, sign)
+  if (!d.label) { Object.assign(top.style, { position: 'relative', height: '0' }); Object.assign(sign.style, { position: 'absolute', top: '0', [down ? 'right' : 'left']: '0', zIndex: 1 }) }   // (no name on it: the sign in the free corner over the line)
   const NS = 'http://www.w3.org/2000/svg', mk = (n, a) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); return e }
   const s = mk('svg', { viewBox: '0 0 648 200' }); Object.assign(s.style, { width: '100%', display: 'block', overflow: 'visible', marginTop: px(10) })
   const y = v => down ? 196 - v : v, line = `M8 ${y(168)}C120 ${y(164)} 170 ${y(128)} 262 ${y(124)}S404 ${y(112)} 470 ${y(70)}S570 ${y(34)} 616 ${y(30)}`
@@ -922,6 +928,30 @@ function rowRoom(r, head, rows, ats) {
     const k = `${all.map(e => e.style.zoom).join()} ${r.clientHeight}`; if (k !== key) { steps = read(); key = k }
     const [n, f] = roomAt(ats, t), a = steps[Math.max(0, n - 2)], z = steps[n - 1]
     all.forEach((e, i) => { e.style.translate = `0 ${a.y[i] + (z.y[i] - a.y[i]) * f}px`; e.style.scale = String(a.s + (z.s - a.s) * f) })
+  }
+}
+// (a pair, a chain of boxes: those said so far in the middle of the card, the others make their room as they come. Half of the box stood empty
+// under "Good Product VS" until the other side was said, QA, 31 Dec 2026) row: what holds them; cells: the boxes in it
+function growRow(row, cells, ats, most = 1.2) {
+  if (cells.length < 2 || !cells.every(Boolean) || !ats.slice(1).some((a, i) => a - ats[i] >= 300) || ats.some((a, i) => i && a < ats[i - 1])) return () => {}
+  let key = null, steps = []
+  const read = () => {
+    const kept = [row, ...cells].map(e => [e, e.style.transform]); kept.forEach(([e]) => { e.style.transform = '' }); row.style.translate = row.style.scale = ''
+    const R = row.getBoundingClientRect(), b = cells.map(c => c.getBoundingClientRect()), M = root().getBoundingClientRect()
+    row.style.translate = '100px 0'; const unit = (row.getBoundingClientRect().left - R.left) / 100 || 1; row.style.translate = ''
+    kept.forEach(([e, t]) => { e.style.transform = t })
+    const cx = (R.left + R.right) / 2, cy = (R.top + R.bottom) / 2, whole = [Math.min(...b.map(x => x.left)) + Math.max(...b.map(x => x.right)), Math.min(...b.map(x => x.top)) + Math.max(...b.map(x => x.bottom))].map(v => v / 2)
+    return cells.map((_, i) => {
+      if (i === cells.length - 1) return { s: 1, x: 0, y: 0 }
+      const g = b.slice(0, i + 1), l = Math.min(...g.map(x => x.left)), r = Math.max(...g.map(x => x.right)), t = Math.min(...g.map(x => x.top)), z = Math.max(...g.map(x => x.bottom))
+      const s = Math.max(1, Math.min(most, M.width * 0.94 / (r - l), M.height * 0.94 / (z - t)))
+      return { s, x: (whole[0] - cx - ((l + r) / 2 - cx) * s) / unit, y: (whole[1] - cy - ((t + z) / 2 - cy) * s) / unit }
+    })
+  }
+  return t => {
+    const k = `${row.style.zoom} ${row.offsetWidth} ${row.offsetHeight}`; if (k !== key) { steps = read(); key = k }
+    const [n, f] = roomAt(ats, t), a = steps[Math.max(0, n - 2)], z = steps[n - 1], at = q => a[q] + (z[q] - a[q]) * f
+    row.style.translate = `${at('x')}px ${at('y')}px`; row.style.scale = String(at('s'))
   }
 }
 function namePill(it, h, size, own) {
@@ -1164,7 +1194,17 @@ T.side_card = (d, dur) => {
     row.append(dt, tx); c.append(row); return [row, it.at_ms]
   })
   r.append(c)
-  return t => { pop(c, t, 0, 500, -30); ls.forEach(([row, at], i) => slideIn(row, t, Math.max(250 + i * 200, at ?? 0), 400, -40)) }
+  // (the card is as high as what is said so far, and makes its room before the next line comes: two thirds of it stood empty)
+  const ats = ls.map(([, at], i) => Math.max(250 + i * 200, at ?? 0)), grows = d.fit && !d._edits && ls.length > 1 && ats.slice(1).some((a, i) => a - ats[i] >= 400) && ats.every((a, i) => !i || a >= ats[i - 1])
+  let highs = null, key = null
+  const grow = t => {
+    const k = `${c.offsetWidth} ${ls.map(([row]) => row.offsetHeight).join()}`
+    if (k !== key) { c.style.height = c.style.marginBottom = ''; const all = c.offsetHeight, last = ls.at(-1)[0], under = all - last.offsetTop - last.offsetHeight; highs = ls.map(([row]) => row.offsetTop + row.offsetHeight + under); key = k }
+    const [n, f] = roomAt(ats, t), a = highs[Math.max(0, n - 2)], h = a + (highs[n - 1] - a) * f
+    c.style.position = 'relative'; c.style.height = `${h}px`; c.style.marginBottom = `${highs.at(-1) - h}px`; ls.forEach(([row]) => { row.style.flexShrink = 0 })
+  }
+  if (grows) { c.style.position = 'relative'; c.style.boxSizing = 'border-box' }
+  return t => { if (grows) grow(t); pop(c, t, 0, 500, -30); ls.forEach(([row, at], i) => slideIn(row, t, Math.max(250 + i * 200, at ?? 0), 400, -40)) }
 }
 
 // one logo (or icon) popping in beside the speaker when they name it, with its name
@@ -1416,6 +1456,22 @@ T.card_pair = (d, dur) => {
     row.append(c); return [c, it.at_ms, ti, it]
   })
   r.append(row)
+  // (two set beside each other on the speaker's own picture, scripts/multitake/ways.py as_card: the sign between them, their names whole and
+  // of one size, and each in the middle until the other is said)
+  const two = !!d.fit && !!d.link && cards.length === 2 && cards.every(([, , , it]) => !it.value && !it.label), sign = two ? el('div', 'head', { plus: '+', arrow: '→' }[d.link] || 'VS') : null
+  if (two) {
+    row.style.position = 'relative'; row.style.gap = px(20)
+    Object.assign(sign.style, { position: 'absolute', left: '50%', top: '50%', width: px(84), height: px(84), marginLeft: px(-42), marginTop: px(-42), borderRadius: '50%', background: 'var(--accent)', color: 'var(--onAccent)', fontSize: px(d.link === 'vs' ? 34 : 60), lineHeight: '1', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 2, boxShadow: `0 ${px(6)} ${px(18)} rgba(0,0,0,0.35)` })
+    if (d.link !== 'vs') Object.assign(sign.style, { fontFamily: 'sans-serif', fontWeight: 900 })
+    row.append(sign)
+    cards.forEach(([c, , ti, it], i) => {
+      Object.assign(c.style, { width: px(420), minHeight: px(190), boxSizing: 'border-box', alignItems: 'center', justifyContent: 'center', textAlign: 'center', gap: px(8), padding: `${px(28)} ${px(i ? 24 : 52)} ${px(28)} ${px(i ? 52 : 24)}` })
+      Object.assign(ti.style, { width: '100%', textAlign: 'center', overflowWrap: 'normal', color: 'var(--text)' })
+      if (it.sub) c.lastChild.style.fontSize = px(44)
+    })
+    afterFonts.push(() => { const ts = cards.map(c => c[2]); for (let f = 76; f >= 40; f -= 2) { ts.forEach(e => { e.style.fontSize = px(f) }); if (ts.every(e => e.scrollWidth <= e.clientWidth + 1 && e.offsetHeight <= 2.5 * f * U)) break } })
+  }
+  const when = cards.map(([, at], i) => Math.max(i * 150, at ?? 0)), make = two && !d._edits ? growRow(row, cards.map(c => c[0]), when, 1) : () => {}
   // a big value wider than its card: shrunk to fit it — UNLESS it is the one power word the visuals agent marked
   // "break_out" (one short word: UNSTOPPABLE, 10X, FREE). That one is let out past the card toward the frame's outer
   // edge (the left card's to the left, the right card's to the right: never over the other card; the cards sit on the
@@ -1443,7 +1499,7 @@ T.card_pair = (d, dur) => {
       c.style.overflow = 'visible'
     })
   })
-  return t => cards.forEach(([c, at], i) => cardIn(c, t, Math.max(i * 150, at ?? 0), 300, 40))
+  return t => { make(t); cards.forEach(([c, at], i) => cardIn(c, t, Math.max(i * 150, at ?? 0), 300, 40)); if (sign) pop(sign, t, Math.max(...when) + 60, 420, 0) }
 }
 
 // an app-store card (icon, name, stars, Get) or a video card (thumbnail, play, title) — an app or a video named
@@ -2255,7 +2311,7 @@ T.type = (d, dur) => {
     // words is light: white words with a shadow vanished on a cream wall)
     // (or part light, part dark — a white desk under a black shirt: no one colour reads on both, the average grey chose
     // dark words on the shirt, QA 9c9e907f, 21 Dec 2026)
-    const fitted = fitColours(ph.under, ink0, acc0, !!ph.even), plated = (style === 'chip' || style === 'mini') && !ph.panel && (d.boxes ? d.boxes === 'all' : lightUnder(ph.under) || !!ph.mixed || !!look.caption_box)
+    const fitted = fitColours(ph.under, ink0, acc0, !!ph.even), plated = (style === 'chip' || style === 'mini') && !ph.panel && (ph.shot_plate || d.boxes ? !!ph.shot_plate || d.boxes === 'all' : lightUnder(ph.under) || !!ph.mixed || !!look.caption_box)
     const { stroke, darkInk } = plated ? { stroke: null, darkInk: false } : fitted
     const mine = !!(look.palette || {}).caption, halo = !!dress && !plated && !ph.panel && ['chip', 'mini'].includes(style) && (!!ph.mixed || (ph.under ? contrastOf(ink0, ph.under) < 3 : false)),
       // (the ground an asked colour has to be read on: the box, the graphic's panel, else the worst of the footage lines like this one, so that it is one shade all through)
@@ -2673,7 +2729,8 @@ function applyLook(lk, fontDir) {
   else if (kit && kit.card_text && contrastOf(pal.text, pal.bg) < 3) pal.text = light(pal.bg) ? '#17171B' : '#FAF7F1'
   const css = document.documentElement.style
   css.setProperty('--bg', pal.bg); css.setProperty('--card', pal.surface); css.setProperty('--text', pal.text)
-  css.setProperty('--mute', rgba(pal.text, 0.6)); css.setProperty('--accent', pal.accent); css.setProperty('--accent2', pal.accent2)
+  const soft = ((scene || {}).data || {}).fit ? 0.84 : 0   // (a talk with an edit map: the small lines too are read on a phone in the sun, grey on dark blue was not, QA, 31 Dec 2026)
+  css.setProperty('--mute', rgba(pal.text, soft || 0.6)); css.setProperty('--accent', pal.accent); css.setProperty('--accent2', pal.accent2)
   // (the words on the accent: white or near-black, whichever reads better — measured; white on a light blue accent
   // was 2.6:1, impeccable's scan, spec 006d)
   css.setProperty('--line', rgba(pal.text, 0.12)); css.setProperty('--onAccent', onAccentFor(pal.accent))
@@ -2713,7 +2770,7 @@ function applyLook(lk, fontDir) {
     typeFaces(fontDir, voice),
     metalStyle(pal),
     // (a card has its own colours: a white card on a dark page, over a dark shirt)
-    kit && kit.card_text ? `.card { --text: ${kit.card_text}; --mute: ${rgba(kit.card_text, 0.62)}; --line: ${rgba(kit.card_text, 0.13)}; --accent: ${kit.card_accent}; --onAccent: ${onAccentFor(kit.card_accent)}; color: var(--text); }` : ''].join('\n')
+    kit && kit.card_text ? `.card { --text: ${kit.card_text}; --mute: ${rgba(kit.card_text, soft || 0.62)}; --line: ${rgba(kit.card_text, 0.13)}; --accent: ${kit.card_accent}; --onAccent: ${onAccentFor(kit.card_accent)}; color: var(--text); }` : ''].join('\n')
 }
 
 // ── a metal asked for by name (lib/talkColour.ts: these very tones, and nothing else) ─────────────────────────────
@@ -2891,6 +2948,19 @@ function waves(t, tex) {
   c.putImageData(im, 0, 0)
 }
 
+// (a thin elegant serif is for large words: under 72 px as seen its hairlines are gone on a phone, so a small one is in the strong plain face)
+const THIN_FACE = /InstrumentSerif|Playfair\w*-Regular|CormorantG?|DMSerif/i
+function sturdy(r) {
+  for (const e of r.querySelectorAll('.head')) {
+    if (e.classList.contains('indic') || e.closest('[data-deco]') || !/[A-Za-z]/.test(e.textContent)) continue
+    let zoom = 1; for (let p = e; p && p !== r; p = p.parentElement) zoom *= parseFloat(p.style.zoom) || 1
+    const fs = parseFloat(getComputedStyle(e).fontSize); if (fs * zoom / U >= 72) continue
+    const high = e.offsetHeight, wide = e.clientWidth
+    Object.assign(e.style, { fontFamily: "'Body', 'IndicB'", fontWeight: 700, letterSpacing: '0' })
+    for (let f = fs; f > fs * 0.7 && (e.offsetHeight > high * 1.15 || e.scrollWidth > Math.max(wide, e.clientWidth) + 1); f *= 0.96) e.style.fontSize = `${f}px`
+  }
+}
+
 // ── the stage ──────────────────────────────────────────────────────────────────
 window.setup = (sc, w, h, fontDir) => {
   scene = sc; W = w; H = h; U = sc.wide || W / 1080; fits = []; afterFonts = []; waits = []
@@ -2940,7 +3010,14 @@ window.setup = (sc, w, h, fontDir) => {
       // (and wider than its box: a row of three diagram boxes in a split ran off the right edge)
       const needW = Math.max(...boxes.map(b => b.right)) - Math.min(...boxes.map(b => b.left))
       const availW = r.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
-      const f0 = Math.min(need > avail ? avail / need : 1, needW > availW ? availW / needW : 1)
+      let f0 = Math.min(need > avail ? avail / need : 1, needW > availW ? availW / needW : 1)
+      // (a talk with an edit map: too much for its box says less, and what is left is large. The lines under the names go first, then the heading)
+      if ((sc.data || {}).fit && !(sc.data || {})._edits) for (const n of ['1', '2']) {
+        const gone = [...r.querySelectorAll(`[data-least="${n}"]`)]; if (f0 >= 0.86 || !gone.length) continue
+        gone.forEach(e => { e.style.display = 'none' })
+        const bx = [...r.children].filter(c => c.offsetHeight).map(c => c.getBoundingClientRect())
+        f0 = Math.min(1, avail / (Math.max(...bx.map(b => b.bottom)) - Math.min(...bx.map(b => b.top))), availW / (Math.max(...bx.map(b => b.right)) - Math.min(...bx.map(b => b.left))))
+      }
       if (f0 < ((sc.data || {}).fit ? 0.995 : 1)) {   // (rows exactly as wide as the box are not too wide)
         // (shrunk to fit — but the small lines keep 42 px as seen, and the big words give way: everything shrinking by one
         // factor took a headline's source and a diagram's sub-lines to ~33 px in a split, QA f836c559, 21 Dec 2026)
@@ -2948,11 +3025,12 @@ window.setup = (sc, w, h, fontDir) => {
         const texts = [...r.querySelectorAll('*')].filter(e => !e.closest('[data-deco]') &&
           [...e.childNodes].some(n => n.nodeType === 3 && /[\p{L}\p{N}]/u.test(n.textContent)))
         const base = texts.map(e => [e, parseFloat(getComputedStyle(e).fontSize) || 0])
+        const least = (sc.data || {}).fit ? 48 * U : 42
         let f = Math.max(0.4, f0 * 0.92)
         for (let i = 0; i < 6; i++) {
           for (const c of r.children) c.style.zoom = f
           if (g0) r.style.gap = `${g0 * f}px`   // (the gaps shrink with it)
-          for (const [e, fs] of base) if (fs) e.style.fontSize = fs * f < 42 ? `${42 / f}px` : `${fs}px`
+          for (const [e, fs] of base) if (fs) e.style.fontSize = fs * f < least ? `${least / f}px` : `${fs}px`
           const bx = [...r.children].map(c => c.getBoundingClientRect())
           const nH = Math.max(...bx.map(b => b.bottom)) - Math.min(...bx.map(b => b.top))
           const nW = Math.max(...bx.map(b => b.right)) - Math.min(...bx.map(b => b.left))
@@ -2976,6 +3054,7 @@ window.setup = (sc, w, h, fontDir) => {
         if (g > 1.12 && !(sc.data || {}).named) { const f = Math.min((sc.data || {}).fit ? 2.2 : 1.7, g); for (const c of r.children) c.style.zoom = f }
       }
     }
+    if ((sc.data || {}).fit && look.kit && THIN_FACE.test(look.head_font || '')) sturdy(r)
     // the creator's own changes, piece by piece (the editor's Graphic panel): after the template's fitting, so they win
     applyEdits((sc.data || {})._edits)
     metalWords()
