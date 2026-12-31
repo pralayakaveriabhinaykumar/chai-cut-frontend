@@ -34,7 +34,7 @@ export interface Part { t: string; x: number; w: number; color: string; edge: st
 export interface Line { parts?: Part[]; id: string; t: string; key: boolean; px: number; font: string; w: number; a: number; x: number; y0: number; y: number; y1: number }
 export interface RowSet { rows: string[]; key: number; ids?: string[] }
 interface LayOpts { f?: Face; px?: number; keyPx?: number; gap?: number; pad?: number; v?: 'top' | 'mid' | 'end'; left?: boolean }
-interface TextOpts { color: Paint; keyColor?: Paint; stroke?: number; strokeColor?: string; depth?: number; box?: string; round?: number; flat?: boolean; mark?: string; line?: string; shadow?: [string, number, number]; /** Leaning by itself, radians: the user's own turn replaces it */ turn?: number; neon?: [string, string] }
+interface TextOpts { /** The words' own edges this thick (px), not by their size */ edgeW?: number; color: Paint; keyColor?: Paint; stroke?: number; strokeColor?: string; depth?: number; box?: string; round?: number; flat?: boolean; mark?: string; line?: string; shadow?: [string, number, number]; /** Leaning by itself, radians: the user's own turn replaces it */ turn?: number; neon?: [string, string] }
 interface PersonOpts { /** Someone other than the cover's own photo (a design's second person), and their id on the cover */ photo?: ThumbPhoto; img?: HTMLImageElement; id?: string; tone?: Tone; outline?: string; r?: number; outline2?: [string, number]; glow?: string; cut?: number; clip?: (c: Ctx) => void; span?: [number, number]; floor?: number; paint?: (c: Ctx) => void }
 
 export type ElKind = 'person' | 'text' | 'sticker' | 'ring' | 'arrow' | 'logo' | 'shape' | 'photo'
@@ -353,14 +353,14 @@ export class Pen {
       const w = ch?.outlineW ?? o.stroke ?? 18
       // (each word its own edge, thick as its letters are big; the user's outline is for all of them)
       if (r.parts) {
-        const wide = ch?.outlineW ?? r.px * .15
+        const wide = ch?.outlineW ?? o.edgeW ?? r.px * .15
         if (ch?.alpha) c.globalAlpha = ch.alpha
         c.font = r.font
         for (const p of r.parts) {
           const edge = ch?.outline === null ? null : ch?.outline ?? p.edge ?? (ch?.outlineW ? '#000000' : null)
           if (!edge || !wide || p.sign) continue
           c.strokeStyle = edge; c.lineWidth = wide
-          for (let i = 0; i <= (ch?.outlineW === undefined ? r.px * .05 : 0); i += 3) c.strokeText(p.t, r.x + p.x, r.y + i)
+          for (let i = 0; i <= (ch?.outlineW === undefined && !o.edgeW ? r.px * .05 : 0); i += 3) c.strokeText(p.t, r.x + p.x, r.y + i)
         }
         return
       }

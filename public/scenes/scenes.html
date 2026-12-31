@@ -858,9 +858,11 @@ function numberOf(d) {
 const NUM_WAYS = { percent: ['ring', 'fill'], span: ['bar', 'swipe'], year: ['line', 'plain'], money: ['swipe', 'line', 'plain'], times: ['swipe', 'plain'], count: ['plain', 'line', 'swipe'] }
 function kitNumber(d, dur) {
   const n = numberOf(d), kit = look.kit || {}, pal = look.palette || {}, page = !scene.transparent || !!scene.card, pl = !page && d.place, r = root()
-  const w0 = W / U, h0 = H / U, bw = pl ? pl.maxw * w0 : w0 - (scene.content_box ? 20 : 120), bh = pl && pl.h ? pl.h * h0 : pl ? 420 : h0 * (scene.content_box ? 0.94 : 0.5)
+  const w0 = W / U, h0 = H / U, bw = pl ? pl.maxw * w0 : w0 - (scene.content_box ? 20 : 120), bh = pl && pl.h ? pl.h * h0 - (pl.name === 'low' ? 40 : 0) : pl ? 420 : h0 * (scene.content_box ? 0.94 : 0.5)
+  if (pl && bw < 480 && n.scale) { n.unit = [n.scale, n.unit].filter(Boolean).join(' '); n.scale = ''; n.big = true }   // (beside the head "lakh" stands under its figure, large: ₹1.5 alone is another amount)
   // (the way: the mix's own taste first, then in turn)
   let ways = NUM_WAYS[n.kind]; if (n.kind === 'percent' && !page && bw < 560) ways = ['fill', 'line']   // (a ring in a narrow place leaves the numeral small)
+  if (pl && pl.name === 'low' && ways.length > 1) { ways = ways.filter(w => w !== 'swipe'); if (ways.length < 2) ways = ways.includes('plain') ? ['plain', 'line'] : [...ways, 'line'] }   // (nothing solid across the chest)
   const loud = kit.hero === 'marker' || kit.hero === 'big', i0 = loud && ways.includes('swipe') ? ways.indexOf('swipe') : 0, way = ways[(i0 + ((d.num || {}).turn || 0)) % ways.length]
   // colours: on the picture by what is behind it there, on a page by the page
   let ink, acc, shade = 'none'
@@ -925,7 +927,7 @@ function kitNumber(d, dur) {
     for (let s = TOP; ; s = Math.max(84, s * 0.95)) {
       line.style.fontSize = px(s); if (ring) { const q = Math.max(one(line) * 1.52, s * 1.5); lead.style.width = lead.style.height = `${q}px` }
       const left = beside ? bw - lead.offsetWidth / U - 34 : bw; words.style.maxWidth = px(Math.max(left, 120))
-      if (unit) { unit.style.whiteSpace = 'nowrap'; for (let u = Math.max(52, Math.min(page ? 150 : 128, s * 0.36)); ; u *= 0.94) { unit.style.fontSize = px(u); if (unit.scrollWidth <= left * U + 1 || u <= 50) break } }
+      if (unit) { unit.style.whiteSpace = 'nowrap'; for (let u = Math.max(52, Math.min(page ? 150 : 128, s * (n.big ? 0.72 : 0.36))); ; u *= 0.94) { unit.style.fontSize = px(u); if (unit.scrollWidth <= left * U + 1 || u <= 50) break } }
       if (label) { label.style.maxWidth = px(left); for (let u = Math.max(page ? 76 : 50, Math.min(page ? 92 : 64, s * 0.24)); ; u *= 0.95) { label.style.fontSize = px(u); if (label.scrollWidth <= left * U + 1 || u * 0.95 < 48) break } }
       const wide = Math.max(lead.offsetWidth, 0) + (beside ? 34 * U + Math.max(...[unit, label].filter(Boolean).map(e => e.scrollWidth), 0) : 0)
       if (s <= 84 || wide <= bw * U + 1 && box.offsetHeight <= bh * U + 1 && (!label || label.scrollWidth <= label.clientWidth + 1 && (!beside || left >= 200))) break
@@ -1149,7 +1151,7 @@ T.around = (d, dur) => {
   const own = ownCase(items), left = x * w0, top = 0.09 * h0, sx = (x + w) * w0 + gap, sy = y * h0, sh = h * h0, right = 0.945 * w0
   const beside = n <= 3 ? n : Math.min(4, Math.floor(n / 2)), above = n - beside
   const cells = items.map((it, i) => {
-    const up = i < above, k = up ? i : i - above, tw = up ? Math.min(330, (right - left - gap * (above - 1)) / above) : right - sx, th = up ? Math.min(sy - gap - top, tw * 1.35) : Math.min((sh - gap * (beside - 1)) / beside, 460)
+    const up = i < above, k = up ? i : i - above, tw = up ? Math.min(330, (right - left - gap * (above - 1)) / above) : right - sx, th = up ? Math.min(sy - gap - top, tw * 1.35) : (sh - gap * (beside - 1)) / beside   // (as high as their picture together: one clean edge)
     const row = above * tw + gap * (above - 1), col = beside * th + gap * (beside - 1)
     const c = nameTile(it, tw, th, false, own); Object.assign(c.style, { position: 'absolute', left: px(up ? left + (right - left - row) / 2 + k * (tw + gap) : sx), top: px(up ? sy - gap - th : sy + (sh - col) / 2 + k * (th + gap)) })
     r.append(c); return [c, it.at_ms ?? i * 140]
@@ -2282,6 +2284,9 @@ function capWord(w, size, ink, acc, accOn, plated) {
 }
 // (one dress for all the captions of a talk, dress.py: their case, a lit word without the thin italic, a soft shadow where a box would stand on one line alone)
 let WORN = null
+// (their case also for a word behind the head and one that stands alone: huge capitals stood among captions in small letters)
+let CASE = null
+const aloneWord = t => CASE === 'said' && /^[a-z]+(?:-[a-z]+)*$/.test(t) ? t[0].toUpperCase() + t.slice(1) : t
 function tyWord(text, role, size, colour) {
   const e = el('span', 'tyw', text)
   const ind = e.classList.contains('indic')
@@ -2292,7 +2297,7 @@ function tyWord(text, role, size, colour) {
   if (role === 'C') { e.style.fontWeight = 800; e.style.fontStretch = '75%' }
   if ((role === 'H' || role === 'C') && VOICE.upper && !ind) e.style.textTransform = 'uppercase'
   if (role === 'C' && !ind) e.style.letterSpacing = '0.005em'
-  if (!ind && WORN && WORN.case) e.style.textTransform = WORN.case === 'upper' ? 'uppercase' : 'none'
+  if (!ind && CASE) e.style.textTransform = CASE === 'upper' ? 'uppercase' : 'none'
   if (!ind && look.caption_upper) e.style.textTransform = 'uppercase'   // (asked for: every line, whatever its way)
   return e
 }
@@ -2425,7 +2430,7 @@ T.type = (d, dur) => {
     const lum = 0.299 * r_ + 0.587 * g_ + 0.114 * b_; if (lum < 150) { const k = 150 / Math.max(lum, 1); r_ = Math.min(255, r_ * k + 30); g_ = Math.min(255, g_ * k + 30); b_ = Math.min(255, b_ * k + 30) }
     return `rgb(${Math.round(r_)},${Math.round(g_)},${Math.round(b_)})` })()
   const items = []
-  WORN = null
+  WORN = null; CASE = (dress && dress.case) || null
   for (const ph of d.phrases || []) {
     // (a "ghost" phrase: its hero word huge and faded in the behind layer, the phrase itself a plain line in front)
     const style = ph.style === 'ghost' && layer !== 'behind' ? 'chip' : (ph.style || 'chip')
@@ -2531,7 +2536,7 @@ T.type = (d, dur) => {
       }
       const before = ws.slice(0, hi), mid = ws.slice(hi, hj + 1), after = ws.slice(hj + 1)
       if (style === 'behind' && layer === 'behind') {
-        const rw = row(mid, 'H', 330, ink); blk.append(rw)
+        const rw = row(mid.map((w, i) => i ? w : { ...w, text: aloneWord(String(w.text)) }), 'H', 330, ink); blk.append(rw)
         for (const [e] of parts) afterFonts.push(() => tyBox(e, 1000))
       } else {
         const small = style === 'behind' ? [...before, ...after] : null
@@ -2564,7 +2569,7 @@ T.type = (d, dur) => {
       // (one word huge and faded behind the person: a watermark of the line — light grey on a light ground)
       const big = ws.find(w => w.hero) || ws[ws.length - 1]
       Object.assign(blk.style, { display: 'flex', justifyContent: 'center', width: px(1040) })
-      const e = tyWord(big.text, 'H', 340, ink); e.style.textShadow = 'none'; e.dataset.ghost = '1'
+      const e = tyWord(aloneWord(String(big.text)), 'H', 340, ink); e.style.textShadow = 'none'; e.dataset.ghost = '1'
       blk.append(e); parts.push([e, big.at, true, 'ghost'])
       afterFonts.push(() => tyBox(e, 1000))
     } else if (['pop', 'slam', 'sentence', 'marker', 'type'].includes(style)) {

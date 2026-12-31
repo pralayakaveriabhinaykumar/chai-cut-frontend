@@ -1,6 +1,6 @@
 import { fontOf, listFont, rowFont, type Face } from './fonts'
 import { H, roundRect, W, wrapRow, type Box, type Ctx, type DesignLook, type Line, type Part, type Pen } from './pen'
-import { titleField, type Painted, type TitleField } from './types'
+import { titleField, type LineLook, type Painted, type TitleField } from './types'
 
 // ── Draws a real-moment cover: the clip's frame and its title (types.ts Painted) ──
 // The words stay off the faces and inside Instagram's grid (pen.ts SAFE), readable whatever the colours; the user can move them.
@@ -38,6 +38,17 @@ export function colorsOf(row: Painted['rows'][number], text: string): Array<{ t:
 function drawPainted(p: Pen, L: DesignLook, P: Painted, at: number) {
   p.fill(L.d.back.colors[0])
   if (L.frame) p.deco(c => frameOn(c, L.frame!))
+  if (P.lines) {
+    // (a graphic cover: its lines in their places, some behind the person; all in front of the words behind is one picture)
+    const all = [{ ...P.lines, zone: P.zone, rows: P.rows }, ...P.blocks ?? []]
+    let k = 0
+    const at0 = all.map(b => { const n = k; k += b.rows.length; return n })
+    for (const behind of [true, false]) {
+      all.forEach((b, n) => { if (!!b.behind === behind) drawWords(p, { ...P, holder: 'none', surface: null, shade: false, tilt: b.turn ?? 0 }, b.rows, b.zone, at, at0[n], false, b) })
+      if (behind && P.front && L.front) { const f = P.front; p.deco(c => c.drawImage(L.front!, f.x / 100 * W, f.y / 100 * H, f.w / 100 * W, f.h / 100 * H)) }
+    }
+    return
+  }
   const title = drawWords(p, P, P.rows, P.zone, at, 0, true)
   // (L4: the person again, over the big word: it runs behind their head; then the line in front of them)
   if (P.front && L.front) {
@@ -160,13 +171,14 @@ function extras(p: Pen, P: Painted, title: Box) {
 
 /** One block of a painted cover's words in its zone: as big as they fit, on their holder or paper, or shaded over the
  *  picture (`main`: the title; the others are plain, left-aligned); field ids from `offset`. The title's box when drawn */
-function drawWords(p: Pen, P: Painted, prows: Painted['rows'], z: Painted['zone'], at: number, offset: number, main: boolean): Box | undefined {
+function drawWords(p: Pen, P: Painted, prows: Painted['rows'], z: Painted['zone'], at: number, offset: number, main: boolean, look: LineLook = {}): Box | undefined {
   const zone: Box = { x: (z.cx - z.w / 2) / 100 * W, y: (z.cy - z.h / 2) / 100 * H, w: z.w / 100 * W, h: z.h / 100 * H }
   const held = !P.surface && P.holder !== 'none' && P.holder !== 'bars', paper = P.surface ?? (held ? P.holderColor : null), room = held ? grow(zone, -44, -34) : zone
   const c = p.c, rows = prows.flatMap((row, kk) => {
     const k = offset + kk, id: TitleField = titleField(at, k), ch = p.changeOf(id), typed = (p.o.texts[id] ?? '').trim(), words = colorsOf(row, typed)
     let n = 0
-    return ([...typed].length > 26 ? wrapRow(typed) : typed ? [typed] : []).map(line => {
+    // (a line of a graphic cover was fitted to its place as one line by the maker: only a longer one typed over it is broken)
+    return ([...typed].length > (P.lines ? Math.max(26, [...row.words.map(w => w.t).join(' ')].length) : 26) ? wrapRow(typed) : typed ? [typed] : []).map(line => {
       const fam = listFont(ch?.font)?.name ?? (ch?.font ? undefined : !P.plain ? listFont(row.font)?.name : rowFont(row.font, row.words.map(w => w.t).join(' '), line)), face = (listFont(ch?.font) ? 'heavy' : ch?.font as Face | undefined) ?? 'heavy'
       const list = line.split(/\s+/).map(() => words[n++]).filter(Boolean).map(w => ({ ...w, sign: SIGNS[w.t], t: ch?.caps === 'upper' ? w.t.toUpperCase() : ch?.caps === 'lower' ? w.t.toLowerCase() : w.t }))
       const t = list.map(w => w.t).join(' '), only = list.filter(w => !w.sign).map(w => w.t).join(' ')
@@ -203,12 +215,12 @@ function drawWords(p: Pen, P: Painted, prows: Painted['rows'], z: Painted['zone'
   const between = space * Math.max(...lines.map(l => l.ink))
   let y = room.y + (room.h - tall) / 2
   const R = rows.map((r, i): Line => {
-    const { px, ink } = lines[i], k = px / 100, w = r.w * k, x = (P.plain ? P.align === 'left' : !main) ? room.x : room.x + (room.w - w) / 2
+    const { px, ink } = lines[i], k = px / 100, w = r.w * k, x = ((look.align ?? (P.plain ? P.align : undefined)) === 'left' || !P.plain && !main) ? room.x : room.x + (room.w - w) / 2
     let dx = 0
     // (behind a highlighter swipe the words take a colour that reads on it)
     const on = accent === 'marker' && keys.includes(i) ? keyColor(i) : paper
     const parts = r.list.map((q, j): Part => {
-      const part: Part = { t: q.t, x: dx, w: r.wide[j] * k, color: wordOn(q.c, on), edge: P.plain ? null : edgeOf(wordOn(q.c, on), P.edge, on), sign: q.sign }
+      const part: Part = { t: q.t, x: dx, w: r.wide[j] * k, color: wordOn(q.c, on), edge: look.edge ? look.edge.c : P.plain ? null : edgeOf(wordOn(q.c, on), P.edge, on), sign: q.sign }
       dx += part.w + r.gap * k
       return part
     })
@@ -244,10 +256,15 @@ function drawWords(p: Pen, P: Painted, prows: Painted['rows'], z: Painted['zone'
     if (accent === 'marker') p.deco(q => { q.save(); q.translate(l.x + l.w / 2, (l.y0 + l.y1) / 2); q.rotate(-.025); q.fillStyle = col; q.beginPath(); roundRect(q, -l.w / 2 - 22, -ink / 2 - 14, l.w + 44, ink + 28, 14); q.fill(); q.restore() })
     else p.deco(q => { q.save(); q.strokeStyle = col; q.lineCap = 'round'; q.lineWidth = Math.max(10, ink * .16); q.beginPath(); q.moveTo(l.x - 6, l.y1 + ink * .14); q.quadraticCurveTo(l.x + l.w / 2, l.y1 + ink * .26, l.x + l.w + 10, l.y1 + ink * .08); q.stroke(); q.restore() })
   }
+  if (look.box) {
+    // (its label hugs the letters, a hard shadow under it)
+    const b = around(R), box = grow({ ...b, y: zone.y, h: zone.h }, zone.h * .23, zone.h * .19)
+    p.el('label', 'shape', box, q => { q.fillStyle = look.drop ?? '#111111'; q.fillRect(box.x + 10, box.y + 12, box.w, box.h); q.fillStyle = look.box!; q.fillRect(box.x, box.y, box.w, box.h) }, false, turn)
+  }
   // The title leans as one: each row round its own middle, that middle moved round the title's
   for (const id of new Set(R.map(r => r.id))) {
     const mine = R.filter(r => r.id === id), b = around(mine), [dx, dy] = swing(b, mid, turn)
-    p.text(mine.map(r => ({ ...r, x: r.x + dx, y0: r.y0 + dy, y: r.y + dy, y1: r.y1 + dy })), { color: '#ffffff', turn, shadow: paper || P.plain ? undefined : ['rgba(0,0,0,.45)', 16, 6] })
+    p.text(mine.map(r => ({ ...r, x: r.x + dx, y0: r.y0 + dy, y: r.y + dy, y1: r.y1 + dy })), { color: '#ffffff', turn, shadow: paper || P.plain ? undefined : ['rgba(0,0,0,.45)', 16, 6], edgeW: look.edge?.w })
   }
   return around(R)
 }
