@@ -1858,6 +1858,11 @@ function inkColours() {
 }
 // the footage behind a caption is light (relative luminance > 0.5): only then a plate behind the words (spec 006b)
 // white or near-black on a colour, whichever has the higher contrast ratio (WCAG relative luminance)
+/** How far two colours stand apart (WCAG, 1 to 21) */
+function contrastOf(a, b) {
+  const lum = h => { const [r, g, b] = hexRgb(h).map(v => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4 }); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
+  const [x, y] = [lum(a), lum(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
+}
 function onAccentFor(c) {
   const m = /^#?([0-9a-f]{6})$/i.exec(String(c || '')); if (!m) return '#FFFFFF'
   const lin = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }
@@ -2293,7 +2298,7 @@ T.showcase = (d, dur) => {
 // plate captions at one steady height; never on the face; inside Instagram's safe area (top 10 %, bottom 21 %)
 function tyPlace(it, layer) {
   const { ph, style, outer, blk } = it
-  const bw = blk.offsetWidth, bh = blk.offsetHeight
+  let bw = blk.offsetWidth, bh = blk.offsetHeight
   const f = ph.face
   const { safeT, safeB, lowTop, lowH, highH } = tyZone(f, ph.box, ph.close)
   // (the showcase page: the words stay inside the edit's card)
@@ -2350,6 +2355,14 @@ function tyPlace(it, layer) {
     cy = Math.min(0.85 * H - bh * k / 2, (ph.under_card + 0.012) * H + bh * k / 2)
   } else if ((style === 'chip' || style === 'mini') && ph.pin != null) {   // (a graphic hides the speaker: at the height make_visuals gave)
     k = Math.min(1, (0.9 * bxW) / Math.max(bw, 1))
+    // (between a card and the speaker's window: as large as that gap lets it be. Two lines stood on the edges of both, QA prompt test, 31 Dec 2026)
+    const gap = ph.even ? Math.min(...(ph.avoid || []).map(([a, b]) => ph.pin <= a ? a - ph.pin : ph.pin >= b ? ph.pin - b : 1), 1) * H - 0.003 * H : H
+    if (gap > 0.01 * H && bh * k / 2 > gap) {
+      const was = [blk.style.maxWidth, blk.style.width, blk.style.flexWrap, blk.style.whiteSpace], size = () => Math.min((0.92 * bxW) / Math.max(bw, 1), 2 * gap / bh, 1), two = size()
+      Object.assign(blk.style, { maxWidth: 'none', width: 'max-content', flexWrap: 'nowrap', whiteSpace: 'nowrap' }); bw = blk.offsetWidth; bh = blk.offsetHeight
+      if (size() < two) { [blk.style.maxWidth, blk.style.width, blk.style.flexWrap, blk.style.whiteSpace] = was; bw = blk.offsetWidth; bh = blk.offsetHeight }
+      k = Math.max(0.5, size())
+    }
     cy = Math.min(safeB - bh * k / 2, ph.pin * H)
   } else if ((style === 'chip' || style === 'mini') && ph.y_max != null) {   // (a card on the chest: between the chin and the card)
     k = Math.min(1, (0.9 * bxW) / Math.max(bw, 1))
@@ -2408,6 +2421,8 @@ function applyLook(lk, fontDir) {
   // (a mix of parts, lib/talkKit.ts: over the footage the words outside a card are light, whatever the page is)
   const kit = look.kit || null
   if (kit && scene && scene.transparent && !scene.card) Object.assign(pal, { text: kit.ink || '#FAF7F1', accent: pal.accent_on_video || pal.accent })
+  // (what stands on the page itself reads on it: a dark heading was lost on a dark page over white cards, QA prompt test, 31 Dec 2026)
+  else if (kit && kit.card_text && contrastOf(pal.text, pal.bg) < 3) pal.text = light(pal.bg) ? '#17171B' : '#FAF7F1'
   const css = document.documentElement.style
   css.setProperty('--bg', pal.bg); css.setProperty('--card', pal.surface); css.setProperty('--text', pal.text)
   css.setProperty('--mute', rgba(pal.text, 0.6)); css.setProperty('--accent', pal.accent); css.setProperty('--accent2', pal.accent2)
