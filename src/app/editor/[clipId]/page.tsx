@@ -14,6 +14,7 @@ import { listBrandKits } from '@/server/services/brandKits'
 import { toolGuides } from '@/server/services/toolGuides'
 import { freeExports } from '@/server/services/export'
 import { burstOn, getHooks, hooksOn } from '@/server/services/hooks'
+import { colourGradeOn, videoEnhanceOn } from '@/server/services/look'
 import { cleanBrandOn } from '@/lib/shared/brandOn'
 import { brandCaptionWords } from '@/lib/brandWords'
 import { transcriptWindow } from '@/modules/editor/transcriptWindow'
@@ -22,6 +23,7 @@ import { GetObjectCommand } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import type { TranscriptWord, CaptionStyle, TextOverlay, AudioTrack, Transition, Overlay } from '@chai-cut/shared'
 import { copyRangeOn } from '@/server/services/copyPieces'
+import { cleanSoundOn, cleanSoundView, NO_CLEAN_SOUND } from '@/server/services/cleanSound'
 import { copyMode } from '@/modules/editor/copyPieces'
 
 export const dynamic = 'force-dynamic'
@@ -281,6 +283,9 @@ export default async function EditorPage({
     }
   }
 
+  const cleanSound = cleanSoundOn()
+    ? await cleanSoundView(clipId, (clip as { clean_sound?: Parameters<typeof cleanSoundView>[1] }).clean_sound ?? null).catch(() => NO_CLEAN_SOUND) : null
+
   const shellProps = {
     clip: {
       ...clip, output_url: outputUrl, captions_pending: !!pendingJob,
@@ -302,10 +307,11 @@ export default async function EditorPage({
     initialBrand: cleanBrandOn((clip as { brand?: unknown }).brand),
     initialTransitions: transitions ?? [],
     initialOverlays: overlays ?? [],
+    lookTools: { enhance: videoEnhanceOn(), colour: colourGradeOn() },
   }
 
   const [initialCredits, initialBrandKits, toolGuideLoops, exportIncluded, initialHooks] = await headStart
   const proChat = await proChatStart
-  return isMobile ? <EditorShellMobile {...shellProps} addedPlay={burstOn()} />
-    : <EditorShell {...shellProps} backStart={backStart} aiMade={aiMade} initialCredits={initialCredits} initialBrandKits={initialBrandKits} toolGuideLoops={toolGuideLoops} toolGuideWho={user.id} exportIncluded={exportIncluded} openTool={tool === 'thumbnail' ? 'thumbnail' : undefined} hooksEnabled={hooksOn()} initialHooks={initialHooks} proChat={proChat} />
+  return isMobile ? <EditorShellMobile {...shellProps} cleanSound={cleanSound} addedPlay={burstOn()} />
+    : <EditorShell {...shellProps} cleanSound={cleanSound} backStart={backStart} aiMade={aiMade} initialCredits={initialCredits} initialBrandKits={initialBrandKits} toolGuideLoops={toolGuideLoops} toolGuideWho={user.id} exportIncluded={exportIncluded} openTool={tool === 'thumbnail' ? 'thumbnail' : undefined} hooksEnabled={hooksOn()} initialHooks={initialHooks} proChat={proChat} />
 }

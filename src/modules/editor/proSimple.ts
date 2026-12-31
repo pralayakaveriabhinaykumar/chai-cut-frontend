@@ -3,8 +3,8 @@
 // creator thinks. "All tools" brings the full editor back.
 
 /** The editor's tools (EditorShell's rail and options panel) */
-export type ToolId = 'format' | 'subedit' | 'subjects' | 'hook' | 'frames' | 'captions' | 'transitions' | 'text' | 'templates' | 'media' | 'brolls'
-  | 'music' | 'cleanup' | 'post' | 'thumbnail' | 'brand' | 'graphic' | 'effects'
+export type ToolId = 'enhance' | 'colour' | 'format' | 'subedit' | 'subjects' | 'hook' | 'frames' | 'captions' | 'transitions' | 'text' | 'templates' | 'media' | 'brolls'
+  | 'music' | 'sound' | 'cleanup' | 'post' | 'thumbnail' | 'brand' | 'graphic' | 'effects'
 
 /** A Pro edit's clip, by the title the worker gives it (jobs/pro_edit_clip.ts) */
 export function isProEditTitle(title: string | null | undefined): boolean {

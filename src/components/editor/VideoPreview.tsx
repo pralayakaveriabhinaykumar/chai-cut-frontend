@@ -27,6 +27,8 @@ import { useLiveTimeMs, liveTime, usePlayerStore, LIVE_REDRAW_MS } from '@/modul
 import { addedVideoBox, isGapPart } from '@/modules/editor/visibility'
 import { trackPresentedFrame } from '@/modules/player/presentedFrame'
 import { exactFrameFor, originalSrcOf } from '@/modules/editor/copySource'
+import { looked, setShownAt } from '@/modules/look/draw'
+import { useEditorStore } from '@/modules/editor/store'
 import { drawWatermark } from './watermark'
 import { isBrandFont } from '@/lib/shared/brandKit'
 import { VIDEO_FONTS } from '@/lib/shared/videoFonts'
@@ -284,7 +286,7 @@ export function VideoPreview({
 
 function coverCrop(
   ctx: CanvasRenderingContext2D,
-  video: HTMLVideoElement,
+  video: HTMLVideoElement | HTMLCanvasElement,
   sx: number, sy: number, sw: number, sh: number,
   dx: number, dy: number, dw: number, dh: number,
 ) {
@@ -848,11 +850,11 @@ function paintFrame(
       // Shown whole: the video isn't cropped here — unless the slot crops the main video to its own
       // view (mainCrop: Screen + face cam's Screen, with Same video)
       if (contain && !(area.kind === 'slot' && area.mainCrop)) {
-        inSlot(ctx, frame.main_corners?.[String(area.slot)], a, dimWhen(ctx, dimMain, mirrored(ctx, box?.mirror, (dx, dy, dw, dh) => containSource(ctx, video, vW, vH, dx, dy, dw, dh))), mainRect(frame, area.slot), 'none', { w: vW, h: vH })
+        inSlot(ctx, frame.main_corners?.[String(area.slot)], a, dimWhen(ctx, dimMain, mirrored(ctx, box?.mirror, (dx, dy, dw, dh) => containSource(ctx, looked(video, true), vW, vH, dx, dy, dw, dh))), mainRect(frame, area.slot), 'none', { w: vW, h: vH })
       } else if (box) {
         const p = getPositionAt(box.id, tMs)
         inSlot(ctx, frame.main_corners?.[String(area.slot)], a,
-          dimWhen(ctx, dimMain, mirrored(ctx, box.mirror, (dx, dy, dw, dh) => coverCrop(ctx, video, p.x * vW, p.y * vH, p.w * vW, p.h * vH, dx, dy, dw, dh))),
+          dimWhen(ctx, dimMain, mirrored(ctx, box.mirror, (dx, dy, dw, dh) => coverCrop(ctx, looked(video, true), p.x * vW, p.y * vH, p.w * vW, p.h * vH, dx, dy, dw, dh))),
           mainRect(frame, area.slot), ring)
       }
     }
@@ -876,7 +878,7 @@ function paintFrame(
     const v = pool?.video(it)
     if (v && v.readyState >= 2) {
       // (the part of it picked: dragged / zoomed in the preview, as a photo)
-      const t = turnedSource(v, v.videoWidth, v.videoHeight, it.turn, it.id)
+      const t = turnedSource(looked(v, it.source_video_id === useEditorStore.getState().mainVideoId), v.videoWidth, v.videoHeight, it.turn, it.id)
       const draw = mirrored(ctx, it.mirror, put(t.src, t.w, t.h, it.pan ? Math.max(1, it.pan.zoom ?? 1) : 1, 0, it.pan))
       // Frozen (or in a freeze stretch) and dimmed: the picture at 55% brightness (render.py _dim_filter)
       const dimmed = dimWhen(ctx, (!!it.dim && itemSourceAt(it, tMs).held) || (!!frame.freeze?.dim && frameHeldAt(seg, tMs, it.id)), draw)
@@ -1285,6 +1287,13 @@ function mirrored(ctx: CanvasRenderingContext2D, on: boolean | undefined, draw: 
   return on ? (dx, dy, dw, dh) => { ctx.save(); ctx.translate(2 * dx + dw, 0); ctx.scale(-1, 1); draw(dx, dy, dw, dh); ctx.restore() } : draw
 }
 
+/** A part's video with the clip's look on it. Added footage takes the whole clip's grade; a pro edit's graphic keeps its own colours */
+function lookedBox(video: HTMLVideoElement, box: SegmentLocal['crop_boxes'][number] | undefined): HTMLVideoElement | HTMLCanvasElement {
+  if ((box as { graphic?: unknown } | undefined)?.graphic) return video
+  const id = box?.source_video_id
+  return looked(video, !id || id === useEditorStore.getState().mainVideoId)
+}
+
 function paintSegment(
   ctx: CanvasRenderingContext2D,
   video: HTMLVideoElement,
@@ -1302,10 +1311,12 @@ function paintSegment(
   ctx.fillRect(0, 0, W, H)
   const vW = video.videoWidth, vH = video.videoHeight
   if (!vW || !vH) return
+  // (the clip's look on the picture: modules/look/draw.ts. No look: the video itself)
+  const shown = lookedBox(video, seg?.crop_boxes[0])
 
   if (!seg) {
     const scale = Math.min(W / vW, H / vH)
-    ctx.drawImage(video, (W - vW * scale) / 2, (H - vH * scale) / 2, vW * scale, vH * scale)
+    ctx.drawImage(shown, (W - vW * scale) / 2, (H - vH * scale) / 2, vW * scale, vH * scale)
     return
   }
 
@@ -1314,7 +1325,7 @@ function paintSegment(
     const box = crop_boxes[0]; if (!box) return
     const p = getPositionAt(box.id, tMs)
     // A video on a row turned (its view framing the turned picture) and / or mirrored as shown
-    const t = turnedSource(video, vW, vH, box.turn, box.id)
+    const t = turnedSource(shown, vW, vH, box.turn, box.id)
     const sW = t.w, sH = t.h
     const srcW = p.w * sW, srcH = p.h * sH
     const srcAR = srcW / (srcH || 1), dstAR = W / H
@@ -1337,7 +1348,7 @@ function paintSegment(
       const own = slotSource?.(seg, box)
       // A borrowed slot still loading stays dark for a moment rather than showing the wrong moment
       if (own === false || (own && own.readyState < 2)) return
-      const src = own ?? video
+      const src = lookedBox(own ?? video, own ? box : undefined)
       const sW = own ? own.videoWidth || vW : vW, sH = own ? own.videoHeight || vH : vH
       // A slot framing the whole picture (a related visual) shows it whole, fitted with bars,
       // as the export does (render.py _is_full_frame)
@@ -1352,7 +1363,7 @@ function paintSegment(
   } else if (layout === 'horizontal') {
     const box = crop_boxes[0]; if (!box) return
     const p = getPositionAt(box.id, tMs)
-    const t = turnedSource(video, vW, vH, box.turn, box.id)
+    const t = turnedSource(shown, vW, vH, box.turn, box.id)
     const srcAR = (p.w * t.w) / (p.h * t.h || 1)
     const dH = W / (srcAR || 1)
     mirrored(ctx, box.mirror, () => ctx.drawImage(t.src, p.x * t.w, p.y * t.h, p.w * t.w, p.h * t.h, 0, (H - dH) / 2, W, dH))(0, 0, W, H)
@@ -2730,6 +2741,7 @@ export function OutputCanvas({
         // The playhead being dragged: the frame on screen's own time again, so the framing and captions
         // are always of the picture drawn, never of a moment it hasn't reached yet
         const videoMs = !video.paused && shownMs != null && Math.abs(shownMs - clockMs) < 300 ? shownMs : clockMs
+        setShownAt(picture, videoMs)
         const dragged = usePlayerStore.getState().scrubbing && !clockRef.current
         const clipMsNow = video.paused && !dragged && currentTimeMsRef.current != null
           ? Math.max(0, currentTimeMsRef.current)
