@@ -4,8 +4,31 @@ const GO = ['ok', 'okay', 'okey', 'ok go', 'okay go', 'ok start', 'okay start', 
   'సరే', 'ఓకే', 'చెయ్యి', 'చేయి', 'చేయండి', 'చెయ్యండి', 'చేసేయ్', 'చేసెయ్యి', 'చేసేయండి', 'సరే చెయ్యి', 'సరే చేయి', 'సరే చేయండి', 'సరే చెయ్యండి', 'స్టార్ట్ చెయ్యి', 'స్టార్ట్ చేయి', 'స్టార్ట్ చేయండి', 'మొదలు పెట్టు', 'మొదలుపెట్టు', 'మొదలు పెట్టండి', 'మొదలుపెట్టండి', 'కానివ్వు', 'కానివ్వండి',
   'theek hai', 'thik hai', 'theek h', 'thik h', 'theek hai karo', 'thik hai karo', 'theek hai start karo', 'haan karo', 'haan kar do', 'karo', 'kar do', 'kardo', 'start karo', 'start kar do', 'start kardo', 'shuru karo', 'shuru kar do', 'bana do', 'banao', 'banado', 'chalo karo',
   'ठीक है', 'ओके', 'करो', 'कर दो', 'हाँ करो', 'हां करो', 'हाँ कर दो', 'हां कर दो', 'ठीक है करो', 'शुरू करो', 'शुरू कर दो', 'शुरू कीजिए', 'स्टार्ट करो', 'स्टार्ट कर दो', 'बना दो', 'बनाओ']
+/** "sari", "theek hai": an ok, alone or before one of DOS */
+export const OKS = ['ok', 'okay', 'okey', 'okk', 'sare', 'saree', 'sarey', 'sarle', 'sarele', 'theek hai', 'thik hai', 'theek h', 'thik h', 'theek', 'thik', 'sari', 'seri', 'saringa', 'seringa', 'shari', 'sheri', 'sheriyaa', 'సరే', 'సరేలే', 'ఓకే', 'ఒకే', 'ठीक है', 'ठीक', 'ओके', 'சரி', 'சரிங்க', 'ஓகே', 'ശരി', 'ഓക്കെ', 'ഓക്കേ', 'ഓകെ', 'ഓകേ']
+const DOS = ['go', 'go now', 'now go', 'go go', 'go for it', 'go on', 'yes go', 'let s go', 'lets go', 'start', 'start now', 'start it now', 'start the video', 'start the edit', 'start editing', 'start making', 'start making it', 'you can start', 'you can start now', 'you can go', 'you can go now', 'you can go ahead', 'go ahead now', 'begin', 'continue', 'proceed', 'do it', 'make it', 'make it now', 'make my video', 'ready', 'i am ready', 'i m ready', 'i am ready go', 'i m ready go', 'ready go', 'i am ready start',
+  // (Telugu)
+  'chey', 'chesey', 'chesei', 'cheseyi', 'cheseyyi', 'cheseyandi', 'cheyyi', 'cheyi', 'cheyandi', 'cheyyandi', 'start chey', 'start cheyyi', 'start cheyi', 'start cheyandi', 'start cheyyandi', 'start chesey', 'start cheseyi', 'start cheseyyi', 'start cheseyandi', 'video cheyyi', 'video cheyi', 'video cheyandi', 'modalu pettu', 'modalupettu', 'modalu pettandi', 'modalettu', 'modalettandi', 'prarambhinchu', 'prarambhinchandi', 'kanivvandi', 'kaanivvandi',
+  'చెయ్', 'చేయ్', 'చెయ్యి', 'చేయి', 'చేయండి', 'చెయ్యండి', 'చేసేయ్', 'చేసేయి', 'చేసెయ్యి', 'చేసేయండి', 'స్టార్ట్', 'స్టార్ట్ చెయ్', 'స్టార్ట్ చేయ్', 'స్టార్ట్ చెయ్యి', 'స్టార్ట్ చేయి', 'స్టార్ట్ చేయండి', 'స్టార్ట్ చెయ్యండి', 'స్టార్ట్ చేసేయ్', 'వీడియో చెయ్యి', 'వీడియో చేయండి', 'మొదలు పెట్టు', 'మొదలుపెట్టు', 'మొదలు పెట్టండి', 'మొదలుపెట్టండి', 'మొదలెట్టు', 'మొదలెట్టండి', 'ప్రారంభించు', 'ప్రారంభించండి', 'కానివ్వు', 'కానివ్వండి', 'గో',
+  // (Hindi)
+  'karo', 'kar do', 'kardo', 'kariye', 'kijiye', 'kar dijiye', 'banao', 'bana do', 'banado', 'banaiye', 'bana dijiye', 'video banao', 'video bana do', 'start karo', 'start kar do', 'start kardo', 'start kariye', 'start kijiye', 'start kar dijiye', 'shuru karo', 'shuru kar do', 'shuru kardo', 'shuru kariye', 'shuru kijiye', 'chalu karo', 'chalu kar do', 'aage badho', 'aage badhiye',
+  'करो', 'कर दो', 'करिए', 'कीजिए', 'कीजिये', 'कर दीजिए', 'बनाओ', 'बना दो', 'बनाइए', 'बना दीजिए', 'वीडियो बनाओ', 'वीडियो बना दो', 'स्टार्ट', 'स्टार्ट करो', 'स्टार्ट कर दो', 'स्टार्ट कीजिए', 'शुरू करो', 'शुरू कर दो', 'शुरू करिए', 'शुरू कीजिए', 'शुरु करो', 'शुरु कर दो', 'शुरु कीजिए', 'चालू करो', 'चालू कर दो', 'आगे बढ़ो', 'गो',
+  // (Tamil)
+  'pannu', 'pannunga', 'pannungal', 'pannalam', 'pannalaam', 'panlam', 'pannidu', 'pannidunga', 'start pannu', 'start pannunga', 'start pannungal', 'start pannalam', 'start pannidu', 'video pannu', 'video pannunga', 'seyyunga', 'seiyunga', 'seyyungal', 'seiyungal', 'arambi', 'aarambi', 'arambinga', 'aarambinga', 'aarambikkalam', 'arambikkalam', 'thodangu', 'thodangunga',
+  'பண்ணு', 'பண்ணுங்க', 'பண்ணுங்கள்', 'பண்ணலாம்', 'பண்ணிடு', 'பண்ணிடுங்க', 'செய்', 'செய்யுங்க', 'செய்யுங்கள்', 'செய்யலாம்', 'ஸ்டார்ட்', 'ஸ்டார்ட் பண்ணு', 'ஸ்டார்ட் பண்ணுங்க', 'ஸ்டார்ட் பண்ணுங்கள்', 'ஸ்டார்ட் பண்ணலாம்', 'வீடியோ பண்ணு', 'வீடியோ பண்ணுங்க', 'ஆரம்பி', 'ஆரம்பிங்க', 'ஆரம்பியுங்கள்', 'ஆரம்பிக்கலாம்', 'தொடங்கு', 'தொடங்குங்க', 'தொடங்குங்கள்', 'தொடங்கலாம்', 'கோ',
+  // (Malayalam)
+  'cheyyu', 'cheyyoo', 'cheyy', 'cheytho', 'cheytholu', 'cheytholoo', 'cheyyam', 'cheyyaam', 'start cheyyu', 'start cheyyoo', 'start cheyy', 'start cheytho', 'start cheytholu', 'start cheyyam', 'thudangu', 'thudangoo', 'thudangikko', 'thudangikkolu', 'thudangikkoloo', 'thudangam', 'thudangaam', 'tudangu', 'tudangikko',
+  'ചെയ്യൂ', 'ചെയ്യു', 'ചെയ്യ്', 'ചെയ്തോ', 'ചെയ്തോളൂ', 'ചെയ്തോളു', 'ചെയ്യാം', 'സ്റ്റാർട്ട്', 'സ്റ്റാർട്ട് ചെയ്യൂ', 'സ്റ്റാർട്ട് ചെയ്യു', 'സ്റ്റാർട്ട് ചെയ്യ്', 'സ്റ്റാർട്ട് ചെയ്തോ', 'സ്റ്റാർട്ട് ചെയ്തോളൂ', 'തുടങ്ങൂ', 'തുടങ്ങു', 'തുടങ്ങിക്കോ', 'തുടങ്ങിക്കോളൂ', 'തുടങ്ങിക്കോളു', 'തുടങ്ങാം', 'ഗോ']
 /** (alone it may be the answer to a question on the plan) */
-const YES = ['yes', 'yeah', 'yep', 'haan', 'haa', 'avunu', 'అవును', 'हाँ', 'हां']
-const bare = (s: string) => s.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').replace(/^(?:please|pls|plz) | (?:please|pls|plz|bro|sir|andi)$/g, '').trim()
-const go = new Set(GO.map(bare)), yes = new Set(YES.map(bare))
+const YES = ['yes', 'yeah', 'yep', 'haan', 'haa', 'haan ji', 'ji haan', 'avunu', 'avnu', 'aama', 'aamaa', 'aamam', 'aam', 'athe', 'athey', 'అవును', 'हाँ', 'हां', 'जी हाँ', 'ஆமா', 'ஆமாம்', 'ஆம்', 'അതെ', 'അതേ']
+/** The words alone, written one way: no signs, "waittt" as "wait", and the letters that phones write in two ways as one (a joiner inside a word,
+ *  the older Malayalam final letters, the Hindi dot and nasal sign) */
+export const bare = (s: string) => {
+  let t = s.normalize('NFC').toLowerCase().replace(/([ണനരലള])്\u200d/g, (_, c: string) => ({ ണ: 'ൺ', ന: 'ൻ', ര: 'ർ', ല: 'ൽ', ള: 'ൾ' })[c]!).replace(/[\u200b-\u200d\u2060\ufe00-\ufe0f\ufeff\u093c]/g, '').replace(/ँ/g, 'ं').replace(/([a-z])\1{2,}/g, '$1')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim()
+  for (let was = ''; was !== t;) { was = t; t = t.replace(/^(?:please|pls|plz) | (?:please|pls|plz|bro|sir|andi|anna|garu|ra|bhai|yaar|ji|da|chetta|అండి|భయ్యా|रे|जी|भाई|यार|டா|ചേട്ടാ)$/, '') }
+  return t
+}
+const oks = OKS.map(bare), dos = DOS.map(bare)
+const go = new Set([...GO.map(bare), ...oks, ...dos, ...oks.flatMap(o => dos.map(d => `${o} ${d}`)), ...oks.slice(4).map(o => `ok ${o}`)]), yes = new Set(YES.map(bare))
 export const approves = (message: string): 'go' | 'yes' | null => { const s = bare(message); return go.has(s) ? 'go' : yes.has(s) ? 'yes' : null }

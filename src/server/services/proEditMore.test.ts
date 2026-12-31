@@ -193,3 +193,70 @@ test('no table of plans (the worker never had them): messages wait for the video
     await more.makeSaid(sql); await Promise.all([more.makeSaid(sql), more.makeSaid(sql)])
   } finally { await sql`ALTER TABLE briefs_away RENAME TO pro_edit_briefs` }
 })
+
+/** Everything that could start or cost something */
+const all = async () => JSON.stringify([await sql`SELECT count(*)::int AS n FROM jobs`, await sql`SELECT count(*)::int AS n FROM pro_edit_jobs`])
+const asides = async (id: string) => (await chat.getChat(U, id)).messages.flatMap((m, i) => (m.asides ?? []).map(a => [i, a.text, a.answer, a.after, a.below]))
+test('"wait" under the plan: one answer, kept, and nothing starts, not even after days', opts, async () => {
+  const id = await planned('make the plan and wait for my go'), was = await all(), READY = 'OK, I will wait. Write go when you are ready.'
+  await more.sendMessage(U, id, 'wait I will upload my song', undefined, { choices: { song: 1 } }); await more.sendMessage(U, id, 'ఆగు'); await more.sendMessage(U, id, 'ఆగు')
+  assert.deepEqual(await asides(id), [[0, 'wait I will upload my song', READY, 0, true], [0, 'ఆగు', READY, 0, true]])
+  await sql`UPDATE pro_edit_jobs SET created_at = now() - interval '3 days' WHERE id = ${id}`; await sql`UPDATE pro_edit_briefs SET created_at = now() - interval '3 days' WHERE edit_id = ${id}`; await sql`UPDATE pro_edit_said SET created_at = created_at - interval '2 days' WHERE chat_id = ${id}`
+  await more.sweepSaid(); await more.sendWaiting(U, id)
+  const c = await chat.getChat(U, id)
+  assert.deepEqual([await all(), c.messages[0].status, c.messages[0].round, c.next], [was, 'asking', 0, []])
+  // (a wish after it is one; and the plan it is told of has no "wait" in it)
+  await more.sendMessage(U, id, 'wait, make it 30 seconds'); await ready(id)
+  assert.equal((await jobs(id)).at(-1)!.style, `wait, make it 30 seconds\n\n${more.EARLIER}\nmake the plan and wait for my go`)
+  await more.sendMessage(U, id, 'ruko')
+  assert.deepEqual((await asides(id)).map(a => [a[1], a[3]]), [['wait I will upload my song', 0], ['ఆగు', 0], ['ruko', 1]])
+  await more.sendMessage(U, id, 'seri pannunga', undefined, { round: 1 }); const j = await jobs(id)
+  assert.deepEqual([j.length, j[2].ask_first, j[2].style.includes('ruko')], [3, undefined, false])
+  assert.deepEqual((await asides(id)).map(a => a[4]), [false, false, false], 'above the video now')
+})
+test('"wait" while the plan is being made: the plan comes, no video does', opts, async () => {
+  const { id } = await chat.startChat(U, [V], 'calm'), was = await all()
+  await more.sendMessage(U, id, 'konjam iru')
+  assert.match((await asides(id))[0][2] as string, /plan will still appear.*no video is made until you write go/)
+  await ready(id); await more.sweepSaid(); assert.equal(await all(), was); assert.equal((await chat.getChat(U, id)).messages[0].status, 'asking')
+})
+test('"wait" and "stop" while a video is made: the truth, and what was to come next is held until "go"', opts, async () => {
+  const id = await making(); await more.sendMessage(U, id, 'stop')
+  assert.deepEqual(await asides(id), [[0, 'stop', 'I cannot stop a video once it has started, so this one will be finished. After it I make nothing until you ask.', 0, true]])
+  await more.sendMessage(U, id, 'shorter'); await more.sendMessage(U, id, 'yellow captions'); await more.sendMessage(U, id, 'aagu')
+  assert.match((await asides(id))[1][2] as string, /What you asked for next waits too/)
+  await finish(id); await more.sweepSaid(); assert.equal((await versions(id)).length, 0)
+  assert.deepEqual((await chat.getChat(U, id)).next!.map(n => [n.text, n.held, n.why]), [['shorter', true, 'You asked me to wait. Write go when you want this.'], ['yellow captions', true, 'You asked me to wait. Write go when you want this.']])
+  await more.sendMessage(U, id, 'theek hai'); assert.deepEqual((await versions(id)).map(v => v.prompt), ['shorter.\nyellow captions.'])
+  assert.deepEqual((await asides(id)).map(a => [a[0], a[4]]), [[0, false], [0, false]])
+  // ("go" while it is still being made: they are next again)
+  const two = await making(); await more.sendMessage(U, two, 'shorter'); await more.sendMessage(U, two, 'wait'); await more.sendMessage(U, two, 'go')
+  assert.equal((await chat.getChat(U, two)).next![0].held, false); await finish(two); await more.sweepSaid(); assert.equal((await versions(two)).length, 1)
+})
+test('"wait" and "go" on a finished video make no new version; an answer to a question does', opts, async () => {
+  const id = await making(); await finish(id); const was = await all()
+  await more.sendMessage(U, id, 'wait'); await more.sendMessage(U, id, 'ok'); assert.equal(await all(), was)
+  assert.deepEqual((await asides(id)).map(a => a[2]), ['OK, I will wait. Nothing is being made. Tell me when you want a change.', 'Nothing is waiting to be made. Tell me what to change in your video.'])
+  await more.sendMessage(U, id, 'shorter'); const [v] = await versions(id); await finish(v.id, { result: { reply: 'Shall I take the song out?' } })
+  await more.sendMessage(U, id, 'wait'); assert.deepEqual((await asides(id)).at(-1)!.slice(0, 2), [1, 'wait'])
+  await more.sendMessage(U, id, 'ok'); assert.equal((await versions(v.id)).length, 1)
+})
+test('"wait" and the sweep in one moment: made and said so, or held', opts, async () => {
+  for (let i = 0; i < 12; i++) {
+    const id = await making(); await more.sendMessage(U, id, 'shorter'); await finish(id)
+    await Promise.all([new Promise(f => setTimeout(f, i % 6)).then(() => more.sendMessage(U, id, 'wait')), more.sweepSaid()]); await more.sweepSaid()
+    const n = (await versions(id)).length, a = (await asides(id))[0][2] as string
+    assert.match(a, n ? /cannot stop/ : /waits too/)
+  }
+})
+test('"go" and "wait" beside a song; only "wait" starts no chat; off: as before', opts, async () => {
+  const id = await planned(), key = `pro_edit_songs/${U}/00000000-0000-4000-8000-000000000001.mp3`, head = store.head
+  store.head = (async () => ({ size: 1000 })) as never
+  try {
+    await more.sendMessage(U, id, 'wait', { key, name: 'a.mp3' }); assert.equal((await jobs(id)).length, 1); assert.match((await asides(id))[0][2] as string, /song is not sent yet/)
+    await more.sendMessage(U, id, 'go', { key, name: 'a.mp3' }); assert.deepEqual([(await jobs(id))[1].style.split('\n')[0], (await jobs(id))[1].song_key], ['Use my song.', key])
+  } finally { store.head = head }
+  assert.match(more.waitsFirst('ruko')!, /Nothing is sent yet/); assert.equal(more.waitsFirst('make the plan and wait for my go'), null)
+  process.env.CHAT_MORE = 'off'
+  assert.equal(more.waitsFirst('wait'), null); assert.equal('asides' in (await chat.getChat(U, id)).messages[0], false)
+})

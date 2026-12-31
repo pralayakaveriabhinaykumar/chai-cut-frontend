@@ -5,10 +5,12 @@
  *   A video is being made: what they write is kept here and sent as the next change once the video is there (sendWaiting: by the
  *   sweep, so also with the page closed), through sendChange as if they typed it then. Exactly once: it is struck off in the same
  *   transaction that makes the new version. What cannot be sent (the video failed, a question is open, …) is kept and shown with the reason.
+ *   Only "wait" or "go" where nothing can be started or stopped with it: kept with one short answer (asidesIn), and nothing is made of it.
  * Off: every message goes to sendChange, as before, and this table is never looked at.
  */
 import sql from '@/lib/db'
 import { approves } from '@/app/pro-edit/approves'
+import { waits } from '@/app/pro-edit/waits'
 import { MOST, tooLong, tidy } from '@/app/pro-edit/message'
 import { answerBrief, cleanAnswers, fail, guard, sendChange, stillSaving, thread } from './proEditChat'
 import { proEditOn } from './proEdit'
@@ -28,7 +30,7 @@ const MOST_WAITING = 10
 const most = () => planMoreOn() ? MOST : 800
 
 let ready: Promise<unknown> | null = null
-/** state: plan (part of the plan's prompt), waiting, held (kept, for them to send again or remove; why), sent (edit_id: in that version). waits_for: the version being made when it was written */
+/** state: plan (part of the plan's prompt), waiting, held (kept, for them to send again or remove; why), sent (edit_id: in that version; none: answered in the chat, why is the answer). waits_for: the version being made when it was written */
 export const makeSaid = (db: Tx): Promise<unknown> => db.begin(async tx => {
   // (IF NOT EXISTS alone fails when several copies of the site make it at one moment)
   await tx`SELECT pg_advisory_xact_lock(hashtext('make pro_edit_said'))`
@@ -76,6 +78,9 @@ export async function sendMessage(userId: string, chatId: string, prompt: string
   await ensureSaid()
   for (let again = 2; ; again--) {
     const rows = await thread(userId, chatId), plan = await planOf(userId, chatId, rows)
+    if (waits(prompt)) return wait(userId, chatId, prompt, rows, plan, !!songIn)
+    // ("go" beside a song: the song is the message, and the plan is made with it)
+    if (songIn && approves(prompt)) prompt = ''
     if (plan) {
       const yes = songIn ? null : approves(prompt), a = (answersIn && typeof answersIn === 'object' ? answersIn : {}) as Record<string, unknown>
       if (yes && plan.status === 'reading') return fail('The plan is not ready yet. You can say yes when it is here.', 409)
@@ -85,12 +90,52 @@ export async function sendMessage(userId: string, chatId: string, prompt: string
       // ("Go" was pressed in the same moment: the edit is being made, and this waits for it)
       if (again) continue
     }
+    if (!songIn && approves(prompt) === 'go') { const done = await goOn(userId, chatId, prompt, rows); if (done) return done }
     if (!busy(rows) && !saving(rows) && !(await waitingOf(chatId)).length) return sendChange(userId, chatId, prompt, songIn)
     if (busy(rows) && approves(prompt)) return fail('Your video is being made already.', 409)
     if (songIn) return fail('Your song can be added when this video is ready.', 409)
     return keep(userId, chatId, prompt)
   }
 }
+
+const ASKED_TO_WAIT = 'You asked me to wait. Write go when you want this.'
+const MOST_ASIDES = 40
+/** What they wrote and the answer to it, in the chat and nowhere else. making: the version (or the plan) that was being made or waited for its answer */
+async function aside(userId: string, chatId: string, said: string, answer: string, making: string | null): Promise<void> {
+  // (sent twice)
+  const [last] = await sql`SELECT text, why, edit_id, state FROM pro_edit_said WHERE chat_id = ${chatId} AND (state <> 'sent' OR edit_id IS NULL) AND created_at > now() - interval '10 seconds' ORDER BY created_at DESC LIMIT 1`
+  if (last?.state === 'sent' && last.text === said && last.why === answer) return
+  await sql`INSERT INTO pro_edit_said (chat_id, user_id, text, state, why, waits_for) VALUES (${chatId}, ${userId}, ${said}, 'sent', ${answer}, ${making})`
+  await sql`DELETE FROM pro_edit_said WHERE id IN (SELECT id FROM pro_edit_said WHERE chat_id = ${chatId} AND state = 'sent' AND edit_id IS NULL ORDER BY created_at DESC OFFSET ${MOST_ASIDES})`
+}
+/** "wait": nothing is started, and what was going to start by itself is held. A video that is being made cannot be stopped, and that is said */
+async function wait(userId: string, chatId: string, prompt: string, rows: readonly Row[], plan: PlanRow | null, song: boolean): Promise<{ id: string; waits: true }> {
+  const making = busy(rows)
+  const held = plan ? [] : await sql`UPDATE pro_edit_said SET state = 'held', why = ${ASKED_TO_WAIT} WHERE chat_id = ${chatId} AND user_id = ${userId} AND state = 'waiting' RETURNING 1`
+  // (sent by the sweep in this very moment: it is being made, and that is what they are told)
+  const now = making || plan ? making : busy(await thread(userId, chatId)), next = held.length ? 'What you asked for next waits too: write go when you want it.' : ''
+  const answer = plan?.status === 'reading' ? 'OK, I will wait. Your plan will still appear here, but no video is made until you write go.'
+    : plan ? 'OK, I will wait. Write go when you are ready.'
+    : now ? ['I cannot stop a video once it has started, so this one will be finished.', next || 'After it I make nothing until you ask.'].join(' ')
+    : ['OK, I will wait.', next || 'Nothing is being made. Tell me when you want a change.'].join(' ')
+  await aside(userId, chatId, tidy(prompt), song ? `${answer} Your song is not sent yet.` : answer, now?.id ?? null)
+  return { id: chatId, waits: true }
+}
+/** "go" where there is no plan to start: what waited for it goes on. With nothing to go on with it is no change to the video, unless something was asked. Null: as any other message */
+async function goOn(userId: string, chatId: string, prompt: string, rows: readonly Row[]): Promise<object | null> {
+  // (in the order they were written, and the day that a message may wait begins now)
+  const on = await sql`UPDATE pro_edit_said s SET state = 'waiting', why = NULL, tries = 0, waits_for = ${busy(rows)?.id ?? null}, created_at = o.at
+    FROM (SELECT id, clock_timestamp() + row_number() OVER (ORDER BY created_at) * interval '1 microsecond' AS at FROM pro_edit_said WHERE chat_id = ${chatId} AND user_id = ${userId} AND state = 'held' AND why = ${ASKED_TO_WAIT}) o
+    WHERE s.id = o.id AND s.state = 'held' RETURNING 1`
+  if (on.length) { await sendWaiting(userId, chatId); return { id: chatId, waiting: true } }
+  const last = lastDone(rows), r = last?.result as { changeable?: boolean; reply?: unknown; which?: { shots?: unknown[] } | null } | undefined
+  if (!last || r?.changeable === false || busy(rows) || saving(rows) || (await waitingOf(chatId)).length || askedIn(last.result) || r?.which?.shots?.length || /[?？]/.test(String(r?.reply ?? ''))) return null
+  const [kept] = await sql`SELECT 1 FROM pro_edit_said WHERE chat_id = ${chatId} AND state = 'held' LIMIT 1`
+  await aside(userId, chatId, tidy(prompt), kept ? 'Press Send now beside the message you want done.' : 'Nothing is waiting to be made. Tell me what to change in your video.', null)
+  return { id: chatId, waits: true }
+}
+/** A first message that is only "wait": nothing is sent, so nothing is watched or paid for. Null: it is a message */
+export const waitsFirst = (prompt: unknown): string | null => chatMoreOn() && typeof prompt === 'string' && waits(prompt) ? 'OK, I will wait. Nothing is sent yet: your clips stay here, so say how you want the edit when you are ready.' : null
 
 /** False: the edit has begun meanwhile */
 async function planAgain(userId: string, chatId: string, prompt: string, songIn: unknown, answers: Record<string, unknown>): Promise<boolean> {
@@ -191,6 +236,20 @@ const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 async function mayTouch(chatId: string, id: unknown) {
   if (!chatMoreOn() || !UUID.test(chatId) || typeof id !== 'string' || !UUID.test(id)) fail('Not found', 404)
   await ensureSaid()
+}
+
+/** "wait" or "go", answered in the chat. on: the version it belongs to; after: so many of the plan's messages were there; below: it is the last word there so far */
+export interface Aside { id: string; text: string; answer: string; on: string; after: number; below: boolean }
+/** The versions as the page has them, oldest first; answered: when the plan was */
+export async function asidesIn(chatId: string, versions: { id: string; status: string; at: unknown }[], answered: unknown): Promise<Aside[]> {
+  const rows = await sql`SELECT id, text, why, waits_for, created_at, (SELECT count(*)::int FROM pro_edit_said p WHERE p.chat_id = s.chat_id AND p.state = 'plan' AND p.created_at < s.created_at) AS after
+    FROM pro_edit_said s WHERE chat_id = ${chatId} AND state = 'sent' AND edit_id IS NULL AND why IS NOT NULL ORDER BY created_at`
+  const ms = (t: unknown) => new Date(t as string).getTime()
+  return rows.map(r => {
+    const v = versions.find(x => x.id === r.waits_for) ?? versions.filter(x => ms(x.at) <= ms(r.created_at)).at(-1) ?? versions[0]
+    const open = !['done', 'failed'].includes(v.status) && !(answered && v === versions[0] && ms(r.created_at) < ms(answered))
+    return { id: r.id as string, text: r.text as string, answer: r.why as string, on: v.id, after: v === versions[0] ? r.after as number : 0, below: !r.waits_for || open }
+  })
 }
 
 export interface NextUp { id: string; text: string; held: boolean; why: string | null }

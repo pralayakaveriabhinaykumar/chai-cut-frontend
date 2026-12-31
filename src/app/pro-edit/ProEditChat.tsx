@@ -3,7 +3,7 @@
 // Pro edit as a chat (like ChatGPT): send videos and a prompt, get the edit back; ask for a change in the next
 // message, or change it by hand in the edit screen (EditStudio). The chats are listed on the left.
 import { handEditsNote } from '@/modules/editor/proSimple'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useVideoUpload, uploadPace } from '@/modules/upload/useVideoUpload'
@@ -24,7 +24,7 @@ import './talk-cards.css'
 import './plan-more.css'
 import './wide.css'
 import { ShapeChoice } from './ShapeChoice'
-import { NextUp, takeAlong, takenAlong } from './NextUp'
+import { Asides, NextUp, takeAlong, takenAlong } from './NextUp'
 import type { NextUp as Next } from '@/server/services/proEditMore'
 import './chat-more.css'
 import { MOST, NEAR, count, lengthOf, phoneIn, tooLong } from './message'
@@ -34,7 +34,7 @@ type Video = { id: string; title: string | null; duration_ms: number | null; cre
 type Message = {
   talk_cards?: ChatMessage['talk_cards']; clash?: ChatMessage['clash'];
   id: string; parent_id: string | null; prompt: string | null; takes: { id: string; title: string | null }[]
-  kind?: ChatMessage['kind']; status: 'queued' | 'running' | 'done' | 'failed' | 'asking'; briefing?: boolean; plan_said?: string[]; replanning?: boolean; round?: number; brief?: ChatBrief | null; answered?: string[]; progress: number; stage: string | null; error: string | null; created_at: string
+  kind?: ChatMessage['kind']; status: 'queued' | 'running' | 'done' | 'failed' | 'asking'; briefing?: boolean; plan_said?: string[]; asides?: ChatMessage['asides']; replanning?: boolean; round?: number; brief?: ChatBrief | null; answered?: string[]; progress: number; stage: string | null; error: string | null; created_at: string
   song?: ChatMessage['song']; reference_name?: string | null; history?: { text: string; at: string }[]; stage_at?: string | null; source_s?: number
   video_url?: string | null; reply?: string | null; why?: { label: string; text: string }[]; which?: { what: string; url: string | null }[]; clip_id?: string | null; changeable?: boolean; saving?: boolean; editable?: boolean; wide?: boolean; cards?: boolean; cards_refused?: string | null; cards_sent?: Place[] | null; length_s?: number | null; seconds?: number | null; look?: string | null
 }
@@ -168,6 +168,9 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
   }, [soon, loadChat])
   // (a brief is read from its top)
   useEffect(() => { if (messages?.[messages.length - 1]?.status !== 'asking') endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }) }, [messages?.length, messages?.[messages.length - 1]?.status, next.length])
+  // (an answer to "wait" is read, under a plan too)
+  const asides = messages?.reduce((n, m) => n + (m.asides?.length ?? 0), 0) ?? 0, asidesWere = useRef(0)
+  useEffect(() => { if (asides > asidesWere.current && asidesWere.current >= 0) endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); asidesWere.current = messages ? asides : -1 }, [asides, messages])
 
   // uploads from the chat: each finished file is attached (one after another)
   const upload = useVideoUpload(videoId => {
@@ -237,7 +240,9 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
       if (!res.ok) { setError(data.error ?? 'Could not send. Try again.'); if (more && res.status === 409) void loadChat(); return }
       // (a tapped answer leaves what they were typing)
       setText(t => t === prompt ? '' : t)
-      songUp.sent()
+      // ("wait": a song that is chosen stays here)
+      if (!data.waits) songUp.sent()
+      if (isNew && data.waits) { setHandNote(data.waits); return }
       if (isNew) { router.push(`/pro-edit/${data.id}`); return }
       setHandNote(handEditsNote(data))
       await loadChat(); loadList()
@@ -421,6 +426,8 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
 
 function Turn({ m, tapped, folded, first, onStarted, onAnswer, onEdit, shots }: { m: Message; /** Many clips are shown a few at first */ folded?: boolean; /** The row of its shots, on the reel that can be changed */ shots?: React.ReactNode; tapped?: React.RefObject<object | null>; first: boolean; onStarted: () => void; /** The last message only: sends the tapped answer as it is */ onAnswer?: (answer: string) => void; onEdit?: () => void }) {
   const working = m.status === 'queued' || m.status === 'running'
+  // (under the plan or the video it was written to, until something newer is above it)
+  const below = (a: { below: boolean; after: number }) => a.below && a.after === (m.plan_said?.length ?? 0)
   return (
     <>
       <div className="pe-user">
@@ -433,7 +440,10 @@ function Turn({ m, tapped, folded, first, onStarted, onAnswer, onEdit, shots }: 
           <div className={m.prompt?.includes('\n') ? 'pm-lines' : undefined}>{m.prompt || (first ? <i>No prompt: watch it and decide.</i> : '')}</div>
         </div>
       </div>
-      {m.plan_said?.map((t, i) => <div key={i} className="pe-user"><div className="pe-bubble"><div className="pm-lines">{t}</div></div></div>)}
+      {[null, ...(m.plan_said ?? [])].map((t, i) => <Fragment key={i}>
+        {t !== null && <div className="pe-user"><div className="pe-bubble"><div className="pm-lines">{t}</div></div></div>}
+        <Asides items={m.asides?.filter(a => a.after === i && !below(a))} />
+      </Fragment>)}
       <div className="pe-ai">
         <div className="pe-avatar">✦</div>
         <div className="pe-ai-body">
@@ -478,6 +488,7 @@ function Turn({ m, tapped, folded, first, onStarted, onAnswer, onEdit, shots }: 
           )}
         </div>
       </div>
+      <Asides items={m.asides?.filter(below)} />
     </>
   )
 }

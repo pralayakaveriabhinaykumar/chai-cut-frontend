@@ -3,7 +3,7 @@
 // What they typed while a video was being made (CHAT_MORE): it waits here and goes by itself when the video is ready. One that could not
 // be sent says why, and is theirs to send again or to start a new edit with.
 import { useState } from 'react'
-import type { NextUp as Next } from '@/server/services/proEditMore'
+import type { Aside, NextUp as Next } from '@/server/services/proEditMore'
 
 export function NextUp({ chatId, items, making, canSend, onChanged, onNew }: { chatId: string; items: Next[]; /** The video before it is not there yet */ making: boolean; /** There is a finished video to change */ canSend: boolean; onChanged: () => void; onNew: (text: string) => void }) {
   const [busy, setBusy] = useState<string | null>(null)
@@ -27,6 +27,14 @@ export function NextUp({ chatId, items, making, canSend, onChanged, onNew }: { c
     </div>
   ))
 }
+
+/** "wait", with the answer: nothing was made of it */
+export const Asides = ({ items }: { items?: Aside[] }) => items?.map(a => (
+  <div key={a.id} className="nx" data-aside>
+    <div className="pe-user"><div className="pe-bubble"><div className="pm-lines">{a.text}</div></div></div>
+    <div className="pe-ai"><div className="pe-avatar">✦</div><div className="pe-ai-body"><p className="pe-reply" role="status">{a.answer}</p></div></div>
+  </div>
+))
 
 const KEY = 'pro-edit-again'
 /** Their words and clips taken along to a new edit */

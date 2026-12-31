@@ -17,7 +17,7 @@ import { checkedSong, songFor, songShown, talkSongOn, withoutMute, type SongShow
 import { messageOf, moreAnswers, planMoreOn, shownMore, type SavedMore, type ShownMore } from './planMore'
 import { titleOf } from '@/app/pro-edit/message'
 import { REMEMBERED } from './people'
-import type { NextUp } from './proEditMore'
+import type { Aside, NextUp } from './proEditMore'
 import { chatRootOf } from '@/modules/editor/proSimple'
 import { manualFromClip, type ClipState } from '@/modules/editor/proManual'
 import { rowOf, same, type Place, type Shot, type ShotRow } from '@/app/pro-edit/shotRow'
@@ -54,6 +54,8 @@ export interface ChatMessage {
   brief?: ChatBrief | null
   /** CHAT_MORE=on (proEditMore.ts): what they wrote about the plan after this message, and that it is being made again with it */
   plan_said?: string[]
+  /** "wait" or "go", with our answer: nothing was made of them */
+  asides?: Aside[]
   replanning?: boolean
   /** Which plan it is: goes back with the answer */
   round?: number
@@ -435,11 +437,12 @@ export async function getChat(userId: string, chatId: string): Promise<{ id: str
     if (song) m.song = song
     return m
   }))
-  const { chatMoreOn, saidIn } = await import('./proEditMore')
+  const { asidesIn, chatMoreOn, saidIn } = await import('./proEditMore')
   if (!chatMoreOn()) return { id: chatId, messages }
   const { first, plan, next, round, replanning } = await saidIn(chatId), m = messages[0]
   m.round = round
   if (plan.length) Object.assign(m, { prompt: first, plan_said: plan, ...(m.briefing && replanning ? { replanning } : {}) })
+  for (const a of await asidesIn(chatId, messages.map((x, i) => ({ id: x.id, status: x.status, at: rows[i].created_at })), brief?.status === 'answered' ? brief.answered_at : null)) (messages.find(x => x.id === a.on)!.asides ??= []).push(a)
   return { id: chatId, messages, more: true, next }
 }
 
