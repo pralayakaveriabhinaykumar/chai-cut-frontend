@@ -22,6 +22,8 @@ import './pro-edit.css'
 import { ClashChoice, TalkCards } from './TalkCards'
 import './talk-cards.css'
 import './plan-more.css'
+import './wide.css'
+import { ShapeChoice } from './ShapeChoice'
 import { MOST, NEAR, count, lengthOf, phoneIn, tooLong } from './message'
 
 type Chat = { id: string; title: string; created_at: string; status: string; edits: number }
@@ -31,7 +33,7 @@ type Message = {
   id: string; parent_id: string | null; prompt: string | null; takes: { id: string; title: string | null }[]
   kind?: ChatMessage['kind']; status: 'queued' | 'running' | 'done' | 'failed' | 'asking'; briefing?: boolean; brief?: ChatBrief | null; answered?: string[]; progress: number; stage: string | null; error: string | null; created_at: string
   song?: ChatMessage['song']; reference_name?: string | null; history?: { text: string; at: string }[]; stage_at?: string | null; source_s?: number
-  video_url?: string | null; reply?: string | null; why?: { label: string; text: string }[]; which?: { what: string; url: string | null }[]; clip_id?: string | null; changeable?: boolean; saving?: boolean; editable?: boolean; cards?: boolean; cards_refused?: string | null; cards_sent?: Place[] | null; length_s?: number | null; seconds?: number | null; look?: string | null
+  video_url?: string | null; reply?: string | null; why?: { label: string; text: string }[]; which?: { what: string; url: string | null }[]; clip_id?: string | null; changeable?: boolean; saving?: boolean; editable?: boolean; wide?: boolean; cards?: boolean; cards_refused?: string | null; cards_sent?: Place[] | null; length_s?: number | null; seconds?: number | null; look?: string | null
 }
 
 const START_EXAMPLES = [
@@ -87,6 +89,8 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
   // (null: not known yet, and nothing pasted meanwhile is cut)
   const [long, setLong] = useState<boolean | null>(null)
   const [songOn, setSongOn] = useState(false)
+  // (the server's PRO_WIDE on: null = not offered)
+  const [shape, setShape] = useState<'upright' | 'wide' | null>(null)
   const { song, upload: songUp } = useSong(chatId)
   const [sideOpen, setSideOpen] = useState(false)
   const [contactOpen, setContactOpen] = useState(false)
@@ -120,7 +124,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
 
   const loadList = useCallback(async () => {
     const r = await fetch('/api/pro-edit').then(x => (x.ok ? x.json() : null)).catch(() => null)
-    if (r) { setChats(r.chats); setVideos(r.videos); setVoiceover(r.voiceover ?? null); setClips(r.clips ?? null); aheadRef.current = !!r.ahead; setSongOn(!!r.song); setLong(!!r.long); if (!r.long) setText(t => t.slice(0, 800)) }
+    if (r) { setChats(r.chats); setVideos(r.videos); setVoiceover(r.voiceover ?? null); setClips(r.clips ?? null); aheadRef.current = !!r.ahead; setSongOn(!!r.song); setLong(!!r.long); setShape(s => (r.wide ? s ?? 'upright' : null)); if (!r.long) setText(t => t.slice(0, 800)) }
   }, [])
   const loadChat = useCallback(async () => {
     if (!chatId) return
@@ -210,7 +214,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
     try {
       const res = await fetch(isNew ? '/api/pro-edit' : `/api/pro-edit/${chatId}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(isNew ? { takes: attached, prompt, ...(hasContact ? { contact } : {}), ...(ref?.key ? { reference: { key: ref.key, name: ref.name } } : {}), ...withSong } : { prompt, ...withSong }),
+        body: JSON.stringify(isNew ? { takes: attached, prompt, ...(hasContact ? { contact } : {}), ...(ref?.key ? { reference: { key: ref.key, name: ref.name } } : {}), ...(shape === 'wide' ? { shape } : {}), ...withSong } : { prompt, ...withSong }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) { setError(data.error ?? 'Could not send. Try again.'); return }
@@ -359,6 +363,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
             </div>
             {long && lengthOf(text) >= NEAR && <p className={`pm-count${lengthOf(text) > MOST ? ' pm-count--over' : ''}`} role="status">{count(lengthOf(text))} of {count(MOST)} characters{lengthOf(text) > MOST ? `: make it ${count(lengthOf(text) - MOST)} shorter` : ''}</p>}
             {songHere && <SongPicker song={song} upload={songUp} locked={sending} talking={!isNew} />}
+            {isNew && shape && <ShapeChoice shape={shape} onChoose={setShape} locked={sending} />}
             {isNew && (
               <div className="pe-contact">
                 <button type="button" className={`pe-contact-toggle${contactOpen ? ' pe-contact-toggle--on' : ''}`} onClick={() => setContactOpen(o => !o)}>
@@ -437,7 +442,7 @@ function Turn({ m, folded, first, onStarted, onAnswer, onEdit, shots }: { m: Mes
               )}
               {m.song?.problem && <p className="pe-song-said pe-song-said--bad" data-song-problem>{m.song.problem}</p>}
               {m.song?.playing && <p className="pe-song-said" data-song><span className="pe-chip-ref">Song</span>{m.song.playing}</p>}
-              {m.video_url && <video className="pe-video" src={m.video_url} controls playsInline preload="metadata" />}
+              {m.video_url && <video className={m.wide ? 'pe-video pe-video--wide' : 'pe-video'} src={m.video_url} controls playsInline preload="metadata" />}
               <div className="pe-actions">
                 {m.video_url && <a className="pe-btn pe-btn--main" href={m.video_url} download>Download</a>}
                 {/* (spec 008: one editor — every change shows at once; a version made before editor clips keeps the old

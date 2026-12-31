@@ -12,7 +12,7 @@ import { r2, R2_BUCKET } from '@/lib/r2'
 import { GetObjectCommand, HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
 import { randomUUID } from 'node:crypto'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
-import { clips60On, mostTakes, overTakes, proBriefOn, proEditOn, proVoiceoverOn, readAhead, readAheadOn } from './proEdit'
+import { clips60On, mostTakes, overTakes, proBriefOn, proEditOn, proVoiceoverOn, proWideOn, readAhead, readAheadOn } from './proEdit'
 import { checkedSong, songShown, talkSongOn, withoutMute, type SongShown } from './talkSong'
 import { messageOf, moreAnswers, planMoreOn, shownMore, type SavedMore, type ShownMore } from './planMore'
 import { titleOf } from '@/app/pro-edit/message'
@@ -54,6 +54,8 @@ export interface ChatMessage {
   /** What the creator answered, once they have */
   answered?: string[]
   /** When done */
+  /** Made in wide, 16:9 (PRO_WIDE). Not there: upright */
+  wide?: true
   video_url?: string | null
   reply?: string | null
   /** Why a reel cut to music was made so, line by line (worker: result.montage.says) */
@@ -127,7 +129,7 @@ export async function listChats(userId: string): Promise<{ chats: ChatSummary[];
     FROM videos v WHERE v.user_id = ${userId} AND v.role IS DISTINCT FROM 'asset' AND v.status IN ('ready', 'transcribing', 'uploaded')
     ORDER BY v.created_at DESC LIMIT ${proVoiceoverOn() || clips60On() ? 100 : 40}`
   return {
-    ...(clips60On() ? { clips: { most: mostTakes() } } : {}), ...(proVoiceoverOn() ? { voiceover: { most: mostTakes() } } : {}), ...(readAheadOn() ? { ahead: true } : {}), ...(talkSongOn() ? { song: true } : {}), ...(planMoreOn() ? { long: true } : {}),
+    ...(clips60On() ? { clips: { most: mostTakes() } } : {}), ...(proVoiceoverOn() ? { voiceover: { most: mostTakes() } } : {}), ...(readAheadOn() ? { ahead: true } : {}), ...(talkSongOn() ? { song: true } : {}), ...(planMoreOn() ? { long: true } : {}), ...(proWideOn() ? { wide: true } : {}),
     chats: chats.map(c => ({ id: c.id, title: planMoreOn() ? titleOf(String(c.title)) : String(c.title).slice(0, 80), created_at: c.created_at, status: c.status, edits: c.edits })),
     videos: await Promise.all(videos.map(async v => ({
       id: v.id, title: v.title, duration_ms: v.duration_ms, created_at: v.created_at, status: v.status, words_ready: v.words_ready,
@@ -242,7 +244,7 @@ async function checkedReference(userId: string, ref: unknown): Promise<{ key: st
 }
 
 /** A new chat: these videos (in order: several are edited into one) and what to make of them */
-export async function startChat(userId: string, takeIds: string[], prompt: string, contactIn?: unknown, referenceIn?: unknown, songIn?: unknown): Promise<{ id: string }> {
+export async function startChat(userId: string, takeIds: string[], prompt: string, contactIn?: unknown, referenceIn?: unknown, songIn?: unknown, shapeIn?: unknown): Promise<{ id: string }> {
   guard()
   const style = messageOf(prompt, clean), takes = await ownedTakes(userId, takeIds)
   await readWords(takes.map(t => t.id))
@@ -255,7 +257,7 @@ export async function startChat(userId: string, takeIds: string[], prompt: strin
     VALUES (${ids[0]}, ${userId}, ${style || null}, ${sql.json(ids as never)}) RETURNING id`
   const contact = cleanContact(contactIn)
   const start = { pro_edit_job_id: job.id, video_id: ids[0], user_id: userId, language, about, ...(style ? { style } : {}), ...(ids.length > 1 ? { video_ids: ids } : {}), ...(contact ? { contact } : {}),
-    ...(reference ? { reference_key: reference.key, reference_name: reference.name } : {}), ...(song ? { song_key: song.key, song_name: song.name } : {}) }
+    ...(reference ? { reference_key: reference.key, reference_name: reference.name } : {}), ...(song ? { song_key: song.key, song_name: song.name } : {}), ...(shapeIn === 'wide' && proWideOn() ? { shape: 'wide' } : {}) }
   // (first only watched: the edit's own job is kept beside the brief until it is answered. No place to keep it, because the
   // worker never had its switch on: the edit starts at once, as without a brief)
   const asks = proBriefOn() && await sql`INSERT INTO pro_edit_briefs (edit_id, user_id, start) VALUES (${job.id}, ${userId}, ${sql.json(start as never)})`
@@ -415,6 +417,7 @@ export async function getChat(userId: string, chatId: string): Promise<{ id: str
       m.length_s = res.length_s ?? null
       m.seconds = res.seconds ?? null
       m.look = res.look?.name ?? null
+      if ((res as { shape?: string }).shape === 'wide') m.wide = true
     }
     const song = talkSongOn() ? songShown(r.song_name ?? null, r.result, kindOf(r.result), r.status === 'done') : undefined
     if (song) m.song = song
@@ -526,17 +529,17 @@ export interface ManualEdits {
 }
 
 /** What is in one finished edit of this chat, for the edit screen, with its video */
-export async function getElements(userId: string, chatId: string, editId: string): Promise<{ edit_id: string; video_url: string | null; elements: Elements }> {
+export async function getElements(userId: string, chatId: string, editId: string): Promise<{ edit_id: string; video_url: string | null; wide?: true; elements: Elements }> {
   guard()
   const rows = await thread(userId, chatId)
   const edit = rows.find(r => r.id === editId)
   if (!edit || edit.status !== 'done') fail('Not found', 404)
-  const res = (edit!.result ?? {}) as { final_key?: string; editable?: boolean }
+  const res = (edit!.result ?? {}) as { final_key?: string; editable?: boolean; shape?: string }
   if (!res.editable) fail('This edit was made before the edit screen existed: ask for the change in the chat instead.', 409)
   const obj = await r2.send(new GetObjectCommand({ Bucket: R2_BUCKET, Key: `pro_edits/${editId}/elements.json` })).catch(() => null)
   const text = await obj?.Body?.transformToString().catch(() => null)
   if (!text) fail('This edit cannot be opened in the edit screen.', 409)
-  return { edit_id: editId, video_url: await sign(res.final_key), elements: JSON.parse(text!) as Elements }
+  return { edit_id: editId, video_url: await sign(res.final_key), ...(res.shape === 'wide' ? { wide: true as const } : {}), elements: JSON.parse(text!) as Elements }
 }
 
 const str = (v: unknown, max: number) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max)
