@@ -42,6 +42,13 @@ export async function register() {
   } catch (e) {
     console.warn('[files] sweep not set up:', e instanceof Error ? e.message : e)
   }
+  // Pro edit: what was typed while a video was being made, sent when it is ready (server/services/proEditMore.ts, CHAT_MORE)
+  try {
+    const { startSaidSweep } = await import('@/server/services/proEditMore')
+    startSaidSweep()
+  } catch (e) {
+    console.warn('[pro-edit] waiting messages: sweep not set up:', e instanceof Error ? e.message : e)
+  }
   try {
     // The phone app's notifications: finished readings, Make my clips and exports (modules/appApi/push.ts)
     const { startPushSweep } = await import('@/modules/appApi/push')
