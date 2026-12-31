@@ -4,25 +4,11 @@
 // as proposed, or with what was tapped. The defaults are already in the proposal, so nothing has to be answered.
 import { useEffect, useState, type RefObject } from 'react'
 import { CannotList, PartsList, holdsNow, secondsOf } from './PlanMore'
+import { WhoQuestion, pickedBefore } from './WhoQuestion'
 import type { ChatBrief } from '@/server/services/proEditChat'
 
-/** Asked about a finished reel: the same faces, and nothing is made before one is tapped. A tap is their message */
-export function WhoAsked({ which, onAnswer }: { which: { what: string; url: string | null }[]; onAnswer?: (text: string) => void }) {
-  return (
-    <div className="br-choices br-choices--who" role="group" aria-label="Who should I focus on?" data-who-asked>
-      {which.map((s, i) => (
-        <button key={i} type="button" className="br-choice br-face" disabled={!onAnswer} onClick={() => onAnswer?.(String(i + 1))} aria-label={`Person ${i + 1}. ${s.what}`}>
-          {s.url ? <img src={s.url} alt="" /> : <span className="br-noface" aria-hidden />}
-          <span>{i + 1}. {s.what}</span>
-        </button>
-      ))}
-      <button type="button" className="br-choice br-face br-face--none" disabled={!onAnswer} onClick={() => onAnswer?.('No particular focus')}>No particular focus</button>
-    </div>
-  )
-}
-
 export function BriefCard({ chatId, brief, round, tapped, onStarted }: { chatId: string; brief: ChatBrief | null; /** Which plan it is, when it was made again */ round?: number; /** What is tapped, for a message typed under the card ("ok" starts the edit with it) */ tapped?: RefObject<object | null>; onStarted: () => void }) {
-  const [choices, setChoices] = useState<Record<string, number>>({})
+  const [choices, setChoices] = useState((): Record<string, number | number[]> => { const q = brief?.questions.find(q => q.id === 'main'), was = q && pickedBefore(q); return was === undefined ? {} : { main: was } })
   const [fixes, setFixes] = useState<Record<string, string>>({})
   const [names, setNames] = useState<Record<string, string>>({})
   const [sending, setSending] = useState(false)
@@ -90,26 +76,23 @@ export function BriefCard({ chatId, brief, round, tapped, onStarted }: { chatId:
         <dl className="br-plan">{brief.says.map(s => <div key={s.label}><dt>{s.label}</dt><dd>{kept && now?.list && s.label === 'Length' ? `About ${secondsOf(more!.parts, kept)} seconds` : s.text}</dd></div>)}</dl>
       </section>}
       {now?.list && <PartsList parts={more!.parts} out={more!.out} kept={kept ?? more!.parts.map(p => p.id)} onKept={setKept} disabled={sending} />}
-      {brief.questions.map(q => (
+      {brief.questions.map(q => q.choices.some(c => c.person) ? (
+        <WhoQuestion key={q.id} q={q} value={choices[q.id]} names={names} onName={(p, name) => setNames(v => ({ ...v, [p]: name }))} remembered={brief.remembered} disabled={sending}
+          onValue={on => setChoices(({ [q.id]: _, ...v }) => on === undefined ? v : { ...v, [q.id]: on })} />
+      ) : (
         <fieldset key={q.id} className="br-q" data-brief-question={q.id}>
           <legend>{q.ask}</legend>
           {q.why && <p>{q.why}</p>}
-          {q.id === 'main' && brief.remembered && <p data-remembered>{brief.remembered}</p>}
-          <div className={`br-choices${q.choices.some(c => c.person) ? ' br-choices--who' : ''}`}>
+          <div className="br-choices">
             {q.choices.map((c, i) => {
               const on = (choices[q.id] ?? (q.must ? -1 : q.guess)) === i
               return (
                 <div key={i} className={`br-choice${on ? ' br-choice--on' : ''}`}>
                   <label>
                     <input type="radio" name={q.id} checked={on} onClick={() => setChoices(v => ({ ...v, [q.id]: i }))} onChange={() => setChoices(v => ({ ...v, [q.id]: i }))} />
-                    {c.person && (c.url ? <img src={c.url} alt="" /> : <span className="br-noface" aria-hidden />)}
                     <span>{c.say}{i === q.guess && !q.must && <em>my pick</em>}{c.does && <small>{c.does}</small>}</span>
                   </label>
                   {c.song_url && <audio controls preload="none" src={c.song_url} aria-label={`Listen to ${c.say}`} onPlay={e => { document.querySelectorAll('.br audio').forEach(a => { if (a !== e.currentTarget) (a as HTMLAudioElement).pause() }) }} />}
-                  {c.person && on && choices[q.id] === i && (
-                    <input className="br-name" maxLength={40} placeholder="Their name (optional)" aria-label="Their name, so I know them next time" value={names[c.person] ?? ''}
-                      onChange={e => setNames(v => ({ ...v, [c.person!]: e.target.value }))} />
-                  )}
                 </div>
               )
             })}

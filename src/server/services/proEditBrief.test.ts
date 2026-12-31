@@ -128,6 +128,33 @@ test('they asked for one person and did not say whom: nothing starts before a fa
   await chat.answerBrief(U, id, { choices: { main: 1 } }); await chat.answerBrief(U, id, {})
   assert.equal((await jobs(id)).length, 2)
 })
+test('several people are tapped: the list goes to the worker, one stays a number, and nothing that was not shown gets through', opts, async () => {
+  const face = (n: number) => ({ say: `The person in ${['red', 'green', 'white'][n]}`, does: '', person: `p${n}`, set: { main: `p${n}` } }), none = { say: 'No particular focus', does: '', set: { main: null } }
+  const ask = async (more = {}) => {
+    const { id } = await on(() => chat.startChat(U, [V], '')); await ready(id)
+    await sql`UPDATE pro_edit_briefs SET brief = ${sql.json({ ...BRIEF, questions: [{ id: 'main', ask: 'Who should I focus on?', why: '', guess: 3, choices: [face(0), face(1), face(2), none], ...more }] } as never)} WHERE edit_id = ${id}`
+    return id
+  }
+  const kept = async (id: string) => (await sql`SELECT answers FROM pro_edit_briefs WHERE edit_id = ${id}`)[0].answers.choices
+  const said = async (id: string) => (await on(() => chat.getChat(U, id))).messages[0].answered
+  for (const [sent, stored, says] of [
+    [[2, 0], [0, 2], ['The person in red and The person in white']], [[0, 1, 2], [0, 1, 2], ['The person in red, The person in green and The person in white']],
+    [[1], 1, ['The person in green']], [1, 1, ['The person in green']], [[3], 3, ['No particular focus']], [3, 3, ['No particular focus']],
+    [[1, 3], 1, ['The person in green']], [[1, 1, 9, 'x'], 1, ['The person in green']],
+  ] as const) {
+    const id = await ask({ must: true })
+    await chat.answerBrief(U, id, { choices: { main: sent } })
+    assert.deepEqual([await kept(id), await said(id)], [{ main: stored }, says], JSON.stringify(sent))
+  }
+  for (const sent of [[], [9], ['0'], '0']) await assert.rejects(chat.answerBrief(U, await ask({ must: true }), { choices: { main: sent } }), { status: 400 })
+  // (no other question takes several)
+  const id = await ask(); await sql`UPDATE pro_edit_briefs SET brief = ${sql.json(BRIEF as never)} WHERE edit_id = ${id}`
+  await chat.answerBrief(U, id, { choices: { song: [0, 1] } }); assert.deepEqual(await kept(id), {})
+  // (a plan made again: what was tapped before is shown, and stands without a new tap)
+  const again = await ask({ must: true, picked: ['p0', 'p2'] })
+  assert.deepEqual((await on(() => chat.getChat(U, again))).messages[0].brief!.questions[0].picked, ['p0', 'p2'])
+  await chat.answerBrief(U, again, {}); assert.deepEqual([await kept(again), await said(again)], [{}, ['The person in red and The person in white']])
+})
 test('the switch goes off while someone is being asked: they are still shown it, and can answer', opts, async () => {
   const { id } = await on(() => chat.startChat(U, [V], ''))
   await ready(id)

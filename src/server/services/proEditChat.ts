@@ -21,6 +21,7 @@ import type { NextUp } from './proEditMore'
 import { chatRootOf } from '@/modules/editor/proSimple'
 import { manualFromClip, type ClipState } from '@/modules/editor/proManual'
 import { rowOf, same, type Place, type Shot, type ShotRow } from '@/app/pro-edit/shotRow'
+import { answeredSays, stillPicked, whoAnswer, type Tapped } from './whoAnswer'
 
 const LANGUAGES: Record<string, string> = {
   te: 'Telugu', hi: 'Hindi', ta: 'Tamil', kn: 'Kannada', ml: 'Malayalam', bn: 'Bengali', mr: 'Marathi',
@@ -100,7 +101,7 @@ export interface ChatBrief {
   notes: string[]
   /** The first time they are asked who someone is: what is remembered, and where to clear it (services/people.ts) */
   remembered?: string
-  questions: { id: string; ask: string; why: string; guess: number; /** Nothing is made before they answer: they asked for one person and did not say whom */ must?: true; choices: { say: string; does: string; person?: string; url: string | null; song_url: string | null }[] }[]
+  questions: { id: string; ask: string; why: string; guess: number; /** Tapped on the plan before this one (ids of people; none of them: nobody in particular) */ picked?: string[]; /** Nothing is made before they answer: they asked for one person and did not say whom */ must?: true; choices: { say: string; does: string; person?: string; url: string | null; song_url: string | null }[] }[]
   /** PLAN_MORE=on: what cannot be done, and a talking head part by part (planMore.ts) */
   more?: ShownMore
 }
@@ -109,7 +110,7 @@ interface SavedBrief extends Omit<ChatBrief, 'seen' | 'questions' | 'more'> {
   seen: Omit<ChatBrief['seen'][number], 'url'>[]
   questions: (Omit<ChatBrief['questions'][number], 'choices'> & { choices: { say: string; does: string; person?: string; song?: string }[] })[]
 }
-export interface BriefAnswers { choices: Record<string, number>; fixes: { shot: string; field: string; value: string }[]; names: Record<string, string>; more?: true; parts?: string[] }
+export interface BriefAnswers { choices: Record<string, Tapped>; fixes: { shot: string; field: string; value: string }[]; names: Record<string, string>; more?: true; parts?: string[] }
 
 export const fail = (message: string, status: number): never => { throw Object.assign(new Error(message), { status }) }
 export const guard = () => { if (!proEditOn()) fail('Not found', 404) }
@@ -281,8 +282,8 @@ export function cleanAnswers(b: SavedBrief | null, input: unknown): BriefAnswers
   const o = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>, out: BriefAnswers = { choices: {}, fixes: [], names: {} }
   const map = (v: unknown) => (v && typeof v === 'object' ? v : {}) as Record<string, unknown>
   for (const q of b?.questions ?? []) {
-    const n = map(o.choices)[q.id]
-    if (typeof n === 'number' && q.choices[n]) out.choices[q.id] = n
+    const n = whoAnswer(q, map(o.choices)[q.id])
+    if (n !== undefined) out.choices[q.id] = n
     for (const c of q.choices) if (c.person) { const name = text(map(o.names)[c.person], 40); if (name) out.names[c.person] = name }
   }
   for (const s of b?.seen ?? []) {
@@ -303,7 +304,7 @@ export async function answerBrief(userId: string, chatId: string, input: unknown
   const round = Number((input as { round?: unknown } | null)?.round ?? 0) || 0, newer = 'The plan has changed. Look at the new one, then press the button.'
   if (row.status === 'reading') fail(row.round ? 'I am making a new plan with what you said.' : 'I am still watching your clips.', 409)
   if (row.status !== 'answered' && row.round !== round) fail(newer, 409)
-  const answers = cleanAnswers(row.brief as SavedBrief | null, input), open = row.status === 'answered' ? undefined : (row.brief as SavedBrief | null)?.questions.find(q => q.must && answers.choices[q.id] === undefined)
+  const answers = cleanAnswers(row.brief as SavedBrief | null, input), open = row.status === 'answered' ? undefined : (row.brief as SavedBrief | null)?.questions.find(q => q.must && answers.choices[q.id] === undefined && !stillPicked(q))
   if (open) fail(`Tap your answer first: ${open.ask}`, 400)
   await sql.begin(async tx => {
     const [mine] = await tx`UPDATE pro_edit_briefs SET status = 'answered', answers = ${tx.json(answers as never)}, answered_at = now()
@@ -325,7 +326,7 @@ async function shownBrief(b: SavedBrief, media: Record<string, string>): Promise
   return {
     understood: b.understood, says: b.says, more_shots: b.more_shots, notes: b.notes,
     seen: await Promise.all(b.seen.map(async ({ shot, line, doubt }) => ({ shot, line, doubt, url: await url(shot) }))),
-    questions: await Promise.all(b.questions.map(async q => ({ id: q.id, ask: q.ask, why: q.why, guess: q.guess, ...(q.must ? { must: true as const } : {}),
+    questions: await Promise.all(b.questions.map(async q => ({ id: q.id, ask: q.ask, why: q.why, guess: q.guess, ...(q.must ? { must: true as const } : {}), ...(q.picked ? { picked: q.picked } : {}),
       choices: await Promise.all(q.choices.map(async c => ({ say: c.say, does: c.does, person: c.person, url: await url(c.person), song_url: await url(c.song) }))) }))),
     ...(more ? { more } : {}),
   }
@@ -406,7 +407,7 @@ export async function getChat(userId: string, chatId: string): Promise<{ id: str
         // (the clock of the edit starts at the answer, not at the upload)
         m.created_at = brief.answered_at
         const chosen = ((brief.answers as BriefAnswers | null)?.choices ?? {})
-        m.answered = ((brief.brief as SavedBrief | null)?.questions ?? []).flatMap(q => q.choices[chosen[q.id] ?? -1]?.say ?? [])
+        m.answered = ((brief.brief as SavedBrief | null)?.questions ?? []).flatMap(q => answeredSays(q, chosen[q.id]))
       }
     }
     if (r.status === 'done') {
