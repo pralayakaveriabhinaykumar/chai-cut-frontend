@@ -17,11 +17,11 @@ export interface PanelTitleIn { n: number; kind: 'opening' | 'place'; from: numb
 export interface ReelPanel {
   v: 1; fps: number; from_ms: number; reel_frames: number; fonts: string[]
   song: { name: string; on: boolean; db: number; seconds: number; key: string | null; beats: number[]; beside: boolean } | null
-  clips: Record<string, { title: string; duration_ms: number; width: number; height: number }>
+  clips: Record<string, { title: string; duration_ms: number; width: number; height: number; /** Pictures a second. None: a reel made before its speed could be changed here */ fps?: number }>
   cuts: PanelCutIn[]; moments: Moment[]; titles: PanelTitleIn[]; end: { text: string; on: boolean; frames: number; scene: Scene } | null
 }
 
-export interface DraftCut { n: number; window: string; skip: number; frames: number; slide_ms: number; /** Only when another was chosen */ enter?: string; /** All the effects it is to have, only when that was changed */ fx?: string[] }
+export interface DraftCut { n: number; window: string; skip: number; frames: number; slide_ms: number; /** Only when another was chosen */ enter?: string; /** All the effects it is to have, only when that was changed */ fx?: string[]; /** One speed all through, only when it was chosen */ speed?: number }
 export interface DraftTitle { n: number | null; on: boolean; text: string; kicker: string; font: string | null; color: string | null; spot: Spot }
 /** The reel as the creator has it now. It is also what is sent */
 export interface Draft { cuts: DraftCut[]; from_ms: number; titles: DraftTitle[]; end: { on: boolean; text: string } | null; song: { on: boolean; db: number } }
@@ -57,8 +57,8 @@ const momentOf = (p: ReelPanel, c: DraftCut) => c.window === p.cuts[c.n].window 
 /** What a cut is of: the shot it was, or the moment put in its place */
 type Source = Pick<PanelCutIn, 'clip' | 'shot' | 'what' | 'x' | 'box' | 'fit' | 'hide' | 'room' | 'drop' | 'leads'> & { zoom: [number, number]; /** Its film before anything is cut off */ base: Part[] }
 export function sourceOf(p: ReelPanel, c: DraftCut): Source {
-  const own = p.cuts[c.n], m = momentOf(p, c)
-  return m ? { clip: m.clip, shot: m.shot, what: m.what, x: m.x, box: m.box, room: m.room, zoom: [1, 1] as [number, number], base: [{ start_ms: m.start_ms, end_ms: m.start_ms + 1000, frames: 30 }], ...(own.leads ? { leads: true as const } : {}) } : { ...own, zoom: own.zoom ?? [1, 1] as [number, number], base: own.parts }
+  const own = p.cuts[c.n], m = momentOf(p, c), run = (base: Part[]): Part[] => c.speed ? [{ start_ms: base[0].start_ms, end_ms: base[0].start_ms + 1000 * c.speed, frames: 30 }] : base
+  return m ? { clip: m.clip, shot: m.shot, what: m.what, x: m.x, box: m.box, room: m.room, zoom: [1, 1] as [number, number], base: run([{ start_ms: m.start_ms, end_ms: m.start_ms + 1000, frames: 30 }]), ...(own.leads ? { leads: true as const } : {}) } : { ...own, zoom: own.zoom ?? [1, 1] as [number, number], base: run(own.parts) }
 }
 /** Where its film may come from: its shot, up to where another cut of the same shot begins */
 export function roomOf(p: ReelPanel, d: Draft, i: number): Span {
@@ -76,7 +76,7 @@ function rawParts(p: ReelPanel, c: DraftCut): Part[] {
 }
 /** What is shown of its clip: moved into its room, and a little slower where its film is a hair too short (as the worker does it) */
 export function partsOf(p: ReelPanel, c: DraftCut, room: Span = sourceOf(p, c).room): Part[] {
-  if (!c.skip && !c.slide_ms && !momentOf(p, c) && c.frames === p.cuts[c.n].frames) return p.cuts[c.n].parts
+  if (!c.skip && !c.slide_ms && !c.speed && !momentOf(p, c) && c.frames === p.cuts[c.n].frames) return p.cuts[c.n].parts
   const parts = rawParts(p, c), s = spanOf(parts), have = room.end_ms - room.start_ms, need = s.end_ms - s.start_ms
   if (need > have) { let to = room.start_ms; return parts.map(x => { const a = to; to += (x.end_ms - x.start_ms) * have / need; return { ...x, start_ms: Math.round(a), end_ms: Math.round(to) } }) }
   const by = Math.max(0, room.start_ms - s.start_ms) - Math.max(0, s.end_ms - room.end_ms)
@@ -131,6 +131,25 @@ export const heardIn = (p: ReelPanel, c: DraftCut): boolean => momentOf(p, c) ? 
 export function setWay(p: ReelPanel, d: Draft, i: number, enter: string): Done {
   const { enter: _, ...c } = d.cuts[i], next: Draft = { ...d, cuts: d.cuts.map((x, j) => j === i ? enter === p.cuts[c.n].enter ? c : { ...c, enter } : x) }, k = flashes(p, next)
   return k === null || flashes(p, d) !== null ? { draft: next } : { why: 'More than three flashes in a second hurt the eyes. Choose another way.' }
+}
+/** How fast its film runs all through. Null: it changes inside the shot */
+export function speedOf(p: ReelPanel, c: DraftCut): number | null {
+  const rates = sourceOf(p, c).base.map(x => (x.end_ms - x.start_ms) * 0.03 / x.frames), own = p.cuts[c.n]
+  return rates.every(r => Math.abs(r - rates[0]) < 0.06) && (c.fx ?? own.fx?.map(f => f.id) ?? []).every(x => x !== 'slow') ? Math.round(rates[0] * 20) / 20 : null
+}
+/** Why it cannot run at this speed. Null: it can */
+export const speedWhy = (p: ReelPanel, c: DraftCut, speed: number): string | null => speed !== 1 && heardIn(p, c) ? 'Its own sound is heard, so it keeps its own speed.' : speed < 0.6 && (p.clips[sourceOf(p, c).clip]?.fps ?? 30) < 28 ? 'It was filmed with too few pictures a second for half its speed.' : null
+/** Another speed, round the same moment of the film. Null: as it was made */
+export function setSpeed(p: ReelPanel, d: Draft, i: number, speed: number | null): Done {
+  const { speed: _, ...c } = d.cuts[i], why = speed ? speedWhy(p, d.cuts[i], speed) : null, slow = fxOf(p, d.cuts[i]).includes('slow'), mid = (c: DraftCut) => { const s = spanOf(rawParts(p, c)); return (s.start_ms + s.end_ms) / 2 }
+  if (why) return { why }
+  const now = spanOf(partsOf(p, d.cuts[i])), next: DraftCut = { ...c, skip: 0, slide_ms: 0, ...(speed ? { speed } : {}), ...(speed && slow ? { fx: fxOf(p, d.cuts[i]).filter(x => x !== 'slow') } : {}) }, by = Math.round((now.start_ms + now.end_ms) / 2 - mid(next))
+  if (!speed && c.fx && !c.fx.includes('slow') && p.cuts[c.n].fx?.some(f => f.id === 'slow')) { const back = [...c.fx, 'slow']; if (back.length === p.cuts[c.n].fx!.length) delete next.fx; else next.fx = back }
+  next.slide_ms = Math.abs(by) < 40 && !speed ? 0 : by
+  const out = settle(p, put(d, i, next), i), most = mostOf(p, out, i)
+  // (put() lays over what is there: what is to go has to be taken out)
+  out.cuts[i] = Object.fromEntries(Object.entries({ ...out.cuts[i], speed: next.speed, fx: next.fx }).filter(([, v]) => v !== undefined)) as unknown as DraftCut
+  return speed && most < c.frames ? { why: `Its clip has film for ${secs(most)} at that speed. Make the shot shorter, or choose a slower speed.` } : { draft: out }
 }
 export function setFx(p: ReelPanel, d: Draft, i: number, fx: string[]): Done {
   const { fx: _, ...c } = d.cuts[i], own = p.cuts[c.n].fx?.map(f => f.id) ?? [], same = fx.length === own.length && fx.every(x => own.includes(x)), why = fx.filter(x => !own.includes(x)).map(x => fxWhy(x, { frames: c.frames, enter: wayOf(p, d, i), heard: heardIn(p, c) })).find(Boolean)
@@ -261,6 +280,6 @@ export function filmAt(parts: Part[], k: number): { ms: number; rate: number } {
 /** What was changed, for the button and the list of versions */
 export function changesOf(p: ReelPanel, d: Draft): string[] {
   const was = firstDraft(p), n = (k: number, what: string) => k ? [`${k} shot${k === 1 ? '' : 's'} ${what}`] : [], left = d.cuts.map(c => c.n), kept = d.cuts.filter(c => !momentOf(p, c)), words = d.titles.filter(t => t.n === null ? t.on && t.text.trim() : JSON.stringify(t) !== JSON.stringify(was.titles[t.n])).length
-  return [...n(p.cuts.length - d.cuts.length, 'out'), ...n(d.cuts.length - kept.length, 'swapped'), ...n(kept.filter(c => c.frames !== p.cuts[c.n].frames || c.skip).length, 'longer or shorter'), ...n(kept.filter(c => c.slide_ms && !c.skip && c.frames === p.cuts[c.n].frames).length, 'begun elsewhere'), ...(left.some((x, i) => i && x < left[i - 1]) ? ['another order'] : []), ...n(d.cuts.filter(c => c.enter).length, 'come in another way').map(x => x.replace(/^1 shot come /, '1 shot comes ')), ...n(d.cuts.filter(c => c.fx).length, 'with other effects'),
+  return [...n(p.cuts.length - d.cuts.length, 'out'), ...n(d.cuts.length - kept.length, 'swapped'), ...n(kept.filter(c => c.frames !== p.cuts[c.n].frames || c.skip).length, 'longer or shorter'), ...n(d.cuts.filter(c => c.speed).length, 'slower or faster'), ...n(kept.filter(c => c.slide_ms && !c.speed && !c.skip && c.frames === p.cuts[c.n].frames).length, 'begun elsewhere'), ...(left.some((x, i) => i && x < left[i - 1]) ? ['another order'] : []), ...n(d.cuts.filter(c => c.enter).length, 'come in another way').map(x => x.replace(/^1 shot come /, '1 shot comes ')), ...n(d.cuts.filter(c => c.fx).length, 'with other effects'),
     ...(words || JSON.stringify(d.end) !== JSON.stringify(was.end) ? ['words'] : []), ...(JSON.stringify(d.song) !== JSON.stringify(was.song) ? ['song'] : [])]
 }

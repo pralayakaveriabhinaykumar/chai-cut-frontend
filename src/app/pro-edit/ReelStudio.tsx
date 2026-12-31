@@ -4,8 +4,8 @@
 // hand and seen at once. Save makes a new version in the same chat; the one before it stays. What a change does is in reelCuts.ts.
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import './reel-panel.css'
-import { beatsIn, changesOf, cutAt, fewest, firstDraft, freeFor, fxOf, heardIn, laid, mostOf, move, nudge, roomOf, sameDraft, secs, setFx, setWay, slideTo, spanOf, startOf, swap, takeOut, titlesIn, totalOf, trim, wayOf, wrongIn, SLOWEST, type Done, type Draft, type DraftTitle, type ReelPanel, type Spot } from './reelCuts'
-import { EFFECTS, FIRST_WAYS, WAYS, fxName, fxWhy, wayName, withFx } from './reelFx'
+import { beatsIn, changesOf, cutAt, fewest, firstDraft, freeFor, fxOf, heardIn, laid, mostOf, move, nudge, roomOf, sameDraft, secs, setFx, setSpeed, setWay, slideTo, spanOf, speedOf, speedWhy, startOf, swap, takeOut, titlesIn, totalOf, trim, wayOf, wrongIn, SLOWEST, type Done, type Draft, type DraftTitle, type ReelPanel, type Spot } from './reelCuts'
+import { EFFECTS, FIRST_WAYS, SPEEDS, WAYS, fxName, fxWhy, wayName, withFx } from './reelFx'
 import { ReelPreview, Thumb, type Player } from './ReelPreview'
 
 interface Open { edit_id: string; of: string; panel: ReelPanel; video_url: string | null; song_url: string | null; clips: Record<string, string | null>; pictures: Record<string, string | null> }
@@ -214,11 +214,15 @@ function Shot({ panel, draft, i, open, way, onWay, act, onLive, onOn, onSwap, se
 
 function Effects({ panel, draft, i, act, show }: { panel: ReelPanel; draft: Draft; i: number; act: (d: Done, then?: () => void) => boolean; /** The moment it comes in */ show: () => void }) {
   const c = draft.cuts[i], way = wayOf(panel, draft, i), has = fxOf(panel, c), ways = WAYS.filter(([w]) => i || FIRST_WAYS.includes(w)), at = { frames: c.frames, enter: way, heard: heardIn(panel, c) }
+  const speed = speedOf(panel, c), slowest = Object.values(panel.clips).some(x => x.fps) ? SPEEDS.map(x => speedWhy(panel, c, x)).find(Boolean) : null
   const list = [...has.filter(x => !EFFECTS.includes(x)), ...EFFECTS], none = list.filter(x => !has.includes(x) && fxWhy(x, at))
   return (
     <>
       <div className="es-card"><div className="es-card-top"><b>{i ? 'How it comes in' : 'How the reel begins'}</b></div>
         <div className="rk-chips" role="group" aria-label="How it comes in">{!ways.some(([w]) => w === way) && <button type="button" aria-pressed>{wayName(way)}</button>}{ways.map(([w, name]) => <button key={w} type="button" aria-pressed={way === w} onClick={() => act(setWay(panel, draft, i, w), show)}>{name}</button>)}</div></div>
+      {Object.values(panel.clips).some(x => x.fps) && <div className="es-card"><div className="es-card-top"><b>Speed</b><small>{speed === null ? 'It changes in the shot' : speed === 1 ? 'As it was filmed' : speed < 1 ? 'Slow motion' : 'Faster'}</small></div>
+        <div className="rk-chips" role="group" aria-label="Speed">{SPEEDS.map(x => <button key={x} type="button" aria-pressed={speed === x} disabled={!!speedWhy(panel, c, x)} onClick={() => act(setSpeed(panel, draft, i, x), show)}>{x}×</button>)}{c.speed && <button type="button" onClick={() => act(setSpeed(panel, draft, i, null), show)}>As it was</button>}</div>
+        {slowest && <small className="rk-dim">{slowest}</small>}</div>}
       <div className="es-card"><div className="es-card-top"><b>Effects on it</b></div>
         <div className="rk-chips" role="group" aria-label="Effects on it">{list.map(x => <button key={x} type="button" aria-pressed={has.includes(x)} disabled={none.includes(x)} title={none.includes(x) ? fxWhy(x, at)! : undefined} onClick={() => act(setFx(panel, draft, i, withFx(has, x)), show)}>{fxName(x)}</button>)}</div>
         {!!none.length && <small className="rk-dim">{at.heard ? 'The sound of this shot is heard, so its picture is not stopped.' : 'Some effects need a longer shot.'}</small>}</div>

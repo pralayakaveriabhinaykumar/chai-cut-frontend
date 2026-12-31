@@ -10,6 +10,8 @@ export const FIRST_WAYS = ['cut', 'punch', 'flash', 'shake']
 const OTHER: Record<string, string> = { match: 'Matching shapes', rush: 'Rush', 'whip up left': 'Swipe', 'whip up right': 'Swipe', 'whip down left': 'Swipe', 'whip down right': 'Swipe', 'slide right': 'Push right', 'slide down': 'Push down' }
 export const wayName = (id: string) => WAYS.find(([w]) => w === id)?.[1] ?? OTHER[id] ?? 'As it is'
 
+export const SPEEDS = [0.5, 0.7, 1, 1.5, 2, 3]
+
 const KINDS: Record<string, { name: string; least: number; need?: number; from?: number }> = {
   strobe: { name: 'Flash on the beat', least: 10 }, zoom_pulse: { name: 'Zoom on the beat', least: 8 }, split: { name: 'Colours pulled apart', least: 8 }, freeze: { name: 'Freeze', least: 24, need: 10 }, photo: { name: 'Photo', least: 30, need: 25 },
   reverse: { name: 'Rewind', least: 24, need: 9, from: 10 }, stutter: { name: 'Repeat', least: 22, need: 15 }, black: { name: 'Blink of black', least: 10 }, letterbox: { name: 'Cinema bars', least: 6 }, grain: { name: 'Film grain', least: 6 },

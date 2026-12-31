@@ -4,7 +4,7 @@ import { GetObjectCommand } from '@aws-sdk/client-s3'
 import sql from '@/lib/db'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import { changesOf, firstDraft, sameDraft, wrongIn, type Draft, type DraftCut, type DraftTitle, type ReelPanel } from '@/app/pro-edit/reelCuts'
-import { EFFECTS, WAYS } from '@/app/pro-edit/reelFx'
+import { EFFECTS, SPEEDS, WAYS } from '@/app/pro-edit/reelFx'
 import { addVersion, fail, guard, languageOf, sign, thread } from './proEditChat'
 import { reelPanelOn } from './proEdit'
 
@@ -51,7 +51,7 @@ function effectsIn(c: Record<string, unknown>, p: ReelPanel): Pick<DraftCut, 'en
 /** Only what the page can send, in its limits and about this reel */
 export function cleanDraft(v: unknown, p: ReelPanel): Draft {
   const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>, list = (x: unknown): Record<string, unknown>[] => Array.isArray(x) ? x : []
-  const cuts = list(o.cuts).slice(0, 61).map((c): DraftCut => ({ n: whole(c?.n, 0, p.cuts.length - 1), window: String(c?.window ?? ''), skip: whole(c?.skip, -9000, 9000), frames: whole(c?.frames, 6, 1800), slide_ms: whole(c?.slide_ms, -4e7, 4e7), ...effectsIn(c, p) }))
+  const cuts = list(o.cuts).slice(0, 61).map((c): DraftCut => ({ n: whole(c?.n, 0, p.cuts.length - 1), window: String(c?.window ?? ''), skip: whole(c?.skip, -9000, 9000), frames: whole(c?.frames, 6, 1800), slide_ms: whole(c?.slide_ms, -4e7, 4e7), ...effectsIn(c, p), ...(SPEEDS.includes(c?.speed as number) && Object.values(p.clips).some(x => x.fps) ? { speed: c.speed as number } : {}) }))
   if (!cuts.length || cuts.length > 60 || new Set(cuts.map(c => c.n)).size < cuts.length || cuts.some(c => c.window !== p.cuts[c.n].window && !p.moments.some(m => m.window === c.window && !m.lock))) fail(BAD, 400)
   const was = firstDraft(p), sent = list(o.titles), title = (t: Record<string, unknown> | undefined, now: DraftTitle): DraftTitle => !t ? now : { n: now.n, on: t.on === true, text: words(t.text) || now.text, kicker: words(t.kicker), font: p.fonts.includes(t.font as string) ? t.font as string : now.font, color: /^#[0-9a-f]{6}$/i.test(String(t.color)) ? String(t.color).toUpperCase() : now.color, spot: (['high', 'mid', 'low'] as const).find(s => s === t.spot) ?? now.spot }
   const fresh = sent.find(t => t?.n === null && t.on === true && words(t.text)), end = o.end as Record<string, unknown> | null | undefined, song = (o.song ?? {}) as Record<string, unknown>

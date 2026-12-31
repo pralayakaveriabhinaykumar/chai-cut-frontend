@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { changesOf, firstDraft, laid, move, setFx, setWay, wayOf, wrongIn, type Done, type Draft, type ReelPanel } from './reelCuts'
+import { changesOf, firstDraft, laid, move, setFx, setSpeed, setWay, speedOf, spanOf, totalOf, wayOf, wrongIn, type Done, type Draft, type ReelPanel } from './reelCuts'
 import { EFFECTS, FIRST_WAYS, WAYS, fxFor, fxWhy, seenAt, withFx } from './reelFx'
 
 const panel = (): ReelPanel => ({ v: 1, fps: 30, from_ms: 0, reel_frames: 240, fonts: [], song: { name: 's', on: true, db: 0, seconds: 100, key: 'k', beats: Array.from({ length: 180 }, (_, i) => i * 500), beside: true }, clips: {}, moments: [], titles: [], end: null,
@@ -33,4 +33,12 @@ test('effects: on the beats, one of those that stop time, not where the shot is 
 test('shown roughly: every way and effect ends as the plain picture', () => {
   for (const [w] of WAYS) { const s = seenAt(w, [], 38); assert.ok(Math.abs(s.near - 1) < 0.01 && Math.abs(s.x) < 0.01 && !s.white && !s.black && !s.turn && s.k === 38, w) }
   for (const id of EFFECTS) for (let k = 0; k < 60; k++) { const s = seenAt('cut', fxFor([id], undefined, { frames: 60, enter: 'cut', beats: [0, 15, 30, 45] }), k); assert.ok(s.k >= 0 && s.k <= k && s.near >= 1 && s.white <= 1, `${id} ${k}`) }
+})
+
+test('speed: round the same moment, the length stays; as it was made is no change; too little film is said', () => {
+  const p = panel(); p.clips = { c0: { title: '', duration_ms: 9000, width: 1, height: 1, fps: 24 } }; const d = firstDraft(p), mid = (d: Draft) => { const s = spanOf(laid(p, d)[1].parts); return (s.start_ms + s.end_ms) / 2 }
+  for (const v of [0.5, 2, 3]) { const x = ok(setSpeed(p, d, 1, v)), s = spanOf(laid(p, x)[1].parts); assert.ok(Math.abs((s.end_ms - s.start_ms) / 1333 - v) < 0.01); assert.ok(Math.abs(mid(x) - mid(d)) < 3); assert.equal(totalOf(x), 240); assert.equal(speedOf(p, x.cuts[1]), v); assert.deepEqual(changesOf(p, x), ['1 shot slower or faster']); assert.deepEqual(ok(setSpeed(p, x, 1, null)), d) }
+  assert.ok('why' in setSpeed(p, d, 0, 0.5)); assert.ok('why' in setSpeed(p, d, 5, 2), 'its sound is heard')
+  p.cuts[1].room = { start_ms: 2500, end_ms: 5000 }; const y = setSpeed(p, d, 1, 3); assert.ok('why' in y && /film for 0\.8 s/.test(y.why), JSON.stringify(y))
+  p.cuts[2].fx = [{ id: 'slow' }, { id: 'grain' }]; assert.equal(speedOf(p, d.cuts[2]), null); const z = ok(setSpeed(p, d, 2, 1)); assert.deepEqual(z.cuts[2].fx, ['grain']); assert.deepEqual(ok(setSpeed(p, z, 2, null)), d)
 })
