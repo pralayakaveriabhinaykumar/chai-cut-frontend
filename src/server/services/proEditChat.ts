@@ -105,7 +105,7 @@ export interface ChatBrief {
   notes: string[]
   /** The first time they are asked who someone is: what is remembered, and where to clear it (services/people.ts) */
   remembered?: string
-  questions: { id: string; ask: string; why: string; guess: number; /** Tapped on the plan before this one: of `highlight` the shots, of `main` the people (none of them: nobody in particular) */ picked?: string[]; /** Nothing is made before they answer: they asked for one person and did not say whom */ must?: true; choices: { say: string; does: string; person?: string; /** One of two shots that look alike; its picture is url */ photo?: { shape: number }; /** A moment to highlight */ shot?: string; url: string | null; song_url: string | null }[] }[]
+  questions: { id: string; ask: string; why: string; guess: number; /** Tapped on the plan before this one: of `highlight` the shots, of `main` the people (none of them: nobody in particular) */ picked?: string[]; /** Nothing is made before they answer: they asked for one person and did not say whom */ must?: true; /** `guess` is what they typed or tapped before */ said?: true; /** Only while somebody is chosen in that question */ needs?: string; choices: { say: string; does: string; person?: string; /** One of two shots that look alike; its picture is url */ photo?: { shape: number }; /** A moment to highlight */ shot?: string; url: string | null; song_url: string | null }[] }[]
   /** PLAN_MORE=on: what cannot be done, and a talking head part by part (planMore.ts) */
   more?: ShownMore
   /** They sent a reference reel and may have its song (question `ref_song`): what the card says of the music with it, and without it */
@@ -337,7 +337,7 @@ async function shownBrief(b: SavedBrief, media: Record<string, string>, start?: 
   return {
     understood: b.understood, says: b.says, more_shots: b.more_shots, notes: b.notes,
     seen: await Promise.all(b.seen.map(async ({ shot, line, doubt }) => ({ shot, line, doubt, url: await url(shot) }))),
-    questions: await Promise.all(b.questions.map(async q => ({ id: q.id, ask: q.ask, why: q.why, guess: q.guess, ...(q.picked ? { picked: q.picked } : {}), ...(q.must ? { must: true as const } : {}),
+    questions: await Promise.all(b.questions.map(async q => ({ id: q.id, ask: q.ask, why: q.why, guess: q.guess, ...(q.picked ? { picked: q.picked } : {}), ...(q.must ? { must: true as const } : {}), ...(q.said ? { said: true as const } : {}), ...(q.needs ? { needs: q.needs } : {}),
       choices: await Promise.all(q.choices.map(async c => ({ say: c.say, does: c.does, person: c.person, ...(c.photo ? { photo: { shape: c.photo.shape } } : {}), ...(c.shot ? { shot: c.shot } : {}), url: await url(c.person ?? c.photo?.id ?? c.pic), song_url: await url(c.song) }))) }))),
     ...(more ? { more } : {}), ...(music ? { music } : {}), ...(typeof b.ref_song?.with === 'string' ? { ref_song: { with: b.ref_song.with, without: String(b.ref_song.without ?? '') } } : {}), ...(refFollowOn() && (b.ref_ask === 'which' || b.ref_ask === 'missing') ? { ref_ask: b.ref_ask } : {}),
   }
