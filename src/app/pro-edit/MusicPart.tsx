@@ -5,10 +5,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { SongState, SongUpload } from '@/modules/upload/songUpload'
 import type { PlanMusic, SongFit } from '@/server/services/planMusic'
+import { VideoAsSong, reelToPlan } from './AddReel'
 import { SongPicker } from './SongPicker'
 
 /** The song of the page (useSong), shared by the message box and the card */
-export interface SongDesk { song: SongState; upload: SongUpload; /** The plan is read again */ onChanged: () => Promise<unknown> | void }
+export interface SongDesk { song: SongState; upload: SongUpload; /** The plan is read again */ onChanged: () => Promise<unknown> | void; /** There is no reel to copy yet: of a video chosen as the song it is asked whether it is one (REF_FOLLOW) */ asksReel?: boolean }
 
 /** Why the edit cannot start this moment. Null: it can */
 export const songWaits = (s: SongState): string | null => !s ? null : s.phase === 'failed' ? 'Your song was not added. Try it again, or remove it.' : s.phase === 'uploading' ? 'Your song is still uploading. Wait a moment, then start.' : 'Your song is not in the plan yet. Wait a moment, try it again, or remove it.'
@@ -19,8 +20,9 @@ const FIRST: Record<PlanMusic['plays'], string> = {
   dance: `Their dance keeps its own sound. Add a song only to have it in place of that sound; the steps may not match it. ${NOTE}`,
 }
 
-export function MusicPart({ chatId, round, music, desk, library, chosen, disabled }: {
+export function MusicPart({ chatId, round, music, desk, reel, reels, sound, library, chosen, disabled }: {
   chatId: string; round?: number; music: PlanMusic; desk: SongDesk
+  /** Is the song of their reference reel used? The question, whether it is a yes now, and what is heard with that answer */ reel?: ReactNode; reels?: boolean; sound?: string
   /** The songs of ours to choose from, when the plan asks that; and the one tapped, when it is not our pick */ library?: ReactNode; chosen?: string; disabled?: boolean
 }) {
   const { song, upload, onChanged } = desk, has = music.song, hearing = !!has?.hearing && !song
@@ -71,11 +73,23 @@ export function MusicPart({ chatId, round, music, desk, library, chosen, disable
   // (the button they pressed is gone: on to the one in its place)
   useEffect(() => { if (gone.current && !busy && !music.song) { gone.current = false; box.current?.querySelector<HTMLElement>('.pe-song-add')?.focus() } })
 
+  const [film, setFilm] = useState<File | null>(null), [pct, setPct] = useState<number | null>(null), going = useRef<AbortController | null>(null)
+  useEffect(() => () => going.current?.abort(), [])
+  async function copy(file: File) {
+    const me = going.current = new AbortController()
+    setBusy(true); setError(null); setPct(0); setFilm(null)
+    const bad = await reelToPlan(chatId, round, file, true, setPct, me.signal, () => { void onChanged() })
+    if (me.signal.aborted) return
+    setError(bad); setPct(null); setBusy(false)
+  }
   const locked = busy || !!disabled, pending = !!song
   return (
     <section ref={box} className="mu" aria-label="Music" data-plan-music>
       <h2>Music</h2>
-      <SongPicker song={song} upload={upload} locked={locked} opener={open} note={has && !song ? null : FIRST[music.plays]} inPlan
+      {!has && !pending && reel}
+      {film && <VideoAsSong name={film.name} locked={locked} onCancel={() => setFilm(null)} onSong={() => { void upload.pick(film); setFilm(null) }} onCopy={() => void copy(film)} />}
+      {pct !== null && <p className="mu-line" role="status">Adding the reel to copy, {pct}%. Then I make a new plan with it.</p>}
+      <SongPicker onVideo={desk.asksReel ? setFilm : undefined} song={song} upload={upload} locked={locked} opener={open} note={has && !song ? null : FIRST[music.plays]} inPlan
         kept={has && !song ? <span className="pe-song-file"><span className="pe-chip-ref">Song</span><span className="pe-song-name">{has.name}</span>
           <button type="button" className="mu-change" disabled={locked} onClick={() => open.current?.()} aria-label="Change your song">Change</button>
           <button type="button" className="pe-song-x" disabled={locked} onClick={takeOut} aria-label="Take your song out">×</button></span> : undefined} />
@@ -83,7 +97,7 @@ export function MusicPart({ chatId, round, music, desk, library, chosen, disable
       {has && !pending && <p className="mu-line">{has.line}</p>}
       {has && !pending && <div role="status" data-song-fit>{fit && <p className="mu-line">{fit.line}{fit.try && ` ${fit.try}`}</p>}</div>}
       {has && pending && <p className="mu-line">{song.phase === 'failed' ? `“${has.name}” is still in the plan.` : `It takes the place of “${has.name}”.`}</p>}
-      {!has && music.tunes.length > 0 && (
+      {!has && !reels && music.tunes.length > 0 && (
         <div className="mu-tunes">
           <h3 id="mu-tunes">{music.tunes.length === 1 ? 'A song that would suit this' : 'Songs that would suit this'}</h3>
           <p>I only know their names. To use one, you need to have the song yourself, as a file.</p>
@@ -95,7 +109,7 @@ export function MusicPart({ chatId, round, music, desk, library, chosen, disable
           ))}</ul>
         </div>
       )}
-      {!has && <p className="mu-now" data-music-now><span>If you add nothing:</span> {chosen ? `“${chosen}”, from our library` : music.now}</p>}
+      {!has && <p className="mu-now" data-music-now><span>If you add nothing:</span> {chosen ? `“${chosen}”, from our library` : sound ?? music.now}</p>}
       {!has && library && <details className="mu-library"><summary>No song yet?</summary>{library}</details>}
       <span className="mu-told" role="status">{told}</span>
     </section>

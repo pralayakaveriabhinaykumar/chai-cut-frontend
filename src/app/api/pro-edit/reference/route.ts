@@ -6,7 +6,7 @@ import { apiError } from '@/lib/api-error'
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
-// A style reference reel for a new edit: { name, type, size } → where to put it ({ key, url }, a signed upload)
+// A style reference reel for a new edit: { name, type, size } → where to put it ({ key, url }, a signed upload). What is wanted of its song goes with the edit: reference.song in api/pro-edit
 export async function POST(req: NextRequest) {
   const user = await requireUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })

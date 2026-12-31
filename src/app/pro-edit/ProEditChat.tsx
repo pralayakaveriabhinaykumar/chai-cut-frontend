@@ -26,6 +26,10 @@ import './talk-cards.css'
 import './plan-more.css'
 import './wide.css'
 import { ShapeChoice } from './ShapeChoice'
+import { RefSong } from './RefSong'
+import { VideoAsSong } from './AddReel'
+import { hasSound } from './refSays'
+import './ref-song.css'
 import { Asides, NextUp, takeAlong, takenAlong } from './NextUp'
 import type { NextUp as Next } from '@/server/services/proEditMore'
 import './chat-more.css'
@@ -110,22 +114,27 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
   const [contact, setContact] = useState<Contact>({ phone: '', handle: '', website: '' })
   const [editing, setEditing] = useState<string | null>(null)
   // the style reference reel (one): uploaded straight to storage, no reading, no credits
-  const [ref, setRef] = useState<{ name: string; key?: string; pct: number; error?: string } | null>(null)
+  const [ref, setRef] = useState<{ name: string; key?: string; pct: number; error?: string; /** Is its song used? Not there: not said */ song?: boolean; silent?: true } | null>(null)
+  // (the server's REF_FOLLOW on: they are asked about its song)
+  const [refAsks, setRefAsks] = useState(false)
+  /** A video chosen as the song: a reel to copy, or only its song? */
+  const [asSong, setAsSong] = useState<File | null>(null)
   const refInput = useRef<HTMLInputElement>(null)
   const refXhr = useRef<XMLHttpRequest | null>(null)
-  async function pickReference(file: File | undefined) {
+  async function pickReference(file: File | undefined, song?: true) {
     if (!file) return
     setPicker(false); setError(null)
     if (!file.type.startsWith('video/')) { setError('Choose a video for the reference.'); return }
     refXhr.current?.abort()
-    setRef({ name: file.name, pct: 0 })
+    setRef({ name: file.name, pct: 0, ...(song ? { song } : {}) })
+    if (refAsks) void hasSound(file).then(on => { if (on === false) setRef(v => v && v.name === file.name ? { ...v, silent: true } : v) })
     const r = await fetch('/api/pro-edit/reference', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: file.name, type: file.type, size: file.size }) })
     const d = await r.json().catch(() => ({}))
     if (!r.ok) { setRef({ name: file.name, pct: 0, error: d.error ?? 'Could not add the reference.' }); return }
     const xhr = new XMLHttpRequest(); refXhr.current = xhr
     xhr.open('PUT', d.url); xhr.setRequestHeader('Content-Type', file.type)
     xhr.upload.onprogress = e => { if (e.lengthComputable) setRef(v => v && v.name === file.name ? { ...v, pct: Math.round(e.loaded / e.total * 100) } : v) }
-    xhr.onload = () => setRef(v => v && v.name === file.name ? (xhr.status < 300 ? { name: file.name, key: d.key, pct: 100 } : { ...v, error: 'Upload failed. Try again.' }) : v)
+    xhr.onload = () => setRef(v => v && v.name === file.name ? (xhr.status < 300 ? { ...v, key: d.key, pct: 100 } : { ...v, error: 'Upload failed. Try again.' }) : v)
     xhr.onerror = () => setRef(v => v && v.name === file.name ? { ...v, error: 'Upload failed. Try again.' } : v)
     xhr.send(file)
   }
@@ -137,7 +146,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
 
   const loadList = useCallback(async () => {
     const r = await fetch('/api/pro-edit').then(x => (x.ok ? x.json() : null)).catch(() => null)
-    if (r) { setChats(r.chats); setVideos(r.videos); setVoiceover(r.voiceover ?? null); setClips(r.clips ?? null); aheadRef.current = !!r.ahead; setSongOn(!!r.song); setReelSong(!!r.reel_song); setLong(!!r.long); setShape(s => (r.wide ? s ?? 'upright' : null)); if (!r.long) setText(t => t.slice(0, 800)) }
+    if (r) { setChats(r.chats); setVideos(r.videos); setVoiceover(r.voiceover ?? null); setClips(r.clips ?? null); aheadRef.current = !!r.ahead; setSongOn(!!r.song); setReelSong(!!r.reel_song); setLong(!!r.long); setRefAsks(!!r.ref_song); setShape(s => (r.wide ? s ?? 'upright' : null)); if (!r.long) setText(t => t.slice(0, 800)) }
   }, [])
   const loadChat = useCallback(async () => {
     if (!chatId) return
@@ -237,6 +246,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
     const lengthy = long ? tooLong(prompt) : null
     if (lengthy) { setError(lengthy); return }
     if (songHere && song && !songReady) { setError(songBusy ? 'Your song is still uploading. Wait a moment, then send.' : 'Your song was not added. Try it again, or remove it.'); return }
+    if (isNew && asSong) { setError('Say first what your video is for: a reel to copy, or only its song.'); return }
     const wait = onCard ? songWaits(song) : null
     if (wait) { setError(wait); return }
     setSending(true); songUp.sending(true)
@@ -244,7 +254,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
     try {
       const res = await fetch(isNew ? '/api/pro-edit' : `/api/pro-edit/${chatId}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(isNew ? { takes: attached, prompt, ...(hasContact ? { contact } : {}), ...(ref?.key ? { reference: { key: ref.key, name: ref.name } } : {}), ...(shape === 'wide' ? { shape } : {}), ...withSong } : { prompt, ...withSong, ...(planning && tapped.current ? { answers: tapped.current } : {}) }),
+        body: JSON.stringify(isNew ? { takes: attached, prompt, ...(hasContact ? { contact } : {}), ...(ref?.key ? { reference: { key: ref.key, name: ref.name, ...(refAsks && ref.song !== undefined ? { song: ref.song } : {}) } } : {}), ...(shape === 'wide' ? { shape } : {}), ...withSong } : { prompt, ...withSong, ...(planning && tapped.current ? { answers: tapped.current } : {}) }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) { setError(data.error ?? 'Could not send. Try again.'); if (more && res.status === 409) void loadChat(); return }
@@ -307,7 +317,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
             <div className="pe-hello"><p>Loading…</p></div>
           ) : (
             <div className="pe-thread">
-              {messages.map((m, i) => <Turn key={m.id} m={m} tapped={tapped} desk={{ song, upload: songUp, onChanged: loadChat }} folded={!!clips} first={i === 0} onStarted={() => { loadChat(); loadList() }} onAnswer={i === messages.length - 1 && !sending ? send : undefined}
+              {messages.map((m, i) => <Turn key={m.id} m={m} tapped={tapped} desk={{ song, upload: songUp, onChanged: loadChat, asksReel: refAsks && !m.reference_name && !m.brief?.ref_song }} folded={!!clips} first={i === 0} onStarted={() => { loadChat(); loadList() }} onAnswer={i === messages.length - 1 && !sending ? send : undefined}
                 shots={!working && m.id === lastDone?.id && m.cards ? <ShotCards key={m.id} chatId={chatId!} editId={m.id} refused={m.cards_refused} sent={m.cards_sent} onSent={() => { loadChat(); loadList() }} /> : !working && m.id === lastDone?.id && m.talk_cards ? talkCards(m) : undefined}
                 onEdit={!working && m.id === lastDone?.id && m.editable ? () => setEditing(m.id) : undefined} />)}
               <NextUp chatId={chatId!} items={next} making={working || saving} canSend={working || !!lastDone} onChanged={() => { loadChat(); loadList() }}
@@ -354,6 +364,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
                 {!clips && attached.length > 1 && <span className="pe-attached-note">{attached.length} takes → one edit</span>}
               </div>
             )}
+            {isNew && refAsks && ref && !ref.error && <RefSong song={ref.song} onChoose={yes => setRef(v => v && { ...v, song: yes })} prompt={text} own={songHere && !!song && song.phase !== 'failed'} silent={!!ref.silent} canAdd={songHere} locked={sending} />}
             <div className="pe-compose-row">
               {isNew && (
                 <div className="pe-plus-wrap">
@@ -362,7 +373,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
                     <div className="pe-picker">
                       <button type="button" className="pe-picker-up" onClick={() => fileRef.current?.click()}>⬆ Upload your takes</button>
                       <button type="button" className="pe-picker-ref" onClick={() => refInput.current?.click()}>
-                        ✦ Add a style reference<small>A reel whose look you want — your video is edited like it</small>
+                        {refAsks ? '✦ Copy a reel’s style' : '✦ Add a style reference'}<small>{refAsks ? 'Your video is edited like it: its colours, cuts and effects, and its song if you want it' : 'A reel whose look you want — your video is edited like it'}</small>
                       </button>
                       <div className="pe-picker-label">Your videos</div>
                       <div className="pe-picker-list">
@@ -396,7 +407,9 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
               <button type="button" className="pe-send" disabled={sending || uploading || refBusy || songBusy || (isNew ? !attached.length : !open || (!text.trim() && !songReady))} onClick={() => send()} aria-label="Send">↑</button>
             </div>
             {long && lengthOf(text) >= NEAR && <p className={`pm-count${lengthOf(text) > MOST ? ' pm-count--over' : ''}`} role="status">{count(lengthOf(text))} of {count(MOST)} characters{lengthOf(text) > MOST ? `: make it ${count(lengthOf(text) - MOST)} shorter` : ''}</p>}
-            {songHere && <SongPicker song={song} upload={songUp} locked={sending} talking={!isNew && !planning && !lastDone?.kind} reels={reelSong} isNew={isNew || planning} />}
+            {isNew && asSong && <VideoAsSong name={asSong.name} locked={sending} onCancel={() => setAsSong(null)} onSong={() => { void songUp.pick(asSong); setAsSong(null) }} onCopy={() => { void pickReference(asSong, true); setAsSong(null) }} />}
+            {isNew && refAsks && !ref && !asSong && <div className="rs-add"><button type="button" disabled={sending} onClick={() => refInput.current?.click()}>✦ Copy a reel’s style</button><p>Add a reel you like. In a montage I follow its colours, cuts and effects.</p></div>}
+            {songHere && !(isNew && asSong) && <SongPicker onVideo={isNew && refAsks && !ref ? setAsSong : undefined} song={song} upload={songUp} locked={sending} talking={!isNew && !planning && !lastDone?.kind} reels={reelSong} isNew={isNew || planning} />}
             {isNew && shape && <ShapeChoice shape={shape} onChoose={setShape} locked={sending} />}
             {isNew && (
               <div className="pe-contact">
