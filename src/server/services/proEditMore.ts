@@ -17,6 +17,7 @@ import { proEditOn } from './proEdit'
 import { askedIn } from './proEditTalkCards'
 import { planMoreOn } from './planMore'
 import { checkedSong } from './talkSong'
+import { songPicksOn, USE, withUse } from './planMusic'
 
 export const chatMoreOn = () => proEditOn() && (process.env.CHAT_MORE ?? '').trim().toLowerCase() === 'on'
 type Tx = typeof sql
@@ -152,7 +153,10 @@ async function planAgain(userId: string, chatId: string, prompt: string, songIn:
     if (b.status === 'reading' && !song && before.at(-1) === said) return true
     const [root] = await tx`SELECT prompt, (result->>'cost_micro_usd')::float8 AS cost FROM pro_edit_jobs WHERE id = ${chatId}`
     if (before.length >= MOST_PLANS || (before.length >= 2 && Number(root.cost ?? 0) >= PLAN_MONEY)) fail('This plan has been changed as often as it can be. Press the button to make the video, then ask for changes to it.', 409)
-    const style = together([said, ...before.reverse(), ...(root.prompt ? [root.prompt as string] : [])].join(`\n\n${EARLIER}\n`), 'All you have said about this plan')
+    const turns = [said, ...before.reverse(), ...(root.prompt ? [root.prompt as string] : [])], was = b.start as { style?: string; song_key?: string }
+    // (a song put in on the plan card, in place of what they dance to, or taken out there: the new plan is told the same)
+    const told = !songPicksOn() || said === USE ? turns : withUse(turns, !!(song || was.song_key) && !!was.style?.split(`\n\n${EARLIER}\n`).includes(USE), 1)
+    const style = together(told.join(`\n\n${EARLIER}\n`), 'All you have said about this plan')
     const start = { ...(b.start as object), style, round: Number((b.start as { round?: number }).round ?? 0) + 1, ...(song ? { song_key: song.key, song_name: song.name } : {}) }
     await tx`INSERT INTO pro_edit_said (chat_id, user_id, text, state) VALUES (${chatId}, ${userId}, ${said}, 'plan')`
     // (the plan they saw stays until the new one takes its place: the worker reads what their words point at)
