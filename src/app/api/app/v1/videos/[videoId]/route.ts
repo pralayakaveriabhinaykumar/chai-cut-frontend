@@ -1,9 +1,9 @@
 import type { NextRequest } from 'next/server'
-import { CONTRACT } from '@/modules/appApi/contract'
-import { fail, ok } from '@/modules/appApi/respond'
+import { CONTRACT, VideoPatchBody } from '@/modules/appApi/contract'
+import { body, fail, ok } from '@/modules/appApi/respond'
 import { requireAppUser } from '@/modules/appApi/guard'
 import { checkId, video } from '@/modules/appApi/data'
-import { deleteVideo } from '@/server/services/videos'
+import { deleteVideo, renameVideo } from '@/server/services/videos'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -14,6 +14,16 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ vide
     const user = await requireAppUser(req)
     const { videoId } = await params
     return ok(CONTRACT['videos/[videoId]'].GET, { video: await video(user.id, videoId) })
+  } catch (e) { return fail(e) }
+}
+
+/** Rename it */
+export async function PATCH(req: NextRequest, { params }: { params: Promise<{ videoId: string }> }) {
+  try {
+    const user = await requireAppUser(req)
+    const { videoId } = await params
+    await renameVideo(user.id, checkId(videoId), (await body(req, VideoPatchBody)).title)
+    return ok(CONTRACT['videos/[videoId]'].PATCH, { video: await video(user.id, videoId) })
   } catch (e) { return fail(e) }
 }
 

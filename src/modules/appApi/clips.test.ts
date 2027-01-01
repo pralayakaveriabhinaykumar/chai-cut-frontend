@@ -282,3 +282,31 @@ test('the brand kit that goes on when none is chosen: the default, else their ow
   assert.equal(kitUsed([k('a'), k('c'), k('s', false, 'Bob')])?.id, 'c')
   assert.equal(kitUsed([k('s', false, 'Bob')]), undefined)
 })
+
+test('by hand: rename a video, cut a clip, delete several; another account’s among them and nothing goes', live, async () => {
+  const sql = (await import('@/lib/db')).default
+  const { CONTRACT, AppError } = await import('./contract')
+  const V = await import('@/app/api/app/v1/videos/[videoId]/route'), C = await import('@/app/api/app/v1/videos/[videoId]/clips/route')
+  const delClips = (await import('@/app/api/app/v1/clips/delete/route')).POST, delVideos = (await import('@/app/api/app/v1/videos/delete/route')).POST
+  const play = (await import('@/app/api/app/v1/videos/[videoId]/play/route')).GET
+  const mk = async (who: string) => (await sql`INSERT INTO videos (user_id, source_type, title, status, duration_ms, storage_path) VALUES (${who}, 'upload', 'Hand', 'ready', 60000, ${`raw/${who}/hand-${crypto.randomUUID()}.mp4`}) RETURNING id`)[0].id as string
+  const mine = await mk(alice), mine2 = await mk(alice), his = await mk(bob)
+  const at = (id: string) => params({ videoId: id })
+  const r = await answer(await V.PATCH(req('PATCH', `videos/${mine}`, tA, { title: '  New name ' }), at(mine)), CONTRACT['videos/[videoId]'].PATCH)
+  assert.equal(r.video.title, 'New name')
+  await answer(await V.PATCH(req('PATCH', `videos/${mine}`, tA, { title: '  ' }), at(mine)), AppError, 400)
+  assert.match((await answer(await play(req('GET', `videos/${mine}/play`, tA), at(mine)), CONTRACT['videos/[videoId]/play'].GET)).url, /hand-/)
+  const cut = async (b: object, status = 200) => answer(await C.POST(req('POST', `videos/${mine}/clips`, tA, b), at(mine)), status === 200 ? CONTRACT['videos/[videoId]/clips'].POST : AppError, status)
+  const a = (await cut({ startMs: 1000, endMs: 9000, title: 'Mine' })).clip, b = (await cut({ startMs: 20000, endMs: 30000 })).clip
+  assert.deepEqual([a.title, a.durationMs, a.auto, b.title], ['Mine', 8000, false, null])
+  for (const bad of [{ startMs: 5000, endMs: 5000 }, { startMs: 0, endMs: 400_000 }, { startMs: 55_000, endMs: 90_000 }, { startMs: -1, endMs: 5000 }]) await cut(bad, 400)
+  const hisClip = (await sql`INSERT INTO clips (video_id, start_ms, end_ms) VALUES (${his}, 0, 5000) RETURNING id`)[0].id as string
+  const there = async (ids: string[]) => Number((await sql`SELECT count(*) AS n FROM clips WHERE id = ANY(${ids})`)[0].n)
+  await answer(await delClips(req('POST', 'clips/delete', tA, { ids: [a.id, hisClip] })), AppError, 404)
+  assert.equal(await there([a.id, hisClip]), 2)
+  assert.equal((await answer(await delClips(req('POST', 'clips/delete', tA, { ids: [a.id, b.id, a.id] })), CONTRACT['clips/delete'].POST)).deleted, 2)
+  assert.equal(await there([a.id, b.id, hisClip]), 1)
+  await answer(await delVideos(req('POST', 'videos/delete', tA, { ids: [mine, his] })), AppError, 404)
+  assert.equal((await answer(await delVideos(req('POST', 'videos/delete', tA, { ids: [mine, mine2] })), CONTRACT['videos/delete'].POST)).deleted, 2)
+  assert.equal(Number((await sql`SELECT count(*) AS n FROM videos WHERE id = ANY(${[mine, mine2, his]})`)[0].n), 1)
+})

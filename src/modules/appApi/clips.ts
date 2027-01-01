@@ -8,6 +8,8 @@ import { finishedNote } from '@/lib/notices'
 import {
   AI_EDIT_CANCELLED, cancelAutoClips, confirmAutoClips, createAutoClips, getAutoClips,
 } from '@/server/services/videos'
+import { MAX_CLIP_MS, MIN_CLIP_MS } from '@/lib/trims'
+import { createClip } from '@/server/services/clips'
 import { cancelRender, freeExports, queueRender, RENDER_CANCELLED } from '@/server/services/export'
 import { activity } from '@/server/services/notices'
 import { checkId, clip, video } from './data'
@@ -92,6 +94,30 @@ export async function confirmMakeClips(userId: string, videoId: string) {
 
 export async function stopMakeClips(userId: string, videoId: string) {
   await cancelAutoClips(userId, checkId(videoId))
+}
+
+// ── By hand ──────────────────────────────────────────────────────────────────
+
+/** A new clip of this stretch of the video. Nothing is charged and nothing is made yet: it can be watched, and exported */
+export async function newClip(userId: string, videoId: string, b: { startMs: number; endMs: number; title?: string }) {
+  const v = await video(userId, videoId)
+  const bad = (message: string) => Object.assign(new Error(message), { status: 400, code: 'bad_request' })
+  if (v.status !== 'ready') throw Object.assign(new Error('This video is still processing. Try again once it is ready.'), { status: 409, code: 'not_ready' })
+  const length = b.endMs - b.startMs
+  if (length < MIN_CLIP_MS) throw bad('The end must be after the start')
+  if (length > MAX_CLIP_MS) throw bad('A clip can be up to 5 minutes')
+  if (v.durationMs && b.endMs > v.durationMs + 1000) throw bad('That is past the end of the video')
+  const { clip_id } = await createClip(userId, { video_id: v.id, start_ms: b.startMs, end_ms: b.endMs, title: b.title || undefined })
+  return clip_id as string
+}
+
+export async function videoLink(userId: string, videoId: string): Promise<string> {
+  await video(userId, videoId)
+  const [row] = await sql`SELECT storage_path, to_jsonb(v)->>'proxy_path' AS proxy_path FROM videos v WHERE id = ${videoId} AND user_id = ${userId}`
+  const key = (row?.proxy_path || row?.storage_path) as string | null
+  const url = key ? await sign(key, PLAY_SECONDS) : null
+  if (!url) throw Object.assign(new Error('This video can’t be played yet. Try again once it is ready.'), { status: 409, code: 'not_ready' })
+  return url
 }
 
 // ── One clip ─────────────────────────────────────────────────────────────────

@@ -309,8 +309,12 @@ export const CONTRACT = {
   'me/delete': { POST: Ok },
   'credits/history': { GET: z.object({ rows: z.array(CreditRow) }) },
   'videos': { GET: z.object({ videos: z.array(Video) }) },
-  'videos/[videoId]': { GET: z.object({ video: Video }), DELETE: Ok },
-  'videos/[videoId]/clips': { GET: z.object({ clips: z.array(ClipSummary) }) },
+  'videos/[videoId]': { GET: z.object({ video: Video }), PATCH: z.object({ video: Video }), DELETE: Ok },
+  'videos/delete': { POST: z.object({ deleted: z.number() }) },
+  /** The video itself, to pick a moment in it (its light copy when there is one) */
+  'videos/[videoId]/play': { GET: z.object({ url: z.string() }) },
+  'videos/[videoId]/clips': { GET: z.object({ clips: z.array(ClipSummary) }), POST: z.object({ clip: ClipSummary }) },
+  'clips/delete': { POST: z.object({ deleted: z.number() }) },
   'clips': { GET: z.object({ clips: z.array(ClipSummary) }) },
   'clips/[clipId]': { GET: z.object({ clip: ClipDetail }), PATCH: z.object({ clip: ClipDetail }) },
   'clips/[clipId]/export': { POST: z.object({ clip: ClipDetail }) },
@@ -399,5 +403,10 @@ export const MakeBody = z.object({
   /** The answer to the low-quality question: split layouts anyway */
   splitsAnyway: z.boolean().optional(),
 })
+export const VideoPatchBody = z.object({ title: z.string().trim().min(1).max(120) })
+/** All of them or none: one that isn't theirs, or is exporting, and nothing is deleted */
+export const DeleteManyBody = z.object({ ids: z.array(z.string().uuid()).min(1).max(100) })
+/** A clip cut by hand: its stretch of the video */
+export const NewClipBody = z.object({ startMs: z.number().int().min(0), endMs: z.number().int(), title: z.string().trim().max(200).optional() })
 export const ClipPatchBody = z.object({ title: z.string().max(200).nullable().optional(), favorite: z.boolean().optional() })
 export const PushBody = z.object({ token: z.string().min(10).max(300), platform: z.enum(['ios', 'android']).optional() })
