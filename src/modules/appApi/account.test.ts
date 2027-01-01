@@ -216,6 +216,18 @@ test('brand kits: a change keeps what the app does not show; a shared kit is cha
   assert.equal((await all()).kits.length, 3)
 })
 
+test('two kits made the default at one moment: exactly one is', db, async () => {
+  const sql = (await import('@/lib/db')).default
+  const { updateBrandKit } = await import('@/server/services/brandKits')
+  const [{ id }] = await sql`INSERT INTO users (email, plan, "emailVerified") VALUES (${`two-${Date.now()}@x.test`}, 'creator', now()) RETURNING id`
+  const [a, b] = await sql`INSERT INTO brand_kits (user_id, name, data) VALUES (${id}, 'A', '{}'), (${id}, 'B', '{}') RETURNING id`
+  for (let i = 0; i < 12; i++) {
+    await Promise.all([a, b].map(k => updateBrandKit(id, k.id, { data: (now: object) => ({ ...now, is_default: true }) as never })))
+    const [{ n }] = await sql`SELECT count(*)::int AS n FROM brand_kits WHERE user_id = ${id} AND (data->>'is_default')::boolean`
+    assert.equal(n, 1)
+  }
+})
+
 test('a kit’s logo and font: put up, on the kit, with the logo’s shape and colours; colours chosen by hand stay', db, async () => {
   const sql = (await import('@/lib/db')).default
   const { r2 } = await import('@/lib/r2')
@@ -235,6 +247,10 @@ test('a kit’s logo and font: put up, on the kit, with the logo’s shape and c
     await sql`UPDATE brand_kits SET data = jsonb_set(data, '{colors}', '{"main":"#123456","accent":"#654321","extra":[]}') WHERE id = ${mine.id}`
     assert.equal((await read(await logo(req('POST', token, form(png, 'l.png', 'image/png')), at))).body.kit.colors.main, '#123456')
     assert.equal((await read(await logo(req('POST', token, form(png, 'l.gif', 'image/gif')), at))).status, 400)
+    // (what it is, not what it is called; an empty one is refused, not "Something went wrong")
+    for (const fake of [Buffer.alloc(0), Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>')]) {
+      assert.equal((await read(await logo(req('POST', token, form(fake, 'l.png', 'image/png')), at))).status, 400)
+    }
     assert.equal((await read(await font(req('POST', token, form(png, 'f.ttf', 'font/ttf')), at))).status, 400)
     const ttf = new Uint8Array([0, 1, 0, 0, 9, 9])
     const withFont = await read(await font(req('POST', token, form(ttf, 'My-Font.ttf', 'font/ttf')), at))

@@ -353,6 +353,8 @@ async function updateOnce(userId: string, kitId: string, body: { name?: unknown;
     data.ends = { ...data.ends, intro: was.ends.intro, outro: was.ends.outro }
   }
   const row = await sql.begin(async tx => {
+    // (one at a time for each person, before any kit is held: two marked at once must not both stay the default)
+    if (data.is_default && !editor) await tx`SELECT pg_advisory_xact_lock(hashtext(${`brand-kits:${owner}`}))`
     if (change) {
       const [same] = await tx<{ same: boolean }[]>`SELECT data = ${tx.json(cur.data as never)} AS same FROM brand_kits WHERE id = ${kitId} FOR UPDATE`
       if (same && !same.same) return null
@@ -550,7 +552,9 @@ export async function uploadBrandLogo(userId: string, file: File): Promise<{ pat
   const body = Buffer.from(await file.arrayBuffer())
   // (what it is, not what it says it is)
   const sharp = await loadSharp()
-  if (sharp && !(await sharp(body).metadata().catch(() => null))?.width) throw err('Use a PNG, JPG or WebP picture for the logo', 400)
+  // (an empty file throws before there is a promise)
+  const is = sharp && await (async () => (await sharp(body).metadata()).format)().catch(() => undefined)
+  if (sharp && !['png', 'jpeg', 'webp'].includes(is ?? '')) throw err('Use a PNG, JPG or WebP picture for the logo', 400)
   const path = `brand/${userId}/${crypto.randomUUID()}.${ext}`
   await r2.send(new PutObjectCommand({ Bucket: R2_BUCKET, Key: path, Body: body, ContentType: file.type }))
   const [url, colors] = await Promise.all([signLogo(path), pictureColours(body)])

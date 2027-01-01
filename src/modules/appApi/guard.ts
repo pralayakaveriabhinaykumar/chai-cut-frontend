@@ -1,7 +1,7 @@
 import type { NextRequest } from 'next/server'
-import { isCurrentSession } from '@/modules/auth/devices'
+import { endReason, isCurrentSession } from '@/modules/auth/devices'
 import { accountLock } from '@/server/services/accountDeletion'
-import { TokenError, verifyAccess } from './tokens'
+import { renewalArrived, TokenError, verifyAccess } from './tokens'
 import { limits } from '@/server/limits'
 
 /** The signed-in account behind an app request */
@@ -10,7 +10,7 @@ export interface AppUser { id: string; sid: string }
 /** Why a request has no account: the app refreshes on token_expired and goes to sign-in on the rest */
 export class AppAuthError extends Error {
   status = 401
-  constructor(public code: 'token_missing' | 'token_expired' | 'token_invalid' | 'signed_out' | 'account_deleted' | 'account_blocked', message?: string) {
+  constructor(public code: 'token_missing' | 'token_expired' | 'token_invalid' | 'signed_out' | 'account_deleted' | 'account_blocked', message?: string, public reason?: string) {
     super(message ?? 'Please sign in again')
   }
 }
@@ -39,7 +39,8 @@ export async function requireAppUser(req: Pick<NextRequest, 'headers'>): Promise
   if (!await limits.allow('app', claims.sid, CALLS)) {
     throw Object.assign(new Error('That was a lot at once. Wait a minute and try again.'), { status: 429, code: 'too_many' })
   }
-  if (!(await isCurrentSession(claims.userId, claims.sid))) throw new AppAuthError('signed_out', 'You were signed out on this phone')
+  if (!(await isCurrentSession(claims.userId, claims.sid))) throw new AppAuthError('signed_out', 'You were signed out on this phone', await endReason(claims.sid))
+  await renewalArrived(claims)
   const lock = await accountLock({ id: claims.userId })
   // (isCurrentSession keeps a yes for a moment, also just after the account was deleted)
   if (lock.state === 'gone') throw new AppAuthError('signed_out', 'You were signed out on this phone')

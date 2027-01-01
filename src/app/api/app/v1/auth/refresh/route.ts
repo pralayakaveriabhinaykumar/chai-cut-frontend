@@ -15,7 +15,7 @@ export async function POST(req: NextRequest) {
     await checkLock(r.userId)
     return ok(CONTRACT['auth/refresh'].POST, { accessToken: r.accessToken, accessExpiresAt: r.accessExpiresAt, refreshToken: r.refreshToken })
   } catch (e) {
-    if (e instanceof RefreshError) return error(401, 'Please sign in again', e.code)
+    if (e instanceof RefreshError) return error(401, 'Please sign in again', e.code, e.reason ? { reason: e.reason } : undefined)
     return fail(e)
   }
 }

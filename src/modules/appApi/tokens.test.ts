@@ -49,6 +49,8 @@ async function newUser(): Promise<string> {
   return u.id as string
 }
 
+/** The last renewal was two minutes ago */
+const older = async (sid: string) => { const sql = (await import('@/lib/db')).default; await sql`UPDATE app_sessions SET refreshed_at = now() - interval '2 minutes' WHERE id = ${sid}` }
 const req = (token: string) => ({ headers: new Headers({ authorization: `Bearer ${token}` }) })
 
 test('a sign-in works, refreshes to new tokens, and the old refresh token then ends it (copied token)', db, async () => {
@@ -60,10 +62,51 @@ test('a sign-in works, refreshes to new tokens, and the old refresh token then e
   const r = await refreshSession(s.refreshToken)
   assert.notEqual(r.refreshToken, s.refreshToken)
   assert.equal((await requireAppUser(req(r.accessToken))).sid, s.sid)
-  // The first refresh token again: someone copied it → the sign-in ends, for the copy and the real phone
+  await older(s.sid)
+  // The first refresh token again, though the phone uses the new one: someone copied it → the sign-in ends, for the copy and the real phone
   await assert.rejects(refreshSession(s.refreshToken), (e: unknown) => e instanceof RefreshError && e.code === 'refresh_reused')
   await assert.rejects(refreshSession(r.refreshToken), (e: unknown) => e instanceof RefreshError && e.code === 'signed_out')
   await assert.rejects(requireAppUser(req(r.accessToken)), (e: unknown) => e instanceof AppAuthError && e.code === 'signed_out')
+})
+
+test('the answer to a renewal got lost: the phone asks again, hours later too, and stays signed in', db, async () => {
+  const { issueSession, refreshSession } = await import('./tokens')
+  const { requireAppUser } = await import('./guard')
+  const s = await issueSession(await newUser())
+  const lost = await refreshSession(s.refreshToken); await older(s.sid)
+  const r = await refreshSession(s.refreshToken)
+  assert.equal(r.refreshToken, lost.refreshToken)
+  await requireAppUser(req(r.accessToken))
+  // (and the next renewal is an ordinary one)
+  await requireAppUser(req((await refreshSession(r.refreshToken)).accessToken))
+})
+
+test('sent twice at one moment, or the first arriving after its repeat was used: one and the same answer', db, async () => {
+  const { issueSession, refreshSession } = await import('./tokens')
+  const { requireAppUser } = await import('./guard')
+  const s = await issueSession(await newUser())
+  const all = await Promise.all([1, 2, 3, 4, 5].map(() => refreshSession(s.refreshToken)))
+  assert.equal(new Set(all.map(r => r.refreshToken)).size, 1)
+  await requireAppUser(req(all[0].accessToken))
+  assert.equal((await refreshSession(s.refreshToken)).refreshToken, all[0].refreshToken)
+})
+
+test('a copy used first: the real phone coming later ends it for both', db, async () => {
+  const { issueSession, refreshSession, RefreshError } = await import('./tokens')
+  const { requireAppUser, AppAuthError } = await import('./guard')
+  const s = await issueSession(await newUser())
+  const thief = await refreshSession(s.refreshToken); await requireAppUser(req(thief.accessToken)); await older(s.sid)
+  await assert.rejects(refreshSession(s.refreshToken), (e: unknown) => e instanceof RefreshError && e.code === 'refresh_reused')
+  await assert.rejects(requireAppUser(req(thief.accessToken)), (e: unknown) => e instanceof AppAuthError && e.code === 'signed_out')
+})
+
+test('the key changed between the renewal and asking again: still the same answer', db, async () => {
+  const { issueSession, refreshSession } = await import('./tokens')
+  const s = await issueSession(await newUser()), lost = await refreshSession(s.refreshToken), was = process.env.AUTH_SECRET
+  try {
+    process.env.AUTH_SECRET_OLD = was; process.env.AUTH_SECRET = 'a-new-secret-0123456789abcdef-xyz'
+    assert.equal((await refreshSession(s.refreshToken)).refreshToken, lost.refreshToken)
+  } finally { process.env.AUTH_SECRET = was; delete process.env.AUTH_SECRET_OLD }
 })
 
 test('sign out ends the tokens and frees the device place', db, async () => {
@@ -89,8 +132,8 @@ test('the plan’s device limit counts the app and the website together (no plan
   await startSession(userId, 'Mozilla/5.0 test browser')
   // (a device's "still signed in" is trusted for 10 s, devices.ts CHECK_TTL_MS: the phone finds out after that)
   await new Promise(r => setTimeout(r, 10_500))
-  await assert.rejects(requireAppUser(req(phone.accessToken)), (e: unknown) => e instanceof AppAuthError && e.code === 'signed_out')
-  await assert.rejects(refreshSession(phone.refreshToken), (e: unknown) => e instanceof RefreshError && e.code === 'signed_out')
+  await assert.rejects(requireAppUser(req(phone.accessToken)), (e: unknown) => e instanceof AppAuthError && e.code === 'signed_out' && e.reason === 'limit')
+  await assert.rejects(refreshSession(phone.refreshToken), (e: unknown) => e instanceof RefreshError && e.code === 'signed_out' && e.reason === 'limit')
 })
 
 test('a deleted or blocked account is refused even with a good token', db, async () => {

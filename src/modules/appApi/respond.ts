@@ -15,7 +15,7 @@ export function ok<S extends z.ZodType>(schema: S, body: z.infer<S>, init?: Resp
   return NextResponse.json(body, { ...init, headers: { ...PRIVATE, ...init?.headers } })
 }
 
-export function error(status: number, message: string, code?: string, extra?: { credits?: number }) {
+export function error(status: number, message: string, code?: string, extra?: { credits?: number; reason?: string }) {
   // (nothing is sold in the app: a message from a shared website service loses its selling sentence)
   return NextResponse.json({ error: noSell(message), ...(code ? { code } : {}), ...(extra ?? {}) }, { status, headers: PRIVATE })
 }
@@ -25,7 +25,7 @@ export function error(status: number, message: string, code?: string, extra?: { 
  * code; anything else is a plain "Something went wrong" (database details never reach the app) and is logged.
  */
 export function fail(err: unknown) {
-  const e = err as { message?: string; status?: number; code?: string; expose?: boolean; credits?: unknown }
+  const e = err as { message?: string; status?: number; code?: string; expose?: boolean; credits?: unknown; reason?: unknown }
   const status = typeof e?.status === 'number' ? e.status : 500
   if (status >= 500 && !e.expose) {
     logError('app-api', err)
@@ -33,7 +33,8 @@ export function fail(err: unknown) {
   }
   // (credits: what a step costs when the app must ask first, e.g. search_costs)
   return error(status, e.message ?? 'Something went wrong', typeof e.code === 'string' ? e.code : status === 404 ? 'not_found' : undefined,
-    typeof e.credits === 'number' ? { credits: e.credits } : undefined)
+    // (reason: why the phone was signed out)
+    typeof e.credits === 'number' ? { credits: e.credits } : typeof e.reason === 'string' ? { reason: e.reason } : undefined)
 }
 
 /** The request's JSON body, checked against its schema: a 400 with the first problem when it doesn't fit */
