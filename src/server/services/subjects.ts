@@ -265,6 +265,7 @@ export async function trackSubjects(userId: string, clipId: string, body: { star
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) { start = clip.start_ms; end = clip.end_ms }
   // Never longer than the longest clip the editor allows, with some room
   end = Math.min(end, start + 6 * 60_000)
+  await mustBeOn('subedit')
   try {
     await beforeSubjectsPrice(userId)
     await sql.begin(async tx => {

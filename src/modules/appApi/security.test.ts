@@ -109,7 +109,7 @@ test('B’s lists never show A’s things, and A’s upload key is refused', db,
       assert.ok(r.status < 500 && !JSON.stringify(r.body).includes('Secret') && !JSON.stringify(r.body).includes(a.id), `${method} ${route}: ${JSON.stringify(r.body)}`)
     } else if (/^uploads\/(parts|finish|abort)$/.test(route)) {
       const r = await call({ token: b.token, raw: JSON.stringify({ key, uploadId: 'u1', partNumbers: [1], parts: [{ partNumber: 1, etag: 'x' }], name: 'v.mp4', size: 1000, type: 'video/mp4' }) })
-      assert.ok(r.status >= 400 && r.status < 500, `${method} ${route}: ${r.status} ${JSON.stringify(r.body)}`)
+      assert.equal(r.status, 403, `${method} ${route}: ${r.status} ${JSON.stringify(r.body)}`)
     }
   })
 })

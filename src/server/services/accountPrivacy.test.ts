@@ -10,7 +10,7 @@ const opts = { skip: /@(127\.0\.0\.1|localhost)[:/]/.test(process.env.DATABASE_U
 
 /** Tables that name a person, a video or a clip and do NOT go by a foreign key: how each is dealt with. A new one fails the test below */
 const BY_HAND: Record<string, string> = {
-  account_feedback: 'deleted', auth_events: 'deleted by email', jobs: 'deleted by what is in its payload', push_sent: 'deleted',
+  account_feedback: 'deleted', admin_plan_grants: 'deleted', auth_events: 'deleted by email', jobs: 'deleted by what is in its payload', push_sent: 'deleted',
   subscriptions: 'deleted', suggestion_events: 'deleted', verification_otps: 'deleted by email',
   account_records: 'kept: ids only, the proof that it was deleted (records.ts)', deleted_accounts: 'kept: a code made from the email, no email (deletedAccounts.ts)',
   reference_transcripts: 'the company’s own example videos, no account’s',
@@ -51,7 +51,7 @@ test('every folder the server puts files in goes with the account', () => {
 })
 
 test('an account with everything in it: no row and no file names it afterwards; another account keeps its own', opts, async () => {
-  const { purgeAccount } = await import('./account')
+  const { purgeAccount } = await import('./account'), { deleteNoted } = await import('./fileDeletions')
   await (await import('./accountDeletion')).ensureDeletionSchema()
   await (await import('./deviceReading')).ensureRequests()
   await (await import('@/modules/auth/limits')).ensureLimitsSchema()
@@ -80,16 +80,22 @@ test('an account with everything in it: no row and no file names it afterwards; 
     return found
   }
   assert.ok((await named(a)).length >= 7)
-  await purgeAccount(a.u)
+  // (b has a's shared logo on a clip: it stays, or b's next export comes without it)
+  const logo = `brand/${a.u}/shared.png`
+  r2.put(logo)
+  await sql`INSERT INTO overlays (clip_id, type, storage_path, start_ms, end_ms) VALUES (${b.c}, 'image', ${logo}, 0, 1000)`
+  await purgeAccount(a.u); await deleteNoted()
+  assert.ok(r2.files.has(logo))
+  await sql`DELETE FROM overlays WHERE storage_path = ${logo}`
   assert.deepEqual([left(a), await named(a)], [[], []])
   assert.equal(left(b).length, b.files.length)
   assert.ok((await named(b)).length >= 7)
   // One clip, then one video, deleted by themselves: their readings and sound go too
   const { deleteClips } = await import('./clips'), { deleteVideos } = await import('./videos')
-  await deleteClips(b.u, [b.c])
+  await deleteClips(b.u, [b.c]); await deleteNoted()
   assert.deepEqual(left(b).filter(f => f.includes(b.c)), [])
   const d = await full()
-  await deleteVideos(d.u, [d.v])
+  await deleteVideos(d.u, [d.v]); await deleteNoted()
   assert.deepEqual(left(d).filter(f => /^(clips|subedit)\//.test(f)), [])
   await purgeAccount(b.u); await purgeAccount(d.u)
 })

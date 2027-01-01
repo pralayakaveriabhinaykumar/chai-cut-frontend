@@ -22,6 +22,8 @@ interface State { off: Partial<Record<SwitchName, string>>; versions: Record<str
 let kept: { v: State; at: number } = { v: { off: {}, versions: {} }, at: 0 }
 let loading: Promise<State> | null = null
 let schema: Promise<unknown> | null = null
+/** The read under way: one at a time, also when it is given up waiting for (each would hold one of the few connections) */
+let reading: Promise<State> | null = null
 
 async function read(): Promise<State> {
   schema ??= sql.unsafe(`
@@ -43,7 +45,8 @@ export async function switches(): Promise<State> {
   loading ??= (async () => {
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      kept = { at: 0, v: await Promise.race([read(), new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error('timed out')), READ_TIMEOUT_MS) })]) }
+      reading ??= read().finally(() => { reading = null })
+      kept = { at: 0, v: await Promise.race([reading, new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error('timed out')), READ_TIMEOUT_MS) })]) }
     } catch (e) {
       console.warn('[switches] not read, kept as they were:', e instanceof Error ? e.message : e)
     } finally {

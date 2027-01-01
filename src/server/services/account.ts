@@ -237,7 +237,7 @@ export async function purgeAccount(userId: string): Promise<void> {
     }
     // Tables that keep user_id without a foreign key
     await tx`DELETE FROM videos WHERE user_id = ${userId}`
-    for (const t of ['subscriptions', 'suggestion_events', 'account_feedback', 'push_sent']) {
+    for (const t of ['subscriptions', 'suggestion_events', 'account_feedback', 'push_sent', 'admin_plan_grants']) {
       const [has] = await tx`SELECT 1 FROM information_schema.columns WHERE table_name = ${t} AND column_name = 'user_id'`
       if (has) await tx`DELETE FROM ${tx(t)} WHERE user_id = ${userId}`
     }

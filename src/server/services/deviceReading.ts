@@ -11,6 +11,7 @@
  * folder (a new name each time, so a planner's cached copy of an older reading is never used for a new one), the
  * people listed for the Subjects tool (writeSubjects, ported), and clips.subedit pointing at it with the choices.
  */
+import { mustBeOn } from '@/server/switches'
 import type postgres from 'postgres'
 import sql from '@/lib/db'
 import { charge, settle } from './credits'
@@ -154,6 +155,7 @@ export async function readingPrice(userId: string, clip: DeviceClip, pay: unknow
  * the video to read: the editing copy (the same file the server reader reads: H.264, a keyframe every half second),
  * by a signed link that answers Range requests, with its size. `copy` false: no editing copy yet (the original). */
 export async function mayRead(userId: string, clipId: string, pay: unknown): Promise<{ credits: number; startMs: number; endMs: number; video: { url: string; size: number; copy: boolean } | null } & TryState & { tryId: string | null }> {
+  await mustBeOn('subedit')
   const out = await videoToRead(userId, clipId, pay)
   // (a try starts here: the page says how it ended; one it never ends counts once its time box has passed)
   const tryId = out.video ? await startTry(userId, clipId) : null
@@ -293,6 +295,7 @@ export async function keepDeviceReading(userId: string, clipId: string, cast: un
   io: { put: PutObject; remove: DeleteObject } = { put: r2Put, remove: r2Delete },
   /** tryId: the try this reading ends (mayRead's) */
   opts: { tryId?: unknown } = {}): Promise<{ people: number; key: string }> {
+  await mustBeOn('subedit')
   const clip = await ownClip(userId, clipId)
   const why = checkReading(cast, clip)
   if (why) {

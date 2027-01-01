@@ -7,6 +7,7 @@
  *
  * Only where PRO_EDIT=on (QA while it is being built).
  */
+import { mustBeOn } from '@/server/switches'
 import sql from '@/lib/db'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import { GetObjectCommand, HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
@@ -318,6 +319,7 @@ export async function answerBrief(userId: string, chatId: string, input: unknown
   if (row.status !== 'answered' && row.round !== round) fail(newer, 409)
   const answers = cleanAnswers(row.brief as SavedBrief | null, input), open = row.status === 'answered' ? undefined : (row.brief as SavedBrief | null)?.questions.find(q => q.must && answers.choices[q.id] === undefined && !stillPicked(q))
   if (open) fail(`Tap your answer first: ${open.ask}`, 400)
+  await mustBeOn('pro_edit')
   await sql.begin(async tx => {
     const [mine] = await tx`UPDATE pro_edit_briefs SET status = 'answered', answers = ${tx.json(answers as never)}, answered_at = now()
       WHERE edit_id = ${chatId} AND user_id = ${userId} AND status IN ('ready', 'failed') AND coalesce((start->>'round')::int, 0) = ${round} RETURNING start`

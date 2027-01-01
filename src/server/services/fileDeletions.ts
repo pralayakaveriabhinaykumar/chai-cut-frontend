@@ -81,9 +81,16 @@ export async function clipFolders(clipIds: string[], videoIds: string[] = []): P
 }
 
 const FOLDER = /\/[*-]?$/
+/** clipFolders: two to look into for every clip, so left to the sweep, not waited for by the person deleting */
+const LATER = /^(subedit\/[^/]+|clips\/[^/]+\/clean)\/$/
 const FINISHED = /^pro_edits\/[^/]+\/(final\.mp4|frames\.png|elements\.json)$/, EDITOR = /^pro_edits\/[^/]+\/edit\//
 async function inFolder(io: Storage, folder: string): Promise<string[]> {
   const prefix = folder.replace(/[*-]$/, ''), keys = await io.list(prefix)
+  // (a shared kit's logo is on the clips of the people it was shared with: theirs to keep)
+  if (prefix.startsWith('brand/') && keys.length) {
+    const on = new Set((await sql<{ k: string }[]>`SELECT DISTINCT storage_path AS k FROM overlays WHERE storage_path = ANY(${keys})`).map(r => r.k))
+    return keys.filter(k => !on.has(k))
+  }
   // (its cut pieces, a file beside it)
   const edit = /^pro_edits\/([^/]+)\/$/.exec(prefix)?.[1]
   return [...keys.filter(k => folder.endsWith('*') || !EDITOR.test(k) && !(folder.endsWith('-') && FINISHED.test(k))), ...edit ? [`pro_edit_kept/${edit}.tar`] : []]
@@ -145,10 +152,10 @@ export async function withFiles<T>(keys: string[], rows: (tx: typeof sql) => Pro
     }) as T
   } catch (e) { if ((e as { code?: string })?.code !== '40P01' || !--tries) throw e }
 }
-/** …and the files deleted at once, as far as storage goes along; never an error for the files */
+/** …and the files deleted at once (but LATER's), as far as storage goes along; never an error for the files */
 export async function deleteWithFiles<T>(keys: string[], rows: (tx: typeof sql) => Promise<T>): Promise<T> {
   const done = await withFiles(keys, rows)
-  await deleteNoted(keys).catch(e => console.warn('[files] left for later:', e instanceof Error ? e.message : e))
+  await deleteNoted(keys.filter(k => !LATER.test(k))).catch(e => console.warn('[files] left for later:', e instanceof Error ? e.message : e))
   return done
 }
 

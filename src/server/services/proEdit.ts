@@ -5,6 +5,7 @@
  *
  * Only where PRO_EDIT=on (QA while it is being built): everywhere else it does not exist.
  */
+import { switches } from '@/server/switches'
 import sql from '@/lib/db'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import { GetObjectCommand } from '@aws-sdk/client-s3'
@@ -35,6 +36,7 @@ export const reelPanelOn = () => proEditOn() && (process.env.REEL_PANEL ?? '').t
 /** A finished upload handed to the worker to read: the creator's own, once. False: not read ahead */
 export async function readAhead(userId: string, videoId: string): Promise<boolean> {
   if (!readAheadOn() || !/^[0-9a-f-]{36}$/i.test(videoId)) return false
+  if ((await switches()).off.pro_edit) return false
   const made = await sql`
     INSERT INTO jobs (type, payload, status)
     SELECT 'pro_edit', jsonb_build_object('ahead', true, 'video_id', id::text, 'user_id', user_id::text), 'queued' FROM videos
