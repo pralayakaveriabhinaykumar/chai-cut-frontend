@@ -1,5 +1,6 @@
 import type { NextAuthConfig } from 'next-auth'
 import { NextResponse } from 'next/server'
+import { secrets } from './modules/auth/secrets'
 import { isAuthPage, needsSignIn } from './lib/publicPaths'
 import { gateDecision, LAUNCH_PAGE, PREVIEW_COOKIE, PREVIEW_DAYS, PREVIEW_PARAM } from './lib/launchGate'
 import { launchSettings } from './server/services/launchSettings'
@@ -8,6 +9,8 @@ export const authConfig = {
   // AUTH_TRUST_HOST isn't reliably picked up on Railway (vs. Vercel, which sets it for you) —
   // set it directly so both middleware (edge) and auth.ts (node) trust the deployed host.
   trustHost: true,
+  // (two while the secret is being changed: modules/auth/secrets.ts; none set: left to the library, as before)
+  ...(secrets().length ? { secret: secrets() } : {}),
   pages: {
     signIn: '/login',
     // (a Google sign-in that didn't finish comes back to the form, which says why: ?error=…)

@@ -20,7 +20,8 @@ import sql from '@/lib/db'
 /** How long a deleted account's Trial still counts as used (user's choice, 2026-12-05) */
 export const TRIAL_NOTE_YEARS = 2
 
-const secret = () => process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || ''
+// (NOTES_SECRET: the first AUTH_SECRET, once that is changed: notes made with it must still be found)
+const secret = () => process.env.NOTES_SECRET || process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || ''
 
 /** The one-way code of an email (null: no secret to make it with) */
 export function emailCode(email: string): string | null {

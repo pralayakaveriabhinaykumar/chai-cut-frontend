@@ -459,7 +459,13 @@ export async function brandNewClips(userId: string, clips: Array<{ id: string; l
  */
 export async function deleteBrandKit(userId: string, kitId: string): Promise<void> {
   await tableReady()
-  const rows = await sql`DELETE FROM brand_kits WHERE id = ${kitId} AND user_id = ${userId} RETURNING id`
+  const { ensureRecords, record } = await import('@/server/records')
+  await ensureRecords()
+  const rows = await sql.begin(async tx => {
+    const gone = await tx`DELETE FROM brand_kits WHERE id = ${kitId} AND user_id = ${userId} RETURNING id`
+    if (gone.length) await record(tx as unknown as typeof sql, userId, 'brand_kit_deleted', [kitId])
+    return gone
+  })
   if (!rows.length) throw err('Brand kit not found', 404)
   await releaseClips(kitId).catch(e => console.error('[brand] clips not released from a deleted kit:', e))
 }

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 import { SignJWT, jwtVerify, errors as joseErrors } from 'jose'
 import sql from '@/lib/db'
+import { secrets } from '@/modules/auth/secrets'
 import { endSession, isCurrentSession, startSession } from '@/modules/auth/devices'
 
 /**
@@ -23,7 +24,7 @@ export const REFRESH_IDLE_DAYS = 90
 const ISSUER = 'shortcut'
 const AUDIENCE = 'shortcut-app'
 
-function accessKey(secret = process.env.AUTH_SECRET): Uint8Array {
+function accessKey(secret: string | undefined = secrets()[0]): Uint8Array {
   if (!secret) throw new Error('AUTH_SECRET is not set')
   // (a key of its own, derived from the site's secret: an app token can never pass as a website cookie or the reverse)
   return new Uint8Array(crypto.hkdfSync('sha256', secret, 'shortcut-app', 'app-access-token-v1', 32))
@@ -51,8 +52,13 @@ export class TokenError extends Error {
 }
 
 export async function verifyAccess(token: string, secret?: string): Promise<AccessClaims> {
+  const check = (key?: string) => jwtVerify(token, accessKey(key), { issuer: ISSUER, audience: AUDIENCE, algorithms: ['HS256'] })
   try {
-    const { payload } = await jwtVerify(token, accessKey(secret), { issuer: ISSUER, audience: AUDIENCE, algorithms: ['HS256'] })
+    const { payload } = await check(secret).catch(e => {
+      const old = secrets()[1]
+      if (secret || !old || !(e instanceof joseErrors.JWSSignatureVerificationFailed)) throw e
+      return check(old)
+    })
     if (typeof payload.sub !== 'string' || typeof payload.sid !== 'string') throw new TokenError('token_invalid')
     return { userId: payload.sub, sid: payload.sid }
   } catch (e) {

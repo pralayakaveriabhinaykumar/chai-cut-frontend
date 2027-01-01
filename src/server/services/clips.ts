@@ -566,8 +566,12 @@ export async function deleteClips(userId: string, clipIds: unknown) {
     SELECT DISTINCT storage_path FROM audio_tracks WHERE clip_id = ANY(${ids}) AND storage_path LIKE ${`audio/${userId}/%`}`
   // The rows first, with their files written down (fileDeletions.ts: a song that another clip or a brand kit uses stays)
   const { thumbnailKeys } = await import('./thumbnails'), { deleteWithFiles } = await import('./fileDeletions')
-  await deleteWithFiles([...clips.flatMap(c => (c.output_storage_path as string | null) ?? []), ...await thumbnailKeys(ids), ...songs.map(s => s.storage_path)],
-    tx => tx`DELETE FROM clips WHERE id = ANY(${ids})`)
+  const { ensureRecords, record } = await import('@/server/records')
+  await ensureRecords()
+  await deleteWithFiles([...clips.flatMap(c => (c.output_storage_path as string | null) ?? []), ...await thumbnailKeys(ids), ...songs.map(s => s.storage_path)], async tx => {
+    await tx`DELETE FROM clips WHERE id = ANY(${ids})`
+    await record(tx, userId, 'clips_deleted', ids as string[])
+  })
   await deleteUploads(uploads)
   return { deleted: ids.length }
 }

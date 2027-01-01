@@ -303,7 +303,12 @@ export async function deleteVideos(userId: string, videoIds: string[]) {
   // The rows first, with their files written down: a video that could not be deleted keeps its files, and files that could not
   // are tried again (fileDeletions.ts). Clips, formats, captions, overlays… go with their video (foreign keys cascade)
   const { deleteWithFiles } = await import('./fileDeletions')
-  await deleteWithFiles(keysToDelete, tx => tx`DELETE FROM videos WHERE id = ANY(${ids}) AND user_id = ${userId}`)
+  const { ensureRecords, record } = await import('@/server/records')
+  await ensureRecords()
+  await deleteWithFiles(keysToDelete, async tx => {
+    await tx`DELETE FROM videos WHERE id = ANY(${ids}) AND user_id = ${userId}`
+    await record(tx, userId, 'videos_deleted', ids as string[])
+  })
   await deleteUploads(uploads)
   return { deleted: ids.length }
 }

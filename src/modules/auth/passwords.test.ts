@@ -74,6 +74,16 @@ test('a password change signs out the other devices, not the one it was made on'
   assert.equal(await D.isCurrentSession(u.id, laptop), true)
 })
 
+test('a changed and a reset password leave a record, with no email in it', opts, async () => {
+  const { changePassword } = await import('@/server/services/account')
+  const u = await account('record', 'Old-Pass-123!')
+  await changePassword(u.id, 'Old-Pass-123!', 'New-Pass-123!', undefined)
+  await code(u.email, '123456')
+  await S.resetPassword(u.email, '123456', 'New-Pass-456!')
+  const rows = await sql`SELECT what, ids FROM account_records WHERE user_id = ${u.id} ORDER BY id`
+  assert.deepEqual(rows.map(r => [r.what, r.ids]), [['password_changed', []], ['password_reset', []]])
+})
+
 test('a sign-in from before devices were kept is signed out by a new password too', opts, async () => {
   const { changePassword } = await import('@/server/services/account')
   const u = await account('before-ids', 'Old-Pass-123!')

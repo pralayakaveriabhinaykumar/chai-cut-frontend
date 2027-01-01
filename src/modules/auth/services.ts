@@ -1,3 +1,4 @@
+import { ensureRecords, record } from '@/server/records'
 import crypto from 'node:crypto'
 import sql from '@/lib/db'
 import { accountLock } from '@/server/services/accountDeletion'
@@ -161,10 +162,13 @@ export async function resetPassword(
 
   const passwordHash = await hashPassword(newPassword)
   await ensureDevicesSchema()
+  await ensureRecords()
   // (whoever knew the old password is signed out everywhere, the website and the phone app)
   await sql.begin(async tx => {
     const [user] = await tx<{ id: string }[]>`UPDATE users SET password_hash = ${passwordHash} WHERE email = ${norm} RETURNING id`
-    if (user) await endSessions(user.id, 'password', undefined, tx as unknown as typeof sql)
+    if (!user) return
+    await endSessions(user.id, 'password', undefined, tx as unknown as typeof sql)
+    await record(tx as unknown as typeof sql, user.id, 'password_reset')
   })
   // (a new password: its owner is no longer locked out by the wrong tries before it)
   await clearLoginFailures(norm)

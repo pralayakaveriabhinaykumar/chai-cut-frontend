@@ -5,6 +5,7 @@ import { r2, R2_BUCKET } from '@/lib/r2'
 import { hashPassword, validatePassword, verifyPassword } from '@/modules/auth/password'
 import { endSessions, ensureDevicesSchema } from '@/modules/auth/devices'
 import { deleteWithFiles } from './fileDeletions'
+import { ensureRecords, record } from '@/server/records'
 import { posterKeyFor, proxyKeyFor } from './videos'
 import { getUserPlanConfig } from './quota'
 import { ensureDeletionSchema } from './accountDeletion'
@@ -128,9 +129,11 @@ export async function changePassword(userId: string, current: unknown, next: unk
   if (problem) throw Object.assign(new Error(problem), { status: 400 })
   const hash = await hashPassword(next)
   await ensureDevicesSchema()
+  await ensureRecords()
   await sql.begin(async tx => {
     await tx`UPDATE users SET password_hash = ${hash} WHERE id = ${userId}`
     await endSessions(userId, 'password', sid, tx as unknown as typeof sql)
+    await record(tx as unknown as typeof sql, userId, 'password_changed')
   })
 }
 
@@ -200,6 +203,7 @@ export async function purgeAccount(userId: string): Promise<void> {
   // (the tables the note below reads and writes)
   await ensureDeletionSchema()
   await ensureDeletedAccountsSchema()
+  await ensureRecords()
 
   // Then every row pointing at the user, found from the database's own foreign keys (so a table
   // added later is covered too), then the user. One transaction: all of it or none of it.
@@ -235,5 +239,6 @@ export async function purgeAccount(userId: string): Promise<void> {
     // Sign-in codes are kept by email, not user id
     await tx`DELETE FROM verification_otps WHERE email = ${row.email}`
     await tx`DELETE FROM users WHERE id = ${userId}`
+    await record(tx, userId, 'account_deleted')
   })
 }
