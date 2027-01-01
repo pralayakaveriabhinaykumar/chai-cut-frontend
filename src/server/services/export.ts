@@ -105,8 +105,8 @@ async function startRender(
   if (hold) await linkJob(hold.id, job.id)
   // Not awaited: the log never slows the export down
   import('./suggestionEvents').then(m => m.logClipEvents(userId, [clipId], 'exported')).catch(() => {})
-  // (B-roll v2 10.1, BROLL_LEARN=on: the shots nothing was pressed on were kept)
-  import('./brollLearn').then(m => m.keptAtExport(clipId)).catch(() => {})
+  // (B-roll v2 10.1, BROLL_LEARN=on: what became of each shot the plan chose, read from the clip as saved — gate 10)
+  import('./brollLearn').then(m => m.outcomesAtExport(userId, clipId)).catch(() => {})
   return { job_id: job.id }
 }
 

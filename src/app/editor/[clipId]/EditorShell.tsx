@@ -7074,7 +7074,9 @@ export function EditorShell({
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action, reason: extra.reason ?? undefined, note: extra.note || undefined,
-        shot: { said: i.said, idea: i.idea, source: i.source, shot_kind: i.shot_kind, prompt: i.prompt, from: i.alts[i.at]?.ref, to: extra.to, start_ms: b.start_ms },
+        shot: { said: i.said, idea: i.idea, source: i.source, shot_kind: i.shot_kind, prompt: i.prompt, from: i.alts[i.at]?.ref, to: extra.to, start_ms: b.start_ms,
+          // (B-roll v2 gate 10: the plan's decision this shot is — what became of it is kept by that, not by its time)
+          plan_n: i.plan?.n },
       }),
     }).catch(() => { /* a lost note never matters to the edit */ })
   }
