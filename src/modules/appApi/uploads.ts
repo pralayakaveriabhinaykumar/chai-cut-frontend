@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
 import {
-  AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CreateMultipartUploadCommand, UploadPartCommand,
+  AbortMultipartUploadCommand, CompleteMultipartUploadCommand, HeadObjectCommand, CreateMultipartUploadCommand, UploadPartCommand,
 } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { r2, R2_BUCKET } from '@/lib/r2'
@@ -98,8 +98,10 @@ export async function finishUpload(userId: string, b: {
       MultipartUpload: { Parts: parts.map(p => ({ PartNumber: p.partNumber, ETag: p.etag })) },
     }))
   } catch (e) {
-    console.warn('[app-api] completing an upload failed:', (e as Error).message)
-    throw err('The upload didn’t finish. Try again.', 409, 'upload_incomplete')
+    // (joined before, and the answer got lost: the file is there. completeUpload then gives the video it became)
+    const there = await r2.send(new HeadObjectCommand({ Bucket: R2_BUCKET, Key: b.key })).then(() => true, () => false)
+    if (!there) console.warn('[app-api] completing an upload failed:', (e as Error).message)
+    if (!there) throw err('The upload didn’t finish. Try again.', 409, 'upload_incomplete')
   }
   const done = await completeUpload(userId, b.key, b.durationMs ?? undefined, b.title ?? undefined, false)
   return done.video_id as string
