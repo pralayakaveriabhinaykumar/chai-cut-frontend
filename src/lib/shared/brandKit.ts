@@ -231,7 +231,9 @@ const HEX = /^#[0-9a-f]{6}$/i
 const color = (v: unknown, fallback: string) => (typeof v === 'string' && HEX.test(v) ? v.toLowerCase() : fallback)
 const num = (v: unknown, lo: number, hi: number, fallback: number) =>
   typeof v === 'number' && isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback
-const text = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '')
+/** Cut to `max`, without what the database refuses: a null character, or half an emoji (a cut can go through one) */
+export const keepable = (v: string, max: number) => v.slice(0, max).replace(/\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '')
+const text = (v: unknown, max: number) => (typeof v === 'string' ? keepable(v, max) : '')
 
 /** Whether two intros (or outros) are the same video at the same length */
 export const sameEndVideo = (a: BrandEndVideo | null, b: BrandEndVideo | null) => (a?.id ?? null) === (b?.id ?? null) && (a?.ms ?? 0) === (b?.ms ?? 0)
@@ -606,7 +608,7 @@ export function withFoundBrand(cur: BrandKitData, f: FoundBrand): BrandKitData {
     colors: f.colors
       ? { main: f.colors.main, accent: f.colors.accent ?? cur.colors.accent, extra: f.colors.extra.length ? f.colors.extra.slice(0, MAX_EXTRA_COLORS) : cur.colors.extra }
       : cur.colors,
-    logo: f.logo ? { ...cur.logo, path: f.logo.path, ratio: f.logo.ratio ?? cur.logo.ratio ?? 1, colours: f.logo.colours ?? [] } : cur.logo,
+    logo: f.logo ? { ...cur.logo, path: f.logo.path, ratio: f.logo.ratio ?? cur.logo.ratio ?? 1, colours: f.logo.colours ?? [], source: null } : cur.logo,
     title: f.font ? { ...cur.title, font: f.font } : cur.title,
   }
 }

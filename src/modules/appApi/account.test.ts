@@ -245,3 +245,44 @@ test('a kit’s logo and font: put up, on the kit, with the logo’s shape and c
     assert.equal(sent.mock.callCount(), uploads)
   } finally { sent.mock.restore() }
 })
+
+test('brand kits: two changes at once both stay; an editor keeps the owner’s intro; a page is not a logo; no more kits than the plan', db, async () => {
+  const sql = (await import('@/lib/db')).default
+  const { r2 } = await import('@/lib/r2')
+  const { PATCH } = await import('@/app/api/app/v1/brand-kits/[kitId]/route')
+  const { POST: logo } = await import('@/app/api/app/v1/brand-kits/[kitId]/logo/route')
+  const { createBrandKit, listBrandKits, updateBrandKit } = await import('@/server/services/brandKits')
+  const [{ id: mine }] = (await listBrandKits(me)).kits
+  const at = (id: string) => params({ kitId: id }), dataOf = async (id: string) => (await sql`SELECT data FROM brand_kits WHERE id = ${id}`)[0].data
+  for (let i = 0; i < 8; i++) {
+    await Promise.all([PATCH(req('PATCH', token, { handle: `h${i}` }), at(mine)), PATCH(req('PATCH', token, { title: { color: `#00000${i}` } }), at(mine)), PATCH(req('PATCH', token, { logo: { size: 0.1 + i / 100 } }), at(mine))])
+    const d = await dataOf(mine)
+    assert.deepEqual([d.handle, d.title.color, d.logo.size], [`h${i}`, `#00000${i}`, 0.1 + i / 100])
+  }
+  // (half an emoji at the end, and a null character)
+  assert.equal((await read(await PATCH(req('PATCH', token, { name: `${'x'.repeat(39)}😀` }), at(mine)))).body.kit.name, 'x'.repeat(39))
+
+  await sql`INSERT INTO brand_kit_shares (kit_id, user_id, role) VALUES (${theirs}, ${me}, 'edit') ON CONFLICT DO NOTHING`
+  const intro = { id: crypto.randomUUID(), ms: 3000, title: 'Hello' }
+  await sql`UPDATE brand_kits SET data = jsonb_set(data, '{ends}', COALESCE(data->'ends', '{}') || ${sql.json({ intro })}) WHERE id = ${theirs}`
+  assert.equal((await read(await PATCH(req('PATCH', token, { handle: 'team' }), at(theirs)))).status, 200)
+  // (and as the website sends it: the whole kit as the editor was shown it, without the intro)
+  const shown = (await listBrandKits(me)).kits.find(k => k.id === theirs)!
+  assert.equal(shown.data.ends.intro, null)
+  await updateBrandKit(me, theirs, { data: shown.data })
+  assert.equal((await dataOf(theirs)).ends.intro.id, intro.id)
+  await sql`DELETE FROM brand_kit_shares WHERE kit_id = ${theirs}`
+
+  const sent = mock.method(r2, 'send', async () => ({}))
+  try {
+    const fake = new FormData(); fake.append('file', new File(['<html>hello</html>'], 'a.png', { type: 'image/png' }))
+    assert.deepEqual([(await read(await logo(req('POST', token, fake), at(mine)))).status, sent.mock.callCount()], [400, 0])
+  } finally { sent.mock.restore() }
+  await sql`UPDATE brand_kits SET data = jsonb_set(data, '{logo,path}', ${sql.json(`brand/${me}/l.png`)}) WHERE id = ${mine}`
+  const off = (await read(await PATCH(req('PATCH', token, { logo: { remove: true } }), at(mine)))).body.kit.logo
+  assert.deepEqual([off.on, off.size], [false, 0.17])
+
+  await sql`DELETE FROM brand_kits WHERE user_id = ${me}`
+  const many = await Promise.allSettled(Array.from({ length: 8 }, () => createBrandKit(me, {})))
+  assert.equal(many.filter(r => r.status === 'fulfilled').length, 4)
+})

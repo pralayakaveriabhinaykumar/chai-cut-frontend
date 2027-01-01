@@ -4,10 +4,10 @@ import { r2, R2_BUCKET } from '@/lib/r2'
 import sql from '@/lib/db'
 import { getUserPlan } from './quota'
 import { givenPlanSql, givenPlansReady, hasPlanSql, higherPlan } from './givenPlan'
-import { brandKitLimit, cleanBrandKitData, DEFAULT_BRAND_KIT, isBrandFont, brandFontKey, type BrandKit, type BrandKitData } from '@/lib/shared/brandKit'
+import { brandKitLimit, keepable, cleanBrandKitData, DEFAULT_BRAND_KIT, isBrandFont, brandFontKey, type BrandKit, type BrandKitData } from '@/lib/shared/brandKit'
 import { cleanRole, INVITE_DAYS, TEAM_PLANS, teamSeats, type KitInviteIn, type KitInviteOut, type KitMember, type KitRole, type KitTeam } from '@/lib/shared/brandTeam'
 import { hasColumn } from './clips'
-import { pictureColours } from './brandStyle'
+import { loadSharp, pictureColours } from './brandStyle'
 import { BRAND_WORDS_ON, cleanBrandWords, type BrandWords } from '@/lib/brandWords'
 import { looksLikeEmail } from '@/lib/shared/email'
 
@@ -19,7 +19,7 @@ import { looksLikeEmail } from '@/lib/shared/email'
 // (written for the user: shown as it is, a 503 too — lib/api-error.ts)
 const err = (message: string, status: number) => Object.assign(new Error(message), { status, expose: true })
 const MAX_NAME = 40
-const cleanName = (v: unknown) => (typeof v === 'string' ? v.trim().slice(0, MAX_NAME) : '')
+const cleanName = (v: unknown) => (typeof v === 'string' ? keepable(v.trim(), MAX_NAME) : '')
 
 /** Before the backend has made the table: a clear answer instead of a database error */
 async function tableReady() {
@@ -302,22 +302,35 @@ export async function createBrandKit(userId: string, body: { name?: unknown; dat
   await tableReady()
   const plan = await getUserPlan(userId)
   const limit = brandKitLimit(plan)
-  const [{ n }] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM brand_kits WHERE user_id = ${userId}`
-  if (n >= limit) throw err(`Your plan has room for ${limit} brand kit${limit === 1 ? '' : 's'}. Upgrade for more.`, 403)
-  const data: BrandKitData = body.data === undefined ? DEFAULT_BRAND_KIT : cleanBrandKitData(body.data, userId)
-  const name = cleanName(body.name) || `Brand kit ${n + 1}`
-  const [row] = await sql<Row[]>`
-    INSERT INTO brand_kits (user_id, name, data) VALUES (${userId}, ${name}, ${sql.json(data as never)})
-    RETURNING id, name, data`
+  const row = await sql.begin(async tx => {
+    // (one at a time for each person: two asked for at once must not both take the last place)
+    await tx`SELECT pg_advisory_xact_lock(hashtext(${`brand-kits:${userId}`}))`
+    const [{ n }] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM brand_kits WHERE user_id = ${userId}`
+    if (n >= limit) throw err(`Your plan has room for ${limit} brand kit${limit === 1 ? '' : 's'}. Upgrade for more.`, 403)
+    const data: BrandKitData = body.data === undefined ? DEFAULT_BRAND_KIT : cleanBrandKitData(body.data, userId)
+    const name = cleanName(body.name) || `Brand kit ${n + 1}`
+    const [made] = await tx<Row[]>`
+      INSERT INTO brand_kits (user_id, name, data) VALUES (${userId}, ${name}, ${tx.json(data as never)})
+      RETURNING id, name, data`
+    return made
+  })
   return toKit(row, userId)
 }
 
 /**
  * A kit's name or settings changed: by its owner, or (Phase 6) by someone it's shared with as "Can edit" —
  * not its brand lock or default mark (the owner's), and a logo or font they uploaded is copied into the
- * owner's folder, where the kit's files are kept (and the export looks for them)
+ * owner's folder, where the kit's files are kept (and the export looks for them).
+ * `data` as a function changes the kit as it is at that moment: when someone else changed it in between, it is asked
+ * again with theirs in it, so neither change is lost.
  */
-export async function updateBrandKit(userId: string, kitId: string, body: { name?: unknown; data?: unknown }): Promise<BrandKit> {
+export async function updateBrandKit(userId: string, kitId: string, body: { name?: unknown; data?: unknown | ((now: BrandKitData) => BrandKitData) }): Promise<BrandKit> {
+  for (let i = 0; i < 6; i++) { const kit = await updateOnce(userId, kitId, body); if (kit) return kit }
+  throw err('This kit is being changed right now. Try again.', 409)
+}
+
+/** null: the kit was changed while this was worked out (only for `data` as a function) */
+async function updateOnce(userId: string, kitId: string, body: { name?: unknown; data?: unknown }): Promise<BrandKit | null> {
   await tableReady()
   const name = body.name === undefined ? null : cleanName(body.name)
   if (name === '') throw err('Give the kit a name', 400)
@@ -328,25 +341,34 @@ export async function updateBrandKit(userId: string, kitId: string, body: { name
   const [cur] = await sql<Row[]>`SELECT id, name, data FROM brand_kits WHERE id = ${kitId} AND user_id = ${owner}`
   if (!cur) throw err('Brand kit not found', 404)
   const editor = access.role === 'edit'
-  const raw = body.data === undefined ? cur.data : editor ? await intoOwnerFiles(body.data, userId, owner, cur.data) : body.data
+  const change = typeof body.data === 'function' ? body.data as (now: BrandKitData) => BrandKitData : null
+  const given = change ? change(cleanBrandKitData(cur.data, owner)) : body.data
+  const raw = given === undefined ? cur.data : editor ? await intoOwnerFiles(given, userId, owner, cur.data) : given
   const data = cleanBrandKitData(raw, owner)
   if (editor) {
     const was = cleanBrandKitData(cur.data, owner)
     data.lock = was.lock
     data.is_default = was.is_default
+    // (an editor is never shown the owner's intro and outro, so what they send has none)
+    data.ends = { ...data.ends, intro: was.ends.intro, outro: was.ends.outro }
   }
   const row = await sql.begin(async tx => {
+    if (change) {
+      const [same] = await tx<{ same: boolean }[]>`SELECT data = ${tx.json(cur.data as never)} AS same FROM brand_kits WHERE id = ${kitId} FOR UPDATE`
+      if (same && !same.same) return null
+    }
     // One default kit per account: marking this one unmarks the others
     if (data.is_default && !editor) {
       await tx`UPDATE brand_kits SET data = jsonb_set(data, '{is_default}', 'false'::jsonb), updated_at = now()
         WHERE user_id = ${owner} AND id <> ${kitId} AND (data->>'is_default')::boolean`
     }
     const [r] = await tx<Row[]>`
-      UPDATE brand_kits SET name = ${name ?? cur.name}, data = ${tx.json(data as never)}, updated_at = now()
+      UPDATE brand_kits SET name = COALESCE(${name}, name), data = ${tx.json(data as never)}, updated_at = now()
       WHERE id = ${kitId} AND user_id = ${owner}
       RETURNING id, name, data`
     return r
   })
+  if (row === null) return null
   if (!row) throw err('Brand kit not found', 404)
   if (!editor) return toKit(row, userId)
   const [by] = await sql<{ by: string | null }[]>`SELECT COALESCE(NULLIF(name, ''), email) AS by FROM users WHERE id = ${owner}`
@@ -486,8 +508,9 @@ export async function uploadBrandFont(userId: string, file: File): Promise<{ fam
   const id = crypto.randomUUID()
   const family = `BrandFont-${id}`
   await r2.send(new PutObjectCommand({ Bucket: R2_BUCKET, Key: brandFontKey(userId, family), Body: body, ContentType: otf ? 'font/otf' : 'font/ttf' }))
-  const name = file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim().slice(0, 40) || 'Brand font'
-  return { family, name }
+  const name = file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim()
+  const named = keepable(name, 40) || 'Brand font'
+  return { family, name: named }
 }
 
 /** One of the user's own brand fonts, or one of a kit shared with them, for the editor to draw with */
@@ -524,8 +547,11 @@ export async function uploadBrandLogo(userId: string, file: File): Promise<{ pat
   const ext = LOGO_TYPES[file.type]
   if (!ext) throw err('Use a PNG, JPG or WebP picture for the logo', 400)
   if (file.size > MAX_LOGO_BYTES) throw err('The logo can be at most 5 MB', 400)
-  const path = `brand/${userId}/${crypto.randomUUID()}.${ext}`
   const body = Buffer.from(await file.arrayBuffer())
+  // (what it is, not what it says it is)
+  const sharp = await loadSharp()
+  if (sharp && !(await sharp(body).metadata().catch(() => null))?.width) throw err('Use a PNG, JPG or WebP picture for the logo', 400)
+  const path = `brand/${userId}/${crypto.randomUUID()}.${ext}`
   await r2.send(new PutObjectCommand({ Bucket: R2_BUCKET, Key: path, Body: body, ContentType: file.type }))
   const [url, colors] = await Promise.all([signLogo(path), pictureColours(body)])
   return { path, url, colors }

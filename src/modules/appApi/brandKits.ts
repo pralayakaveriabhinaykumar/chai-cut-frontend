@@ -1,5 +1,5 @@
 import type { z } from 'zod'
-import { foundFromLink, foundList, withFoundBrand, coloursForNewLogo, DEFAULT_BRAND_KIT, MAX_BRAND_FONTS, type BrandCaptions, type BrandKit, type BrandKitData } from '@/lib/shared/brandKit'
+import { foundFromLink, foundList, withFoundBrand, coloursForNewLogo, MAX_BRAND_FONTS, type BrandCaptions, type BrandKit, type BrandKitData } from '@/lib/shared/brandKit'
 import { VIDEO_FONTS } from '@/lib/shared/videoFonts'
 import { brandFromLink } from '@/server/services/brandFromLink'
 import { createBrandKit, deleteBrandKit, listBrandKits, updateBrandKit, uploadBrandFont, uploadBrandLogo } from '@/server/services/brandKits'
@@ -40,36 +40,39 @@ async function editable(userId: string, kitId: string): Promise<BrandKit> {
 }
 
 export async function changeBrandKit(userId: string, kitId: string, b: z.infer<typeof BrandKitChange>) {
-  const { data: d } = await editable(userId, kitId)
+  await editable(userId, kitId)
   const c = b.captions
   // (a look brings its colours and capitals, as in the website's kit)
   const look = (c?.look === undefined ? {} : c.look === null ? { template: null } : captionStyleOf(c.look)) as Partial<BrandCaptions> | null
   if (!look) throw err('That caption look is gone. Choose another.', 400, 'bad_request')
-  const data: BrandKitData = {
-    ...d,
-    ...(b.isDefault !== undefined && { is_default: b.isDefault }),
-    ...(b.handle !== undefined && { handle: b.handle.replace(/^@+/, '') }),
-    // (chosen by hand: a new logo leaves them alone)
-    ...(b.colors && { colors: { ...d.colors, ...b.colors, auto: false } }),
-    ...(b.title && { title: { ...d.title, ...b.title } }),
-    ...(c && {
-      captions: {
-        ...d.captions, ...(c.look !== undefined && { ...look, lowercase: false, gradient: null }), ...(c.on !== undefined && { on: c.on }), ...(c.font !== undefined && { font: c.font }),
-        ...(c.color && { color: c.color, gradient: null }), ...(c.highlight && { highlight_color: c.highlight }),
-      },
-    }),
+  const change = (d: BrandKitData): BrandKitData => {
+    const data: BrandKitData = {
+      ...d,
+      ...(b.isDefault !== undefined && { is_default: b.isDefault }),
+      ...(b.handle !== undefined && { handle: b.handle.replace(/^@+/, '') }),
+      // (chosen by hand: a new logo leaves them alone)
+      ...(b.colors && { colors: { ...d.colors, ...b.colors, auto: false } }),
+      ...(b.title && { title: { ...d.title, ...b.title } }),
+      ...(c && {
+        captions: {
+          ...d.captions, ...(c.look !== undefined && { ...look, lowercase: false, gradient: null }), ...(c.on !== undefined && { on: c.on }), ...(c.font !== undefined && { font: c.font }),
+          ...(c.color && { color: c.color, gradient: null }), ...(c.highlight && { highlight_color: c.highlight }),
+        },
+      }),
+    }
+    if (b.logo) {
+      const { remove, ...l } = b.logo
+      data.logo = remove ? { ...d.logo, path: null, ratio: null, colours: [], source: null } : { ...d.logo, ...l, ...(l.corner && { x: null, y: null }) }
+    }
+    if (b.removeFont) {
+      const f = b.removeFont, without = (v: string | null) => (v === f ? null : v)
+      data.fonts = data.fonts.filter(x => x.family !== f)
+      data.title = { ...data.title, font: without(data.title.font) }
+      data.captions = { ...data.captions, font: without(data.captions.font) }
+    }
+    return data
   }
-  if (b.logo) {
-    const { remove, ...l } = b.logo
-    data.logo = remove ? { ...DEFAULT_BRAND_KIT.logo } : { ...d.logo, ...l, ...(l.corner && { x: null, y: null }) }
-  }
-  if (b.removeFont) {
-    const f = b.removeFont, without = (v: string | null) => (v === f ? null : v)
-    data.fonts = data.fonts.filter(x => x.family !== f)
-    data.title = { ...data.title, font: without(data.title.font) }
-    data.captions = { ...data.captions, font: without(data.captions.font) }
-  }
-  return out(await updateBrandKit(userId, kitId, { name: b.name, data }))
+  return out(await updateBrandKit(userId, kitId, { name: b.name, data: change }))
 }
 
 /** A logo put up and on the kit, with its colours when nobody chose the kit's */
@@ -78,9 +81,10 @@ export async function setKitLogo(userId: string, kitId: string, file: File) {
   const up = await uploadBrandLogo(userId, file)
   const m = await (await loadSharp())?.(Buffer.from(await file.arrayBuffer())).metadata().catch(() => null)
   const ratio = m?.width && m.height ? ((m.orientation ?? 1) > 4 ? m.width / m.height : m.height / m.width) : 1
-  const { data: d } = await editable(userId, kitId)
   const colours = up.colors?.palette ?? []
-  return out(await updateBrandKit(userId, kitId, { data: { ...d, logo: { ...d.logo, path: up.path, ratio, colours, source: null }, colors: coloursForNewLogo(d, colours) ?? d.colors } }))
+  return out(await updateBrandKit(userId, kitId, {
+    data: (d: BrandKitData) => ({ ...d, logo: { ...d.logo, path: up.path, ratio, colours, source: null }, colors: coloursForNewLogo(d, colours) ?? d.colors }),
+  }))
 }
 
 /** The brand read from a website or profile link; `found`: what it gave, in words */
@@ -89,14 +93,12 @@ export async function fillKit(userId: string, kitId: string, url: string) {
   const f = foundFromLink(await brandFromLink(userId, url))
   const kit = await editable(userId, kitId)
   const unnamed = !kit.shared_by && /^Brand kit( \d+)?$/.test(kit.name.trim())
-  return { kit: out(await updateBrandKit(userId, kitId, { ...(unnamed && f.name?.trim() && { name: f.name }), data: withFoundBrand(kit.data, f) })), found: foundList(f) }
+  return { kit: out(await updateBrandKit(userId, kitId, { ...(unnamed && f.name?.trim() && { name: f.name }), data: (d: BrandKitData) => withFoundBrand(d, f) })), found: foundList(f) }
 }
 
 export async function addKitFont(userId: string, kitId: string, file: File) {
-  const full = (k: BrandKit) => { if (k.data.fonts.length >= MAX_BRAND_FONTS) throw err(`A kit holds ${MAX_BRAND_FONTS} fonts. Remove one first.`, 400, 'bad_request') }
-  full(await editable(userId, kitId))
+  const full = (d: BrandKitData) => { if (d.fonts.length >= MAX_BRAND_FONTS) throw err(`A kit holds ${MAX_BRAND_FONTS} fonts. Remove one first.`, 400, 'bad_request') }
+  full((await editable(userId, kitId)).data)
   const font = await uploadBrandFont(userId, file)
-  const kit = await editable(userId, kitId)
-  full(kit)
-  return out(await updateBrandKit(userId, kitId, { data: { ...kit.data, fonts: [...kit.data.fonts, font] } }))
+  return out(await updateBrandKit(userId, kitId, { data: (d: BrandKitData) => { full(d); return { ...d, fonts: [...d.fonts, font] } } }))
 }

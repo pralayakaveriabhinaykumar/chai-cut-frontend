@@ -161,7 +161,7 @@ async function clipOut(c: Record<string, unknown>): Promise<z.infer<typeof ClipS
 async function listOut(rows: readonly Record<string, unknown>[]): Promise<z.infer<typeof ClipSummary>[]> {
   const from = new Map(rows.length ? (await sql<{ clip_id: string; source: string }[]>`
     SELECT DISTINCT ON (clip_id) clip_id, source FROM ai_suggestion_events
-    WHERE clip_id = ANY(${rows.map(r => r.id as string)}) AND event = 'used' ORDER BY clip_id, created_at DESC`.catch(() => [])).map(r => [r.clip_id, r.source]) : [])
+    WHERE video_id = ANY(${[...new Set(rows.map(r => r.video_id as string))]}) AND clip_id = ANY(${rows.map(r => r.id as string)}) AND event = 'used' ORDER BY clip_id, created_at DESC`.catch(() => [])).map(r => [r.clip_id, r.source]) : [])
   return Promise.all(rows.map(async r => {
     const source = from.get(r.id as string)
     return { ...await clipOut(r), origin: r.auto ? 'auto' as const : source === 'clip_search' ? 'ask' as const : source === 'best_moments' ? 'best' as const : 'yours' as const }

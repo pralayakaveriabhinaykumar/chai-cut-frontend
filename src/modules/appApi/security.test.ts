@@ -23,7 +23,7 @@ function routes(dir = ROOT, base = ''): string[] {
 }
 type Handler = (req: NextRequest, ctx: { params: Promise<Record<string, string>> }) => Promise<Response>
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
-async function each(f: (route: string, method: string, call: (o?: { token?: string; raw?: string; ids?: Record<string, string>; query?: string }) => Promise<{ status: number; body: unknown }>) => Promise<void>) {
+async function each(f: (route: string, method: string, call: (o?: { token?: string; raw?: string | FormData; ids?: Record<string, string>; query?: string }) => Promise<{ status: number; body: unknown }>) => Promise<void>) {
   for (const route of routes()) {
     const mod = await import(`@/app/api/app/v1/${route}/route`) as Record<string, Handler>
     for (const method of METHODS) {
@@ -31,7 +31,7 @@ async function each(f: (route: string, method: string, call: (o?: { token?: stri
       await f(route, method, async ({ token, raw = '{}', ids = {}, query = '' } = {}) => {
         const res = await mod[method](new NextRequest(`http://localhost/api/app/v1/x${query}`, {
           method, ...(method === 'GET' ? {} : { body: raw }),
-          headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.77', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+          headers: { ...(typeof raw === 'string' && { 'content-type': 'application/json' }), 'x-forwarded-for': '203.0.113.77', ...(token ? { authorization: `Bearer ${token}` } : {}) },
         }), { params: Promise.resolve(ids) })
         // (any answer, good or bad: kept by no phone, proxy or CDN)
         assert.equal(res.headers.get('cache-control'), 'private, no-store', `${method} ${route}`)
@@ -42,7 +42,8 @@ async function each(f: (route: string, method: string, call: (o?: { token?: stri
 }
 
 const users: string[] = []
-let videoA: string, clipA: string
+const file = () => { const f = new FormData(); f.append('file', new File(['x'], 'a.png', { type: 'image/png' })); return f }
+let videoA: string, clipA: string, kitA: string
 /** A new signed-in account (each has its own 120 calls a minute) */
 async function person(): Promise<{ id: string; token: string }> {
   const sql = (await import('@/lib/db')).default
@@ -63,6 +64,7 @@ before(async () => {
   a = await person()
   ;[{ id: videoA }] = await sql`INSERT INTO videos (user_id, source_type, title, status, duration_ms, storage_path) VALUES (${a.id}, 'upload', 'Secret title', 'ready', 600000, ${`raw/${a.id}/v.mp4`}) RETURNING id`
   ;[{ id: clipA }] = await sql`INSERT INTO clips (video_id, start_ms, end_ms, title, status, output_storage_path) VALUES (${videoA}, 1000, 31000, 'Secret clip', 'exported', ${`exports/${a.id}/c.mp4`}) RETURNING id`
+  kitA = (await (await import('@/server/services/brandKits')).createBrandKit(a.id, { name: 'Secret kit' })).id
 })
 after(async () => {
   if (!LOCAL) return
@@ -75,7 +77,7 @@ test('without a sign-in, every address but the open ones refuses', db, async () 
   const seen: string[] = []
   await each(async (route, method, call) => {
     if (OPEN.has(route)) { seen.push(route); return }
-    const r = await call({ ids: { videoId: videoA, clipId: clipA } })
+    const r = await call({ ids: { videoId: videoA, clipId: clipA, kitId: kitA } })
     assert.deepEqual([r.status, AppError.parse(r.body).code], [401, 'token_missing'], `${method} ${route}`)
   })
   assert.deepEqual([...new Set(seen)].sort(), [...OPEN].sort(), 'an open address is gone: take it off the list')
@@ -85,7 +87,7 @@ test('account B gets nothing of account A on any address with an id, and changes
   const sql = (await import('@/lib/db')).default
   const b = await person()
   const state = async () => JSON.stringify([
-    await sql`SELECT * FROM videos WHERE id = ${videoA}`, await sql`SELECT * FROM clips WHERE id = ${clipA}`,
+    await sql`SELECT * FROM videos WHERE id = ${videoA}`, await sql`SELECT * FROM clips WHERE id = ${clipA}`, await sql`SELECT * FROM brand_kits WHERE id = ${kitA}`,
     await sql`SELECT count(*) FROM jobs WHERE payload->>'video_id' = ${videoA} OR payload->>'clip_id' = ${clipA}`])
   const was = await state()
   let tried = 0
@@ -93,7 +95,7 @@ test('account B gets nothing of account A on any address with an id, and changes
     if (!route.includes('[')) return
     tried++
     // (a body each of these accepts, so it is the owner check that answers)
-    const r = await call({ token: b.token, ids: { videoId: videoA, clipId: clipA }, raw: JSON.stringify({ title: method === 'PATCH' ? 'Mine now' : route === 'videos/[videoId]/clips' ? 'x' : true, favorite: true, count: 3, startMs: 0, endMs: 5000, kit: null, query: 'funny', pay: true }) })
+    const r = await call({ token: b.token, ids: { videoId: videoA, clipId: clipA, kitId: kitA }, raw: /(logo|font)$/.test(route) ? file() : route.startsWith('brand-kits/') ? JSON.stringify({ handle: 'mine', url: 'https://example.com' }) : JSON.stringify({ title: method === 'PATCH' ? 'Mine now' : route === 'videos/[videoId]/clips' ? 'x' : true, favorite: true, count: 3, startMs: 0, endMs: 5000, kit: null, query: 'funny', pay: true }) })
     assert.deepEqual([r.status, AppError.parse(r.body).code], [404, 'not_found'], `${method} ${route}: ${JSON.stringify(r.body)}`)
     assert.ok(!JSON.stringify(r.body).includes('Secret'), `${method} ${route}`)
   })
@@ -126,7 +128,7 @@ test('bad input on every address is a clear 4xx, never a server error', db, asyn
     const { token } = await person()
     await each(async (route, method, call) => {
       if (route === 'auth/signout') return   // (takes no input, and would end this sign-in)
-      for (const ids of route.includes('[') ? [{ videoId: 'nope', clipId: "1' OR '1'='1" }, { videoId: '\u0000', clipId: long }] : [{}]) {
+      for (const ids of route.includes('[') ? [{ videoId: 'nope', clipId: "1' OR '1'='1", kitId: 'nope' }, { videoId: '\u0000', clipId: long, kitId: '\u0000' }] : [{}]) {
         const r = await call({ token: OPEN.has(route) ? undefined : token, raw, ids, query: '?limit=-1&before=x&platform=%00&cursor=%27' })
         if (r.status >= 500 || (r.status >= 400 && !AppError.safeParse(r.body).success)) wrong.push(`${method} ${route} ${raw.slice(0, 30)} → ${r.status} ${JSON.stringify(r.body)?.slice(0, 120)}`)
       }
