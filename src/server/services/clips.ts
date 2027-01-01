@@ -2,6 +2,7 @@ import { graphicForSave } from '@/lib/shared/graphics'
 import { timedGraphic } from '@/lib/shared/graphicLibrary'
 import { TRANSITION_KINDS } from '@/lib/shared/transitionKinds'
 import { savedTextStyle } from '@/modules/editor/textStyle'
+import { clipVersion } from './clipVersion'
 import sql from '@/lib/db'
 import { cleanLook } from '@/lib/shared/look'
 import { colourGradeOn, keepOffTool, videoEnhanceOn } from './look'
@@ -164,7 +165,8 @@ async function keptToLock(userId: string, clipId: string, body: SaveClipInput): 
   }
 }
 
-export async function saveClip(userId: string, clipId: string, input: SaveClipInput) {
+/** `base`: the clip's version this was made from (clipEdit.ts clipVersion): changed since, nothing is saved (409 `newer`) */
+export async function saveClip(userId: string, clipId: string, input: SaveClipInput, base?: string) {
   // (a locked team kit's colours and fonts: before anything is written)
   let body = await keptToLock(userId, clipId, input)
   const { segments, captionStyle, textOverlays, audioTracks, transitions, overlays } = body
@@ -338,8 +340,15 @@ export async function saveClip(userId: string, clipId: string, input: SaveClipIn
   // Every statement is built up front and pipelined in one transaction: the database is far
   // from the server (~300–500 ms per round trip), and awaiting each statement made saves take
   // 10–20 s, long enough for the next auto-save to overlap and collide with this one.
-  await sql.begin(tx => {
+  const version = await sql.begin(async tx => {
     const q = []
+    // (one save of a clip at a time, whoever it is from)
+    const lock = tx`SELECT 1 FROM clips WHERE id = ${clipId} FOR UPDATE`
+    if (base === undefined) q.push(lock)
+    else {
+      await lock
+      if (await clipVersion(clipId, tx) !== base) throw Object.assign(new Error('This clip was changed somewhere else.'), { status: 409, code: 'newer' })
+    }
 
     if (segRows.length > 0) {
       q.push(hasControls ? tx`
@@ -528,9 +537,10 @@ export async function saveClip(userId: string, clipId: string, input: SaveClipIn
       })))}`)
     }
 
-    return q
+    await Promise.all(q)
+    return base === undefined ? undefined : clipVersion(clipId, tx)
   })
-  return { transitionsAsDissolve: asDissolve, speedNotSaved }
+  return { transitionsAsDissolve: asDissolve, speedNotSaved, ...(version && { version }) }
 }
 
 /**

@@ -23,11 +23,11 @@ import type { ActivityItem, ClipDetail, MakeBody, MakeClipsState, MakeJob, MakeS
  */
 
 const notFound = () => Object.assign(new Error('Not found'), { status: 404, code: 'not_found' })
-const sign = (key: string, expiresIn: number, extra: Partial<ConstructorParameters<typeof GetObjectCommand>[0]> = {}) =>
+export const sign = (key: string, expiresIn: number, extra: Partial<ConstructorParameters<typeof GetObjectCommand>[0]> = {}) =>
   getSignedUrl(r2, new GetObjectCommand({ Bucket: R2_BUCKET, Key: key, ...extra }), { expiresIn }).catch(() => null)
 
 /** Signed links to play a clip stay good this long (as the website's clip board) */
-const PLAY_SECONDS = 43200
+export const PLAY_SECONDS = 43200
 /** A download link is short-lived: the app fetches the file at once */
 const DOWNLOAD_SECONDS = 300
 

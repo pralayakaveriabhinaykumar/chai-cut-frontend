@@ -322,6 +322,25 @@ export const Notices = z.object({
 })
 
 /** Route (as its folder under src/app/api/app/v1) → method → the answer's schema */
+const Loose = z.looseObject({})
+export const ClipEdit = z.object({
+  version: z.string(),
+  clip: z.object({
+    id: z.string(), videoId: z.string(), title: z.string().nullable(), videoTitle: z.string().nullable(), status: z.string(),
+    /** Where it is in its video, now and when it was made */
+    range: z.tuple([z.number(), z.number()]), madeRange: z.tuple([z.number(), z.number()]), videoMs: z.number().nullable(), pictureBox: z.unknown(),
+    trims: z.array(z.unknown()), layers: Loose.nullable(), brand: Loose.nullable(), look: Loose.nullable(), subedit: Loose.nullable(),
+    removeFillers: z.boolean(), originalSound: z.object({ volume: z.number(), muted: z.boolean() }),
+  }),
+  videoUrl: z.string().nullable(),
+  /** The other videos it shows (B-roll) */
+  media: z.record(z.string(), z.object({ url: z.string().nullable(), durationMs: z.number().nullable(), title: z.string().nullable() })),
+  musicUrls: z.record(z.string(), z.string()),
+  words: z.array(Loose), captionsPending: z.boolean(), captionStyle: Loose.nullable(),
+  segments: z.array(Loose), textOverlays: z.array(Loose), audioTracks: z.array(Loose), transitions: z.array(Loose), overlays: z.array(Loose),
+  tools: z.object({ enhance: z.boolean(), colour: z.boolean() }),
+})
+
 export const CONTRACT = {
   'health': { GET: Health },
   'config': { GET: z.object({ off: z.record(z.string(), z.string()), minAppVersion: z.string(), updateUrl: z.string().nullable() }) },
@@ -348,6 +367,7 @@ export const CONTRACT = {
   'clips/delete': { POST: z.object({ deleted: z.number() }) },
   'clips': { GET: z.object({ clips: z.array(ClipSummary) }) },
   'clips/[clipId]': { GET: z.object({ clip: ClipDetail }), PATCH: z.object({ clip: ClipDetail }) },
+  'clips/[clipId]/edit': { GET: ClipEdit, POST: z.object({ version: z.string() }) },
   'clips/[clipId]/export': { POST: z.object({ clip: ClipDetail }) },
   'clips/[clipId]/export/cancel': { POST: z.object({ clip: ClipDetail }) },
   'clips/[clipId]/download': { GET: z.object({ url: z.string(), fileName: z.string(), expiresAt: iso }) },
@@ -456,6 +476,31 @@ export const DeleteManyBody = z.object({ ids: z.array(z.string().uuid()).min(1).
 export const NewClipBody = z.object({ startMs: z.number().int().min(0).max(2_147_483_647), endMs: z.number().int().max(2_147_483_647), title: words.pipe(z.string().max(200)).optional(),
   /** Found by Ask AI: the words searched for and why it was picked (the clip board tells such a clip by it) */
   ask: z.object({ query: words.pipe(z.string().max(200)), reason: z.string().max(5000).nullish(), score: z.number().min(0).max(100).nullish() }).optional() })
+/** A row of a clip as it is stored: what an app doesn't know of it is kept and sent back */
+const EditRow = z.looseObject({ id: z.uuid() })
+const Ms = z.number().min(-1e9).max(1e9)
+const Timed = EditRow.extend({ start_ms: Ms, end_ms: Ms })
+/** What the phone's editor saves: the same as the website's, and the version it was made from */
+export const SaveEditBody = z.object({
+  base: z.string().length(32),
+  segments: z.array(Timed.extend({ layout: z.string().max(40), sort_order: z.number(), crop_boxes: z.array(EditRow.extend({
+    slot_index: z.number().int().min(0).max(20),
+    keyframes: z.array(z.looseObject({ t_ms: Ms, x: z.number(), y: z.number(), w: z.number(), h: z.number() })).max(5000).optional(),
+  })).max(20) })).min(1).max(2000),
+  captionStyle: z.looseObject({}),
+  textOverlays: z.array(Timed.extend({ text: z.string().max(5000) })).max(1000),
+  audioTracks: z.array(EditRow.extend({ start_ms: Ms })).max(200),
+  transitions: z.array(EditRow.extend({ after_segment_id: z.uuid(), type: z.string().max(40), duration_ms: Ms })).max(2000),
+  overlays: z.array(Timed.extend({ type: z.string().max(20) })).max(1000),
+  layers: z.looseObject({}).nullable().optional(),
+  trims: z.array(z.tuple([Ms, Ms])).max(5000).optional(),
+  range: z.tuple([Ms, Ms]).optional(),
+  removeFillers: z.boolean().optional(),
+  originalSound: z.object({ volume: z.number().min(0).max(1), muted: z.boolean() }).optional(),
+  brand: z.looseObject({}).nullable().optional(),
+  look: z.looseObject({}).nullable().optional(),
+  subedit: z.object({ options: z.looseObject({}) }).optional(),
+})
 export const ClipPatchBody = z.object({ title: z.string().max(200).nullable().optional(), favorite: z.boolean().optional() })
 export const PushBody = z.object({ token: z.string().min(10).max(300), platform: z.enum(['ios', 'android']).optional() })
 
