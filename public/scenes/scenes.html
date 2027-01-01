@@ -182,6 +182,7 @@ T.title = (d, dur) => {
 
 // the last card of a reel: the creator's own line, its first word large, a rule drawn under it, all of it settling and staying
 T.reel_end = (d, dur) => {
+  if (SET && SET.set === 'spaced') return filmTitle({ ...d, kind: 'end' }, dur)
   const r = root(), quiet = d.style === 'serif' || d.style === 'hand', ws = String(d.text || '').split(/\s+/).filter(Boolean)
   Object.assign(r.style, { justifyContent: 'center', alignItems: 'center', gap: px(quiet ? 26 : 14), padding: `0 ${px(80)} ${px(60)}` })
   const shade = `0 ${px(4)} ${px(34)} rgba(0,0,0,0.4)`
@@ -222,6 +223,31 @@ const wayTo = d => {
 const secondLine = words => { const all = words.join(' ').length; if (all <= 24 || words.length < 2) return -1; let at = 0, best = 1, off = 1e9; words.forEach((w, i) => { if (i && Math.abs(at - all / 2) < off) { off = Math.abs(at - all / 2); best = i } at += w.length + 1 }); return best }
 // where a name lies when the usual low place is taken: under the top edge, or across the middle (lib/voiceoverFrame.ts BANDS)
 const topOf = d => d.high ? 250 : d.mid ? 760 : 0
+// (type_set.set 'spaced', lib/talkType.ts pickOf: a title the way a film's stands. Capitals set wide, its small words small over the rest, on a breath of shade
+// so that it holds over a crowd as over a wall. Our scripts have no capitals and are never pulled apart: theirs is the shade, the place and the size)
+const SMALL = new Set(['the', 'a', 'an'])
+const filmRows = words => { const lead = words.length > 1 && words.join(' ').length < 26 && SMALL.has(words[0].toLowerCase()) ? [words[0]] : [], rest = words.slice(lead.length), all = rest.join(' ').length, n = Math.max(1, Math.min(3, Math.round(all / 13), rest.length)), rows = Array.from({ length: n }, () => []); let k = 0, len = 0; for (const [i, w] of rest.entries()) { if (rows[k].length && k < n - 1 && (len + w.length / 2 > all * (k + 1) / n || rest.length - i <= n - 1 - k)) k++; rows[k].push(w); len += w.length + 1 } return [...(lead.length ? [{ small: true, words: lead }] : []), ...rows.filter(x => x.length).map(x => ({ words: x }))] }
+const spaced = (e, text, size) => { const ind = NON_LATIN.test(text), wide = SET.track || 0.12; Object.assign(e.style, { fontSize: px(size), lineHeight: ind ? '1.4' : '1.1', whiteSpace: 'pre', textTransform: ind || /[@/]|\.\w/.test(text) ? 'none' : 'uppercase', letterSpacing: ind ? '0' : `${wide}em`, marginRight: ind ? '0' : `${-wide}em`, fontWeight: ind ? '' : Math.max(560, Math.min(SET.H.weight, 700)) }) }
+const filmTitle = (d, dur) => {
+  const r = root(), end = d.kind === 'end', low = !end && d.style !== 'serif', rows = filmRows(String(d.text || '').split(/\s+/).filter(Boolean))
+  Object.assign(r.style, { justifyContent: topOf(d) ? 'flex-start' : low ? 'flex-end' : 'center', alignItems: 'center', padding: topOf(d) ? `${px(topOf(d))} 0 0` : `0 0 ${px(low ? 470 : 60)}`, gap: px(10) })
+  const box = el('div'), dusk = el('div'); Object.assign(box.style, { position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: px(8) })
+  Object.assign(dusk.style, { position: 'absolute', left: px(-600), right: px(-600), top: px(-230), bottom: px(-230), background: 'linear-gradient(to bottom, rgba(0,0,0,0) 0%, rgba(0,0,0,0.5) 36%, rgba(0,0,0,0.5) 64%, rgba(0,0,0,0) 100%)' }); box.append(dusk); r.append(box)
+  const shade = `0 ${px(3)} ${px(26)} rgba(0,0,0,0.5)`, big = rows.filter(x => !x.small)
+  if (d.kicker) { const k = el('div', 'body', d.kicker); Object.assign(k.style, { position: 'relative', fontSize: px(34), letterSpacing: '0.3em', marginRight: '-0.3em', textTransform: 'uppercase', textShadow: shade, marginBottom: px(10) }); rows.k = k; box.append(k) }
+  // (one size for all its lines, the longest as wide as the picture allows)
+  const es = rows.map(x => { const t = x.words.join(' '), e = el('div', 'head' + (NON_LATIN.test(t) ? ' indic' : ''), t); spaced(e, t, 200); Object.assign(e.style, { position: 'relative', textShadow: shade, color: 'var(--text)' }); box.append(e); return e })
+  const lay = () => { rows.done = true; const wide = Math.max(...es.filter((_, i) => !rows[i].small).map(e => e.offsetWidth)), size = Math.max(56, Math.min(200, 200 * 900 * U / Math.max(1, wide))); es.forEach((e, i) => { e.style.fontSize = px(rows[i].small ? Math.max(46, size * 0.5) : size) }) }
+  if (es.length > 1 && big.length && rows[0].small && !NON_LATIN.test(d.text)) Object.assign(es[0].style, { letterSpacing: '0.36em', marginRight: '-0.36em' })
+  return t => {
+    if (!rows.done) lay()   // (its letters are there by now)
+    const gone = end ? 1 : 1 - prog(t, dur - 460, 420)
+    dusk.style.opacity = easeInOut(prog(t, 0, 600)) * gone; if (rows.k) rows.k.style.opacity = easeInOut(prog(t, 0, 700)) * gone * 0.92
+    // (it comes up out of nothing and drifts nearer all the while, as a title on a big screen does)
+    box.style.transform = `scale(${1 + 0.035 * prog(t, 0, dur)})`
+    es.forEach((e, i) => { const p = easeInOut(prog(t, 140 + i * 160, 820)); e.style.opacity = p * gone; e.style.filter = `blur(${(1 - p) * 9 * U}px)` })
+  }
+}
 const quietTitle = (d, dur) => {
   const r = root(), hand = d.style === 'hand', place = d.kind === 'place'
   Object.assign(r.style, { justifyContent: topOf(d) ? 'flex-start' : hand || place ? 'flex-end' : 'center', alignItems: place ? 'flex-start' : 'center', padding: topOf(d) ? `${px(topOf(d))} ${px(80)} 0` : `0 ${px(80)} ${px(hand || place ? 480 : 60)}`, gap: px(18) })
@@ -239,6 +265,7 @@ const quietTitle = (d, dur) => {
   const h = el('div', 'head', ''); Object.assign(h.style, { fontSize: px(place ? 176 : hand ? 150 : 158), lineHeight: '1.04', letterSpacing: hand ? '0' : '-0.015em', textTransform: 'none', textShadow: shade, maxWidth: px(940), color: hand ? 'var(--accent)' : 'var(--text)' })
   // (quiet, and not thin: over a bright wall a hairline is gone)
   if (SET && !place && !NON_LATIN.test(d.text || '')) { h.style.fontWeight = Math.max(560, cutOf('L').weight); h.style.textWrap = 'balance' }
+  if (SET && SET.set === 'spaced' && !NON_LATIN.test(d.text || '')) Object.assign(h.style, { textTransform: 'uppercase', letterSpacing: `${(SET.track || 0.12) * 0.6}em` })
   const plain = String(d.text || '').split(/\s+/).filter(Boolean), brk = place ? secondLine(plain) : -1
   const words = plain.map((w, i) => { if (i === brk) h.append(el('br')); const e = el('span', NON_LATIN.test(w) ? 'indic' : '', (i || d.own ? w : w.charAt(0).toUpperCase() + w.slice(1)) + ' '); Object.assign(e.style, { display: 'inline-block', whiteSpace: 'pre' }); h.append(e); return e })
   if (d.kicker) r.append(k)
@@ -265,6 +292,7 @@ const quietTitle = (d, dur) => {
 // a reel's opening line, or the place it has come to (kind "place"): big words risen out of their own line one after another,
 // a small line over them, and gone the same way. One word may be the serif: `accent`, its number
 T.reel_title = (d, dur) => {
+  if (SET && SET.set === 'spaced' && d.kind !== 'place') return filmTitle(d, dur)
   // (its face is the footage's: a poster for a party, a route board for a trip, a quiet serif for views, a hand for friends)
   if (d.style === 'serif' || d.style === 'hand') return quietTitle(d, dur)
   const route = d.style === 'route'
@@ -277,7 +305,7 @@ T.reel_title = (d, dur) => {
   for (const [i, w] of words.entries()) { const last = rows.at(-1); if (last && !place && i !== acc && last.every(x => x[1] !== acc) && last.map(x => x[0]).join(' ').length + w.length < 17) last.push([w, i]); else if (last && place && i !== brk) last.push([w, i]); else rows.push([[w, i]]) }
   const es = rows.map(ws => {
     const serif = !SET && !route && ws.length === 1 && ws[0][1] === acc && !NON_LATIN.test(ws[0][0]), size = place ? 132 : serif ? 210 : route ? 200 : 176
-    const [o, e] = line('head', ws.map(x => x[0]).join(' '), size, { textTransform: serif || d.own ? 'none' : 'uppercase', letterSpacing: serif ? '-0.02em' : '0.005em', ...(serif ? { fontFamily: "'NumSerif', serif", color: 'var(--accent)' } : {}) })
+    const [o, e] = line('head', ws.map(x => x[0]).join(' '), size, { textTransform: serif || d.own ? 'none' : 'uppercase', letterSpacing: serif ? '-0.02em' : SET && SET.set === 'spaced' && !NON_LATIN.test(ws.map(x => x[0]).join('')) ? `${(SET.track || 0.12) * 0.6}em` : '0.005em', ...(serif ? { fontFamily: "'NumSerif', serif", color: 'var(--accent)' } : {}) })
     if ((route || SET) && !place && ws.some(x => x[1] === acc)) e.style.color = 'var(--accent)'
     r.append(o); fit(e, place ? 800 : 940); return e
   })
@@ -385,7 +413,165 @@ T.code = (d, dur) => {
   }
 }
 
+// ── what an app or a page does, drawn: a question being answered, a day being picked, a product put in the bag ──
+// screens [{ draw, title, things: [{ _icon }], at_ms }], in a phone, or (paper: true) as a sheet when the talk is of no app or site. No names, prices
+// or stars on it: lines stand for the words nobody said. lib/talkDrawn.ts chooses what is drawn from what the line means
+const DRAW = {}, TALL = { quiz: 560, booking: 660, shop: 880, chat: 590, pay: 600, track: 500, search: 620, lesson: 700, form: 590, home: 800 }   // (what each needs in a tall box: no empty half of a screen under it)
+/** The colour of the action on it: the look's own accent, and where the page has only its ink (looks.py room_look) the accent over the footage, then the
+ *  room's own hue made deep; a warm wall gives a deep green, never orange. Black and white that was asked for stays. Always 4.5:1 on its card */
+function appTone() {
+  const pal = look.palette || {}, kit = look.kit || {}, card = /^#/.test(pal.surface || '') ? pal.surface : '#16161C', hsl = c => {
+    const [r, g, b] = hexRgb(c).map(v => v / 255), x = Math.max(r, g, b), n = Math.min(r, g, b), c0 = x - n, l = (x + n) / 2
+    return [(!c0 ? 0 : x === r ? ((g - b) / c0 + 6) % 6 : x === g ? (b - r) / c0 + 2 : (r - g) / c0 + 4) * 60, c0 ? c0 / (1 - Math.abs(2 * l - 1)) : 0, l, c0] }
+  const hex = (h, s, l) => { const a = s * Math.min(l, 1 - l), f = n => { const k = (n + ((h % 360) + 360) % 360 / 30) % 12; return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, '0') }; return `#${f(0)}${f(8)}${f(4)}` }
+  const own = [kit.card_accent, pal.accent, pal.accent_on_video].find(c => /^#[0-9a-f]{6}$/i.test(c || '') && hsl(c)[3] > 0.2 && hsl(c)[1] > 0.24), day = light(card)
+  let h, s, l
+  if (own) [h, s, l] = hsl(own)
+  else if (pal.accent_asked) return { on: pal.text || '#F4F4F6', soft: () => `color-mix(in srgb, var(--text) 9%, ${card})`, deep: () => 'var(--text)' }
+  else { const g = hsl(/^#/.test(pal.bg || '') ? pal.bg : card); h = g[1] < 0.06 ? 215 : g[0] < 95 || g[0] > 335 ? 152 : g[0]; s = 0.46; l = day ? 0.33 : 0.62 }
+  let on = own || hex(h, s, l); for (let i = 0; i < 45 && contrastOf(on, card) < (own ? 3 : 4.5); i++) { l = clamp(l + (day ? -0.02 : 0.02), 0.06, 0.94); on = hex(h, s, l) }
+  // (what the action does not stand on: the same colour and its neighbours, quiet)
+  const beside = [0, 38, -42, 72], ss = Math.min(s, 0.5)
+  return { on, soft: i => hex(h + beside[i % 4], ss * (day ? 0.9 : 0.55), day ? 0.9 : 0.22), deep: i => hex(h + beside[i % 4], ss, day ? 0.3 : 0.78) }
+}
+T.screens = (d, dur) => {
+  const r = root(), screens = (d.screens || []).slice(0, 4), paper = !!d.paper, tone = appTone(), rim = light((look.palette || {}).surface || '#16161C') ? '#19191D' : 'color-mix(in srgb, var(--text) 26%, #17171B)'
+  // (as wide as its place: a phone half as wide was not read on a phone. What does not fit below goes past the edge, as a screen does in a real edit)
+  const pw = Math.min(W * 0.95, H * 1.3), full = pw * (paper ? 1.16 : 1.72), need = Math.max(...screens.map(s => TALL[s.draw] || 700)), roomy = H / (pw / 620) > need + 40, cut = roomy || full > H * 0.96, ph = roomy ? need * pw / 620 : cut ? H * 0.98 : full, u = roomy ? pw / 620 : Math.min(pw / 620, ph / (cut ? 486 : 800))
+  const f = el('div'), q = v => `${v * u}px`, edge = paper ? 0 : 13
+  Object.assign(f.style, { width: `${pw}px`, height: `${ph}px`, position: 'relative', overflow: 'hidden', boxSizing: 'border-box', background: 'var(--card)', color: 'var(--text)', border: paper ? `${q(2)} solid var(--line)` : `${q(edge)} solid ${rim}`, borderRadius: q(paper ? 36 : 70),
+    boxShadow: `0 ${q(8)} ${q(20)} rgba(0,0,0,0.14), 0 ${q(34)} ${q(80)} rgba(0,0,0,0.26)` })
+  f.style.setProperty('--accent', tone.on); f.style.setProperty('--onAccent', /^#/.test(tone.on) ? onAccentFor(tone.on) : 'var(--card)')
+  // (its lower end melts into the page: a phone cut off straight hung in the air)
+  const fade = 'linear-gradient(180deg, #000 93%, transparent)', hold = el('div'); Object.assign(hold.style, { flex: 'none', alignSelf: 'center' })
+  if (cut) { Object.assign(f.style, { borderBottom: 'none', borderRadius: `${q(paper ? 36 : 70)} ${q(paper ? 36 : 70)} 0 0`, height: `${ph}px`, boxShadow: 'none', webkitMaskImage: fade, maskImage: fade }); hold.style.filter = `drop-shadow(0 ${q(4)} ${q(16)} rgba(0,0,0,0.13))`; if (!roomy) hold.style.marginTop = `${H * 0.02}px` }
+  const inner = pw - 2 * edge * u, track = el('div'); Object.assign(track.style, { position: 'absolute', inset: 0, display: 'flex' })
+  const ink = a => `color-mix(in srgb, var(--text) ${a}%, transparent)`, tint = a => `color-mix(in srgb, var(--accent) ${a}%, var(--card))`
+  const box = (css, ...kids) => { const e = el('div'); Object.assign(e.style, { flex: 'none', boxSizing: 'border-box' }, css); e.append(...kids.filter(Boolean)); return e }
+  const mid = { display: 'flex', alignItems: 'center', justifyContent: 'center' }
+  const icon = (t, size, colour = 'var(--text)') => { const i = iconEl(t && t._icon, size * u); if (i && t._icon.kind !== 'brand') { i.setAttribute('stroke', colour); i.setAttribute('fill', colour); i.setAttribute('fill-opacity', '0.16') } return i }
+  // (a filled tile, its icon in a deep tone of the same colour)
+  const tile = (t, size, n = 0, css = {}) => box({ width: q(size), height: q(size), borderRadius: q(size * 0.3), background: n < 0 ? 'var(--accent)' : `linear-gradient(160deg, color-mix(in srgb, ${tone.soft(n)} 72%, var(--card)), ${tone.soft(n)})`, ...mid, ...css }, icon(t, size * 0.56, n < 0 ? 'var(--onAccent)' : tone.deep(n)))
+  const row = (css, ...kids) => box({ display: 'flex', alignItems: 'center', gap: q(18), ...css }, ...kids), col = (css, ...kids) => box({ display: 'flex', flexDirection: 'column', gap: q(12), ...css }, ...kids)
+  const svg = (size, inside) => { const e = box({ width: q(size), height: q(size) }); e.innerHTML = `<svg viewBox="0 0 24 24" width="100%" height="100%" fill="none" stroke="var(--onAccent)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="display:block">${inside}</svg>`; return e }
+  const tick = size => box({ width: q(size), height: q(size), borderRadius: '50%', background: 'var(--accent)', boxShadow: `0 ${q(4)} ${q(12)} rgba(0,0,0,0.2)`, ...mid }, svg(size * 0.6, '<path d="M5 12.5l4.6 4.6L19 7.6"/>'))
+  // (the button: the word they said for it, or an arrow)
+  const go = (word, h = 88) => { const t = word && el('div', 'body', word); if (t) Object.assign(t.style, { fontSize: q(38), fontWeight: 700, color: 'var(--onAccent)', textShadow: 'none', whiteSpace: 'nowrap' })
+    return box({ height: q(h), borderRadius: q(h * 0.34), background: 'var(--accent)', boxShadow: `0 ${q(10)} ${q(26)} color-mix(in srgb, var(--accent) 34%, transparent)`, gap: q(16), ...mid }, t, svg(38, '<path d="M4 12h15M13 6l6 6-6 6"/>')) }
+  // (a finger: it comes, presses, and is gone)
+  const tap = on => { const e = box({ position: 'absolute', left: '50%', top: '50%', width: q(96), height: q(96), margin: `${q(-48)} 0 0 ${q(-48)}`, borderRadius: '50%', background: 'color-mix(in srgb, var(--text) 30%, transparent)', border: `${q(4)} solid color-mix(in srgb, var(--card) 80%, transparent)`, opacity: 0, zIndex: 6 })
+    if (!on.style.position) on.style.position = 'relative'; on.append(e)
+    return (t, at) => { const a = clamp((t - at + 420) / 300), z = clamp((t - at) / 340); e.style.opacity = t < at ? a * 0.9 : 0.9 * (1 - z); e.style.transform = `translate(${(1 - easeOut(a)) * 70 * u}px, ${(1 - easeOut(a)) * 110 * u}px) scale(${t < at ? 1.15 - 0.3 * clamp((t - at + 110) / 110) : 0.85 + 0.9 * easeOut(z)})` } }
+  const made = screens.map(s => {
+    const sc = col({ width: `${inner}px`, height: '100%', padding: `${q(paper ? 30 : 50)} ${q(28)} ${q(28)}`, gap: q(roomy ? 30 : 18), background: `linear-gradient(180deg, ${tint(9)}, var(--card) 62%)`, overflow: 'hidden' })
+    const k = { q, u, ink, tint, tone, mid, box, icon, tile, row, col, svg, tick, go, tap, roomy, word: s.go, title: null }
+    if (s.title) { k.title = el('div', 'head', s.title); Object.assign(k.title.style, { fontSize: q(String(s.title).length > 18 ? 42 : 50), lineHeight: '1.08', textAlign: 'left', flex: '1 1 0', minWidth: 0, maxWidth: '100%', textShadow: 'none', color: 'var(--text)' }) }
+    const plays = (DRAW[s.draw] || DRAW.home)(sc, (s.things || []).length ? s.things : [null], k)
+    track.append(sc); return plays
+  })
+  const notch = box({ position: 'absolute', top: q(12), left: '50%', width: q(128), height: q(28), marginLeft: q(-64), borderRadius: q(28), background: rim, zIndex: 3 })
+  f.append(track); if (!paper) f.append(notch); hold.append(f); r.append(hold)
+  const at = screens.map((s, i) => i ? s.at_ms ?? i * dur / screens.length : 0)
+  return t => {
+    pop(hold, t, 0, 600, 60)
+    let i = 0; at.forEach((a, k) => { if (t >= a) i = k })
+    const x = i ? i - 1 + easeInOut(prog(t, at[i], 420)) : 0
+    track.style.transform = `translateX(${-x * inner}px)`
+    made.forEach((play, k) => { const long = Math.max(900, (at[k + 1] ?? dur) - at[k]); play(t - at[k] - (k ? 200 : 120), long, clamp(long * 0.3, 620, 1100), clamp(long * 0.58, 1250, 2600)) })
+  }
+}
+// (each: puts its picture into sc and returns what moves in it: ms from when it is there, how long it stays, when the first and the second thing is done)
+const picks = (e, t, at) => { const p = clamp((t - at) / 260); e.style.transform = `scale(${p <= 0 ? 0 : back(p)})` }
+const comes = (es, t, from = 0, step = 70) => es.forEach((e, i) => { const p = expoOut(clamp((t - from - i * step) / 420)); e.style.opacity = p; e.style.translate = `0 ${(1 - p) * 26 * U}px` })
+const press = (e, t, at) => { const p = clamp((t - at + 90) / 260); e.style.scale = 1 - 0.06 * Math.sin(Math.PI * p) }
+const headOf = (k, t, n = -1) => k.row({ minHeight: k.q(t && t._icon ? 84 : 60) }, t && t._icon ? k.tile(t, 84, n) : null, k.title)
+DRAW.quiz = (sc, th, k) => {
+  const done = k.box({ width: '100%', height: '100%', borderRadius: k.q(14), background: 'var(--accent)', transformOrigin: 'left' }), line = k.box({ height: k.q(14), borderRadius: k.q(14), background: k.ink(10), overflow: 'hidden' }, done)
+  const marks = [], cards = [0, 1, 2].map(i => { const m = k.tick(54); Object.assign(m.style, { position: 'absolute', right: k.q(-10), top: k.q(-10), zIndex: 2 }); marks.push(m)
+    return k.box({ flex: '1 1 0', height: k.q(k.roomy ? 250 : 198), borderRadius: k.q(34), position: 'relative', background: 'var(--card)', border: `${k.q(4)} solid ${k.ink(9)}`, boxShadow: `0 ${k.q(10)} ${k.q(24)} rgba(0,0,0,0.08)`, ...k.mid }, k.tile(th[i % th.length], 142, i), m) })
+  const all = k.row({ gap: k.q(18), paddingTop: k.q(6) }, ...cards), go = k.go(k.word), finger = k.tap(cards[1]), then = k.tap(go)
+  sc.append(headOf(k, null), line, all, go)
+  return (t, long, a, b) => { comes([line, ...cards, go], t); finger(t, a); marks.forEach((m, i) => picks(m, i === 1 ? t : -1, a)); const on = t > a
+    Object.assign(cards[1].style, { borderColor: on ? 'var(--accent)' : k.ink(9), background: on ? k.tint(16) : 'var(--card)' }); cards[1].style.scale = 1 + 0.05 * easeOut(clamp((t - a) / 260)); [0, 2].forEach(i => { if (on) cards[i].style.opacity = 1 - 0.4 * clamp((t - a) / 300) })
+    then(t, b); press(go, t, b); done.style.transform = `scaleX(${0.34 + 0.33 * easeInOut(clamp((t - a) / 420)) + 0.33 * easeInOut(clamp((t - b) / 420))})` }
+}
+DRAW.booking = (sc, th, k) => {
+  const first = k.roomy ? 1 : 8, last = k.roomy ? 28 : 21, size = k.roomy ? 70 : 74, grid = k.box({ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', rowGap: k.q(4), justifyItems: 'center', padding: `${k.q(12)} ${k.q(6)}`, borderRadius: k.q(34), background: 'var(--card)', boxShadow: `0 ${k.q(10)} ${k.q(28)} rgba(0,0,0,0.09)` }); let dot, num, cell
+  for (let n = first; n <= last; n++) {
+    const c = k.box({ width: k.q(size), height: k.q(size), position: 'relative', borderRadius: '50%', ...k.mid }), e = el('div', 'body', String(n)); Object.assign(e.style, { position: 'relative', fontSize: k.q(36), color: n < 11 ? k.ink(34) : 'var(--text)', fontWeight: 600, textShadow: 'none' })
+    if ([13, 16, 20].includes(n)) c.style.background = k.tint(14)
+    if (n === 18) { dot = k.box({ position: 'absolute', inset: k.q(-5), borderRadius: '50%', background: 'var(--accent)', boxShadow: `0 ${k.q(8)} ${k.q(18)} color-mix(in srgb, var(--accent) 40%, transparent)` }); num = e; cell = c; c.append(dot) }
+    c.append(e); grid.append(c)
+  }
+  const go = k.go(k.word), finger = k.tap(cell), then = k.tap(go), ok = k.tick(52), who = headOf(k, th[0]); if (who.firstChild && who.firstChild !== k.title) { who.firstChild.style.position = 'relative'; Object.assign(ok.style, { position: 'absolute', right: k.q(-14), bottom: k.q(-14), border: `${k.q(4)} solid var(--card)` }); who.firstChild.append(ok) }
+  sc.append(who, grid, go)
+  return (t, long, a, b) => { comes([who, grid, go], t); finger(t, a); picks(dot, t, a); num.style.color = t > a + 60 ? 'var(--onAccent)' : 'var(--text)'; then(t, b); press(go, t, b); picks(ok, t, b + 120) }
+}
+DRAW.shop = (sc, th, k) => {
+  const bag = k.tile({ _icon: { kind: 'icon', svg: '<path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/>' } }, 84, -1), count = el('div', 'body', '1'); Object.assign(count.style, { position: 'absolute', right: k.q(-12), top: k.q(-12), minWidth: k.q(44), height: k.q(44), borderRadius: k.q(44), background: 'var(--text)', color: 'var(--card)', fontSize: k.q(28), fontWeight: 700, textShadow: 'none', ...k.mid }); bag.style.position = 'relative'; bag.append(count)
+  const pics = [], adds = [], n = k.roomy ? 4 : 2, tiles = Array.from({ length: n }, (_, i) => {
+    const pic = k.icon(th[i % th.length], k.roomy ? 130 : 148, k.tone.deep(i)), hold = k.box({ margin: `0 ${k.q(26)} ${k.q(34)} 0` }, pic), add = k.box({ position: 'absolute', right: k.q(16), bottom: k.q(16), width: k.q(70), height: k.q(70), borderRadius: k.q(24), background: 'var(--accent)', ...k.mid }, k.svg(40, '<path d="M12 5v14M5 12h14"/>')), ok = k.tick(70); Object.assign(ok.style, { position: 'absolute', inset: 0, borderRadius: k.q(24) }); if (i > 1) ok.style.transform = 'scale(0)'; add.append(ok); pics.push(hold); adds.push([add, ok])
+    return k.box({ height: k.q(k.roomy ? 260 : 288), borderRadius: k.q(40), position: 'relative', background: `linear-gradient(165deg, color-mix(in srgb, ${k.tone.soft(i)} 60%, var(--card)), ${k.tone.soft(i)})`, boxShadow: `0 ${k.q(12)} ${k.q(28)} rgba(0,0,0,0.09)`, ...k.mid }, hold, add)
+  })
+  const grid = k.box({ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: k.q(20) }, ...tiles), top = k.row({ minHeight: k.q(84), justifyContent: 'space-between' }, k.title, k.title ? null : k.tile({ _icon: { kind: 'icon', svg: '<path d="M3 9 5 4h14l2 5"/><path d="M4 11v9h16v-9"/><path d="M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0"/><path d="M10 20v-5h4v5"/>' } }, 84, 0), bag), taps = [k.tap(adds[0][0]), k.tap(adds[1][0])], ghosts = [0, 1].map(i => { const g = k.icon(th[i % th.length], 120, k.tone.deep(i)), e = k.box({ position: 'absolute', zIndex: 5, opacity: 0 }, g); return e })
+  sc.style.position = 'relative'; sc.append(top, grid, ...(k.roomy ? [k.go(k.word)] : []), ...ghosts); let way
+  return (t, long, a, b) => { comes([top, ...tiles], t)
+    // (from its place into the bag, measured once: where both stand in this box)
+    way = way || [0, 1].map(i => { const at = e => { let x = e.offsetWidth / 2, y = e.offsetHeight / 2; for (let n = e; n && n !== sc; n = n.offsetParent) { x += n.offsetLeft; y += n.offsetTop } return [x, y] }, [x, y] = at(tiles[i]), [X, Y] = at(bag); return { x: x - 60 * k.u, y: y - 60 * k.u, dx: X - x, dy: Y - y } })
+    ;[a, b].forEach((when, i) => { taps[i](t, when); picks(adds[i][1], t, when); const p = clamp((t - when - 60) / 460), e = easeInOut(p), g = ghosts[i], w = way[i]
+      Object.assign(g.style, { left: `${w.x}px`, top: `${w.y}px`, opacity: p > 0 && p < 1 ? 1 - 0.3 * p : 0, transform: `translate(${w.dx * e}px, ${w.dy * e - Math.sin(Math.PI * p) * 70 * k.u}px) scale(${1 - 0.62 * e})` }) })
+    count.textContent = t > b + 500 ? '2' : '1'; picks(count, t, a + 480); bag.style.scale = 1 + 0.12 * Math.sin(Math.PI * clamp((t - a - 480) / 260)) + 0.12 * Math.sin(Math.PI * clamp((t - b - 480) / 260)) }
+}
+DRAW.chat = (sc, th, k) => {
+  const say = (mine, css, ...kids) => k.row({ alignSelf: mine ? 'flex-end' : 'flex-start', padding: k.q(18), gap: k.q(18), borderRadius: mine ? `${k.q(38)} ${k.q(38)} ${k.q(10)} ${k.q(38)}` : `${k.q(38)} ${k.q(38)} ${k.q(38)} ${k.q(10)}`, background: mine ? 'var(--accent)' : 'var(--card)', boxShadow: `0 ${k.q(10)} ${k.q(24)} rgba(0,0,0,0.1)`, transformOrigin: mine ? 'right bottom' : 'left bottom', ...css }, ...kids)
+  const live = k.box({ width: k.q(26), height: k.q(26), borderRadius: '50%', background: 'var(--accent)', border: `${k.q(4)} solid var(--card)`, position: 'absolute', right: k.q(-6), bottom: k.q(-6) }), who = headOf(k, th[0], 0); if (who.firstChild !== k.title) { who.firstChild.style.position = 'relative'; who.firstChild.append(live) }
+  const dots = [0, 1, 2].map(() => k.box({ width: k.q(20), height: k.q(20), borderRadius: '50%', background: 'var(--accent)' })), types = say(false, { padding: `${k.q(30)} ${k.q(34)}`, gap: k.q(12), position: 'absolute', left: 0, top: 0 }, ...dots)
+  const big = k.roomy ? 150 : 98, mineTile = t => k.tile(t, big, 0, { background: 'color-mix(in srgb, var(--onAccent) 92%, var(--accent))' }), pic = say(true, { padding: k.q(15), gap: k.q(14) }, mineTile(th[1] || th[0]), mineTile({ _icon: { kind: 'icon', svg: '<path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/><path d="M12 17h.01"/><circle cx="12" cy="12" r="10"/>' } }))
+  const yes = say(false, { padding: k.q(15), gap: k.q(14) }, k.tile(th[0], big, 0), k.tile({ _icon: { kind: 'icon', svg: '<path d="M8 2v4M16 2v4M3 10h18"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="m9 16 2 2 4-4"/>' } }, big, 1)), ok = k.tick(60); yes.style.position = 'relative'; Object.assign(ok.style, { position: 'absolute', right: k.q(-18), top: k.q(-18) }); yes.append(ok)
+  const back_ = k.box({ position: 'relative', alignSelf: 'flex-start' }, yes, types), thumb = say(true, {}, k.svg(72, '<path d="M5 12.5l4.6 4.6L19 7.6"/>'))
+  sc.append(who, pic, back_, ...(k.roomy ? [thumb] : []))
+  const pops = (e, t, at) => { const p = clamp((t - at) / 300); e.style.opacity = clamp(p * 3); e.style.transform = `scale(${p <= 0 ? 0.5 : 0.5 + 0.5 * back(p)})` }
+  return (t, long, a, b) => { comes([who], t); pops(pic, t, Math.min(260, a)); pops(types, t, a); if (t > b) types.style.opacity = 0; dots.forEach((e, i) => { e.style.transform = `translateY(${-8 * k.u * Math.max(0, Math.sin(t / 130 - i * 0.9))}px)` }); pops(yes, t, b); picks(ok, t, b + 420); pops(thumb, t, b + 900) }
+}
+DRAW.pay = (sc, th, k) => {
+  const chip = k.box({ width: k.q(84), height: k.q(62), borderRadius: k.q(14), background: 'linear-gradient(135deg, color-mix(in srgb, var(--onAccent) 90%, var(--accent)), color-mix(in srgb, var(--onAccent) 55%, var(--accent)))' }), dots = k.row({ gap: k.q(26) }, ...[0, 1, 2, 3].map(() => k.row({ gap: k.q(8) }, ...[0, 1, 2, 3].map(() => k.box({ width: k.q(13), height: k.q(13), borderRadius: '50%', background: 'var(--onAccent)', opacity: 0.85 })))))
+  const shine = k.box({ position: 'absolute', top: '-40%', bottom: '-40%', width: k.q(120), left: 0, background: 'color-mix(in srgb, var(--onAccent) 20%, transparent)', rotate: '18deg' }), card = k.col({ height: k.q(k.roomy ? 310 : 200), borderRadius: k.q(36), position: 'relative', overflow: 'hidden', background: 'linear-gradient(140deg, color-mix(in srgb, var(--accent) 86%, var(--card)), var(--accent) 60%)', boxShadow: `0 ${k.q(16)} ${k.q(36)} color-mix(in srgb, var(--accent) 34%, transparent)`, padding: k.q(34), justifyContent: 'space-between' }, chip, dots, shine)
+  const go = k.go(k.word), ok = k.tick(88), hold = k.box({ position: 'relative' }, go, k.box({ position: 'absolute', inset: 0, ...k.mid }, ok)), finger = k.tap(go)
+  sc.append(...(k.title ? [headOf(k, null)] : []), card, hold)
+  return (t, long, a, b) => { comes([card, hold], t); finger(t, a); press(go, t, a); go.style.opacity = 1 - clamp((t - a - 120) / 220); picks(ok, t, a + 260); ok.style.scale = 1 + 0.1 * Math.sin(Math.PI * clamp((t - b) / 400)); shine.style.transform = `translateX(${(-0.4 + 1.6 * easeInOut(clamp((t - 200) / Math.max(900, b)))) * 560 * k.u}px)` }
+}
+DRAW.track = (sc, th, k) => {
+  const n = 4, stops = Array.from({ length: n }, (_, i) => k.tile(th[i % th.length], 126, i, { position: 'relative' })), ticks = stops.map(s => { const m = k.tick(48); Object.assign(m.style, { position: 'absolute', right: k.q(-12), top: k.q(-12) }); s.append(m); return m })
+  const done = k.box({ width: '100%', height: '100%', background: 'var(--accent)', borderRadius: k.q(12), transformOrigin: 'left' }), way = k.box({ height: k.q(14), margin: `0 ${k.q(50)}`, borderRadius: k.q(14), background: k.ink(10) }, done), ride = k.tile(th[2 % th.length], 150, -1, { borderRadius: '50%', boxShadow: `0 ${k.q(12)} ${k.q(28)} color-mix(in srgb, var(--accent) 40%, transparent)` }), lane = k.box({ height: k.q(160), position: 'relative' }, ride)
+  sc.append(...(k.title ? [headOf(k, null)] : []), lane, way, k.row({ justifyContent: 'space-between', gap: 0 }, ...stops))
+  return (t, long) => { comes(stops, t); const p = easeInOut(clamp((t - 300) / Math.max(1100, long * 0.7))); done.style.transform = `scaleX(${p})`; ride.style.transform = `translateX(${p * 400 * k.u}px) translateY(${Math.sin(t / 90) * 2 * k.u}px)`; ticks.forEach((m, i) => { const q = clamp((p * 3.3 - i) * 5); m.style.transform = `scale(${q <= 0 ? 0 : back(q)})` }) }
+}
+DRAW.search = (sc, th, k) => {
+  const field = k.row({ minHeight: k.q(100), padding: `${k.q(12)} ${k.q(28)}`, borderRadius: k.q(50), background: 'var(--card)', border: `${k.q(4)} solid var(--accent)`, boxShadow: `0 ${k.q(10)} ${k.q(26)} rgba(0,0,0,0.1)` }), glass = k.icon({ _icon: { kind: 'icon', svg: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>' } }, 50, 'var(--accent)'), caret = k.box({ width: k.q(5), height: k.q(48), background: 'var(--accent)' }); if (k.title) { k.title.style.flex = '0 1 auto'; k.title.style.fontSize = k.q(38) } field.append(glass, ...(k.title ? [k.title] : []), caret)
+  const n = k.roomy ? 6 : 3, tiles = Array.from({ length: n }, (_, i) => k.tile(th[i % th.length], 170, i, { position: 'relative', borderRadius: k.q(38), height: k.q(206) })), ok = k.tick(54); Object.assign(ok.style, { position: 'absolute', right: k.q(-10), top: k.q(-10) }); tiles[0].append(ok); const finger = k.tap(tiles[0])
+  sc.append(field, k.box({ display: 'grid', gridTemplateColumns: 'repeat(3, auto)', justifyContent: 'space-between', gap: k.q(20), paddingTop: k.q(12) }, ...tiles))
+  return (t, long, a, b) => { if (k.title) k.title.style.clipPath = `inset(-10% ${100 * (1 - easeInOut(clamp(t / 620)))}% -10% 0)`; caret.style.opacity = Math.floor(t / 420) % 2 ? 0 : 1; comes(tiles, t, 560); finger(t, Math.max(b, 1250)); picks(ok, t, Math.max(b, 1250)); tiles[0].style.scale = 1 + 0.07 * easeOut(clamp((t - Math.max(b, 1250)) / 260)) }
+}
+DRAW.lesson = (sc, th, k) => {
+  const play = k.box({ width: k.q(118), height: k.q(118), borderRadius: '50%', background: 'var(--accent)', boxShadow: `0 ${k.q(12)} ${k.q(28)} color-mix(in srgb, var(--accent) 40%, transparent)`, ...k.mid }); play.innerHTML = '<svg viewBox="0 0 24 24" width="48%" height="48%" fill="var(--onAccent)"><path d="M7.5 4.5v15l12.5-7.5z"/></svg>'
+  const behind = k.box({ position: 'absolute', right: k.q(28), top: k.q(18), opacity: 0.5 }, k.icon(th[0], 170, k.tone.deep(0))), seen = k.box({ height: '100%', width: '100%', background: 'var(--accent)', transformOrigin: 'left' }), pic = k.box({ height: k.q(k.roomy ? 330 : 196), borderRadius: k.q(36), background: `linear-gradient(150deg, ${k.tone.soft(1)}, ${k.tone.soft(0)})`, boxShadow: `0 ${k.q(12)} ${k.q(28)} rgba(0,0,0,0.1)`, position: 'relative', overflow: 'hidden', ...k.mid }, behind, play, k.box({ position: 'absolute', left: 0, right: 0, bottom: 0, height: k.q(16), background: k.ink(12) }, seen))
+  const next = [0, 1, 2].map(i => k.tile(th[(i + 1) % th.length], k.roomy ? 130 : 108, i + 1, { width: 'auto', flex: '1 1 0', position: 'relative' })), ok = k.tick(50); Object.assign(ok.style, { position: 'absolute', right: k.q(-8), top: k.q(-8) }); next[0].append(ok); const finger = k.tap(play)
+  sc.append(...(k.title ? [headOf(k, null)] : []), pic, k.row({}, ...next))
+  return (t, long, a, b) => { comes([pic, ...next], t); finger(t, a); press(play, t, a); play.style.opacity = 1 - 0.75 * clamp((t - a - 200) / 300); seen.style.transform = `scaleX(${0.04 + 0.9 * clamp((t - a) / Math.max(1200, long - a))})`; picks(ok, t, b); behind.style.transform = `translateX(${-24 * k.u * clamp(t / Math.max(1500, long))}px)` }
+}
+DRAW.form = (sc, th, k) => {
+  const signs = ['<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>', '<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>'], all = [], rows = signs.map((s, r) => { const dots = Array.from({ length: [7, 9][r] }, () => k.box({ width: k.q(20), height: k.q(20), borderRadius: '50%', background: 'var(--text)' })); all.push(dots); return k.row({ height: k.q(88), padding: `0 ${k.q(28)}`, borderRadius: k.q(30), background: 'var(--card)', border: `${k.q(4)} solid ${k.ink(10)}`, boxShadow: `0 ${k.q(8)} ${k.q(20)} rgba(0,0,0,0.07)`, gap: k.q(14) }, k.icon({ _icon: { kind: 'icon', svg: s } }, 48, 'var(--accent)'), ...dots) })
+  const go = k.go(k.word), finger = k.tap(go); sc.append(headOf(k, th[0]), ...rows, go)
+  return (t, long, a, b) => { comes([...rows, go], t); all.forEach((ds, r) => { const from = r ? b * 0.52 : 200, each = (b * 0.42) / ds.length; ds.forEach((e, i) => picks(e, t, from + i * each)); rows[r].style.borderColor = t > from - 80 && t < from + b * 0.45 ? 'var(--accent)' : k.ink(10) }); finger(t, b + 200); press(go, t, b + 200) }
+}
+DRAW.home = (sc, th, k) => {
+  const n = k.roomy ? 6 : 3, tiles = Array.from({ length: n }, (_, i) => k.tile(th[(i + 1) % th.length], 170, i, { borderRadius: k.q(42), position: 'relative' })), big = k.row({ height: k.q(k.roomy ? 220 : 170), padding: k.q(28), borderRadius: k.q(40), background: 'linear-gradient(140deg, color-mix(in srgb, var(--accent) 84%, var(--card)), var(--accent) 62%)', boxShadow: `0 ${k.q(14)} ${k.q(30)} color-mix(in srgb, var(--accent) 30%, transparent)`, justifyContent: 'space-between' }, k.icon(th[1 % th.length], 110, 'var(--onAccent)'), k.svg(70, '<path d="M4 12h15M13 6l6 6-6 6"/>')), finger = k.tap(tiles[1])
+  sc.append(...(k.title ? [headOf(k, th[0])] : []), big, k.box({ display: 'grid', gridTemplateColumns: 'repeat(3, auto)', justifyContent: 'space-between', gap: k.q(20) }, ...tiles))
+  return (t, long, a, b) => { comes([big, ...tiles], t); finger(t, b); press(tiles[1], t, b); tiles[1].style.boxShadow = t > b ? `0 0 0 ${k.q(6)} var(--accent)` : 'none'; big.lastChild.style.transform = `translateX(${10 * k.u * Math.sin(t / 260)}px)` }
+}
+
 T.phone = (d, dur) => {
+  if ((d.screens || []).some(s => s && s.draw)) return T.screens(d, dur)
   const r = root()
   const ph = el('div'); // (a talk with an edit map: as wide as its card holds it, its lower end past the card's edge where the card is short; its words whole)
   const full = !!d.fit && !d._edits && !scene.wide, pw = full ? Math.min(W * 0.84, Math.max(620 * U, H * 0.96 / 2.05)) : (H < W * 1.2 ? 400 : 560) * U, phh = full ? Math.min(pw * 2.05, H * 0.96) : pw * 2.05, open = full && phh < pw * 1.6
@@ -486,6 +672,7 @@ T.versus = (d, dur) => {
     const col = el('div', 'card'); Object.assign(col.style, { flex: 1, padding: `${px(36)} ${px(26)}`, display: 'flex', flexDirection: 'column', gap: px(18), alignItems: 'center' })
     const win = d.winner === s
     if (win) { col.style.borderColor = 'var(--accent)'; col.style.borderWidth = px(4) }
+    const pic = iconEl(sd._icon, 84 * U); if (pic) col.append(pic)
     const lab = el('div', 'head', sd.label || ''); lab.style.fontSize = px(54 * big()); lab.style.color = win ? 'var(--accent)' : 'var(--text)'
     // (a mix of parts: the label stays clear of the VS between the two)
     if (look.kit && !under) { col.style[i ? 'paddingLeft' : 'paddingRight'] = px(64); lab.style.fontSize = px(46 * big()) }
@@ -502,7 +689,7 @@ T.versus = (d, dur) => {
   row.append(sides[0][0], sides[1][0], vs); if (d.title || !fill) r.append(h, row); else r.append(row)
   // (the two names in one size, the largest at which no word is cut and none runs out of its half; each word whole)
   if (fill) afterFonts.push(() => {
-    const labs = sides.map(([c]) => c.firstChild), room = roomH * U
+    const labs = sides.map(([c]) => c.querySelector('.head')), room = roomH * U
     labs.forEach((l, i) => { l.style.overflowWrap = 'normal'; if (!tall) sides[i][0].style[i ? 'paddingLeft' : 'paddingRight'] = px(62) })
     for (let f = tall ? 150 : 128; f >= 30; f -= 4) { labs.forEach(l => { l.style.fontSize = px(f) }); if (labs.every(l => l.scrollWidth <= l.parentElement.clientWidth - parseFloat(getComputedStyle(l.parentElement).paddingLeft) - parseFloat(getComputedStyle(l.parentElement).paddingRight) + 1) && row.getBoundingClientRect().height <= room) break }
   })
@@ -613,8 +800,9 @@ T.checklist = (d, dur) => {
     const ok = it.ok !== false
     // (a list of tools: each by its own logo, one without by a mark in the accent, not a tick)
     const logo = d.named && ok && !d.numbered && (iconEl(it._icon, 70 * U) || Object.assign(el('div'), { style: `width:${px(12)};height:${px(56)};margin:0 ${px(29)};border-radius:${px(12)};background:var(--accent);flex:none` }))
-    const m = logo || el('div', 'head', !ok ? '✕' : d.numbered ? String(i + (d.first || 1)) : '✓'); if (!logo) Object.assign(m.style, { width: px(70), height: px(70), flex: 'none', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center',
+    const pic = !logo && ok && !d.numbered && iconEl(it._icon, 44 * U), m = logo || el('div', 'head', pic ? '' : !ok ? '✕' : d.numbered ? String(i + (d.first || 1)) : '✓'); if (!logo) Object.assign(m.style, { width: px(70), height: px(70), flex: 'none', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center',
       fontSize: px(46), background: ok ? 'var(--accent)' : '#E5484D', color: ok ? 'var(--onAccent)' : '#fff', fontFamily: 'sans-serif', fontWeight: 900 })
+    if (pic) { pic.setAttribute('stroke', 'var(--onAccent)'); m.append(pic) }
     const tx = el('div', 'head', it.text); tx.style.fontSize = px(46 * big()); tx.style.textAlign = 'left'; if (own) asWritten(tx)
     if (!ok) tx.style.color = 'var(--mute)'
     row.append(m, tx); r.append(row); return [row, m, it.at_ms]
@@ -662,7 +850,7 @@ T.steps = (d, dur) => {
   const steps = (d.steps || []).slice(0, 5)
   const rows = steps.map((s, i) => {
     const row = el('div'); Object.assign(row.style, { display: 'flex', gap: px(36), alignItems: 'flex-start', position: 'relative', paddingBottom: px(i < steps.length - 1 ? 46 : 0) })
-    const dot = el('div', 'head', String(i + 1)); Object.assign(dot.style, { width: px(76), height: px(76), flex: 'none', borderRadius: '50%', background: 'var(--accent)', color: 'var(--onAccent)', fontSize: px(46), display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1 })
+    const pic = iconEl(s._icon, 46 * U), dot = el('div', 'head', pic ? '' : String(i + 1)); if (pic) { pic.setAttribute('stroke', 'var(--onAccent)'); dot.append(pic) } Object.assign(dot.style, { width: px(76), height: px(76), flex: 'none', borderRadius: '50%', background: 'var(--accent)', color: 'var(--onAccent)', fontSize: px(46), display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1 })
     const ln = el('div'); Object.assign(ln.style, { position: 'absolute', left: px(36), top: px(76), width: px(4), bottom: 0, background: 'var(--accent)', opacity: 0.5, transformOrigin: 'top' })
     const tx = el('div', 'head', s.text); tx.style.fontSize = px(50); tx.style.textAlign = 'left'; tx.style.paddingTop = px(6)
     row.append(dot, tx); if (i < steps.length - 1) row.append(ln); r.append(row)
