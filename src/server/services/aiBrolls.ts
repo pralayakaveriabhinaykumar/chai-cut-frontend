@@ -14,6 +14,7 @@ import { aiProvider, withGeminiUsage } from '@/lib/gemini'
 import { pickBrollMoments, searchCandidates, chooseAndVerify, commonsPhotoById, unsplashPhotoById, reportPhotoUse, photoKey, COMMONS_HEADERS, type StockCandidate, type BrollLevel } from './brollPick'
 import type { FinderWord } from './clipFinder'
 import { limits } from '@/server/limits'
+import { mustBeOn } from '@/server/switches'
 
 /** One suggestion: where (timeline ms), what is said there, what was searched, every candidate, and the AI's pick (null: none fits) */
 export interface AiBrollSuggestion {
@@ -44,6 +45,7 @@ export async function suggestBrolls(userId: string, clipId: string, words: Finde
   const [clip] = await sql`SELECT c.video_id, v.user_id FROM clips c JOIN videos v ON v.id = c.video_id WHERE c.id = ${clipId}`
   if (!clip) throw fail('Clip not found', 404)
   if (clip.user_id !== userId) throw fail('Forbidden', 403)
+  await mustBeOn('brolls')
   if (!aiProvider()) throw fail('AI is not set up on this server', 503)
   if (!process.env.PIXABAY_API_KEY && !process.env.PEXELS_API_KEY) throw fail('Stock footage is not set up on this server', 503)
   const wait = await limits.wait('brolls', userId, { max: 1, windowMs: GAP_MS })

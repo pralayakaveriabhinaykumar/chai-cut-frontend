@@ -1,4 +1,5 @@
 import { istDayStart } from '@/lib/aiLimits'
+import { mustBeOn } from '@/server/switches'
 
 /**
  * Spec 015 T042: a daily ₹ limit per person, by plan, checked where paid jobs are made (Make my clips, Pro edit,
@@ -49,8 +50,9 @@ export interface SpendDeps {
 const fail = (message: string, status: number) => Object.assign(new Error(message), { status, expose: true })
 const alerted = new Set<string>()
 
-/** Before a paid job is made: throws (expose: true) when it must not be; returns at once with both switches off */
+/** Before a paid job is made: throws (expose: true) when it must not be; returns at once with both of the env's switches off and the feature on (server/switches.ts) */
 export async function checkBeforePaidJob(userId: string, feature: PaidFeature, deps?: SpendDeps): Promise<void> {
+  if (!deps) await mustBeOn(feature)
   const env = deps?.env ?? process.env
   const limits = spendLimitsOn(env), guard = spendGuardOn(env)
   if (!limits && !guard) return

@@ -2,6 +2,7 @@ import type postgres from 'postgres'
 import sql from '@/lib/db'
 import { captionCredits, captionSpan, creditsMode, minutesNote } from '@/lib/credits'
 import { charge, ensureCreditsSchema, linkJob, lockFor } from './credits'
+import { mustBeOn } from '@/server/switches'
 
 // renderAfter: when set, the worker queues this render job once transcription finishes
 export async function queueRetranscribe(
@@ -12,6 +13,7 @@ export async function queueRetranscribe(
   /** The transaction the caller is in (an export's) */
   within?: postgres.TransactionSql,
 ) {
+  if (!within) await mustBeOn('captions')
   // (in the caller's transaction everything is read on its own connection: lockFor says why)
   const db = within ?? sql
   const [row] = await db`

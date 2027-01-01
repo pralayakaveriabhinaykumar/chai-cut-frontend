@@ -19,6 +19,7 @@ Plan: `SHORTCUT_APP_PLAN.md` (stage 1 builds sign-in and the first routes).
 
 | Route | What |
 |---|---|
+| `GET config?platform=ios` | What is turned off now (name → words to show), `minAppVersion`, `updateUrl`; no sign-in (server/switches.ts) |
 | `GET health` | Is the API there; `minAppVersion` (older apps are asked to update) |
 | `POST auth/password` | Email + password → session (the website's checks and lockout) |
 | `POST auth/signup` → `POST auth/verify-otp` | Create an account, then the emailed code → session |
@@ -32,7 +33,7 @@ Plan: `SHORTCUT_APP_PLAN.md` (stage 1 builds sign-in and the first routes).
 | `GET videos`, `GET videos/:id`, `GET videos/:id/clips`, `GET clips/:id` | The account's videos and clips |
 | `GET notices` | The facts for account banners |
 
-**Tokens.** Every route except `health` and `auth/*` sign-ins needs `Authorization: Bearer <accessToken>`.
+**Tokens.** Every route except `health`, `config` and `auth/*` sign-ins needs `Authorization: Bearer <accessToken>`.
 The access token lasts 1 hour; on `401` with `code: "token_expired"` call `auth/refresh` and retry once.
 Any other 401 code (`signed_out`, `account_deleted`, `account_blocked`, `token_invalid`, `refresh_reused`) means:
 go to sign-in. Each app sign-in is a device in `user_sessions`, so the plan's device limit counts phones

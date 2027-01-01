@@ -7,6 +7,7 @@ import { summaryOf } from './subeditPlan'
 import type { ReadingSummary } from '@/lib/subeditPlan'
 import type { Cast } from '@/server/subedit/types'
 import { subEditStateOf, STOPPED, type SubEditState, type SubEditJobRow } from '@/lib/subEditState'
+import { mustBeOn } from '@/server/switches'
 
 // ── Subjects: people marked in a clip and followed through it ─────────────────
 // The editor's Subjects tool. The user marks a person (a click on them at a moment of the source
@@ -462,6 +463,7 @@ export async function startSubEdit(userId: string, clipId: string, body: { pay?:
   const clip = await ownClip(userId, clipId)
   const now = await subEditStatus(userId, clipId)
   if (now.status === 'queued' || now.status === 'processing') return now
+  await mustBeOn('subedit')
   const style = typeof body.style === 'string' && STYLES.has(body.style) && await hasColumn('clips', 'subedit') ? body.style : null
   await beforeSubjectsPrice(userId)
   try {

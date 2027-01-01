@@ -48,15 +48,19 @@ export function ensureDeletionSchema(): Promise<void> {
 }
 
 export type AccountLock = { state: 'ok' } | { state: 'blocked' } | { state: 'deleted'; restoreBy: Date | null }
+  /** (asked by id only) no such account: deleted for good */
+  | { state: 'gone' }
 
 /** Whether an account may sign in: blocked by the admin, or deleted (and until when it can be restored) */
+export async function accountLock(by: { email: string }): Promise<Exclude<AccountLock, { state: 'gone' }>>
+export async function accountLock(by: { id: string }): Promise<AccountLock>
 export async function accountLock(by: { email: string } | { id: string }): Promise<AccountLock> {
   await ensureDeletionSchema()
   const [u] = 'email' in by
     ? await sql<{ blocked_at: Date | null; deleted_at: Date | null; purge_at: Date | null }[]>`SELECT blocked_at, deleted_at, purge_at FROM users WHERE email = ${by.email.toLowerCase().trim()}`
     : await sql<{ blocked_at: Date | null; deleted_at: Date | null; purge_at: Date | null }[]>`SELECT blocked_at, deleted_at, purge_at FROM users WHERE id = ${by.id}`
   // (no account: one with this email that Shortcut blocked was deleted — it can't come back by signing up again)
-  if (!u) return 'email' in by && await blockedBefore(by.email) ? { state: 'blocked' } : { state: 'ok' }
+  if (!u) return 'id' in by ? { state: 'gone' } : await blockedBefore(by.email) ? { state: 'blocked' } : { state: 'ok' }
   if (u.deleted_at) return { state: 'deleted', restoreBy: u.purge_at }
   if (u.blocked_at) return { state: 'blocked' }
   return { state: 'ok' }

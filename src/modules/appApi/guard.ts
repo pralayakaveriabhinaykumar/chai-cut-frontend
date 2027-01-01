@@ -40,6 +40,8 @@ export async function requireAppUser(req: Pick<NextRequest, 'headers'>): Promise
   }
   if (!(await isCurrentSession(claims.userId, claims.sid))) throw new AppAuthError('signed_out', 'You were signed out on this phone')
   const lock = await accountLock({ id: claims.userId })
+  // (isCurrentSession keeps a yes for a moment, also just after the account was deleted)
+  if (lock.state === 'gone') throw new AppAuthError('signed_out', 'You were signed out on this phone')
   if (lock.state === 'deleted') throw new AppAuthError('account_deleted', 'This account was deleted')
   if (lock.state === 'blocked') throw new AppAuthError('account_blocked', 'This account is blocked')
   return { id: claims.userId, sid: claims.sid }

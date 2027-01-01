@@ -12,6 +12,7 @@ import { finishEarlyRow, soundFirstPending, soundKeyFor, uploadJobNeeded } from 
 import { uploadEvent } from './jobEvents'
 import { ACCEPTED_VIDEO_EXTENSIONS, UPLOAD_VIDEO_EXTENSIONS, UPLOAD_FORMATS_TEXT, needsConversion, VOICE_EXTENSIONS, isVoiceFile, notAVideoMessage } from '@chai-cut/shared'
 import { REEL_MAX_BYTES, checkReelFile, isReelKey, ownsUploadKey, reelTemplatesOn, reelUploadKey } from '@/lib/reelTemplateRules'
+import { mustBeOn } from '@/server/switches'
 
 const err = (message: string, status: number) => Object.assign(new Error(message), { status })
 
@@ -31,6 +32,7 @@ export function linkSourceOf(url: URL): LinkSource | 'youtube' | null {
 }
 
 export async function ingestLink(userId: string, rawUrl: string) {
+  await mustBeOn('link_import')
   let url: URL
   try { url = new URL(rawUrl) } catch {
     throw err('Please paste a valid link.', 400)
@@ -178,6 +180,7 @@ export function uploadExtension(filename: string, type?: string, asset = false, 
 export async function signUploadRequest(userId: string, r: SignUploadRequest): Promise<{ url: string; key?: string; headers?: Record<string, string> } | { urls: Record<string, string> }> {
   const startsUpload = !r.uploadId && (r.method === 'POST' || r.method === 'PUT')
   if (startsUpload) {
+    await mustBeOn('upload')
     if (!r.file?.name || !(r.file.size > 0)) throw err('File details missing', 400)
     if (r.template === true) return signReelUpload(userId, r.method, r.file)
     const { proVoiceoverOn } = await import('./proEdit')

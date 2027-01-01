@@ -279,6 +279,7 @@ export const Notices = z.object({
 /** Route (as its folder under src/app/api/app/v1) → method → the answer's schema */
 export const CONTRACT = {
   'health': { GET: Health },
+  'config': { GET: z.object({ off: z.record(z.string(), z.string()), minAppVersion: z.string(), updateUrl: z.string().nullable() }) },
   'auth/password': { POST: Session },
   'auth/signup': { POST: SignupStarted },
   'auth/verify-otp': { POST: Session },

@@ -6,6 +6,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import { uploadExtension, completeUpload } from '@/server/services/ingest'
 import { readingPrice } from '@/server/services/readingUsage'
+import { mustBeOn } from '@/server/switches'
 
 /**
  * Uploading a video from the phone (plan stage 3). The file goes straight from the phone to storage (R2) in parts, as
@@ -55,6 +56,7 @@ export async function priceFor(userId: string, f: { size: number; durationMs?: n
 
 /** Starts an upload after the website's checks: its key, the storage upload id, and how to split the file */
 export async function startUpload(userId: string, f: FileInfo) {
+  await mustBeOn('upload')
   if (!(f.size > 0)) throw err('This file is empty.', 400, 'bad_request')
   const ext = uploadExtension(f.name, f.type, false)
   const { checkFileSizeQuota } = await import('@/server/services/quota')

@@ -3,6 +3,7 @@ import sql from '@/lib/db'
 import type { RenderQuality } from '@chai-cut/shared'
 import { creditsMode, exportCredits, minutesNote } from '@/lib/credits'
 import { lockFor, charge, ensureCreditsSchema, linkJob, RENDER_CANCELLED, type Hold } from './credits'
+import { mustBeOn } from '@/server/switches'
 
 // retranscribe: regenerate this clip's captions first (Gemini), then render —
 // the worker queues the render once the new transcript is saved.
@@ -19,6 +20,7 @@ export async function queueRender(userId: string, clipId: string, quality: Rende
   // (spec 015, CLIPS_BEFORE_UPLOAD=on: clips made before the upload ended can't export until the file is in; off: never)
   const early = await import('./clipsEarly')
   if (early.exportWaitsForUpload({ status: row.video_status, storage_path: row.storage_path })) throw Object.assign(new Error(early.STILL_UPLOADING), { status: 409, expose: true })
+  if (retranscribe) await mustBeOn('captions')
   await (await import('./spendLimits')).checkBeforePaidJob(userId, 'export')   // (spec 015: SPEND_LIMITS / SPEND_GUARD; off = nothing)
 
   // Credits: per started clip minute, up to 5 minutes (checked only when credits are on, so the site
