@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react'
 import type { BrollAlt } from '@chai-cut/shared'
-import { isAiAlt, licenceLink, creditsToCopy, type AiBrollInfo } from '@/lib/aiBrolls'
+import { isAiAlt, licenceLink, creditsToCopy, shownReasons, type AiBrollInfo } from '@/lib/aiBrolls'
 
 /**
  * The editor's AI B-rolls tool (user, 2026-12-14: "make an section naming ai brolls … a button get
@@ -235,7 +235,7 @@ function InClipRow({ b, busy, busyLabel, onSeek, onSwap, onRemove, onFindStock, 
   const findStock = isGraphic ? undefined : onFindStock, ownFile = isGraphic ? undefined : onOwn, chatTo = isGraphic ? undefined : onChat
   // (9.4: a video shot full or half screen — never a graphic, a corner picture or a photo)
   const resizeTo = !onResize || isGraphic || i.kind !== 'video' ? null : b.size === 'half' ? 'full' as const : b.size === 'full' && b.canHalf ? 'half' as const : null
-  const sizeWhy = i.size?.why.length ? i.size.why : null
+  const { chose, sizeWhy } = shownReasons(i)
   return (
     <li className="rounded-lg p-2 flex flex-col gap-2" style={{ background: 'rgb(var(--ed-fg) / 0.04)', border: '1px solid rgb(var(--ed-fg) / 0.08)', opacity: b.hidden ? 0.6 : 1 }}>
       <div className="flex gap-2">
@@ -260,7 +260,7 @@ function InClipRow({ b, busy, busyLabel, onSeek, onSwap, onRemove, onFindStock, 
               {licenceLink(a.credit) && <> · <a href={licenceLink(a.credit)!} target="_blank" rel="noopener noreferrer" className="underline hover:opacity-80">licence</a></>}
             </span>
           )}
-          {(i.why || i.options?.length || i.prompt || i.chose || sizeWhy) && (
+          {(i.why || i.options?.length || i.prompt || chose || sizeWhy) && (
             <button type="button" onClick={() => setWhyOpen(v => !v)} className="self-start text-[10.5px] font-semibold hover:underline" style={muted} aria-expanded={whyOpen}>
               {whyOpen ? 'Hide why' : 'Why this shot'}
             </button>
@@ -269,7 +269,7 @@ function InClipRow({ b, busy, busyLabel, onSeek, onSwap, onRemove, onFindStock, 
             <div className="flex flex-col gap-0.5 text-[10.5px] leading-snug" style={muted}>
               {i.options?.length ? <span>Ideas it had: {i.options.map(o => quote(o)).join(' · ')}</span> : null}
               {i.why ? <span>Chose this because: {i.why}</span> : null}
-              {i.chose ? <span>{i.chose}</span> : null}
+              {chose ? <span>{chose}</span> : null}
               {sizeWhy ? <span>Its size: {sizeWhy.join(' · ')}</span> : null}
               {i.prompt && sourceName(i) === 'AI picture' ? <span title={i.prompt} className="line-clamp-3">Picture made from: {i.prompt}</span> : null}
             </div>

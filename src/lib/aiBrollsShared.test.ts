@@ -2,7 +2,7 @@
 // and the note kept in step with the parts (an Undo of a swap or a size change). Run: npx tsx --test src/lib/aiBrollsShared.test.ts
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cleanAiBroll, cleanAiBrolls, followParts, isAiPicture, brollSharedOn, type AiBrollInfo } from './aiBrolls'
+import { cleanAiBroll, cleanAiBrolls, followParts, isAiPicture, brollSharedOn, shownReasons, type AiBrollInfo } from './aiBrolls'
 
 const vid = (ref: string) => ({ ref, provider: 'pixabay', title: ref, thumb: 'https://cdn.pixabay.com/video/7/t.jpg', preview: 'https://cdn.pixabay.com/video/7/p.mp4', url: 'https://cdn.pixabay.com/video/7/v.mp4', width: 1280, height: 720, duration: 9 })
 const AI = 'ai:11111111-2222-4333-8444-555555555555'
@@ -11,10 +11,13 @@ const raw = { kind: 'video', start_ms: 1000, end_ms: 4000, said: 'a farmer ploug
   size: { points: 2, why: ['one person on screen', 'a thing, not a face'], full_video: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee' } }
 const on = <T>(f: () => T) => { process.env.NEXT_PUBLIC_BROLL_SHARED = 'on'; try { return f() } finally { delete process.env.NEXT_PUBLIC_BROLL_SHARED } }
 
-test('9.4: switch off, the note is as today — no chose, no size kept', () => {
+test('9.4 (the audit of 1 Jan 2027, fault E): switch off, the note keeps what the worker wrote — a save never loses the size — but the editor shows none of it', () => {
   assert.equal(brollSharedOn(), false)
   const b = cleanAiBroll(raw)!
-  assert.ok(!('chose' in b) && !('size' in b) && !('shown' in b))
+  assert.equal(b.chose, raw.chose, 'kept in the note (the worker wrote it with BROLL_SIZE / BROLL_SHARED)')
+  assert.deepEqual(b.size, raw.size, 'the full-screen copy is not lost on the first save')
+  assert.deepEqual(shownReasons(b), { chose: null, sizeWhy: null }, 'not shown: the editor is as today')
+  on(() => assert.deepEqual(shownReasons(b), { chose: raw.chose, sizeWhy: raw.size.why }))
 })
 
 test('9.4: switch on, why the plan chose it and its size\'s reasons are kept (made safe)', () => on(() => {

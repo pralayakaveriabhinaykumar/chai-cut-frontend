@@ -124,8 +124,16 @@ function reasons(b: Record<string, unknown>): Partial<AiBrollInfo> {
   if (options.length) out.options = options
   if (SOURCES.includes(b.source as never)) out.source = b.source as AiBrollInfo['source']
   if (b.format === 'half' || b.format === 'attached' || b.format === 'pop') out.format = b.format
-  if (brollSharedOn()) Object.assign(out, sharedReasons(b))
+  // (kept whatever the switch: the worker writes them with BROLL_SIZE / BROLL_SHARED, and a save must not lose the size's
+  // full-screen copy — the audit of 1 Jan 2027, fault E; the editor shows them only with the switch on: shownReasons)
+  Object.assign(out, sharedReasons(b))
   return out
+}
+
+/** (9.4) What the editor shows of why the plan chose a shot and its size's reasons: nothing with the switch off (as today) */
+export function shownReasons(i: Pick<AiBrollInfo, 'chose' | 'size'>): { chose: string | null; sizeWhy: string[] | null } {
+  if (!brollSharedOn()) return { chose: null, sizeWhy: null }
+  return { chose: i.chose || null, sizeWhy: i.size?.why.length ? i.size.why : null }
 }
 
 const ID = /^[\w:.-]{1,64}$/
