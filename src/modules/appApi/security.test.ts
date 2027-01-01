@@ -33,6 +33,8 @@ async function each(f: (route: string, method: string, call: (o?: { token?: stri
           method, ...(method === 'GET' ? {} : { body: raw }),
           headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.77', ...(token ? { authorization: `Bearer ${token}` } : {}) },
         }), { params: Promise.resolve(ids) })
+        // (any answer, good or bad: kept by no phone, proxy or CDN)
+        assert.equal(res.headers.get('cache-control'), 'private, no-store', `${method} ${route}`)
         return { status: res.status, body: await res.json().catch(() => null) }
       })
     }
