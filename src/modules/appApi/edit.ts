@@ -9,8 +9,8 @@ import type { ClipEdit, SaveEditBody } from './contract'
 import { PLAY_SECONDS, sign } from './clips'
 
 const notFound = () => Object.assign(new Error('Clip not found'), { status: 404, code: 'not_found' })
+const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const mine = async (userId: string, clipId: string) => {
-  if (!/^[0-9a-f-]{36}$/i.test(clipId)) throw notFound()
   const [clip] = await sql<ClipRow[]>`
     SELECT c.*, v.storage_path, v.status AS video_status, v.title AS video_title, v.duration_ms AS video_duration_ms,
       to_jsonb(v)->>'proxy_path' AS proxy_path, to_jsonb(v)->'picture_box' AS picture_box
@@ -21,6 +21,7 @@ const mine = async (userId: string, clipId: string) => {
 
 /** A clip for the phone's editor: its rows as they are (the app sends back what it doesn't know, untouched), and its version */
 export async function readEdit(userId: string, clipId: string): Promise<z.infer<typeof ClipEdit>> {
+  if (!ID.test(clipId)) throw notFound()
   for (let i = 0; ; i++) {
     // (the version first: a change landing after it makes the save ask, never the other way round)
     const version = await clipVersion(clipId)
@@ -56,6 +57,7 @@ export async function readEdit(userId: string, clipId: string): Promise<z.infer<
 
 /** Saves the phone's edit, only over the version it was made from */
 export async function saveEdit(userId: string, clipId: string, b: z.infer<typeof SaveEditBody>): Promise<{ version: string }> {
+  if (!ID.test(clipId)) throw notFound()
   await mine(userId, clipId)
   const { base, keyWords, ...edit } = b
   // (the key words are also picked by an export or on the website, which is no new version: the stored ones stay, unless changed here)
