@@ -20,7 +20,8 @@ interface EventRow {
 }
 
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : null)
-const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : null)
+/** (the database refuses a null character, and half an emoji where the text was cut) */
+const str = (v: unknown, max: number) => (typeof v === 'string' ? v.replaceAll('\0', '').slice(0, max).replace(/\p{Surrogate}/gu, '') : null)
 
 /** A suggestion as the browser sent it, kept to what's logged; null without a start and end */
 export function cleanSuggestion(raw: unknown): SuggestionData | null {
@@ -30,7 +31,7 @@ export function cleanSuggestion(raw: unknown): SuggestionData | null {
   return {
     start_ms, end_ms, title: str(s.title, 200), score: num(s.score),
     subscores: s.subscores && typeof s.subscores === 'object' ? s.subscores : null, reason: str(s.reason, 300), model: str(s.model, 60),
-    ...(typeof s.query === 'string' && s.query.trim() ? { query: s.query.trim().slice(0, 200) } : {}),
+    ...(typeof s.query === 'string' && s.query.trim() ? { query: str(s.query.trim(), 200)! } : {}),
   }
 }
 

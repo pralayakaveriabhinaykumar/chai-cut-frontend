@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireUser } from '@/server/auth'
 import { getPhotoUrl, readPhoto, removePhoto, savePhoto } from '@/server/services/account'
+import { formUnder } from '@/server/formUnder'
 import { apiError } from '@/lib/api-error'
 
 export const runtime = 'nodejs'
@@ -28,7 +29,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const user = await requireUser()
   try {
-    const form = await req.formData().catch(() => null)
+    const form = await formUnder(req, 3 * 1024 * 1024, 'That photo is too large. Choose a smaller one.')
     const file = form?.get('file')
     if (!(file instanceof File)) return NextResponse.json({ error: 'Choose a photo' }, { status: 400 })
     return NextResponse.json({ image: await savePhoto(user.id, file) })

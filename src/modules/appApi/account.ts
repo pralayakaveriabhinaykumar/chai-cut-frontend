@@ -18,6 +18,9 @@ import type { AppUser } from './guard'
 export function deviceName(agent: string | null): string {
   const a = agent?.trim() ?? ''
   if (!a) return 'A device'
+  // (the app's own sign-in: its version, the kind of phone, the phone's name when it told one; tokens.ts issueSession)
+  const app = /^ShortcutApp\/\S+ ?(ios|android)? ?(.*)$/.exec(a)
+  if (app) return app[2].slice(0, 60) || (app[1] === 'ios' ? 'iPhone' : app[1] === 'android' ? 'Android phone' : 'A phone')
   if (!/^Mozilla\//.test(a)) return a.slice(0, 60)
   const on = /iPhone/.test(a) ? 'iPhone' : /iPad/.test(a) ? 'iPad' : /Android/.test(a) ? 'Android' : /Windows/.test(a) ? 'Windows' : /Mac OS X/.test(a) ? 'Mac' : /CrOS/.test(a) ? 'Chromebook' : /Linux/.test(a) ? 'Linux' : null
   const by = /Edg/.test(a) ? 'Edge' : /OPR\//.test(a) ? 'Opera' : /Firefox|FxiOS/.test(a) ? 'Firefox' : /Chrome|CriOS/.test(a) ? 'Chrome' : /Safari/.test(a) ? 'Safari' : 'Browser'

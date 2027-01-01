@@ -85,20 +85,20 @@ async function invitesReady(): Promise<boolean> {
  */
 export async function kitAccess(userId: string, kitId: string): Promise<{ role: 'owner' | KitRole; ownerId: string; data: BrandKitData } | null> {
   if (!/^[0-9a-f-]{36}$/i.test(kitId)) return null
-  const shares = await sharesReady()
+  const [shares, given] = await Promise.all([sharesReady(), givenPlansReady()])
   const [row] = await (shares
-    ? sql<{ owner: string; data: unknown; member: boolean; role: string | null; plan: string | null }[]>`
-        SELECT bk.user_id AS owner, bk.data, s.user_id IS NOT NULL AS member, to_jsonb(s)->>'role' AS role, o.plan
+    ? sql<{ owner: string; data: unknown; member: boolean; role: string | null; team: boolean | null }[]>`
+        SELECT bk.user_id AS owner, bk.data, s.user_id IS NOT NULL AS member, to_jsonb(s)->>'role' AS role, ${hasPlanSql('o', TEAM_PLANS, given)} AS team
         FROM brand_kits bk LEFT JOIN users o ON o.id = bk.user_id
         LEFT JOIN brand_kit_shares s ON s.kit_id = bk.id AND s.user_id = ${userId}
         WHERE bk.id = ${kitId}`
-    : sql<{ owner: string; data: unknown; member: boolean; role: string | null; plan: string | null }[]>`
-        SELECT user_id AS owner, data, false AS member, null AS role, null AS plan FROM brand_kits WHERE id = ${kitId}`
+    : sql<{ owner: string; data: unknown; member: boolean; role: string | null; team: boolean | null }[]>`
+        SELECT user_id AS owner, data, false AS member, null AS role, false AS team FROM brand_kits WHERE id = ${kitId}`
   ).catch(() => [])
   if (!row) return null
   const data = cleanBrandKitData(row.data, row.owner)
   if (row.owner === userId) return { role: 'owner', ownerId: row.owner, data }
-  if (!row.member || !teamSeats(row.plan)) return null
+  if (!row.member || !row.team) return null
   return { role: cleanRole(row.role), ownerId: row.owner, data }
 }
 

@@ -54,6 +54,7 @@ test('a browser is named as people say it', async () => {
   assert.equal(deviceName('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605 Version/18.0 Safari/604'), 'Safari on iPhone')
   assert.equal(deviceName('Khushi’s iPhone'), 'Khushi’s iPhone')
   assert.equal(deviceName(null), 'A device')
+  assert.deepEqual(['ShortcutApp/1.2.0 ios Khushi’s iPhone', 'ShortcutApp/1.0 android', 'ShortcutApp/? ios', 'ShortcutApp/1.2.0'].map(deviceName), ['Khushi’s iPhone', 'Android phone', 'iPhone', 'A phone'])
 })
 
 test('devices: this phone first; signing out the others leaves it, and nobody else’s, signed in', db, async () => {
@@ -83,6 +84,11 @@ test('photo: put up, shown as a link of its own, taken off; what isn’t a pictu
     const form = (bytes: number[]) => { const f = new FormData(); f.set('file', new File([new Uint8Array(bytes)], 'me.jpg')); return f }
     assert.equal((await read(await GET(req('GET', token)))).body.url, null)
     assert.equal((await POST(req('POST', token, form([1, 2, 3, 4])))).status, 400)
+    // (a huge one is let go of as it arrives, not read whole; its length isn't always told)
+    let read0 = 0
+    const huge = new ReadableStream({ pull(c) { read0++; if (read0 > 300) c.close(); else c.enqueue(new Uint8Array(1024 * 1024)) } })
+    const big = await POST(new NextRequest('http://localhost/x', { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'multipart/form-data; boundary=x' }, body: huge, duplex: 'half' } as never))
+    assert.deepEqual([big.status, (await big.json()).code, read0 < 10], [400, 'too_large', true], `${read0} MB read`)
     assert.equal(sent.mock.callCount(), 0)
     const put = await read(await POST(req('POST', token, form([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1]))))
     assert.equal(put.status, 200, JSON.stringify(put.body))
@@ -100,6 +106,14 @@ test('brand: mine goes on and comes off; another person’s kit is refused; not 
   assert.deepEqual([on.status, on.body.kit], [200, kit], JSON.stringify(on.body))
   const now = await read(await GET(req('GET', token), p))
   assert.deepEqual([now.body.kit, now.body.kits.map((k: { id: string }) => k.id)], [kit, [kit]])
+  assert.equal((await POST(req('POST', token, { kit: theirs }), p)).status, 403)
+  // (shared with me, its owner's team plan given by us: what is listed can be put on)
+  const plan = async (to: string) => { await sql`UPDATE admin_plan_grants SET plan = ${to} WHERE user_id = ${other}` }
+  await sql`INSERT INTO brand_kit_shares (kit_id, user_id) VALUES (${theirs}, ${me})`
+  await plan('creator')
+  assert.ok((await read(await GET(req('GET', token), p))).body.kits.some((k: { id: string }) => k.id === theirs))
+  assert.equal((await POST(req('POST', token, { kit: theirs }), p)).status, 200)
+  await plan('starter')
   assert.equal((await POST(req('POST', token, { kit: theirs }), p)).status, 403)
   await sql`UPDATE clips SET status = 'rendering' WHERE id = ${clip}`
   assert.equal((await read(await POST(req('POST', token, { kit: null }), p))).body.code, 'busy')
@@ -128,7 +142,8 @@ test('Ask AI: the price is asked first; a repeat of one tap pays once; a failed 
     assert.deepEqual([first.status, first.body.code, first.body.credits, asked, await have()], [402, 'ask_costs', price.body.credits, 0, was])
 
     up = false
-    assert.ok((await POST(req('POST', token, { query: 'funny', pay: true }, 'tap-fails-1'), p)).status >= 500)
+    const failed = await read(await POST(req('POST', token, { query: 'funny', pay: true }, 'tap-fails-1'), p))
+    assert.deepEqual([failed.status, failed.body.code], [503, 'ai_failed'])
     assert.equal(await have(), was)
 
     up = true
@@ -141,9 +156,17 @@ test('Ask AI: the price is asked first; a repeat of one tap pays once; a failed 
 
     const m = found.body.moments[0]
     const { POST: add } = await import('@/app/api/app/v1/videos/[videoId]/clips/route')
-    const made = await read(await add(req('POST', token, { startMs: m.startMs, endMs: m.endMs, title: m.title, ask: { query: 'funny', reason: m.reason, score: m.score } }), p))
+    const made = await read(await add(req('POST', token, { startMs: m.startMs, endMs: m.endMs, title: m.title, ask: { query: 'funny', reason: `\0${'a'.repeat(299)}😀`, score: m.score } }), p))
     assert.equal(made.status, 200, JSON.stringify(made.body))
     const [e] = await sql`SELECT source, suggestion FROM ai_suggestion_events WHERE clip_id = ${made.body.clip.id} AND event = 'used'`
     assert.deepEqual([e?.source, e?.suggestion?.query, e?.suggestion?.score], ['clip_search', 'funny', m.score])
+
+    const { forgetSwitches } = await import('@/server/switches')
+    await sql`INSERT INTO switches (name, off) VALUES ('ask_ai', true) ON CONFLICT (name) DO UPDATE SET off = true`
+    forgetSwitches()
+    const offNow = await read(await POST(req('POST', token, { query: 'sad', pay: true }, 'tap-off-1'), p))
+    await sql`DELETE FROM switches WHERE name = 'ask_ai'`
+    forgetSwitches()
+    assert.deepEqual([offNow.status, offNow.body.code], [503, 'off'])
   } finally { globalThis.fetch = real }
 })

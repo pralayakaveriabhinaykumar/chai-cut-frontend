@@ -9,7 +9,7 @@ import sql from '@/lib/db'
  */
 export const SWITCHES = {
   upload: 'Uploading', link_import: 'Importing from a link', make_clips: 'Make my clips', export: 'Exporting',
-  captions: 'Making captions', subedit: 'Sub-edit', pro_edit: 'Pro edit', make_hook: 'Making hooks', brolls: 'Finding B-roll',
+  captions: 'Making captions', subedit: 'Sub-edit', pro_edit: 'Pro edit', make_hook: 'Making hooks', brolls: 'Finding B-roll', ask_ai: 'Ask AI',
 } as const
 export type SwitchName = keyof typeof SWITCHES
 /** What the user reads when a row has no message of its own */

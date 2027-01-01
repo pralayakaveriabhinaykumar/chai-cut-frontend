@@ -7,6 +7,7 @@ import { creditsMode } from '@/lib/credits'
 import { clipsAllowed, clipCredits, SAFETY_NOTE, type LimitedBy } from '@/lib/aiLimits'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import sql from '@/lib/db'
+import { mustBeOn } from '@/server/switches'
 import { findClips, type FoundClip, type Subscores } from './clipFinder'
 import { logSuggestionEvents, type SuggestionSource } from './suggestionEvents'
 
@@ -510,6 +511,7 @@ export async function getVideoSuggestionsByCriteria(
     throw Object.assign(new Error('Not found'), { status: 404 })
   }
 
+  await mustBeOn('ask_ai')
   await needWholeTranscript(videoId)
   const words = await wordsToPickFrom(videoId)
 
