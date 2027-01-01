@@ -4,7 +4,8 @@ import sql from '@/lib/db'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import { hashPassword, validatePassword, verifyPassword } from '@/modules/auth/password'
 import { endSessions, ensureDevicesSchema } from '@/modules/auth/devices'
-import { deleteWithFiles } from './fileDeletions'
+import { clipFolders, deleteWithFiles } from './fileDeletions'
+import { ensureLimitsSchema } from '@/modules/auth/limits'
 import { ensureRecords, record } from '@/server/records'
 import { posterKeyFor, proxyKeyFor } from './videos'
 import { getUserPlanConfig } from './quota'
@@ -189,13 +190,16 @@ export async function purgeAccount(userId: string): Promise<void> {
   }
   for (const c of clipOutputs) keys.push(c.output_storage_path)
   const { thumbnailKeys } = await import('./thumbnails')
-  keys.push(...await thumbnailKeys((await sql<{ id: string }[]>`SELECT c.id FROM clips c JOIN videos v ON v.id = c.video_id WHERE v.user_id = ${userId}`).map(r => r.id)))
+  const clipIds = (await sql<{ id: string }[]>`SELECT c.id FROM clips c JOIN videos v ON v.id = c.video_id WHERE v.user_id = ${userId}`).map(r => r.id)
+  const videoIds = (await sql<{ id: string }[]>`SELECT id FROM videos WHERE user_id = ${userId}`).map(r => r.id)
+  keys.push(...await thumbnailKeys(clipIds), ...await clipFolders(clipIds, videoIds))
   const { proEditKeysOf } = await import('./proEditFiles')
   keys.push(...await proEditKeysOf(userId))
   // (REEL_FOLDER: reels uploaded for "Use template", spec 014; their rows go with the user by their foreign key)
   // (audio: songs and voiceovers; pro_edit_refs, pro_edit_clips: what was uploaded for a Pro edit. Folders, listed when they are deleted)
   // (broll-ai: the B-roll AI pictures kept for this creator's later clips — the worker's lib/aiBroll.ts BROLL_AI_FOLDER)
-  keys.push(...['overlays/', 'avatars/', REEL_FOLDER, 'audio/', 'pro_edit_refs/', 'pro_edit_clips/', 'broll-ai/'].map(f => `${f}${userId}/`))
+  // (raw: also uploads that never finished; brand: the kits' logos and fonts)
+  keys.push(...['raw/', 'brand/', 'overlays/', 'avatars/', REEL_FOLDER, 'audio/', 'pro_edit_refs/', 'pro_edit_clips/', 'broll-ai/'].map(f => `${f}${userId}/`))
   // (their own songs, added to Pro edits)
   const { songKeysOfAccount } = await import('./talkSong')
   keys.push(...await songKeysOfAccount(userId))
@@ -204,6 +208,7 @@ export async function purgeAccount(userId: string): Promise<void> {
   await ensureDeletionSchema()
   await ensureDeletedAccountsSchema()
   await ensureRecords()
+  await ensureLimitsSchema()
 
   // Then every row pointing at the user, found from the database's own foreign keys (so a table
   // added later is covered too), then the user. One transaction: all of it or none of it.
@@ -232,12 +237,15 @@ export async function purgeAccount(userId: string): Promise<void> {
     }
     // Tables that keep user_id without a foreign key
     await tx`DELETE FROM videos WHERE user_id = ${userId}`
-    for (const t of ['subscriptions', 'suggestion_events']) {
+    for (const t of ['subscriptions', 'suggestion_events', 'account_feedback', 'push_sent']) {
       const [has] = await tx`SELECT 1 FROM information_schema.columns WHERE table_name = ${t} AND column_name = 'user_id'`
       if (has) await tx`DELETE FROM ${tx(t)} WHERE user_id = ${userId}`
     }
-    // Sign-in codes are kept by email, not user id
+    // What the worker was asked to do, and with what
+    await tx`DELETE FROM jobs WHERE payload->>'user_id' = ${userId} OR payload->>'video_id' = ANY(${videoIds}) OR payload->>'clip_id' = ANY(${clipIds})`
+    // Sign-in codes and tries are kept by email, not user id
     await tx`DELETE FROM verification_otps WHERE email = ${row.email}`
+    await tx`DELETE FROM auth_events WHERE email = ${row.email.toLowerCase().trim()}`
     await tx`DELETE FROM users WHERE id = ${userId}`
     await record(tx, userId, 'account_deleted')
   })

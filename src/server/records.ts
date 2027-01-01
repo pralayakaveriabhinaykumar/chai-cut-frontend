@@ -10,8 +10,10 @@ export type Recorded = 'account_deleted' | 'password_changed' | 'password_reset'
 let ready: Promise<void> | null = null
 /** Before the transaction that calls record() */
 export function ensureRecords(): Promise<void> {
-  ready ??= (async () => {
-    await sql`
+  // (IF NOT EXISTS alone fails when two copies of the site make it at one moment)
+  ready ??= sql.begin(async tx => {
+    await tx`SELECT pg_advisory_xact_lock(hashtext('make account_records'))`
+    await tx`
       CREATE TABLE IF NOT EXISTS account_records (
         id BIGSERIAL PRIMARY KEY,
         at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -19,8 +21,8 @@ export function ensureRecords(): Promise<void> {
         what TEXT NOT NULL,
         ids TEXT[] NOT NULL DEFAULT '{}'
       )`
-    await sql`CREATE INDEX IF NOT EXISTS account_records_user ON account_records (user_id, at DESC)`
-  })().catch(e => { ready = null; throw e })
+    await tx`CREATE INDEX IF NOT EXISTS account_records_user ON account_records (user_id, at DESC)`
+  }).then(() => {}).catch(e => { ready = null; throw e })
   return ready
 }
 

@@ -70,6 +70,16 @@ function storage() {
 }
 type Storage = ReturnType<typeof storage>
 
+/**
+ * What these clips keep in folders of their own, besides their covers (thumbnails.ts) and their export: who is in them (the faces and
+ * bodies Sub-edit read) and their cleaned sound. Read before the rows go: a phone's or computer's reading is named after its own row
+ */
+export async function clipFolders(clipIds: string[], videoIds: string[] = []): Promise<string[]> {
+  const [has] = await sql<{ t: string | null }[]>`SELECT to_regclass('device_readings')::text AS t`
+  const read = has?.t ? await sql<{ k: string }[]>`SELECT cast_key AS k FROM device_readings WHERE cast_key IS NOT NULL AND video_id = ANY(${videoIds})` : []
+  return [...clipIds.flatMap(id => [`subedit/${id}/`, `clips/${id}/clean/`]), ...read.map(r => r.k)]
+}
+
 const FOLDER = /\/[*-]?$/
 const FINISHED = /^pro_edits\/[^/]+\/(final\.mp4|frames\.png|elements\.json)$/, EDITOR = /^pro_edits\/[^/]+\/edit\//
 async function inFolder(io: Storage, folder: string): Promise<string[]> {

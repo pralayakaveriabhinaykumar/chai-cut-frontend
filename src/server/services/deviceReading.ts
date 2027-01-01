@@ -355,7 +355,7 @@ export const maySend = (userId: string): Promise<boolean> => limits.allow('readi
 // sends the reading here; it's checked as above and kept in storage for the worker to plan from.
 
 let requestsReady: Promise<void> | null = null
-function ensureRequests(): Promise<void> {
+export function ensureRequests(): Promise<void> {
   requestsReady ??= (async () => {
     await sql`
       CREATE TABLE IF NOT EXISTS device_readings (

@@ -292,6 +292,8 @@ export async function deleteVideos(userId: string, videoIds: string[]) {
 
   const { thumbnailKeys } = await import('./thumbnails')
   keysToDelete.push(...await thumbnailKeys(clipIds))
+  const { deleteWithFiles, clipFolders } = await import('./fileDeletions')
+  keysToDelete.push(...await clipFolders(clipIds, ids as string[]))
 
   // The creator's own songs in the Pro edits made from them
   const { songKeysOfVideos } = await import('./talkSong')
@@ -302,7 +304,6 @@ export async function deleteVideos(userId: string, videoIds: string[]) {
 
   // The rows first, with their files written down: a video that could not be deleted keeps its files, and files that could not
   // are tried again (fileDeletions.ts). Clips, formats, captions, overlays… go with their video (foreign keys cascade)
-  const { deleteWithFiles } = await import('./fileDeletions')
   const { ensureRecords, record } = await import('@/server/records')
   await ensureRecords()
   await deleteWithFiles(keysToDelete, async tx => {

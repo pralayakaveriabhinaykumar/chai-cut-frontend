@@ -15,8 +15,9 @@ export class AppAuthError extends Error {
   }
 }
 
-/** Calls one person's phones may make in a minute: several times what a busy screen needs */
-const CALLS = { max: 120, windowMs: 60_000 }
+/** Calls one phone (one sign-in; a plan allows a few) may make in a minute. The store app's screens make up to 70 at their
+ *  busiest: still let through at half the number, when Redis is down */
+const CALLS = { max: 180, windowMs: 60_000 }
 
 /** The bearer token of a request ("Authorization: Bearer …"), if any */
 export function bearer(req: Pick<NextRequest, 'headers'>): string | null {
@@ -35,7 +36,7 @@ export async function requireAppUser(req: Pick<NextRequest, 'headers'>): Promise
   if (!token) throw new AppAuthError('token_missing')
   let claims
   try { claims = await verifyAccess(token) } catch (e) { throw new AppAuthError(e instanceof TokenError ? e.code : 'token_invalid') }
-  if (!await limits.allow('app', claims.userId, CALLS)) {
+  if (!await limits.allow('app', claims.sid, CALLS)) {
     throw Object.assign(new Error('That was a lot at once. Wait a minute and try again.'), { status: 429, code: 'too_many' })
   }
   if (!(await isCurrentSession(claims.userId, claims.sid))) throw new AppAuthError('signed_out', 'You were signed out on this phone')

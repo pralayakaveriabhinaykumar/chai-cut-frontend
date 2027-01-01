@@ -11,9 +11,11 @@ export interface Limit { max: number; windowMs: number }
 const RETRY_MS = 30_000
 const LOCAL_SHARE = 0.5
 
-/** The times of this person's last asks in a sorted set: old ones dropped, then all `n` fit or none do. Answers the wait in ms, 0 = go */
+/** The times of this person's last asks in a sorted set: old ones dropped, then all `n` fit or none do. Answers the wait in ms, 0 = go.
+ *  Redis's own clock (no first argument; the tests give one): the copies' clocks may be apart */
 export const SLIDE_LUA = `
-local now, win, max, n = tonumber(ARGV[1]), tonumber(ARGV[2]), tonumber(ARGV[3]), tonumber(ARGV[4])
+local tm = redis.call('TIME')
+local now, win, max, n = tonumber(ARGV[1]) or (tonumber(tm[1]) * 1000 + math.floor(tonumber(tm[2]) / 1000)), tonumber(ARGV[2]), tonumber(ARGV[3]), tonumber(ARGV[4])
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now - win)
 local have = redis.call('ZCARD', KEYS[1])
 if have + n <= max then
@@ -30,12 +32,13 @@ export class Limits {
   constructor(private redis: RedisLike | null = null) {}
 
   /** How long to wait, in ms; 0 = allowed, and counted */
-  async wait(name: string, who: string, { max, windowMs }: Limit, n = 1, now = Date.now()): Promise<number> {
+  async wait(name: string, who: string, { max, windowMs }: Limit, n = 1, at?: number): Promise<number> {
+    const now = at ?? Date.now()
     const key = `lim:${name}:${who}`
     let most = max
     if (this.redis) {
       if (now >= this.downUntil) {
-        try { return Number(await this.redis.eval(SLIDE_LUA, [key], [now, windowMs, max, n, crypto.randomUUID()])) } catch (e) {
+        try { return Number(await this.redis.eval(SLIDE_LUA, [key], [at ?? '', windowMs, max, n, crypto.randomUUID()])) } catch (e) {
           this.downUntil = now + RETRY_MS
           console.warn('[limits] Redis did not answer, counting here for a while:', e instanceof Error ? e.message : e)
         }
@@ -51,8 +54,8 @@ export class Limits {
     if (this.asks.size > 10_000) this.asks.delete(this.asks.keys().next().value as string)
     return ok ? 0 : Math.max(1, (recent[0] ?? now) + windowMs - now)
   }
-  async allow(name: string, who: string, limit: Limit, n = 1, now = Date.now()): Promise<boolean> {
-    return await this.wait(name, who, limit, n, now) === 0
+  async allow(name: string, who: string, limit: Limit, n = 1, at?: number): Promise<boolean> {
+    return await this.wait(name, who, limit, n, at) === 0
   }
 }
 
