@@ -95,7 +95,8 @@ export async function activity(userId: string, since: Date | null, opts: { lookb
       AND j.type IN ('transcribe', 'ai_edit', 'render')
       -- (a reading is of the whole video: a clip's captions are a transcribe job too)
       AND (j.type <> 'transcribe' OR COALESCE(j.payload->>'clip_id', '') = '')
-      AND (j.status IN ('queued', 'processing') OR (j.status IN ('done', 'failed') AND j.updated_at > ${from}))
+      -- (queued and processing apart: each has its own index, together the whole table is read)
+      AND (j.status = 'queued' OR j.status = 'processing' OR (j.status IN ('done', 'failed') AND j.updated_at > ${from}))
     ORDER BY j.updated_at`
   let running = 0
   const finished: (FinishedJob & { raw: ActivityRow })[] = []
