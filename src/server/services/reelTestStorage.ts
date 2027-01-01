@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net'
 
 // A tiny stand-in for R2 on 127.0.0.1, for tests only (never imported by the website): files are kept in memory.
-// It answers just what ingest.ts and account.ts send: HEAD a file, PUT a file, list a folder (ListObjectsV2),
+// It answers just what ingest.ts and account.ts send: HEAD a file, GET a part of one, PUT a file, list a folder (ListObjectsV2),
 // delete one or many (DeleteObjects). Both path style (/bucket/key) and host style are read. Anything else answers 501
 // and is written to `unknown`, so a test can see a call it did not expect.
 
@@ -42,6 +42,11 @@ export async function startFakeR2(bucket = 'test-bucket'): Promise<FakeR2> {
       const size = files.get(path)
       if (size == null) { res.writeHead(404).end(); return }
       res.writeHead(200, { 'Content-Length': String(size), 'Content-Type': 'video/mp4', ETag: '"x"', 'Last-Modified': (at.get(path) ?? new Date()).toUTCString() }).end(); return
+    }
+    if (req.method === 'GET' && path && files.has(path)) {
+      // (part of a file: zeros, as no test keeps what is in one)
+      const [from, to] = (/(\d+)-(\d+)/.exec(req.headers.range ?? '') ?? [0, 0, files.get(path)! - 1]).slice(1).map(Number)
+      res.writeHead(206, { ETag: '"x"' }).end(Buffer.alloc(Math.max(0, Math.min(to, files.get(path)! - 1) - from + 1))); return
     }
     if (req.method === 'PUT' && path) { files.set(path, data.length); at.set(path, new Date()); res.writeHead(200, { ETag: '"x"' }).end(); return }
     if (req.method === 'GET' && !path && u.searchParams.get('list-type') === '2') {

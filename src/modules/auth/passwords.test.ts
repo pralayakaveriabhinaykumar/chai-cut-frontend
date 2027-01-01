@@ -74,6 +74,14 @@ test('a password change signs out the other devices, not the one it was made on'
   assert.equal(await D.isCurrentSession(u.id, laptop), true)
 })
 
+test('a sign-in from before devices were kept is signed out by a new password too', opts, async () => {
+  const { changePassword } = await import('@/server/services/account')
+  const u = await account('before-ids', 'Old-Pass-123!')
+  assert.equal(await D.isCurrentSession(u.id, undefined), true)
+  await changePassword(u.id, 'Old-Pass-123!', 'New-Pass-123!', undefined)
+  assert.equal(await D.isCurrentSession(u.id, undefined), false)
+})
+
 test('a wrong current password signs nobody out', opts, async () => {
   const { changePassword } = await import('@/server/services/account')
   const u = await account('wrong', 'Old-Pass-123!')

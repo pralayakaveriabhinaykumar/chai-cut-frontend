@@ -90,6 +90,48 @@ test('an export that fails after its fresh captions worked gives the export’s 
   assert.equal((await credits.balance(u)).balance, START - 2)
 })
 
+test('the export runs with the old words when its fresh captions fail: still paid, until the export itself fails', db, async () => {
+  const { u, c } = await setup()
+  const { queueRender } = await import('./export')
+  await queueRender(u, c, '1080p', true)
+  await sql`INSERT INTO jobs (type, payload, status) VALUES ('render', ${sql.json({ clip_id: c, user_id: u })}, 'queued')`
+  await sql`UPDATE jobs SET status = 'failed', error = 'no words' WHERE type = 'transcribe' AND payload->>'user_id' = ${u}`
+  await credits.sweep(u)
+  const open = async () => (await sql<{ ref_type: string }[]>`SELECT ref_type FROM credit_holds WHERE user_id = ${u} AND status <> 'released'`).map(r => r.ref_type)
+  assert.deepEqual(await open(), ['render'])
+  await sql`UPDATE jobs SET status = 'failed', error = 'boom' WHERE type = 'render' AND payload->>'user_id' = ${u}`
+  await credits.sweep(u)
+  assert.deepEqual(await open(), [])
+  assert.equal((await credits.balance(u)).balance, START)
+})
+
+test('an export beside another tool on the same clip: neither stops the other', db, async () => {
+  const { queueRender } = await import('./export')
+  const { queueRetranscribe } = await import('./transcribe')
+  const { startSubEdit, trackSubjects, addSubject } = await import('./subjects')
+  const { makeHook } = await import('./hooks')
+  const beside: Record<string, { fresh?: boolean; go: (u: string, c: string) => Promise<unknown> }> = {
+    captions: { fresh: true, go: (u, c) => queueRetranscribe(u, c, 'unknown') },
+    'Sub-edit': { go: (u, c) => startSubEdit(u, c, { pay: true }) },
+    people: { go: (u, c) => trackSubjects(u, c, { pay: true, all: true }) },
+    hook: { go: (u, c) => makeHook(u, c, { pay: true }) },
+  }
+  for (const [name, { fresh, go }] of Object.entries(beside)) {
+    for (let i = 0; i < 16; i++) {
+      const { u, v, c } = await setup()
+      if (name === 'people') await addSubject(u, c, { mark_ms: 1000, x: 0.5, y: 0.5 })
+      if (name === 'hook') {
+        const [t] = await sql<{ id: string }[]>`INSERT INTO transcripts (video_id, whole_video, language) VALUES (${v}, true, 'en') RETURNING id`
+        await sql`INSERT INTO transcript_words (transcript_id, word, start_ms, end_ms) VALUES (${t.id}, 'hello', 1000, 1500)`
+      }
+      const both = await Promise.allSettled([queueRender(u, c, '1080p', fresh), new Promise(r => setTimeout(r, i % 12)).then(() => go(u, c))])
+      for (const x of both) if (x.status === 'rejected') assert.ok(x.reason?.status, `${name}: ${x.reason?.message}`)
+      const s = await spent(u)
+      assert.equal((await credits.balance(u)).balance + s.credits, START, name)
+    }
+  }
+})
+
 test('captions: every press gets the same reading; another language is another reading', db, async () => {
   const { u, c } = await setup()
   const { queueRetranscribe } = await import('./transcribe')

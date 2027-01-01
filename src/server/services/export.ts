@@ -2,7 +2,7 @@ import type postgres from 'postgres'
 import sql from '@/lib/db'
 import type { RenderQuality } from '@chai-cut/shared'
 import { creditsMode, exportCredits, minutesNote } from '@/lib/credits'
-import { charge, ensureCreditsSchema, linkJob, RENDER_CANCELLED, type Hold } from './credits'
+import { lockFor, charge, ensureCreditsSchema, linkJob, RENDER_CANCELLED, type Hold } from './credits'
 
 // retranscribe: regenerate this clip's captions first (Gemini), then render —
 // the worker queues the render once the new transcript is saved.
@@ -42,9 +42,11 @@ export async function queueRender(userId: string, clipId: string, quality: Rende
   const plan = await getUserPlanConfig(userId)
 
   const made = await sql.begin(async tx => {
-    const [now] = await tx`SELECT status FROM clips WHERE id = ${clipId} FOR UPDATE`
+    const [now] = await tx`SELECT status FROM clips WHERE id = ${clipId} FOR NO KEY UPDATE`
     if (!now) throw Object.assign(new Error('Clip not found'), { status: 404 })
     if (now.status === 'rendering') throw Object.assign(new Error('Already rendering'), { status: 409 })
+    // (every lock before the credits', in the order the other tools take them, or two at once could wait for each other)
+    if (retranscribe) await lockFor(tx, `captions:${clipId}`)
     // (a Make my clips clip's first export is in its price: user, 2026-11-21)
     const hold = price && !(await freeExports([clipId], tx)).has(clipId)
       ? await charge(userId, { ...price, refType: 'render', refId: clipId }, tx) : null

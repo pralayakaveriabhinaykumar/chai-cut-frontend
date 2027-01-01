@@ -45,8 +45,9 @@ test('no key runs as before; a made-up key is refused', db, async () => {
   await assert.rejects(once(req('a b'), users[0], 'x', async () => 1), (e: { status?: number }) => e.status === 400)
 })
 
-test('a tap whose server stopped half-way is taken over after 5 minutes', db, async () => {
-  const at = async (min: number, key: string) => sql`INSERT INTO app_taps (user_id, key, what, at) VALUES (${users[0]}, ${key}, 'export:1', now() - make_interval(mins => ${min}))`
-  await at(6, 'tap-dddddddd')
-  assert.equal(await once(req('tap-dddddddd'), users[0], 'export:1', async () => 'again'), 'again')
+test('a tap whose server stopped half-way never runs again: its charge may have gone through', db, async () => {
+  await sql`INSERT INTO app_taps (user_id, key, what, at) VALUES (${users[0]}, 'tap-dddddddd', 'export:1', now() - interval '1 hour')`
+  let runs = 0
+  await assert.rejects(once(req('tap-dddddddd'), users[0], 'export:1', async () => ++runs, 500), (e: { code?: string }) => e.code === 'still_working')
+  assert.equal(runs, 0)
 })

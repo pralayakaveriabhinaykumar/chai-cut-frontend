@@ -170,7 +170,7 @@ export const AUTH = {
 
   notes: {
     // (plans v2, 2026-11-21: devices at once per plan, plans.ts `devices`)
-    signedOutElsewhere: `You were signed out because your account signed in on another device. The Trial can be signed in on ${PLANS.trial.devices} device at a time, Starter on ${PLANS.starter.devices} and Pro on ${PLANS.creator.devices}.`,
+    signedOutElsewhere: `You were signed out because your account signed in on another device, or its password was changed. The Trial can be signed in on ${PLANS.trial.devices} device at a time, Starter on ${PLANS.starter.devices} and Pro on ${PLANS.creator.devices}.`,
     noAccount: (email: string) => `There’s no account for ${email} yet — confirm your password and we’ll create it.`,
     newCodeSent: (email: string) => `A new code is on its way to ${email}.`,
     verifiedSignIn: 'Your email is confirmed and your account is ready. Sign in to continue.',

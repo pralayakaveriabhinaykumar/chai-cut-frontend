@@ -248,9 +248,9 @@ export async function sweep(userId?: string): Promise<void> {
       await (made ? settle(h.id) : release(h.id))
       continue
     }
-    if (h.ref_type === 'render' && h.job_type === 'transcribe' && h.status === 'done') {
-      // An export with fresh captions: the words are read, the export itself comes now. Its credits follow that job
-      // from here (an export that failed after its captions worked used to keep them)
+    if (h.ref_type === 'render' && h.job_type === 'transcribe' && (h.status === 'done' || h.status === 'failed')) {
+      // An export with fresh captions: the reading is over, the export itself comes now (also when the reading failed:
+      // the worker exports with the old words). Its credits follow that job from here
       const [next] = await sql<{ id: string | null; status: string | null; error: string | null; clip: string }[]>`
         SELECT r.id, r.status, r.error, c.status AS clip FROM clips c
           LEFT JOIN LATERAL (SELECT id, status, error FROM jobs WHERE type = 'render' AND payload->>'clip_id' = c.id::text AND created_at >= ${h.job_at}

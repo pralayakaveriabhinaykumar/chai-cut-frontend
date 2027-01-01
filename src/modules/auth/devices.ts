@@ -96,7 +96,13 @@ export async function startSession(userId: string, userAgent?: string | null): P
 
 /** Is this device still signed in? (Yes when the database can't say: a hiccup never signs anyone out) */
 export async function isCurrentSession(userId: string, sid: string | undefined): Promise<boolean> {
-  if (!sid) return true
+  if (!sid) {
+    // (signed in before ids were kept: out too once the password has changed)
+    try {
+      await ensureDevicesSchema()
+      return !(await sql`SELECT 1 FROM user_sessions WHERE user_id = ${userId} AND end_reason = 'password' LIMIT 1`).length
+    } catch { return true }
+  }
   const at = checked.get(sid)
   if (at && Date.now() - at <= CHECK_TTL_MS) return true
   try {
@@ -158,4 +164,6 @@ export async function endSessions(userId: string, reason: string, keep: string |
     UPDATE user_sessions SET ended_at = now(), end_reason = ${reason}
     WHERE user_id = ${userId} AND ended_at IS NULL AND id IS DISTINCT FROM ${keep ?? null} RETURNING id`
   for (const { id } of ended) checked.delete(id)
+  // (kept even when no device was on the list: isCurrentSession reads it for sign-ins from before ids)
+  if (!ended.length) await db`INSERT INTO user_sessions (id, user_id, ended_at, end_reason) VALUES (${crypto.randomUUID()}, ${userId}, now(), ${reason})`
 }

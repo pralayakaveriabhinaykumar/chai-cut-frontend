@@ -119,7 +119,11 @@ export async function beforeSubjectsPrice(userId: string): Promise<void> {
   await sweep(userId)
 }
 /** Its turn to be priced and charged: two presses at once must not both see "not paid for yet" */
-export const lockSubjects = (tx: postgres.TransactionSql, clipId: string) => lockFor(tx, `subjects:${clipId}`)
+export async function lockSubjects(tx: postgres.TransactionSql, clipId: string): Promise<void> {
+  await lockFor(tx, `subjects:${clipId}`)
+  // (the clip before the credits, as an export takes them: else the two could wait for each other)
+  await tx`SELECT 1 FROM clips WHERE id = ${clipId} FOR NO KEY UPDATE`
+}
 
 /** The price of following this part of the clip. Credits on: past nothing yet, not paid for and not agreed to (`pay`), it asks first (402 subjects_cost). Read in the charge's transaction, after lockSubjects */
 export async function subjectsPrice(userId: string, clip: { id: string; ai_edit_job_id: string | null }, startMs: number, endMs: number, pay: unknown, db: postgres.Sql | postgres.TransactionSql = sql): Promise<number> {
