@@ -3055,7 +3055,8 @@ function tyPlace(it, layer) {
       const was = [blk.style.maxWidth, blk.style.width, blk.style.flexWrap, blk.style.whiteSpace], size = () => Math.min((0.92 * bxW) / Math.max(bw, 1), 2 * gap / bh, 1), two = size()
       Object.assign(blk.style, { maxWidth: 'none', width: 'max-content', flexWrap: 'nowrap', whiteSpace: 'nowrap' }); bw = blk.offsetWidth; bh = blk.offsetHeight
       if (size() < two) { [blk.style.maxWidth, blk.style.width, blk.style.flexWrap, blk.style.whiteSpace] = was; bw = blk.offsetWidth; bh = blk.offsetHeight }
-      k = Math.max(0.5, size())
+      // (never off the sides, however small that makes it: "ELLADANIKI INFLUENCER MARKETING" in capitals lost its first and last letters, QA, 1 Jan 2027)
+      k = Math.min(Math.max(0.5, size()), (0.92 * bxW) / Math.max(bw, 1))
     }
     cy = Math.min(safeB - bh * k / 2, ph.pin * H)
   } else if ((style === 'chip' || style === 'mini') && ph.y_max != null) {   // (a card on the chest: between the chin and the card)
