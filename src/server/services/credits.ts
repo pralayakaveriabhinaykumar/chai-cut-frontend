@@ -44,8 +44,14 @@ const cleanNote = (n: string | null | undefined) => (n ? n.replace(/\s+/g, ' ').
 type GrantRow = { id: string; remaining: number; expires_at: Date | null; kind: GrantKind; created_at: Date }
 const toSpendable = (r: GrantRow): SpendableGrant => ({ id: r.id, remaining: r.remaining, expiresAt: r.expires_at, kind: r.kind, createdAt: r.created_at })
 
-/** One spend at a time per user: a second spend waits for the first, so the balance is never counted twice */
-const lockUser = (tx: postgres.TransactionSql, userId: string) => tx`SELECT pg_advisory_xact_lock(hashtext(${`credits:${userId}`}))`
+/**
+ * Waits its turn for `what` until the transaction ends: two presses at once go one after the other, so the second
+ * sees what the first did. Everything after it in the transaction must use `tx`: a second connection taken while
+ * others wait here can empty the pool, and then nobody moves.
+ * One spend at a time per user (lockUser): a second spend waits for the first, so the balance is never counted twice
+ */
+export const lockFor = (tx: postgres.TransactionSql, what: string) => tx`SELECT pg_advisory_xact_lock(hashtext(${what}))`
+const lockUser = (tx: postgres.TransactionSql, userId: string) => lockFor(tx, `credits:${userId}`)
 
 /**
  * Gives credits. `sourceRef` is what makes it happen once: a payment id, a "plan:SUBSCRIPTION:CYCLE"
@@ -88,10 +94,10 @@ export async function carryTrialCredits(userId: string, until: Date, db: Db = sq
 }
 
 /** The one-time free credits, given the first time an account is seen with credits switched on (none since the Trial pack) */
-export async function ensureFreeGrant(userId: string): Promise<void> {
+export async function ensureFreeGrant(userId: string, db: Db = sql): Promise<void> {
   const amount = freeSignupCredits()
   if (creditsMode() === 'off' || amount <= 0) return
-  await grant(userId, { kind: 'free', amount, expiresAt: null, sourceRef: `free:${userId}` })
+  await grant(userId, { kind: 'free', amount, expiresAt: null, sourceRef: `free:${userId}` }, db)
 }
 
 /**
@@ -172,7 +178,7 @@ export async function reserve(userId: string, a: ReserveArgs, db: Db = sql): Pro
 /** What the features call: the free credits first (given once), then the hold */
 export async function charge(userId: string, a: ReserveArgs, db: Db = sql): Promise<Hold | null> {
   if (creditsMode() === 'off') return null
-  await ensureFreeGrant(userId)
+  await ensureFreeGrant(userId, db)
   return reserve(userId, a, db)
 }
 
@@ -207,8 +213,8 @@ export async function release(holdId: string, db: Db = sql): Promise<void> {
 export async function sweep(userId?: string): Promise<void> {
   if (creditsMode() === 'off') return
   await ensureCreditsSchema()
-  const open = await sql<{ id: string; user_id: string; amount: number; ref_type: string; status: string | null; job_type: string | null; error: string | null; stale: boolean; run: string | null; run_status: string | null; made: number; very_stale: boolean; export_included: boolean | null }[]>`
-    SELECT h.id, h.user_id, h.amount, h.ref_type, j.status, j.type AS job_type, j.error, (h.created_at < now() - make_interval(hours => ${HOLD_TTL_HOURS})) AS stale,
+  const open = await sql<{ id: string; user_id: string; amount: number; ref_type: string; ref_id: string | null; status: string | null; job_type: string | null; job_at: Date | null; error: string | null; stale: boolean; run: string | null; run_status: string | null; made: number; very_stale: boolean; export_included: boolean | null }[]>`
+    SELECT h.id, h.user_id, h.amount, h.ref_type, h.ref_id, j.status, j.type AS job_type, j.created_at AS job_at, j.error, (h.created_at < now() - make_interval(hours => ${HOLD_TTL_HOURS})) AS stale,
       (h.created_at < now() - interval '7 days') AS very_stale, a.id AS run, a.status AS run_status, a.export_included,
       (SELECT count(*)::int FROM clips c WHERE c.ai_edit_job_id = a.id) AS made
     FROM credit_holds h LEFT JOIN jobs j ON j.id = h.job_id
@@ -241,6 +247,20 @@ export async function sweep(userId?: string): Promise<void> {
         WHERE x.id = ${h.id} AND c.clean_sound->'kept' @> jsonb_build_array(jsonb_build_object('id', j.payload->>'run_id'))`
       await (made ? settle(h.id) : release(h.id))
       continue
+    }
+    if (h.ref_type === 'render' && h.job_type === 'transcribe' && h.status === 'done') {
+      // An export with fresh captions: the words are read, the export itself comes now. Its credits follow that job
+      // from here (an export that failed after its captions worked used to keep them)
+      const [next] = await sql<{ id: string | null; status: string | null; error: string | null; clip: string }[]>`
+        SELECT r.id, r.status, r.error, c.status AS clip FROM clips c
+          LEFT JOIN LATERAL (SELECT id, status, error FROM jobs WHERE type = 'render' AND payload->>'clip_id' = c.id::text AND created_at >= ${h.job_at}
+            ORDER BY created_at LIMIT 1) r ON true
+        WHERE c.id::text = ${h.ref_id}`
+      if (next?.id) {
+        await linkJob(h.id, next.id)
+        h.status = next.status; h.job_type = 'render'; h.error = next.error
+      } else if (next?.clip === 'rendering') { if (!h.stale) continue; h.status = 'failed' }
+      else if (next?.clip === 'failed') h.status = 'failed'
     }
     // (an export its person stopped is paid for: only one that failed by itself gives its credits back)
     if (h.status === 'done' || (h.status === 'failed' && h.job_type === 'render' && h.error === RENDER_CANCELLED)) await settle(h.id)

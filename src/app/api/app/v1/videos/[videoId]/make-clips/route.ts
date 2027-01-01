@@ -2,6 +2,7 @@ import type { NextRequest } from 'next/server'
 import { CONTRACT, MakeBody } from '@/modules/appApi/contract'
 import { body, fail, ok } from '@/modules/appApi/respond'
 import { requireAppUser } from '@/modules/appApi/guard'
+import { once } from '@/modules/appApi/once'
 import { makeClipsState, startMakeClips, stopMakeClips } from '@/modules/appApi/clips'
 
 export const runtime = 'nodejs'
@@ -25,7 +26,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ vid
     const user = await requireAppUser(req)
     const { videoId } = await params
     const b = await body(req, MakeBody)
-    return ok(CONTRACT['videos/[videoId]/make-clips'].POST, await startMakeClips(user.id, videoId, b))
+    return ok(CONTRACT['videos/[videoId]/make-clips'].POST, await once(req, user.id, `make:${videoId}`, () => startMakeClips(user.id, videoId, b)))
   } catch (e) { return fail(e) }
 }
 

@@ -3,8 +3,10 @@ import {
   CompleteMultipartUploadCommand, ListPartsCommand, AbortMultipartUploadCommand,
 } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
+import type postgres from 'postgres'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import sql from '@/lib/db'
+import { lockFor } from './credits'
 import { finishEarlyRow, soundFirstPending, soundKeyFor, uploadJobNeeded } from './soundFirst'
 import { uploadEvent } from './jobEvents'
 import { ACCEPTED_VIDEO_EXTENSIONS, UPLOAD_VIDEO_EXTENSIONS, UPLOAD_FORMATS_TEXT, needsConversion, VOICE_EXTENSIONS, isVoiceFile, notAVideoMessage } from '@chai-cut/shared'
@@ -264,7 +266,9 @@ export async function completeUpload(userId: string, storagePath: string, durati
   if (!storagePath.startsWith(`raw/${userId}/`) || storagePath.includes('..')) throw err('Not your upload', 403)
   // Already turned into a video (e.g. the reply was lost and the browser asked again): answer
   // with that video instead of making a second one that shares its file
-  const [existing] = await sql`SELECT id FROM videos WHERE storage_path = ${storagePath} AND user_id = ${userId} LIMIT 1`
+  const madeBefore = async (db: postgres.Sql | postgres.TransactionSql = sql) =>
+    (await db<{ id: string }[]>`SELECT id FROM videos WHERE storage_path = ${storagePath} AND user_id = ${userId} LIMIT 1`)[0]
+  const existing = await madeBefore()
   // Sound first (spec 015, soundFirst.ts): a row made when the sound arrived is finished below like a new one
   const early = existing && await soundFirstPending(existing.id as string) ? existing.id as string : null
   if (existing && !early) {
@@ -294,6 +298,9 @@ export async function completeUpload(userId: string, storagePath: string, durati
       await checkBeforeUpload(userId, durationMs ?? null, size)
     }
   } catch (e) {
+    // (finished twice at once: the other one made the video, and may have used the last credits. Its file stays)
+    const other = early ? undefined : await madeBefore()
+    if (other) return { video_id: other.id }
     await r2.send(new DeleteObjectCommand({ Bucket: R2_BUCKET, Key: storagePath })).catch(() => {})
     throw e
   }
@@ -302,12 +309,19 @@ export async function completeUpload(userId: string, storagePath: string, durati
   // A format the worker turns into an MP4 first (AVI, WMV, MTS…): not opened until that's done — the worker's
   // upload job marks it ready (the dashboard shows "Preparing your video" meanwhile)
   const converted = !asset && needsConversion(storagePath)
-  const [video] = early ? await finishEarlyRow(early, { status: converted ? 'uploaded' : 'ready', durationMs: durationMs ?? null, title: title?.trim().slice(0, 120) || null, size }) : await sql`
+  const [video] = early ? await finishEarlyRow(early, { status: converted ? 'uploaded' : 'ready', durationMs: durationMs ?? null, title: title?.trim().slice(0, 120) || null, size }) : await sql.begin(async tx => {
+    // (one at a time per file: of two finishes at once the second finds the first's video)
+    await lockFor(tx, `upload:${storagePath}`)
+    if (await madeBefore(tx)) return []
+    return tx`
     INSERT INTO videos (user_id, source_type, storage_path, status, duration_ms, title, role, file_size)
     VALUES (${userId}, 'upload', ${storagePath}, ${converted ? 'uploaded' : 'ready'}, ${durationMs ?? null}, ${title?.trim().slice(0, 120) || null},
       ${asset ? 'asset' : 'project'}, ${size})
     RETURNING id
   `
+  })
+  const other = video || early ? undefined : await madeBefore()
+  if (other) return { video_id: other.id }
   if (!video) throw err('Failed to create video record', 500)
   if (!asset) {
     // Counted now, whatever is done with the video after. Credits spent between the check above and

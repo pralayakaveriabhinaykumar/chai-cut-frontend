@@ -170,9 +170,9 @@ export async function updateClip(userId: string, clipId: string, b: { title?: st
 }
 
 /** Export in 1080p, charged as on the website (a Make my clips clip's first export is in its price) */
-export async function exportClip(userId: string, clipId: string) {
+export async function exportClip(userId: string, clipId: string, oneTap: (fn: () => Promise<unknown>) => Promise<unknown> = fn => fn()) {
   await clip(userId, clipId)
-  await queueRender(userId, clipId, '1080p')
+  await oneTap(() => queueRender(userId, clipId, '1080p'))
   return clipDetail(userId, clipId)
 }
 

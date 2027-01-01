@@ -2,7 +2,7 @@ import type postgres from 'postgres'
 import sql from '@/lib/db'
 import { creditsMode, subjectsCredits, subjectsNewMs } from '@/lib/credits'
 import { hasColumn } from './clips'
-import { charge, ensureCreditsSchema, linkJob, sweep } from './credits'
+import { charge, ensureCreditsSchema, linkJob, lockFor, sweep } from './credits'
 import { summaryOf } from './subeditPlan'
 import type { ReadingSummary } from '@/lib/subeditPlan'
 import type { Cast } from '@/server/subedit/types'
@@ -112,13 +112,20 @@ export function ensureCharges(): Promise<void> {
   return chargesReady
 }
 
-/** The price of following this part of the clip. Credits on: past nothing yet, not paid for and not agreed to (`pay`), it asks first (402 subjects_cost) */
-async function subjectsPrice(userId: string, clip: { id: string; ai_edit_job_id: string | null }, startMs: number, endMs: number, pay: unknown): Promise<number> {
-  const mode = creditsMode()
-  if (mode === 'off' || clip.ai_edit_job_id) return 0
+/** Before pricing a clip's people: the tables, and what failed since given back. Outside the charge's transaction */
+export async function beforeSubjectsPrice(userId: string): Promise<void> {
+  if (creditsMode() === 'off') return
   await ensureCharges()
   await sweep(userId)
-  const paid = await sql<{ start_ms: number; end_ms: number }[]>`
+}
+/** Its turn to be priced and charged: two presses at once must not both see "not paid for yet" */
+export const lockSubjects = (tx: postgres.TransactionSql, clipId: string) => lockFor(tx, `subjects:${clipId}`)
+
+/** The price of following this part of the clip. Credits on: past nothing yet, not paid for and not agreed to (`pay`), it asks first (402 subjects_cost). Read in the charge's transaction, after lockSubjects */
+export async function subjectsPrice(userId: string, clip: { id: string; ai_edit_job_id: string | null }, startMs: number, endMs: number, pay: unknown, db: postgres.Sql | postgres.TransactionSql = sql): Promise<number> {
+  const mode = creditsMode()
+  if (mode === 'off' || clip.ai_edit_job_id) return 0
+  const paid = await db<{ start_ms: number; end_ms: number }[]>`
     SELECT s.start_ms, s.end_ms FROM subject_charges s JOIN credit_holds h ON h.id = s.hold_id
     WHERE s.clip_id = ${clip.id} AND h.status <> 'released'`
   const price = subjectsCredits(subjectsNewMs(startMs, endMs, paid))
@@ -254,11 +261,9 @@ export async function trackSubjects(userId: string, clipId: string, body: { star
   // Never longer than the longest clip the editor allows, with some room
   end = Math.min(end, start + 6 * 60_000)
   try {
-    const [{ n }] = await sql<{ n: number }[]>`
-      SELECT count(*)::int AS n FROM clip_subjects WHERE clip_id = ${clipId} AND status NOT IN ('queued', 'running')
-        AND (${body.all === true} OR status IN ('new', 'failed'))`
-    const price = n ? await subjectsPrice(userId, clip, Math.round(start), Math.round(end), body.pay) : 0
+    await beforeSubjectsPrice(userId)
     await sql.begin(async tx => {
+      await lockSubjects(tx, clipId)
       const queued = await tx<{ id: string }[]>`
         UPDATE clip_subjects SET status = 'queued', progress = 0, error = NULL
         WHERE clip_id = ${clipId} AND status NOT IN ('queued', 'running')
@@ -266,6 +271,7 @@ export async function trackSubjects(userId: string, clipId: string, body: { star
         RETURNING id
       `
       if (!queued.length) return
+      const price = await subjectsPrice(userId, clip, Math.round(start), Math.round(end), body.pay, tx)
       // A job still waiting will take these too; one already running takes only its own
       // (not a Sub-edit or an angles scan of the clip: those never track the marked ones)
       const [waiting] = await tx`
@@ -351,10 +357,9 @@ export async function scanAngles(userId: string, clipId: string, body: { start_m
   start = Math.max(0, start)
   end = Math.min(end, start + 6 * 60_000)
   try {
-    const [going] = await sql`
-      SELECT 1 FROM clip_angles WHERE clip_id = ${clipId} AND status IN ('queued', 'running') AND updated_at >= now() - ${ANGLES_STUCK}::interval`
-    const price = going ? 0 : await subjectsPrice(userId, clip, Math.round(start), Math.round(end), body.pay)
+    await beforeSubjectsPrice(userId)
     await sql.begin(async tx => {
+      await lockSubjects(tx, clipId)
       // One scan at a time: a row already waiting or being worked on is left alone
       const [queued] = await tx<{ clip_id: string }[]>`
         INSERT INTO clip_angles (clip_id, status, progress) VALUES (${clipId}, 'queued', 0)
@@ -362,7 +367,9 @@ export async function scanAngles(userId: string, clipId: string, body: { start_m
           WHERE clip_angles.status NOT IN ('queued', 'running') OR clip_angles.updated_at < now() - ${ANGLES_STUCK}::interval
         RETURNING clip_id
       `
-      if (queued) await queueSubjectsJob(tx, userId, clipId, { start_ms: Math.round(start), end_ms: Math.round(end), angles: true }, price)
+      if (!queued) return
+      const price = await subjectsPrice(userId, clip, Math.round(start), Math.round(end), body.pay, tx)
+      await queueSubjectsJob(tx, userId, clipId, { start_ms: Math.round(start), end_ms: Math.round(end), angles: true }, price)
     })
   } catch (e) {
     if ((e as { code?: string })?.code === '42P01') return { ...NO_ANGLES, status: 'unavailable' }
@@ -451,12 +458,20 @@ export async function startSubEdit(userId: string, clipId: string, body: { pay?:
   const clip = await ownClip(userId, clipId)
   const now = await subEditStatus(userId, clipId)
   if (now.status === 'queued' || now.status === 'processing') return now
-  const price = await subjectsPrice(userId, clip, Number(clip.start_ms), Number(clip.end_ms), body.pay)
-  if (typeof body.style === 'string' && STYLES.has(body.style) && await hasColumn('clips', 'subedit')) {
-    await sql`UPDATE clips SET subedit = jsonb_set(COALESCE(subedit, '{}'::jsonb), '{options}', COALESCE(subedit->'options', '{}'::jsonb) || jsonb_build_object('style', ${body.style}::text)) WHERE id = ${clipId}`
-  }
+  const style = typeof body.style === 'string' && STYLES.has(body.style) && await hasColumn('clips', 'subedit') ? body.style : null
+  await beforeSubjectsPrice(userId)
   try {
-    await sql.begin(tx => queueSubjectsJob(tx, userId, clipId, { start_ms: Number(clip.start_ms), end_ms: Number(clip.end_ms), auto: true, ...(body.read_only === true ? { read_only: true } : {}) }, price))
+    await sql.begin(async tx => {
+      await lockSubjects(tx, clipId)
+      // (the status above was read before waiting: another press may have started it since)
+      const [going] = await tx`
+        SELECT status FROM jobs WHERE type = 'track_subjects' AND payload->>'clip_id' = ${clipId} AND payload->>'auto' = 'true'
+        ORDER BY created_at DESC LIMIT 1`
+      if (going?.status === 'queued' || going?.status === 'processing') return
+      const price = await subjectsPrice(userId, clip, Number(clip.start_ms), Number(clip.end_ms), body.pay, tx)
+      if (style) await tx`UPDATE clips SET subedit = jsonb_set(COALESCE(subedit, '{}'::jsonb), '{options}', COALESCE(subedit->'options', '{}'::jsonb) || jsonb_build_object('style', ${style}::text)) WHERE id = ${clipId}`
+      await queueSubjectsJob(tx, userId, clipId, { start_ms: Number(clip.start_ms), end_ms: Number(clip.end_ms), auto: true, ...(body.read_only === true ? { read_only: true } : {}) }, price)
+    })
   } catch (e) {
     // An older database that doesn't allow this kind of job yet
     if ((e as { code?: string })?.code === '23514') {

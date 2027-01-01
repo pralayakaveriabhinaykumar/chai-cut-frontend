@@ -733,67 +733,70 @@ export async function createAutoClips(userId: string, videoId: string, clipCount
   const splitsAnyway = typeof options.splitsAnyway === 'boolean' ? options.splitsAnyway : (await splitsAnywayOf(videoId)) === true
 
   const aiUsage = await import('./aiUsage')
-  const allowance = await aiUsage.clipAllowance(userId, videoId)
-  let count = requested
-  let limitedBy: LimitedBy | 'saved' = null
-  if (mode === 'on') {
-    // No plan (a Trial that has ended keeps its videos): no AI clips until a plan
-    const { getUserPlan, NO_PLAN_AI_MESSAGE } = await import('./quota')
-    const planKey = await getUserPlan(userId)
-    if (planKey === 'free') throw Object.assign(new Error(NO_PLAN_AI_MESSAGE), { status: 403, expose: true })
-    const r = clipsAllowed({ requested, perRun: allowance.perRun, dayLeft: allowance.dayLeft, videoLeft: allowance.videoLeft })
-    if (r.count === 0) {
-      throw Object.assign(new Error(r.limitedBy === 'day'
-        ? `You've made ${allowance.clipsToday} AI clips today, the most for one day. ${SAFETY_NOTE}`
-        : `This video already has ${allowance.videoClips} AI clips, the most for its length (1 per minute of video).`), { status: 429, expose: true })
-    }
-    count = r.count; limitedBy = r.limitedBy
-  }
-  // "More clips" from saved moments while any are left; otherwise (or when asked) a fresh search
-  const fromSaved = options.search !== 'new' && allowance.savedLeft > 0
-  if (fromSaved && count > allowance.savedLeft) { count = allowance.savedLeft; limitedBy = 'saved' }
-  const price = !fromSaved && mode === 'on' ? allowance.nextSearchCredits : 0
-  const clipCost = mode === 'on' ? clipCredits(count) : 0
-
-  const { checkClipQuota, getUserPlanConfig } = await import('./quota')
+  const { checkClipQuota, getUserPlan, NO_PLAN_AI_MESSAGE } = await import('./quota')
+  const { PLANS } = await import('@/lib/plans')
+  const { charge, ensureCreditsSchema, linkJob, lockFor } = await import('./credits')
+  await Promise.all([aiUsage.ensureAiUsageSchema(), ensureCreditsSchema()])
+  const planKey = await getUserPlan(userId)
+  const plan = PLANS[planKey]
   await checkClipQuota(userId)
-  const plan = await getUserPlanConfig(userId)
-  if (plan.maxClips) {
-    const [row] = await sql<{ count: string }[]>`
-      SELECT COUNT(*) AS count FROM clips c JOIN videos v ON v.id = c.video_id WHERE v.user_id = ${userId}
-    `
-    const left = plan.maxClips - parseInt(row?.count ?? '0', 10)
-    if (count > left) {
-      throw Object.assign(
-        new Error(`Your ${plan.name} plan allows ${plan.maxClips} clips and you have room for ${Math.max(0, left)} more. Choose fewer clips or upgrade.`),
-        { status: 403 },
-      )
-    }
-  }
-  // (the clips' price is on the button; a search past the free one is asked about, after the plan's own clip limit)
-  if (price > 0 && !options.pay) throw searchCostsError(price)
-
-  const [running] = await sql`
-    SELECT id FROM ai_edit_jobs WHERE video_id = ${videoId} AND status IN ('queued', 'running') LIMIT 1
-  `
-  if (running) throw Object.assign(new Error('AI is already making clips for this video. Wait for it to finish.'), { status: 409 })
   await (await import('./spendLimits')).checkBeforePaidJob(userId, 'make_clips')   // (spec 015: SPEND_LIMITS / SPEND_GUARD; off = nothing)
-
-  const { charge, linkJob, release } = await import('./credits')
   // the creator's own files for AI B-roll: only theirs, 1 credit each (paid when the run finishes, back when it fails)
   const files = addBroll && options.brollAi === true ? await ownBrollFiles(userId, options.brollFiles) : []
-  const filesCost = mode === 'on' ? files.length * BROLL_FILE_CREDITS : 0
-  const hold = price > 0 ? await charge(userId, { amount: price, refType: 'search', refId: videoId }) : null
-  let clipHold: Awaited<ReturnType<typeof charge>> | null = null
-  let filesHold: Awaited<ReturnType<typeof charge>> | null = null
-  try {
-    clipHold = clipCost > 0 ? await charge(userId, { amount: clipCost, refType: 'ai_clips', refId: videoId, note: `${count} clip${count === 1 ? '' : 's'}` }) : null
-    filesHold = filesCost > 0 ? await charge(userId, { amount: filesCost, refType: 'broll_files', refId: videoId, note: `${files.length} file${files.length === 1 ? '' : 's'} for B-roll` }) : null
-    const [aiJob] = await sql`
+  const brandKit = await brandKitChoice(userId, options.brandKit)
+
+  // What is left, its price, the credits and the run, in one turn per person: of two presses at once the second
+  // sees the first's run, and what fails leaves no charge (lockFor: only `tx` from here on)
+  return sql.begin(async tx => {
+    await lockFor(tx, `make_clips:${userId}`)
+    const [running] = await tx`
+      SELECT id FROM ai_edit_jobs WHERE video_id = ${videoId} AND status IN ('queued', 'running') LIMIT 1
+    `
+    if (running) throw Object.assign(new Error('AI is already making clips for this video. Wait for it to finish.'), { status: 409 })
+    const allowance = await aiUsage.clipAllowance(userId, videoId, { tx, plan: planKey })
+    let count = requested
+    let limitedBy: LimitedBy | 'saved' = null
+    if (mode === 'on') {
+      // No plan (a Trial that has ended keeps its videos): no AI clips until a plan
+      if (planKey === 'free') throw Object.assign(new Error(NO_PLAN_AI_MESSAGE), { status: 403, expose: true })
+      const r = clipsAllowed({ requested, perRun: allowance.perRun, dayLeft: allowance.dayLeft, videoLeft: allowance.videoLeft })
+      if (r.count === 0) {
+        throw Object.assign(new Error(r.limitedBy === 'day'
+          ? `You've made ${allowance.clipsToday} AI clips today, the most for one day. ${SAFETY_NOTE}`
+          : `This video already has ${allowance.videoClips} AI clips, the most for its length (1 per minute of video).`), { status: 429, expose: true })
+      }
+      count = r.count; limitedBy = r.limitedBy
+    }
+    // "More clips" from saved moments while any are left; otherwise (or when asked) a fresh search
+    const fromSaved = options.search !== 'new' && allowance.savedLeft > 0
+    if (fromSaved && count > allowance.savedLeft) { count = allowance.savedLeft; limitedBy = 'saved' }
+    const price = !fromSaved && mode === 'on' ? allowance.nextSearchCredits : 0
+    const clipCost = mode === 'on' ? clipCredits(count) : 0
+
+    if (plan.maxClips) {
+      const [row] = await tx<{ count: string }[]>`
+        SELECT COUNT(*) AS count FROM clips c JOIN videos v ON v.id = c.video_id WHERE v.user_id = ${userId}
+      `
+      const left = plan.maxClips - parseInt(row?.count ?? '0', 10)
+      if (count > left) {
+        throw Object.assign(
+          new Error(`Your ${plan.name} plan allows ${plan.maxClips} clips and you have room for ${Math.max(0, left)} more. Choose fewer clips or upgrade.`),
+          { status: 403 },
+        )
+      }
+    }
+    // (the clips' price is on the button; a search past the free one is asked about, after the plan's own clip limit)
+    if (price > 0 && !options.pay) throw searchCostsError(price)
+
+    const filesCost = mode === 'on' ? files.length * BROLL_FILE_CREDITS : 0
+    const hold = price > 0 ? await charge(userId, { amount: price, refType: 'search', refId: videoId }, tx) : null
+    const clipHold = clipCost > 0 ? await charge(userId, { amount: clipCost, refType: 'ai_clips', refId: videoId, note: `${count} clip${count === 1 ? '' : 's'}` }, tx) : null
+    const filesHold = filesCost > 0 ? await charge(userId, { amount: filesCost, refType: 'broll_files', refId: videoId, note: `${files.length} file${files.length === 1 ? '' : 's'} for B-roll` }, tx) : null
+    const [aiJob] = await tx`
       INSERT INTO ai_edit_jobs (video_id, clip_count, status) VALUES (${videoId}, ${count}, 'queued') RETURNING id
     `
     // (paid at CLIP_CREDITS, which has each clip's first export in it: the clip board doesn't charge for that export)
-    if (clipHold) await sql`UPDATE ai_edit_jobs SET export_included = true WHERE id = ${aiJob.id}`
+    if (clipHold) await tx`UPDATE ai_edit_jobs SET export_included = true WHERE id = ${aiJob.id}`
     const payload = {
       ai_edit_job_id: aiJob.id, video_id: videoId, clip_count: count, add_broll: addBroll,
       broll_ai: addBroll && options.brollAi === true,
@@ -804,28 +807,23 @@ export async function createAutoClips(userId: string, videoId: string, clipCount
       ...(splitsAnyway ? { splits_anyway: true } : {}),
       caption_language: options.captionLanguage === 'roman' ? 'roman' : 'native',
       title_language: options.titleLanguage === 'english' || options.titleLanguage === 'native' ? options.titleLanguage : 'roman',
-      brand_kit: await brandKitChoice(userId, options.brandKit),
+      brand_kit: brandKit,
       ...makeLookOf(options),
       // 'saved': pick from video_moments (the worker makes no new search); 'new': search and save
       search: fromSaved ? 'saved' : 'new',
       user_id: userId,
     }
-    const [job] = await sql`INSERT INTO jobs (type, payload, status) VALUES ('ai_edit', ${sql.json(payload)}, 'queued') RETURNING id`
+    const [job] = await tx`INSERT INTO jobs (type, payload, status) VALUES ('ai_edit', ${tx.json(payload)}, 'queued') RETURNING id`
     // The credits follow the job: a run that fails gives them back, and one that makes fewer clips the difference (credits.sweep)
-    if (hold) await linkJob(hold.id, job.id)
-    if (clipHold) await linkJob(clipHold.id, job.id)
-    if (filesHold) await linkJob(filesHold.id, job.id)
-    if (!fromSaved) await aiUsage.recordSearch(userId, videoId, 'make_clips', aiJob.id, hold ? price : 0)
+    if (hold) await linkJob(hold.id, job.id, tx)
+    if (clipHold) await linkJob(clipHold.id, job.id, tx)
+    if (filesHold) await linkJob(filesHold.id, job.id, tx)
+    if (!fromSaved) await aiUsage.recordSearch(userId, videoId, 'make_clips', aiJob.id, hold ? price : 0, tx)
     return {
       ai_edit_job_id: aiJob.id as string, clip_count: count, limited_by: limitedBy, search: fromSaved ? 'saved' as const : 'new' as const,
       credits: (hold ? price : 0) + (clipHold ? clipCost : 0) + (filesHold ? filesCost : 0),
     }
-  } catch (err) {
-    if (hold) await release(hold.id).catch(() => {})
-    if (clipHold) await release(clipHold.id).catch(() => {})
-    if (filesHold) await release(filesHold.id).catch(() => {})
-    throw err
-  }
+  })
 }
 
 /**

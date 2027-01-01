@@ -1,7 +1,8 @@
+import type postgres from 'postgres'
 import sql from '@/lib/db'
 import type { RenderQuality } from '@chai-cut/shared'
 import { creditsMode, exportCredits, minutesNote } from '@/lib/credits'
-import { charge, ensureCreditsSchema, linkJob, release, RENDER_CANCELLED, type Hold } from './credits'
+import { charge, ensureCreditsSchema, linkJob, RENDER_CANCELLED, type Hold } from './credits'
 
 // retranscribe: regenerate this clip's captions first (Gemini), then render —
 // the worker queues the render once the new transcript is saved.
@@ -21,23 +22,37 @@ export async function queueRender(userId: string, clipId: string, quality: Rende
   await (await import('./spendLimits')).checkBeforePaidJob(userId, 'export')   // (spec 015: SPEND_LIMITS / SPEND_GUARD; off = nothing)
 
   // Credits: per started clip minute, up to 5 minutes (checked only when credits are on, so the site
-  // behaves as before until then). Taken before anything changes, given back if the export cannot
-  // be queued. The minutes it plays (removed parts out, duplicated parts in: clipLength.ts), as the
+  // behaves as before until then). Taken with the job, in one transaction on the clip's own row: pressed
+  // twice, the second waits, finds it rendering and pays nothing; what fails leaves no charge. The minutes it plays (removed parts out, duplicated parts in: clipLength.ts), as the
   // editor's price shows — not its stretch of the video (user, 2026-11-21)
-  let hold: Hold | null = null
+  let price: { amount: number; note: string } | null = null
   if (creditsMode() !== 'off') {
+    await ensureCreditsSchema()
     const { playLength } = await import('./clipLength')
     const length = await playLength({ id: clipId, start_ms: row.start_ms, end_ms: row.end_ms })
-    const amount = exportCredits(length)
+    price = { amount: exportCredits(length), note: minutesNote(length) }
+  }
+  // The clip's brand kit changed since it went on (a new logo, other colours): the clip follows it
+  // first, so a clip exported without being opened is on-brand (brandApply.ts; never fails the export)
+  const { catchUpClip } = await import('./brandApply')
+  await catchUpClip(clipId)
+  const { clipsHasRemoveFillers } = await import('./clips')
+  const fillers = typeof removeFillers === 'boolean' && await clipsHasRemoveFillers() ? removeFillers : undefined
+  const { getUserPlanConfig } = await import('./quota')
+  const plan = await getUserPlanConfig(userId)
+
+  const made = await sql.begin(async tx => {
+    const [now] = await tx`SELECT status FROM clips WHERE id = ${clipId} FOR UPDATE`
+    if (!now) throw Object.assign(new Error('Clip not found'), { status: 404 })
+    if (now.status === 'rendering') throw Object.assign(new Error('Already rendering'), { status: 409 })
     // (a Make my clips clip's first export is in its price: user, 2026-11-21)
-    if (!(await freeExports([clipId])).has(clipId)) hold = await charge(userId, { amount, refType: 'render', refId: clipId, note: minutesNote(length) })
-  }
-  try {
-    return await startRender(userId, clipId, row.storage_path as string, quality, retranscribe, removeFillers, hold)
-  } catch (err) {
-    if (hold) await release(hold.id).catch(e => console.error('[credits] could not give the credits back:', e))
-    throw err
-  }
+    const hold = price && !(await freeExports([clipId], tx)).has(clipId)
+      ? await charge(userId, { ...price, refType: 'render', refId: clipId }, tx) : null
+    return startRender(tx, userId, clipId, row.storage_path as string, quality, retranscribe, fillers, hold, plan)
+  })
+  // Not awaited: the log never slows the export down
+  if (made.job_id) import('./suggestionEvents').then(m => m.logClipEvents(userId, [clipId], 'exported')).catch(() => {})
+  return made
 }
 
 /**
@@ -46,66 +61,46 @@ export async function queueRender(userId: string, clipId: string, quality: Rende
  * export has finished it pays like any other; a failed or stopped one leaves it free. Clips from runs
  * before (6 credits) and all other clips pay. Nothing when credits are off (exports are free then anyway).
  */
-export async function freeExports(clipIds: string[]): Promise<Set<string>> {
+export async function freeExports(clipIds: string[], db: postgres.Sql | postgres.TransactionSql = sql): Promise<Set<string>> {
   if (!clipIds.length || creditsMode() === 'off') return new Set()
   await ensureCreditsSchema()
-  const rows = await sql<{ id: string }[]>`
+  const rows = await db<{ id: string }[]>`
     SELECT c.id FROM clips c JOIN ai_edit_jobs a ON a.id = c.ai_edit_job_id
     WHERE c.id = ANY(${clipIds}) AND a.export_included AND c.output_storage_path IS NULL`
   return new Set(rows.map(r => r.id))
 }
 
 async function startRender(
-  userId: string, clipId: string, storagePath: string, quality: RenderQuality,
+  tx: postgres.TransactionSql, userId: string, clipId: string, storagePath: string, quality: RenderQuality,
   retranscribe: boolean, removeFillers: boolean | undefined, hold: Hold | null,
-) {
-  // The clip's brand kit changed since it went on (a new logo, other colours): the clip follows it
-  // first, so a clip exported without being opened is on-brand (brandApply.ts; never fails the export)
-  const { catchUpClip } = await import('./brandApply')
-  await catchUpClip(clipId)
-
-  await sql`UPDATE clips SET status = 'rendering' WHERE id = ${clipId}`
+  plan: Awaited<ReturnType<typeof import('./quota')['getUserPlanConfig']>>,
+): Promise<{ job_id: string | null; retranscribing?: true }> {
+  await tx`UPDATE clips SET status = 'rendering' WHERE id = ${clipId}`
   // This export has every edit saved so far: the editor's "edited since the last export" note goes (user,
-  // 2026-11-12 — an export from the clip board too). Never fails the export
+  // 2026-11-12 — an export from the clip board too)
   // (kept as staleBeforeExport, so a Stop puts it back: the last file doesn't have those edits — cancelRender)
-  await sql`UPDATE clips SET layers = CASE WHEN layers ? 'editedSinceExport'
+  await tx`UPDATE clips SET layers = CASE WHEN layers ? 'editedSinceExport'
       THEN (layers - 'editedSinceExport') || '{"staleBeforeExport": true}'::jsonb ELSE layers - 'staleBeforeExport' END
-    WHERE id = ${clipId} AND (layers ? 'editedSinceExport' OR layers ? 'staleBeforeExport')`.catch(() => {})
+    WHERE id = ${clipId} AND (layers ? 'editedSinceExport' OR layers ? 'staleBeforeExport')`
   // "Remove pauses and filler words", as the editor shows it when exporting
-  if (typeof removeFillers === 'boolean') {
-    const { clipsHasRemoveFillers } = await import('./clips')
-    if (await clipsHasRemoveFillers()) await sql`UPDATE clips SET remove_fillers = ${removeFillers} WHERE id = ${clipId}`
-  }
+  if (removeFillers !== undefined) await tx`UPDATE clips SET remove_fillers = ${removeFillers} WHERE id = ${clipId}`
 
-  const { getUserPlanConfig } = await import('./quota')
-  const plan = await getUserPlanConfig(userId)
   // user_id: the worker's fair limits (exports one person runs at once); priority: the top plan's
   // exports go to the front of the line
   const payload = { clip_id: clipId, video_storage_path: storagePath, quality, watermark: plan.watermark, user_id: userId,
     ...(plan.priorityExports ? { priority: true } : {}) }
   if (retranscribe && plan.autoCaption) {
-    try {
-      const { queueRetranscribe } = await import('./transcribe')
-      const captionJob = await queueRetranscribe(userId, clipId, 'unknown', payload)  // 'unknown' → reuse the video's language
-      // The render is queued later by the worker, so until then the export's credits follow the captions job
-      if (hold && captionJob) await linkJob(hold.id, captionJob)
-      return { job_id: null, retranscribing: true }
-    } catch (err) {
-      await sql`UPDATE clips SET status = 'draft' WHERE id = ${clipId}`
-      throw err
-    }
+    const { queueRetranscribe } = await import('./transcribe')
+    const captionJob = await queueRetranscribe(userId, clipId, 'unknown', payload, {}, tx)  // 'unknown' → reuse the video's language
+    // The render is queued later by the worker, so until then the export's credits follow the captions job
+    if (hold && captionJob) await linkJob(hold.id, captionJob, tx)
+    return { job_id: null, retranscribing: true }
   }
-  const [job] = await sql`
-    INSERT INTO jobs (type, payload, status) VALUES ('render', ${sql.json(payload)}, 'queued') RETURNING id
+  const [job] = await tx`
+    INSERT INTO jobs (type, payload, status) VALUES ('render', ${tx.json(payload)}, 'queued') RETURNING id
   `
-  if (!job) {
-    await sql`UPDATE clips SET status = 'draft' WHERE id = ${clipId}`
-    throw Object.assign(new Error('Failed to queue render job'), { status: 500 })
-  }
-  if (hold) await linkJob(hold.id, job.id)
-  // Not awaited: the log never slows the export down
-  import('./suggestionEvents').then(m => m.logClipEvents(userId, [clipId], 'exported')).catch(() => {})
-  return { job_id: job.id }
+  if (hold) await linkJob(hold.id, job.id, tx)
+  return { job_id: job.id as string }
 }
 
 /** Why a cancelled export's job stopped (jobs.error): its credits are kept (credits.ts sweep) */

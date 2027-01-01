@@ -13,9 +13,8 @@
  */
 import type postgres from 'postgres'
 import sql from '@/lib/db'
-import { creditsMode, subjectsCredits, subjectsNewMs } from '@/lib/credits'
-import { charge, ensureCreditsSchema, settle, sweep } from './credits'
-import { ensureCharges } from './subjects'
+import { charge, settle } from './credits'
+import { beforeSubjectsPrice, lockSubjects, subjectsPrice } from './subjects'
 import type { Cast } from '@/server/subedit/types'
 
 /** Does this person's Sub-edit read on their device? SUBEDIT_READER=device: everyone; SUBEDIT_READER_USERS: these
@@ -146,19 +145,8 @@ async function ownClip(userId: string, clipId: string): Promise<DeviceClip> {
 /** What reading this clip costs, the same as the server reading it (subjects.ts subjectsPrice): 0 when free or
  * already paid for. Credits on and not agreed to (`pay`): 402 subjects_cost, the panel's usual question. */
 export async function readingPrice(userId: string, clip: DeviceClip, pay: unknown): Promise<number> {
-  const mode = creditsMode()
-  if (mode === 'off' || clip.ai_edit_job_id) return 0
-  await ensureCreditsSchema()
-  await ensureCharges()
-  await sweep(userId)
-  const paid = await sql<{ start_ms: number; end_ms: number }[]>`
-    SELECT s.start_ms, s.end_ms FROM subject_charges s JOIN credit_holds h ON h.id = s.hold_id
-    WHERE s.clip_id = ${clip.id} AND h.status <> 'released'`
-  const price = subjectsCredits(subjectsNewMs(Number(clip.start_ms), Number(clip.end_ms), paid))
-  if (price > 0 && mode === 'on' && pay !== true) {
-    throw Object.assign(new Error(`Following people in this clip costs ${price} credit${price === 1 ? '' : 's'}, once for this clip.`), { status: 402, expose: true, code: 'subjects_cost', credits: price })
-  }
-  return price
+  await beforeSubjectsPrice(userId)
+  return subjectsPrice(userId, clip, Number(clip.start_ms), Number(clip.end_ms), pay)
 }
 
 /** Asked before the device starts reading: may it, what will it cost (402 when the person must agree first), and
@@ -317,11 +305,15 @@ export async function keepDeviceReading(userId: string, clipId: string, cast: un
     await endTry(userId, clipId, opts.tryId, 'kept', 'no people').catch(() => {})
     throw Object.assign(new Error('No people could be found in this clip.'), { status: 422, expose: true, code: 'no_people' })
   }
-  const price = await readingPrice(userId, clip, pay)
+  // (asked before the file is kept; what is charged is read again below, in the charge's own transaction)
+  await readingPrice(userId, clip, pay)
   const key = `subedit/${clipId}/cast-${Date.now().toString(36)}.json`
   await io.put(key, JSON.stringify(reading))
-  const [before] = await sql<{ subedit: { cast?: string } | null }[]>`SELECT subedit FROM clips WHERE id = ${clipId}`
+  let before: { subedit: { cast?: string } | null } | undefined
   const people = await sql.begin(async tx => {
+    await lockSubjects(tx, clipId)
+    ;[before] = await tx<{ subedit: { cast?: string } | null }[]>`SELECT subedit FROM clips WHERE id = ${clipId}`
+    const price = await subjectsPrice(userId, clip, Number(clip.start_ms), Number(clip.end_ms), pay, tx)
     if (price > 0) {
       const hold = await charge(userId, { amount: price, refType: 'subjects', refId: clipId }, tx)
       if (hold) {

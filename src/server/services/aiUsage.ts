@@ -1,10 +1,12 @@
+import type postgres from 'postgres'
 import sql from '@/lib/db'
 import { creditsMode } from '@/lib/credits'
 import {
   aiLimitsFor, allowanceSince, videoClipCap, extraSearchCredits, istDayStart, rewriteCredits,
   askAiCredits, CLIP_CREDITS, SAFETY_NOTE, safetyFor,
 } from '@/lib/aiLimits'
-import { charge, release, settle, type Hold } from './credits'
+import { charge, ensureCreditsSchema, lockFor, release, settle, type Hold } from './credits'
+import type { PlanKey } from '@/lib/plans'
 import { getUserPlan, NO_PLAN_AI_MESSAGE } from './quota'
 
 // Keeping AI cost bounded (lib/aiLimits.ts has the rules, plans.ts the numbers):
@@ -98,11 +100,11 @@ export async function saveMoments(videoId: string, moments: SavedMoment[]): Prom
 }
 
 /** Saved moments that are not already a clip of this video (overlapping by more than half of the shorter one), best first */
-export async function unusedMoments(videoId: string, extraExclude: Array<[number, number]> = []): Promise<SavedMoment[]> {
+export async function unusedMoments(videoId: string, extraExclude: Array<[number, number]> = [], db: postgres.Sql | postgres.TransactionSql = sql): Promise<SavedMoment[]> {
   await ensureAiUsageSchema()
-  const [row] = await sql<{ moments: SavedMoment[] }[]>`SELECT moments FROM video_moments WHERE video_id = ${videoId}`
+  const [row] = await db<{ moments: SavedMoment[] }[]>`SELECT moments FROM video_moments WHERE video_id = ${videoId}`
   if (!row || !Array.isArray(row.moments)) return []
-  const clips = await sql<{ start_ms: number; end_ms: number }[]>`SELECT start_ms, end_ms FROM clips WHERE video_id = ${videoId}`
+  const clips = await db<{ start_ms: number; end_ms: number }[]>`SELECT start_ms, end_ms FROM clips WHERE video_id = ${videoId}`
   const taken: Array<[number, number]> = [...clips.map(c => [c.start_ms, c.end_ms] as [number, number]), ...extraExclude]
   return row.moments.filter(m => !taken.some(([s, e]) => overlaps(m.start_ms, m.end_ms, s, e)))
 }
@@ -113,9 +115,9 @@ function overlaps(a0: number, a1: number, b0: number, b1: number): boolean {
 }
 
 /** A fresh moment search was made (Make my clips: tied to its run, so a failed run does not count) */
-export async function recordSearch(userId: string, videoId: string, source: 'make_clips' | 'best_moments', aiEditJobId: string | null, credits: number): Promise<void> {
+export async function recordSearch(userId: string, videoId: string, source: 'make_clips' | 'best_moments', aiEditJobId: string | null, credits: number, db: postgres.Sql | postgres.TransactionSql = sql): Promise<void> {
   await ensureAiUsageSchema()
-  await sql`INSERT INTO moment_searches (user_id, video_id, source, ai_edit_job_id, credits) VALUES (${userId}, ${videoId}, ${source}, ${aiEditJobId}, ${credits})`
+  await db`INSERT INTO moment_searches (user_id, video_id, source, ai_edit_job_id, credits) VALUES (${userId}, ${videoId}, ${source}, ${aiEditJobId}, ${credits})`
 }
 
 // ── What is left ──────────────────────────────────────────────────────────────
@@ -143,17 +145,19 @@ const runClips = sql`
   CASE WHEN j.status IN ('done', 'failed') THEN (SELECT count(*) FROM clips c WHERE c.ai_edit_job_id = j.id)
        ELSE GREATEST(j.clip_count, (SELECT count(*) FROM clips c WHERE c.ai_edit_job_id = j.id)) END`
 
-export async function clipAllowance(userId: string, videoId: string): Promise<ClipAllowance> {
+/** `within`: read in the caller's transaction, with the plan it already knows */
+export async function clipAllowance(userId: string, videoId: string, within?: { tx: postgres.TransactionSql; plan: PlanKey }): Promise<ClipAllowance> {
   await ensureAiUsageSchema()
-  const planKey = await getUserPlan(userId)
+  const db = within?.tx ?? sql
+  const planKey = within?.plan ?? await getUserPlan(userId)
   const limits = aiLimitsFor(planKey)
-  const [video] = await sql<{ duration_ms: number | null }[]>`SELECT duration_ms FROM videos WHERE id = ${videoId} AND user_id = ${userId}`
+  const [video] = await db<{ duration_ms: number | null }[]>`SELECT duration_ms FROM videos WHERE id = ${videoId} AND user_id = ${userId}`
   if (!video) throw fail('Not found', 404)
-  const [today] = await sql<{ n: string }[]>`
+  const [today] = await db<{ n: string }[]>`
     SELECT COALESCE(SUM(${runClips}), 0) AS n FROM ai_edit_jobs j JOIN videos v ON v.id = j.video_id
     WHERE v.user_id = ${userId} AND j.created_at >= ${istDayStart()}`
-  const [forVideo] = await sql<{ n: string }[]>`SELECT COALESCE(SUM(${runClips}), 0) AS n FROM ai_edit_jobs j WHERE j.video_id = ${videoId}`
-  const [searches] = await sql<{ n: number }[]>`
+  const [forVideo] = await db<{ n: string }[]>`SELECT COALESCE(SUM(${runClips}), 0) AS n FROM ai_edit_jobs j WHERE j.video_id = ${videoId}`
+  const [searches] = await db<{ n: number }[]>`
     SELECT count(*)::int AS n FROM moment_searches s LEFT JOIN ai_edit_jobs j ON j.id = s.ai_edit_job_id
     WHERE s.video_id = ${videoId} AND (s.ai_edit_job_id IS NULL OR j.status IS DISTINCT FROM 'failed')`
   const clipsToday = Number(today.n), videoClips = Number(forVideo.n)
@@ -164,7 +168,7 @@ export async function clipAllowance(userId: string, videoId: string): Promise<Cl
     clipsPerDay: safety.aiClips, clipsToday, dayLeft: Math.max(0, safety.aiClips - clipsToday),
     clipCredits: CLIP_CREDITS,
     videoCap, videoClips, videoLeft: Math.max(0, videoCap - videoClips), durationMs: video.duration_ms,
-    savedLeft: (await unusedMoments(videoId)).length,
+    savedLeft: (await unusedMoments(videoId, [], db)).length,
     searchesIncluded: limits.searchesPerVideo, searchesUsed: searches.n,
     nextSearchCredits: searches.n < limits.searchesPerVideo ? 0 : extraSearchCredits(video.duration_ms),
   }
@@ -174,12 +178,12 @@ export async function clipAllowance(userId: string, videoId: string): Promise<Cl
 
 export type AiActionKind = 'ask_ai' | 'rewrite'
 
-export async function aiActionCounts(userId: string): Promise<{ askAiToday: number; rewritesThisMonth: number; rewritesToday: number; lastMinute: number }> {
+export async function aiActionCounts(userId: string, within?: { tx: postgres.TransactionSql; plan: PlanKey }): Promise<{ askAiToday: number; rewritesThisMonth: number; rewritesToday: number; lastMinute: number }> {
   await ensureAiUsageSchema()
   // (rewrites since the month began: what their "1 credit per 5" counts from)
-  const since = allowanceSince(await getUserPlan(userId))
+  const since = allowanceSince(within?.plan ?? await getUserPlan(userId))
   const day = istDayStart()
-  const [r] = await sql<{ ad: number; rm: number; rd: number; lm: number }[]>`
+  const [r] = await (within?.tx ?? sql)<{ ad: number; rm: number; rd: number; lm: number }[]>`
     SELECT
       COALESCE(sum(units) FILTER (WHERE kind = 'ask_ai' AND created_at >= ${day}), 0)::int AS ad,
       count(*) FILTER (WHERE kind = 'rewrite' AND created_at >= ${since})::int AS rm,
@@ -223,22 +227,28 @@ export async function beginAiAction(userId: string, kind: AiActionKind, videoId:
   const noop: AiActionHandle = { credits: 0, done: async () => {}, fail: async () => {} }
   if (mode === 'off') return noop
   await ensureAiUsageSchema()
+  await ensureCreditsSchema()
   const plan = await getUserPlan(userId)
-  const counts = await aiActionCounts(userId)
-  const enforce = mode === 'on'
-  const safety = safetyFor(plan)
-  if (enforce && counts.lastMinute >= safety.requestsPerMinute) throw fail('Too many AI requests in a minute. Wait a moment and try again.', 429)
-  if (enforce && kind === 'ask_ai') refuseAskAi(plan, counts, units)
-  if (enforce && kind === 'rewrite' && plan === 'free') throw fail(NO_PLAN_AI_MESSAGE, 403)
-  if (enforce && kind === 'rewrite' && counts.rewritesToday >= safety.rewrites) {
-    throw fail(`You've reached today's limit of ${safety.rewrites} rewrites. ${SAFETY_NOTE}`, 429)
-  }
-  const price = kind === 'ask_ai' ? askAiCredits(units) : rewriteCredits(counts.rewritesThisMonth)
+  // (limits, credits and the count in one turn: many at once cannot all be "the last one allowed")
+  const { row, hold, price } = await sql.begin(async tx => {
+    await lockFor(tx, `ai_actions:${userId}`)
+    const counts = await aiActionCounts(userId, { tx, plan })
+    const enforce = mode === 'on'
+    const safety = safetyFor(plan)
+    if (enforce && counts.lastMinute >= safety.requestsPerMinute) throw fail('Too many AI requests in a minute. Wait a moment and try again.', 429)
+    if (enforce && kind === 'ask_ai') refuseAskAi(plan, counts, units)
+    if (enforce && kind === 'rewrite' && plan === 'free') throw fail(NO_PLAN_AI_MESSAGE, 403)
+    if (enforce && kind === 'rewrite' && counts.rewritesToday >= safety.rewrites) {
+      throw fail(`You've reached today's limit of ${safety.rewrites} rewrites. ${SAFETY_NOTE}`, 429)
+    }
+    const price = kind === 'ask_ai' ? askAiCredits(units) : rewriteCredits(counts.rewritesThisMonth)
 
-  let hold: Hold | null = null
-  // (`note`: what the credit history says it was, "Searched “funny moments”")
-  if (enforce && price > 0) hold = await charge(userId, { amount: price, refType: kind, refId: videoId ?? undefined, note })
-  const [row] = await sql<{ id: string }[]>`INSERT INTO ai_actions (user_id, kind, video_id, credits, units) VALUES (${userId}, ${kind}, ${videoId}, ${hold ? price : 0}, ${units}) RETURNING id`
+    let hold: Hold | null = null
+    // (`note`: what the credit history says it was, "Searched “funny moments”")
+    if (enforce && price > 0) hold = await charge(userId, { amount: price, refType: kind, refId: videoId ?? undefined, note }, tx)
+    const [row] = await tx<{ id: string }[]>`INSERT INTO ai_actions (user_id, kind, video_id, credits, units) VALUES (${userId}, ${kind}, ${videoId}, ${hold ? price : 0}, ${units}) RETURNING id`
+    return { row, hold, price }
+  })
   return {
     credits: hold ? price : 0,
     done: async () => { if (hold) await settle(hold.id) },

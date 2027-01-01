@@ -1,6 +1,7 @@
+import type postgres from 'postgres'
 import sql from '@/lib/db'
-import { captionCredits, captionSpan, minutesNote } from '@/lib/credits'
-import { charge, linkJob } from './credits'
+import { captionCredits, captionSpan, creditsMode, minutesNote } from '@/lib/credits'
+import { charge, ensureCreditsSchema, linkJob, lockFor } from './credits'
 
 // renderAfter: when set, the worker queues this render job once transcription finishes
 export async function queueRetranscribe(
@@ -8,8 +9,12 @@ export async function queueRetranscribe(
   renderAfter?: { clip_id: string; video_storage_path: string; quality: string; watermark: boolean; user_id?: string; priority?: boolean },
   /** Regenerate: read all of the clip again, words or no words */
   opts: { readAll?: boolean } = {},
+  /** The transaction the caller is in (an export's) */
+  within?: postgres.TransactionSql,
 ) {
-  const [row] = await sql`
+  // (in the caller's transaction everything is read on its own connection: lockFor says why)
+  const db = within ?? sql
+  const [row] = await db`
     SELECT c.video_id, c.start_ms, c.end_ms, v.storage_path, v.user_id
     FROM clips c JOIN videos v ON v.id = c.video_id
     WHERE c.id = ${clipId}
@@ -23,7 +28,7 @@ export async function queueRetranscribe(
 
   let resolvedLang = languageCode
   if (!languageCode || languageCode === 'unknown') {
-    const [existing] = await sql`
+    const [existing] = await db`
       SELECT language FROM transcripts WHERE video_id = ${row.video_id}
       ORDER BY created_at DESC LIMIT 1
     `
@@ -36,18 +41,19 @@ export async function queueRetranscribe(
   let span = { start_ms: row.start_ms as number, end_ms: row.end_ms as number }
   let free = false
   if (fillGaps) {
-    const [latest] = await sql<{ id: string; whole_video: boolean | null }[]>`
+    const [latest] = await db<{ id: string; whole_video: boolean | null }[]>`
       SELECT id, whole_video FROM transcripts WHERE video_id = ${row.video_id} ORDER BY created_at DESC LIMIT 1`
     if (latest?.whole_video) free = true
     else if (latest) {
-      const words = await sql<{ start_ms: number; end_ms: number }[]>`
+      const words = await db<{ start_ms: number; end_ms: number }[]>`
         SELECT start_ms, end_ms FROM transcript_words WHERE transcript_id = ${latest.id} AND start_ms >= ${row.start_ms} AND start_ms < ${row.end_ms}`
       span = captionSpan(row.start_ms, row.end_ms, words) ?? span
     }
   }
 
-  const { getUserPlanConfig } = await import('./quota')
-  const plan = await getUserPlanConfig(userId)
+  // The top plan: first in the worker's line and in the shared Google line, as its exports (an export's own says so already)
+  const priority = renderAfter ? !!renderAfter.priority : (await (await import('./quota')).getUserPlanConfig(userId)).priorityExports
+  if (creditsMode() !== 'off') await ensureCreditsSchema()
   const payload = {
     video_id: row.video_id,
     storage_path: row.storage_path,
@@ -57,20 +63,29 @@ export async function queueRetranscribe(
     clip_start_ms: span.start_ms,
     clip_end_ms: span.end_ms,
     user_id: userId,
-    // The top plan: first in the worker's line and in the shared Google line, as its exports
-    ...(plan.priorityExports ? { priority: true } : {}),
+    ...(priority ? { priority: true } : {}),
     // (a video already read in full needs no new reading: the worker checks)
     ...(fillGaps ? { fill_gaps: true } : {}),
     ...(renderAfter ? { render_after: renderAfter } : {}),
   }
   // Captions for this clip alone, its main video: per started minute of what is read. The hold and
   // the job are made together, so a clip that cannot be paid for queues nothing.
-  const job = await sql.begin(async tx => {
+  const queue = async (tx: postgres.TransactionSql) => {
+    await lockFor(tx, `captions:${clipId}`)
+    // (pressed twice: the same reading, waiting or being made, is the answer. An export's own goes on to the export, so it is never shared)
+    const [same] = renderAfter ? [] : await tx<{ id: string }[]>`
+      SELECT id FROM jobs WHERE type = 'transcribe' AND payload->>'clip_id' = ${clipId} AND payload->'render_after' IS NULL
+        AND (status = 'queued' OR (status = 'processing' AND updated_at > now() - interval '30 minutes'))
+        AND payload->>'language_code' = ${resolvedLang} AND (payload->>'fill_gaps' IS NOT NULL) = ${fillGaps}
+        AND payload->>'clip_start_ms' = ${String(span.start_ms)} AND payload->>'clip_end_ms' = ${String(span.end_ms)}
+      ORDER BY created_at DESC LIMIT 1`
+    if (same) return same
     const hold = free ? null : await charge(userId, { amount: captionCredits(span.end_ms - span.start_ms), refType: 'caption', refId: clipId, note: minutesNote(span.end_ms - span.start_ms) }, tx)
-    const [made] = await tx`INSERT INTO jobs (type, payload, status) VALUES ('transcribe', ${tx.json(payload)}, 'queued') RETURNING id`
+    const [made] = await tx<{ id: string }[]>`INSERT INTO jobs (type, payload, status) VALUES ('transcribe', ${tx.json(payload)}, 'queued') RETURNING id`
     if (hold && made) await linkJob(hold.id, made.id, tx)
     return made
-  })
+  }
+  const job = await (within ? queue(within) : sql.begin(queue))
   return job?.id as string | undefined
 }
 
