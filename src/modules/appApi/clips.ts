@@ -11,6 +11,7 @@ import {
 import { cancelRender, freeExports, queueRender, RENDER_CANCELLED } from '@/server/services/export'
 import { activity } from '@/server/services/notices'
 import { checkId, clip, video } from './data'
+import { captionStyleOf, mayUseAiBrolls } from './makeChoices'
 import type { ActivityItem, ClipDetail, MakeBody, MakeClipsState, MakeJob, MakeStarted } from './contract'
 
 /**
@@ -79,14 +80,16 @@ async function brandKitFor(userId: string): Promise<string> {
   }
 }
 
-/** Starts a run with the website's default look (the usual caption style, title, all layouts) */
+/** Starts a run; what isn't chosen has the website's default look */
 export async function startMakeClips(userId: string, videoId: string, b: z.infer<typeof MakeBody>): Promise<z.infer<typeof MakeStarted>> {
   checkId(videoId)
-  const r = await createAutoClips(userId, videoId, b.count, false, {
+  const ai = b.brolls === 'ai' && await mayUseAiBrolls(userId)
+  const r = await createAutoClips(userId, videoId, b.count, b.brolls === 'stock' || b.brolls === 'ai', {
     captions: b.captions !== false, title: b.title !== false, motion: true, layouts: true,
     captionLanguage: b.captionLanguage ?? 'native', titleLanguage: b.titleLanguage ?? 'roman',
-    brandKit: await brandKitFor(userId),
-    aspect: '9:16', layoutList: ['fill', 'fit', 'split', 'three'], captionStyle: null, frame: null, titleStyle: null, titleFont: null,
+    brandKit: b.brandKit ?? await brandKitFor(userId),
+    aspect: '9:16', layoutList: ['fill', 'fit', 'split', 'three'], captionStyle: captionStyleOf(b.captionStyle), frame: null, titleStyle: b.titleStyle, titleFont: b.titleFont,
+    brollAi: ai, brollAmount: b.brollAmount, splitsAnyway: b.splitsAnyway,
     search: b.search === 'new' ? 'new' : 'more', pay: b.pay === true,
   })
   return { jobId: r.ai_edit_job_id, clipCount: r.clip_count, limitedBy: r.limited_by ?? null, search: r.search, credits: r.credits }

@@ -234,3 +234,43 @@ test('finished work: an export that finished shows in the website’s words, wit
   const b = await answer(await (await import('@/app/api/app/v1/activity/route')).GET(req('GET', 'activity', tB)), CONTRACT.activity.GET)
   assert.ok(!b.items.some((i: { clipId: string | null }) => i.clipId === clip), 'never another account’s')
 })
+
+test('Make my clips: the choices listed are the ones a run takes, and a plain request stays as before', live, async () => {
+  const { CONTRACT } = await import('./contract')
+  const sql = (await import('@/lib/db')).default
+  const mc = await import('@/app/api/app/v1/videos/[videoId]/make-clips/route')
+  const choices = (await import('@/app/api/app/v1/videos/[videoId]/make-clips/choices/route')).GET
+  const [small] = await sql`INSERT INTO videos (user_id, source_type, title, status, duration_ms, storage_path)
+    VALUES (${alice}, 'upload', 'Looks', 'ready', 600000, ${`raw/${alice}/app-looks-none.mp4`}) RETURNING id`
+  const at = params({ videoId: small.id as string })
+  const made = async (body: Record<string, unknown>) => {
+    await answer(await mc.POST(req('POST', `videos/${small.id}/make-clips`, tA, { count: 1, pay: true, ...body }), at), CONTRACT['videos/[videoId]/make-clips'].POST)
+    const [j] = await sql`SELECT id, payload FROM jobs WHERE type = 'ai_edit' AND payload->>'video_id' = ${small.id} ORDER BY created_at DESC LIMIT 1`
+    await answer(await mc.DELETE(req('DELETE', `videos/${small.id}/make-clips`, tA), at), CONTRACT['videos/[videoId]/make-clips'].DELETE)
+    return j.payload as Record<string, any>
+  }
+  const c = await answer(await choices(req('GET', `videos/${small.id}/make-clips/choices`, tA), at), CONTRACT['videos/[videoId]/make-clips/choices'].GET)
+  assert.ok(c.captionStyles.length > 50 && c.titleStyles.length > 5 && c.titleFonts.length > 5)
+  const look = c.captionStyles[1], title = c.titleStyles[2], font = c.titleFonts[1]
+  const p = await made({ captionStyle: look.id, titleStyle: title.id, titleFont: font, brandKit: 'none', brolls: 'stock', splitsAnyway: true })
+  assert.equal(p.caption_style.template, look.id)
+  assert.equal(p.caption_style.highlight_color, look.highlight.toLowerCase())
+  assert.equal(p.title_style, title.id)
+  assert.equal(p.title_font, font)
+  assert.equal(p.brand_kit, 'none')
+  assert.deepEqual([p.add_broll, p.broll_ai, p.splits_anyway], [true, false, true])
+  // store app 1.0 sends none of them
+  const old = await made({ splitsAnyway: false })
+  assert.deepEqual([old.caption_style, old.title_style, old.title_font, old.brand_kit, old.add_broll], [null, null, null, 'default', false])
+  // AI B-rolls only for who may have them, whatever the phone asks
+  const was = [process.env.NEXT_PUBLIC_AI_BROLL, process.env.AI_BROLL_USERS]
+  process.env.NEXT_PUBLIC_AI_BROLL = 'on'; process.env.AI_BROLL_USERS = 'someone-else@example.com'
+  try {
+    assert.equal((await made({ brolls: 'ai', brollAmount: 'more' })).broll_ai, false)
+    process.env.AI_BROLL_USERS = alice
+    const ai = await made({ brolls: 'ai', brollAmount: 'more' })
+    assert.deepEqual([ai.broll_ai, ai.broll_amount], [true, 'more'])
+  } finally {
+    for (const [i, k] of ['NEXT_PUBLIC_AI_BROLL', 'AI_BROLL_USERS'].entries()) if (was[i] === undefined) delete process.env[k]; else process.env[k] = was[i]
+  }
+})
