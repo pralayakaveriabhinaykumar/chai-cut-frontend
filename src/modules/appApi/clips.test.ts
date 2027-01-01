@@ -274,3 +274,11 @@ test('Make my clips: the choices listed are the ones a run takes, and a plain re
     for (const [i, k] of ['NEXT_PUBLIC_AI_BROLL', 'AI_BROLL_USERS'].entries()) if (was[i] === undefined) delete process.env[k]; else process.env[k] = was[i]
   }
 })
+
+test('the brand kit that goes on when none is chosen: the default, else their own newest, never a shared one', async () => {
+  const { kitUsed } = await import('./makeChoices')
+  const k = (id: string, is_default = false, shared_by?: string) => ({ id, shared_by, data: { is_default } })
+  assert.equal(kitUsed([k('a'), k('b', true), k('c')])?.id, 'b')
+  assert.equal(kitUsed([k('a'), k('c'), k('s', false, 'Bob')])?.id, 'c')
+  assert.equal(kitUsed([k('s', false, 'Bob')]), undefined)
+})

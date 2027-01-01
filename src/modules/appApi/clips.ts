@@ -11,7 +11,7 @@ import {
 import { cancelRender, freeExports, queueRender, RENDER_CANCELLED } from '@/server/services/export'
 import { activity } from '@/server/services/notices'
 import { checkId, clip, video } from './data'
-import { captionStyleOf, mayUseAiBrolls } from './makeChoices'
+import { captionStyleOf, kitUsed, mayUseAiBrolls } from './makeChoices'
 import type { ActivityItem, ClipDetail, MakeBody, MakeClipsState, MakeJob, MakeStarted } from './contract'
 
 /**
@@ -63,21 +63,12 @@ export async function makeClipsState(userId: string, videoId: string): Promise<z
   }
 }
 
-/**
- * The brand kit Make my clips puts on: the account's default kit; with none marked default, its newest own kit
- * (the website's Make my clips starts on that one: ClipPickerShell); with no kits, none.
- */
+/** With none chosen: the account's usual kit; with no kits, 'default' (none goes on) */
 async function brandKitFor(userId: string): Promise<string> {
   try {
-    const { listBrandKits } = await import('@/server/services/brandKits')
-    const { kits } = await listBrandKits(userId)
-    const k = kits as unknown as Array<{ id: string; shared_by?: string | null; data?: { is_default?: boolean } }>
-    if (k.some(x => x.data?.is_default)) return 'default'
-    const own = k.filter(x => !x.shared_by)
-    return own.length ? own[own.length - 1].id : 'default'
-  } catch {
-    return 'default'
-  }
+    const k = kitUsed((await (await import('@/server/services/brandKits')).listBrandKits(userId)).kits)
+    return !k || k.data.is_default ? 'default' : k.id
+  } catch { return 'default' }
 }
 
 /** Starts a run; what isn't chosen has the website's default look */

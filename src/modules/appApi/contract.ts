@@ -193,6 +193,8 @@ export const MakeChoices = z.object({
   titleFonts: z.array(z.string()),
   /** captions / title: the kit brings its own look for them */
   brandKits: z.array(z.object({ id: z.string(), name: z.string(), isDefault: z.boolean(), captions: z.boolean(), title: z.boolean(), logo: z.boolean() })),
+  /** The one that goes on when none is chosen */
+  brandKit: z.string().nullable(),
   /** This person may have AI B-rolls (else stock footage only) */
   aiBrolls: z.boolean(),
   /** A low-quality video: asked before the first run; answer: what was said before */

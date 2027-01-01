@@ -12,6 +12,10 @@ import type { MakeChoices } from './contract'
 
 const hex = (c: unknown) => (typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c) ? c : null)
 
+/** The kit that goes on when none is chosen: the default one, else the newest of their own (the website's Make my clips starts on that one) */
+export const kitUsed = <K extends { shared_by?: string | null; data: { is_default?: boolean } }>(kits: K[]): K | undefined =>
+  kits.find(k => k.data.is_default) ?? kits.filter(k => !k.shared_by).at(-1)
+
 /** AI B-rolls are open to some people only, by id or email */
 export async function mayUseAiBrolls(userId: string): Promise<boolean> {
   const [u] = await sql`SELECT email FROM users WHERE id = ${userId}`
@@ -28,7 +32,6 @@ export async function makeChoices(userId: string, videoId: string): Promise<z.in
     mayUseAiBrolls(userId),
   ])
   const q = qualityQuestion(v?.width && v.height ? { width: v.width, height: v.height } : null, v?.picture as Partial<PictureBox> | null)
-  const def = kits.find(k => k.data.is_default)
   return {
     captionStyles: CAPTION_TEMPLATE_LIST.map(t => ({ id: t.id, name: t.label, group: t.group, color: t.color, highlight: t.hl, box: t.box ?? null, upper: !!t.upper })),
     titleStyles: TEXT_PRESETS.map(({ id, name, style: s }) => ({
@@ -36,10 +39,11 @@ export async function makeChoices(userId: string, videoId: string): Promise<z.in
     })),
     titleFonts: VIDEO_FONTS.filter(f => f.family !== 'sans-serif').map(f => f.family),
     brandKits: kits.map(k => ({
-      id: k.id, name: k.name, isDefault: k === def,
+      id: k.id, name: k.name, isDefault: k.data.is_default === true,
       // (a kit that brings its captions or title: they come on, in its look)
       captions: k.data.captions?.on === true, title: k.data.title?.on !== false, logo: !!k.data.logo?.path,
     })),
+    brandKit: kitUsed(kits)?.id ?? null,
     aiBrolls,
     quality: q ? { ...qualityQuestionWords(q), answer: typeof v?.anyway === 'boolean' ? v.anyway : null } : null,
   }
