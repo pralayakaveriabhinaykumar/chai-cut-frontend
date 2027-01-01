@@ -88,7 +88,9 @@ async function inFolder(io: Storage, folder: string): Promise<string[]> {
   const prefix = folder.replace(/[*-]$/, ''), keys = await io.list(prefix)
   // (a shared kit's logo is on the clips of the people it was shared with: theirs to keep)
   if (prefix.startsWith('brand/') && keys.length) {
-    const on = new Set((await sql<{ k: string }[]>`SELECT DISTINCT storage_path AS k FROM overlays WHERE storage_path = ANY(${keys})`).map(r => r.k))
+    const on = new Set((await sql<{ k: string }[]>`
+      SELECT storage_path AS k FROM overlays WHERE storage_path = ANY(${keys}) UNION SELECT image_path FROM crop_boxes WHERE image_path = ANY(${keys})
+      UNION SELECT k FROM segments s, unnest(${keys}::text[]) k WHERE s.frame IS NOT NULL AND strpos(s.frame::text, k) > 0`).map(r => r.k))
     return keys.filter(k => !on.has(k))
   }
   // (its cut pieces, a file beside it)

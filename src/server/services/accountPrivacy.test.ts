@@ -84,9 +84,14 @@ test('an account with everything in it: no row and no file names it afterwards; 
   const logo = `brand/${a.u}/shared.png`
   r2.put(logo)
   await sql`INSERT INTO overlays (clip_id, type, storage_path, start_ms, end_ms) VALUES (${b.c}, 'image', ${logo}, 0, 1000)`
+  // (another one, moved into a frame in the editor: named in the frame alone)
+  const framed = `brand/${a.u}/framed.png`
+  r2.put(framed)
+  const [seg] = await sql`INSERT INTO segments (clip_id, start_ms, end_ms, layout, frame) VALUES (${b.c}, 0, 1000, 'vertical', ${sql.json({ items: [{ kind: 'photo', image_path: framed }] })}) RETURNING id`
   await purgeAccount(a.u); await deleteNoted()
   assert.ok(r2.files.has(logo))
-  await sql`DELETE FROM overlays WHERE storage_path = ${logo}`
+  assert.ok(r2.files.has(framed))
+  await sql`DELETE FROM overlays WHERE storage_path = ${logo}`; await sql`DELETE FROM segments WHERE id = ${seg.id}`
   assert.deepEqual([left(a), await named(a)], [[], []])
   assert.equal(left(b).length, b.files.length)
   assert.ok((await named(b)).length >= 7)

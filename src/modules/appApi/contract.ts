@@ -403,10 +403,12 @@ export const MakeBody = z.object({
   /** The answer to the low-quality question: split layouts anyway */
   splitsAnyway: z.boolean().optional(),
 })
-export const VideoPatchBody = z.object({ title: z.string().trim().min(1).max(120) })
-/** All of them or none: one that isn't theirs, or is exporting, and nothing is deleted */
+/** (the database refuses a null character) */
+const words = z.string().transform(s => s.replaceAll('\u0000', '').trim())
+export const VideoPatchBody = z.object({ title: words.pipe(z.string().min(1).max(120)) })
+/** All of them or none: one that isn't theirs, or is being worked on, and nothing is deleted */
 export const DeleteManyBody = z.object({ ids: z.array(z.string().uuid()).min(1).max(100) })
 /** A clip cut by hand: its stretch of the video */
-export const NewClipBody = z.object({ startMs: z.number().int().min(0), endMs: z.number().int(), title: z.string().trim().max(200).optional() })
+export const NewClipBody = z.object({ startMs: z.number().int().min(0).max(2_147_483_647), endMs: z.number().int().max(2_147_483_647), title: words.pipe(z.string().max(200)).optional() })
 export const ClipPatchBody = z.object({ title: z.string().max(200).nullable().optional(), favorite: z.boolean().optional() })
 export const PushBody = z.object({ token: z.string().min(10).max(300), platform: z.enum(['ios', 'android']).optional() })

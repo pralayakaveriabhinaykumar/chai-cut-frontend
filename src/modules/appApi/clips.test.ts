@@ -299,7 +299,17 @@ test('by hand: rename a video, cut a clip, delete several; another account’s a
   const cut = async (b: object, status = 200) => answer(await C.POST(req('POST', `videos/${mine}/clips`, tA, b), at(mine)), status === 200 ? CONTRACT['videos/[videoId]/clips'].POST : AppError, status)
   const a = (await cut({ startMs: 1000, endMs: 9000, title: 'Mine' })).clip, b = (await cut({ startMs: 20000, endMs: 30000 })).clip
   assert.deepEqual([a.title, a.durationMs, a.auto, b.title], ['Mine', 8000, false, null])
-  for (const bad of [{ startMs: 5000, endMs: 5000 }, { startMs: 0, endMs: 400_000 }, { startMs: 55_000, endMs: 90_000 }, { startMs: -1, endMs: 5000 }]) await cut(bad, 400)
+  for (const bad of [{ startMs: 5000, endMs: 5000 }, { startMs: 0, endMs: 400_000 }, { startMs: 55_000, endMs: 90_000 }, { startMs: -1, endMs: 5000 }, { startMs: 60_000, endMs: 61_000 }, { startMs: 3e9, endMs: 3e9 + 5000 }]) await cut(bad, 400)
+  const odd = (await cut({ startMs: 1000, endMs: 9000, title: 'A\u0000B' })).clip
+  assert.equal(odd.title, 'AB')
+  // (being worked on: its credits would be kept for nothing)
+  const work = await sql`INSERT INTO ai_edit_jobs (video_id, clip_count, status) VALUES (${mine2}, 2, 'running') RETURNING id`
+  assert.equal((await answer(await delVideos(req('POST', 'videos/delete', tA, { ids: [mine, mine2] })), AppError, 409)).code, 'busy')
+  await sql`UPDATE ai_edit_jobs SET status = 'done' WHERE id = ${work[0].id}`
+  await sql`UPDATE clips SET status = 'rendering' WHERE id = ${odd.id}`
+  await answer(await delVideos(req('POST', 'videos/delete', tA, { ids: [mine, mine2] })), AppError, 409)
+  await answer(await delClips(req('POST', 'clips/delete', tA, { ids: [odd.id] })), AppError, 409)
+  await sql`UPDATE clips SET status = 'draft' WHERE id = ${odd.id}`
   const hisClip = (await sql`INSERT INTO clips (video_id, start_ms, end_ms) VALUES (${his}, 0, 5000) RETURNING id`)[0].id as string
   const there = async (ids: string[]) => Number((await sql`SELECT count(*) AS n FROM clips WHERE id = ANY(${ids})`)[0].n)
   await answer(await delClips(req('POST', 'clips/delete', tA, { ids: [a.id, hisClip] })), AppError, 404)

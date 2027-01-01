@@ -104,11 +104,21 @@ export async function newClip(userId: string, videoId: string, b: { startMs: num
   const bad = (message: string) => Object.assign(new Error(message), { status: 400, code: 'bad_request' })
   if (v.status !== 'ready') throw Object.assign(new Error('This video is still processing. Try again once it is ready.'), { status: 409, code: 'not_ready' })
   const length = b.endMs - b.startMs
-  if (length < MIN_CLIP_MS) throw bad('The end must be after the start')
+  if (length <= 0) throw bad('The end must be after the start')
+  if (length < MIN_CLIP_MS) throw bad('A clip must be at least 1 second')
   if (length > MAX_CLIP_MS) throw bad('A clip can be up to 5 minutes')
-  if (v.durationMs && b.endMs > v.durationMs + 1000) throw bad('That is past the end of the video')
+  if (v.durationMs && (b.startMs >= v.durationMs || b.endMs > v.durationMs + 1000)) throw bad('That is past the end of the video')
   const { clip_id } = await createClip(userId, { video_id: v.id, start_ms: b.startMs, end_ms: b.endMs, title: b.title || undefined })
   return clip_id as string
+}
+
+/** Deleting a video while it is being made into something keeps its credits and gives nothing for them: said instead */
+export async function notBusy(userId: string, ids: string[]): Promise<void> {
+  const [busy] = await sql`
+    SELECT 1 FROM videos v WHERE v.id = ANY(${ids}) AND v.user_id = ${userId} AND (
+      EXISTS (SELECT 1 FROM clips c WHERE c.video_id = v.id AND c.status = 'rendering')
+      OR EXISTS (SELECT 1 FROM ai_edit_jobs j WHERE j.video_id = v.id AND j.status IN ('queued', 'running'))) LIMIT 1`
+  if (busy) throw Object.assign(new Error('One of these videos is making clips or exporting. Wait for it, or stop it first.'), { status: 409, code: 'busy' })
 }
 
 export async function videoLink(userId: string, videoId: string): Promise<string> {

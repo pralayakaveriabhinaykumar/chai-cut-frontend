@@ -569,7 +569,9 @@ export async function deleteClips(userId: string, clipIds: unknown) {
   const { ensureRecords, record } = await import('@/server/records')
   await ensureRecords()
   await deleteWithFiles([...clips.flatMap(c => (c.output_storage_path as string | null) ?? []), ...await thumbnailKeys(ids), ...await clipFolders(ids), ...songs.map(s => s.storage_path)], async tx => {
-    await tx`DELETE FROM clips WHERE id = ANY(${ids})`
+    // (an export that started since the look above: the worker would write its file afterwards)
+    const gone = await tx`DELETE FROM clips WHERE id = ANY(${ids}) AND status IS DISTINCT FROM 'rendering' RETURNING id`
+    if (gone.length !== ids.length) throw Object.assign(new Error('One of these clips is still rendering, or already deleted. Look again.'), { status: 409 })
     await record(tx, userId, 'clips_deleted', ids as string[])
   })
   await deleteUploads(uploads)
