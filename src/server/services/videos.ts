@@ -312,7 +312,8 @@ export async function deleteVideos(userId: string, videoIds: string[], { idle = 
   await ensureRecords()
   await deleteWithFiles(keysToDelete, async tx => {
     if (idle) {
-      // (the clips held first: an export starting this moment is waited for, and seen)
+      // (the videos and clips held first: Make my clips or an export starting this moment is waited for, and seen)
+      await tx`SELECT 1 FROM videos WHERE id = ANY(${ids}) ORDER BY id FOR UPDATE`
       const clips = await tx<{ status: string }[]>`SELECT status FROM clips WHERE video_id = ANY(${ids}) FOR UPDATE`
       const [run] = await tx`SELECT 1 FROM ai_edit_jobs WHERE video_id = ANY(${ids}) AND status IN ('queued', 'running', 'confirm') LIMIT 1`
       if (run || clips.some(c => c.status === 'rendering')) {

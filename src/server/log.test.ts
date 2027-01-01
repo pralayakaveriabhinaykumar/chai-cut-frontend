@@ -30,7 +30,7 @@ test('a failure in the logs is one line with the request’s id, and nothing per
   ]) assert.ok(!blank(said).includes(secret), blank(said))
   assert.equal(JSON.parse(errorLine('x', Object.assign(new Error('a'), { code: 'asha@example.com' }))).code, '[email]')
   // (still of use)
-  for (const plain of ['Invalid code path', 'error code: ECONNRESET', 'relation "app_taps" does not exist', 'password authentication failed for user "postgres"']) assert.equal(blank(plain), plain)
+  for (const plain of ['Request failed with status code 404', 'ffmpeg exited with code 137', 'error code 23505', 'Invalid code path', 'error code: ECONNRESET', 'relation "app_taps" does not exist', 'password authentication failed for user "postgres"']) assert.equal(blank(plain), plain)
   assert.match(blank('GET https://files.example/raw/u/a.mp4?sig=1 403'), /files\.example\/raw\/u\/a\.mp4.* 403/)
   assert.equal(JSON.parse(errorLine('x', null)).message, 'null')
 })

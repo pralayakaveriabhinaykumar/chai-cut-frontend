@@ -315,6 +315,14 @@ test('by hand: rename a video, cut a clip, delete several; another account’s a
   const late = delVideos(req('POST', 'videos/delete', tA, { ids: [mine] }))
   await new Promise(r => setTimeout(r, 400)); go(); await starting
   assert.equal((await late).status, 409)
+  // (Make my clips, the same: it holds the video)
+  let made = () => {}
+  const run = sql.begin(async tx => { await tx`SELECT 1 FROM videos WHERE id = ${mine2} FOR UPDATE`; await tx`INSERT INTO ai_edit_jobs (video_id, clip_count, status) VALUES (${mine2}, 2, 'queued')`; await new Promise<void>(r => { made = r }) })
+  await new Promise(r => setTimeout(r, 200))
+  const lateToo = delVideos(req('POST', 'videos/delete', tA, { ids: [mine2] }))
+  await new Promise(r => setTimeout(r, 400)); made(); await run
+  assert.equal((await lateToo).status, 409)
+  await sql`UPDATE ai_edit_jobs SET status = 'done' WHERE video_id = ${mine2}`
   await answer(await delVideos(req('POST', 'videos/delete', tA, { ids: [mine, mine2] })), AppError, 409)
   await answer(await delClips(req('POST', 'clips/delete', tA, { ids: [odd.id] })), AppError, 409)
   await sql`UPDATE clips SET status = 'draft' WHERE id = ${odd.id}`

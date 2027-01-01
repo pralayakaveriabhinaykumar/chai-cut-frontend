@@ -26,7 +26,7 @@ const within = <T>(p: Promise<T>): Promise<T> => {
 async function look(): Promise<Health> {
   const url = process.env.REDIS_URL?.trim()
   const [jobs, redis] = await Promise.all([
-    within(asking ??= stuck().finally(() => { asking = null }))
+    within(askOnce())
       .then(s => ({ stuck: s })).catch(e => { logError('health', e); return null }),
     url ? ping(url) : null,
   ])
@@ -34,8 +34,15 @@ async function look(): Promise<Health> {
   return { ok: database && queue, database, queue, redis, time: new Date().toISOString() }
 }
 
-/** (one at a time: a database that hangs must not lose a connection to every look) */
-let asking: Promise<boolean> | null = null
+/** (one at a time: a database that hangs must not lose a connection to every look; one that went silent is given up after a minute) */
+let asking: { since: number; answer: Promise<boolean> } | null = null
+function askOnce(): Promise<boolean> {
+  if (!asking || Date.now() - asking.since > 60_000) {
+    const mine = { since: Date.now(), answer: stuck().finally(() => { if (asking === mine) asking = null }) }
+    asking = mine
+  }
+  return asking.answer
+}
 async function stuck(): Promise<boolean> {
   // A job under way counts only while its worker says so (every 30 s, job_heartbeats, the worker's queue.ts): when they all die,
   // nobody is left to put it back in the queue, and it stays "processing"
