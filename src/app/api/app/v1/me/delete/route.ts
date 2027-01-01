@@ -1,6 +1,7 @@
 import type { NextRequest } from 'next/server'
 import { CONTRACT, DeleteBody } from '@/modules/appApi/contract'
 import { body, fail, ok } from '@/modules/appApi/respond'
+import { logError } from '@/server/log'
 import { requireAppUser } from '@/modules/appApi/guard'
 import { deleteAccount } from '@/server/services/account'
 import { sendMail, siteBase } from '@/modules/auth/mailer'
@@ -20,7 +21,7 @@ export async function POST(req: NextRequest) {
     const b = await body(req, DeleteBody)
     const gone = await deleteAccount(user.id, b.password)
     await sendMail(gone.email, accountClosedEmail({ name: gone.name, email: gone.email, deletedAt: new Date(), base: siteBase() }))
-      .catch(e => console.error('[app-api] the account-deleted email could not be sent:', e instanceof Error ? e.message : e))
+      .catch(e => logError('app-api: the account-deleted email could not be sent', e))
     return ok(CONTRACT['me/delete'].POST, { ok: true })
   } catch (e) { return fail(e) }
 }

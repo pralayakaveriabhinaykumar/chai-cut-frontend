@@ -1,5 +1,6 @@
 import type { NextRequest } from 'next/server'
 import sql from '@/lib/db'
+import { logError } from '@/server/log'
 
 /**
  * One tap, one action. The app gives each tap on a paid or sending button its own key (the Idempotency-Key header) and
@@ -52,7 +53,7 @@ export async function once<T>(req: NextRequest, userId: string, what: string, fn
       }
       // (never fails the action that just worked)
       await sql`UPDATE app_taps SET done = true, result = ${sql.json((result ?? null) as never)} WHERE user_id = ${userId} AND key = ${key}`
-        .catch(e => console.error('[app-api] a tap could not be kept:', e))
+        .catch(e => logError('app-api: a tap could not be kept', e))
       sql`DELETE FROM app_taps WHERE user_id = ${userId} AND at < now() - interval '2 days'`.catch(() => {})
       return result
     }

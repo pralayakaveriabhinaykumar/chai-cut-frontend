@@ -305,8 +305,16 @@ test('by hand: rename a video, cut a clip, delete several; another account’s a
   // (being worked on: its credits would be kept for nothing)
   const work = await sql`INSERT INTO ai_edit_jobs (video_id, clip_count, status) VALUES (${mine2}, 2, 'running') RETURNING id`
   assert.equal((await answer(await delVideos(req('POST', 'videos/delete', tA, { ids: [mine, mine2] })), AppError, 409)).code, 'busy')
+  await sql`UPDATE ai_edit_jobs SET status = 'confirm' WHERE id = ${work[0].id}`
+  await answer(await delVideos(req('POST', 'videos/delete', tA, { ids: [mine2] })), AppError, 409)
   await sql`UPDATE ai_edit_jobs SET status = 'done' WHERE id = ${work[0].id}`
-  await sql`UPDATE clips SET status = 'rendering' WHERE id = ${odd.id}`
+  // (an export that starts while the delete is on its way)
+  let go = () => {}
+  const starting = sql.begin(async tx => { await tx`UPDATE clips SET status = 'rendering' WHERE id = ${odd.id}`; await new Promise<void>(r => { go = r }) })
+  await new Promise(r => setTimeout(r, 200))
+  const late = delVideos(req('POST', 'videos/delete', tA, { ids: [mine] }))
+  await new Promise(r => setTimeout(r, 400)); go(); await starting
+  assert.equal((await late).status, 409)
   await answer(await delVideos(req('POST', 'videos/delete', tA, { ids: [mine, mine2] })), AppError, 409)
   await answer(await delClips(req('POST', 'clips/delete', tA, { ids: [odd.id] })), AppError, 409)
   await sql`UPDATE clips SET status = 'draft' WHERE id = ${odd.id}`

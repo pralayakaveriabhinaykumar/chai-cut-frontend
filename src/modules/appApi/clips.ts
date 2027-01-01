@@ -112,15 +112,6 @@ export async function newClip(userId: string, videoId: string, b: { startMs: num
   return clip_id as string
 }
 
-/** Deleting a video while it is being made into something keeps its credits and gives nothing for them: said instead */
-export async function notBusy(userId: string, ids: string[]): Promise<void> {
-  const [busy] = await sql`
-    SELECT 1 FROM videos v WHERE v.id = ANY(${ids}) AND v.user_id = ${userId} AND (
-      EXISTS (SELECT 1 FROM clips c WHERE c.video_id = v.id AND c.status = 'rendering')
-      OR EXISTS (SELECT 1 FROM ai_edit_jobs j WHERE j.video_id = v.id AND j.status IN ('queued', 'running'))) LIMIT 1`
-  if (busy) throw Object.assign(new Error('One of these videos is making clips or exporting. Wait for it, or stop it first.'), { status: 409, code: 'busy' })
-}
-
 export async function videoLink(userId: string, videoId: string): Promise<string> {
   await video(userId, videoId)
   const [row] = await sql`SELECT storage_path, to_jsonb(v)->>'proxy_path' AS proxy_path FROM videos v WHERE id = ${videoId} AND user_id = ${userId}`

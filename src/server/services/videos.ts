@@ -259,7 +259,11 @@ export async function deleteUploads(uploads: Array<{ id: string; storage_path: s
     tx => tx`DELETE FROM videos WHERE id = ANY(${uploads.map(u => u.id)}) AND role = 'asset' AND stock_ref IS NULL`)
 }
 
-export async function deleteVideos(userId: string, videoIds: string[]) {
+/**
+ * `idle`: only when nothing is being made of them. Deleting a video in the middle of an export or Make my clips (also one that
+ * waits for its person's answer) keeps its credits and gives nothing for them, so that is said instead
+ */
+export async function deleteVideos(userId: string, videoIds: string[], { idle = false } = {}) {
   const ids = cleanIds(videoIds)
   if (ids.length === 0) throw Object.assign(new Error('No videos selected'), { status: 400 })
   if (ids.length > MAX_BULK_DELETE) throw Object.assign(new Error(`You can delete up to ${MAX_BULK_DELETE} videos at a time`), { status: 400 })
@@ -307,6 +311,14 @@ export async function deleteVideos(userId: string, videoIds: string[]) {
   const { ensureRecords, record } = await import('@/server/records')
   await ensureRecords()
   await deleteWithFiles(keysToDelete, async tx => {
+    if (idle) {
+      // (the clips held first: an export starting this moment is waited for, and seen)
+      const clips = await tx<{ status: string }[]>`SELECT status FROM clips WHERE video_id = ANY(${ids}) FOR UPDATE`
+      const [run] = await tx`SELECT 1 FROM ai_edit_jobs WHERE video_id = ANY(${ids}) AND status IN ('queued', 'running', 'confirm') LIMIT 1`
+      if (run || clips.some(c => c.status === 'rendering')) {
+        throw Object.assign(new Error('One of these videos is making clips or exporting. Wait for it, or stop it first.'), { status: 409, code: 'busy' })
+      }
+    }
     await tx`DELETE FROM videos WHERE id = ANY(${ids}) AND user_id = ${userId}`
     await record(tx, userId, 'videos_deleted', ids as string[])
   })

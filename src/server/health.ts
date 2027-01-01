@@ -26,15 +26,26 @@ const within = <T>(p: Promise<T>): Promise<T> => {
 async function look(): Promise<Health> {
   const url = process.env.REDIS_URL?.trim()
   const [jobs, redis] = await Promise.all([
-    within(Promise.resolve(sql<{ stuck: boolean }[]>`
-      SELECT EXISTS (SELECT 1 FROM jobs WHERE status = 'queued' AND updated_at < now() - make_interval(mins => ${STUCK_MIN}))
-        AND NOT EXISTS (SELECT 1 FROM jobs WHERE status = 'processing')
-        AND NOT EXISTS (SELECT 1 FROM jobs WHERE status IN ('done', 'failed') AND updated_at > now() - make_interval(mins => ${STUCK_MIN})) AS stuck`))
-      .then(r => ({ stuck: r[0].stuck })).catch(e => { logError('health', e); return null }),
+    within(asking ??= stuck().finally(() => { asking = null }))
+      .then(s => ({ stuck: s })).catch(e => { logError('health', e); return null }),
     url ? ping(url) : null,
   ])
   const database = jobs !== null, queue = jobs !== null && !jobs.stuck
   return { ok: database && queue, database, queue, redis, time: new Date().toISOString() }
+}
+
+/** (one at a time: a database that hangs must not lose a connection to every look) */
+let asking: Promise<boolean> | null = null
+async function stuck(): Promise<boolean> {
+  // A job under way counts only while its worker says so (every 30 s, job_heartbeats, the worker's queue.ts): when they all die,
+  // nobody is left to put it back in the queue, and it stays "processing"
+  const [beats] = await sql<{ t: string | null }[]>`SELECT to_regclass('job_heartbeats')::text AS t`
+  const [r] = await sql<{ stuck: boolean }[]>`
+    SELECT EXISTS (SELECT 1 FROM jobs WHERE status = 'queued' AND updated_at < now() - make_interval(mins => ${STUCK_MIN}))
+      AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.status = 'processing' AND (j.updated_at > now() - interval '3 minutes'
+        ${beats.t ? sql`OR EXISTS (SELECT 1 FROM job_heartbeats h WHERE h.job_id = j.id AND h.at > now() - interval '3 minutes')` : sql``}))
+      AND NOT EXISTS (SELECT 1 FROM jobs WHERE status IN ('done', 'failed') AND updated_at > now() - make_interval(mins => ${STUCK_MIN})) AS stuck`
+  return r.stuck
 }
 
 let client: RespClient | null = null
