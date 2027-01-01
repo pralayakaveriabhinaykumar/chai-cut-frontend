@@ -7024,6 +7024,7 @@ export function EditorShell({
       replaceBroll(b.id, r.seg, r.gone)
       if (cut && alt && box0.source_video_id) setAiBrolls({ ...aiBrollsRef.current, [b.id]: withShown(withShown(b.info, alt.ref, box0.source_video_id), alt.ref, fullVideo!) })
     }
+    logAiBroll('resize', b)
   }
 
   /** Show another of the candidates the AI found for that moment: in place when it's the same kind, else the new one where the old one was */
@@ -7067,7 +7068,7 @@ export function EditorShell({
   }
 
   /** One swap, Make again, removal, own photo or stock search, with why: what teaches the B-roll planner (never blocks the edit) */
-  function logAiBroll(action: 'swap' | 'remake' | 'remove' | 'own' | 'find_stock', b: AiBrollInClip, extra: { to?: string; reason?: string | null; note?: string } = {}) {
+  function logAiBroll(action: 'swap' | 'remake' | 'remove' | 'own' | 'find_stock' | 'resize', b: AiBrollInClip, extra: { to?: string; reason?: string | null; note?: string } = {}) {
     const i = b.info
     void fetch(`/api/clips/${clip.id}/ai-brolls/feedback`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },

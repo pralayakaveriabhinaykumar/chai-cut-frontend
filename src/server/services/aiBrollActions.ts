@@ -134,7 +134,7 @@ function ensureFeedback(): Promise<void> {
   return feedbackReady
 }
 
-export const FEEDBACK_ACTIONS = ['swap', 'remake', 'remove', 'own', 'find_stock'] as const
+export const FEEDBACK_ACTIONS = ['swap', 'remake', 'remove', 'own', 'find_stock', 'resize'] as const
 export const FEEDBACK_REASONS = ['wrong_idea', 'looks_fake', 'text_or_defect', 'not_here', 'other'] as const
 
 /** One swap, remake, removal or own upload, with why (what the planner learns from) */
@@ -149,6 +149,8 @@ export async function logFeedback(userId: string, clipId: string, f: { action?: 
   await ensureFeedback()
   await sql`INSERT INTO broll_feedback (user_id, clip_id, action, reason, note, shot)
     VALUES (${userId}, ${clipId}, ${f.action as string}, ${FEEDBACK_REASONS.includes(f.reason as never) ? f.reason as string : null}, ${text(f.note, 300) || null}, ${sql.json(shot as never)})`
+  // (B-roll v2 10.1, BROLL_LEARN=on: the press's outcome beside the plan's decision — the action and the reason only)
+  await (await import('./brollLearn')).recordOutcome(clipId, f.action as string, f.reason, shot.start_ms).catch(e => console.error('[broll] outcome not kept:', e instanceof Error ? e.message : e))
 }
 
 /** A shot Make my clips planned but didn't lay, and why (the worker's decision record, ai_broll_runs: 2026-12-28 plan stage 1) */
