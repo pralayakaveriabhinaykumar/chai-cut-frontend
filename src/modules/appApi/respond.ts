@@ -28,7 +28,7 @@ export function fail(err: unknown) {
     return error(status, 'Something went wrong. Please try again.', 'server_error')
   }
   // (credits: what a step costs when the app must ask first, e.g. search_costs)
-  return error(status, e.message ?? 'Something went wrong', typeof e.code === 'string' ? e.code : undefined,
+  return error(status, e.message ?? 'Something went wrong', typeof e.code === 'string' ? e.code : status === 404 ? 'not_found' : undefined,
     typeof e.credits === 'number' ? { credits: e.credits } : undefined)
 }
 
