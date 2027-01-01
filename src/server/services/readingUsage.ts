@@ -135,12 +135,12 @@ async function againOf(userId: string, durationMs: number | null | undefined, fi
 }
 
 /** Refuses an upload the plan cannot take: the Trial's uploads used up (403), past today's safety limit (429), whatever credits are left; or without the credits for it (402). A file uploaded again after its video was deleted (againOf) is let through: it was counted already */
-export async function checkBeforeUpload(userId: string, durationMs: number | null | undefined, fileSize?: number | null): Promise<void> {
+export async function checkBeforeUpload(userId: string, durationMs: number | null | undefined, fileSize?: number | null, saidMs?: number | null): Promise<void> {
   if (creditsMode() !== 'on') return
   const planKey = await getUserPlan(userId)
   const plan = PLANS[planKey]
   if (planKey === 'free') throw fail(NO_PLAN_MESSAGE, 403)
-  if (await againOf(userId, durationMs, fileSize, planKey)) return
+  if (await againOf(userId, durationMs ?? saidMs, fileSize, planKey)) return
   const quote = readingQuote(plan, await readingUse(userId), durationMs)
   if (quote.uploadsLeft != null && quote.uploadsLeft <= 0) {
     throw fail(`You've used the ${plan.uploadsLimit} upload${plan.uploadsLimit === 1 ? '' : 's'} on your ${plan.name}. Choose a plan to upload more.`, 403)
@@ -167,8 +167,9 @@ export async function checkBeforeUpload(userId: string, durationMs: number | nul
  * A new video is counted (once, however many times it is asked) and paid for. No length yet (a link,
  * a file the browser can't read): the lower of what the plan's hours, today's safety limit and the credits still cover is written on the video, and the worker refuses it if it turns out longer, before reading it
  * (chai-cut-backend lib/readingLimit.ts); it is charged when the length is found (readingUse).
+ * `saidMs`: the length the browser said of a file we can't measure, only to know the same file again (its size in bytes must match too).
  */
-export async function recordReading(userId: string, videoId: string, durationMs: number | null | undefined, fileSize?: number | null): Promise<void> {
+export async function recordReading(userId: string, videoId: string, durationMs: number | null | undefined, fileSize?: number | null, saidMs?: number | null): Promise<void> {
   if (creditsMode() === 'off') return
   await ensureSchema()
   const plan = await getUserPlan(userId)
@@ -176,7 +177,7 @@ export async function recordReading(userId: string, videoId: string, durationMs:
     await tx`SELECT pg_advisory_xact_lock(hashtext(${`reading:${userId}`}))`
     const size = Number(fileSize) > 0 ? Number(fileSize) : null
     // The same file again after its video was deleted: written down (so it is taken once), not counted or charged
-    const again = await againOf(userId, durationMs, size, plan, tx)
+    const again = await againOf(userId, durationMs ?? saidMs, size, plan, tx)
     if (again) {
       await tx`
         INSERT INTO reading_usage (user_id, video_id, duration_ms, file_size, same_as) VALUES (${userId}, ${videoId}, 0, ${size}, ${again.video_id})

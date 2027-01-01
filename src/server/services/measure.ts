@@ -64,6 +64,8 @@ export async function measure(read: ReadPart, size: number): Promise<Measured> {
   const moov = await findBox(read, 'moov', 0, size)
   const mvhd = moov && await findBox(read, 'mvhd', moov.body, Math.min(moov.end, size))
   if (!mvhd || mvhd.body + 32 > size) return { kind: 'unknown' }
+  // (written in pieces, as some recorders do: the header's length can be the first piece's alone)
+  if (await findBox(read, 'mvex', moov.body, Math.min(moov.end, size))) return { kind: 'unknown' }
   const m = await read(mvhd.body, mvhd.body + 31)
   const [scale, length] = m[0] === 1 ? [m.readUInt32BE(20), Number(m.readBigUInt64BE(24))] : [m.readUInt32BE(12), m.readUInt32BE(16)]
   const ms = scale > 0 ? Math.round(length / scale * 1000) : 0

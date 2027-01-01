@@ -15,6 +15,13 @@ export interface FakeR2 {
   close(): Promise<void>
 }
 
+/** ftyp, then moov > mvhd: 1,000 units a second, 60,000 long */
+const MINUTE_MP4 = Buffer.alloc(132)
+MINUTE_MP4.writeUInt32BE(16, 0); MINUTE_MP4.write('ftypisom', 4, 'latin1')
+MINUTE_MP4.writeUInt32BE(116, 16); MINUTE_MP4.write('moov', 20, 'latin1')
+MINUTE_MP4.writeUInt32BE(108, 24); MINUTE_MP4.write('mvhd', 28, 'latin1')
+MINUTE_MP4.writeUInt32BE(1000, 44); MINUTE_MP4.writeUInt32BE(60_000, 48)
+
 const xmlEscape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const xmlUnescape = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&')
 
@@ -44,9 +51,9 @@ export async function startFakeR2(bucket = 'test-bucket'): Promise<FakeR2> {
       res.writeHead(200, { 'Content-Length': String(size), 'Content-Type': 'video/mp4', ETag: '"x"', 'Last-Modified': (at.get(path) ?? new Date()).toUTCString() }).end(); return
     }
     if (req.method === 'GET' && path && files.has(path)) {
-      // (part of a file: zeros, as no test keeps what is in one)
+      // (part of a file: every file is a one-minute MP4's header, then zeros)
       const [from, to] = (/(\d+)-(\d+)/.exec(req.headers.range ?? '') ?? [0, 0, files.get(path)! - 1]).slice(1).map(Number)
-      res.writeHead(206, { ETag: '"x"' }).end(Buffer.alloc(Math.max(0, Math.min(to, files.get(path)! - 1) - from + 1))); return
+      res.writeHead(206, { ETag: '"x"' }).end(Buffer.concat([MINUTE_MP4, Buffer.alloc(Math.max(0, to + 1 - MINUTE_MP4.length))]).subarray(from, Math.min(to + 1, files.get(path)!))); return
     }
     if (req.method === 'PUT' && path) { files.set(path, data.length); at.set(path, new Date()); res.writeHead(200, { ETag: '"x"' }).end(); return }
     if (req.method === 'GET' && !path && u.searchParams.get('list-type') === '2') {

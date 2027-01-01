@@ -196,10 +196,11 @@ function realCompleteDeps(): CompleteDeps {
 }
 
 /** The row sound-done made, finished as ingest/complete makes a new one: returns [{ id }] like the INSERT */
+/** ('uploaded': the worker prepares the file and finds its length, so one only said until now goes) */
 export async function finishEarlyRow(videoId: string, v: { status: 'ready' | 'uploaded'; durationMs: number | null; title: string | null; size: number }) {
   const { default: sql } = await import('@/lib/db')
   return sql<{ id: string }[]>`
-    UPDATE videos SET status = ${v.status}, duration_ms = COALESCE(${v.durationMs}, duration_ms), title = COALESCE(${v.title}, title),
+    UPDATE videos SET status = ${v.status}, duration_ms = ${v.status === 'uploaded' ? v.durationMs : sql`COALESCE(${v.durationMs}, duration_ms)`}, title = COALESCE(${v.title}, title),
       file_size = ${v.size}, error = NULL
     WHERE id = ${videoId} RETURNING id`
 }

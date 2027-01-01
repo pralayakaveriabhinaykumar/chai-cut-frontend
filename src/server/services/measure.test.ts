@@ -42,6 +42,11 @@ test('a renamed ZIP, PDF or photo is named; another kind of video is left to the
   for (const f of [Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.from('RIFF0000AVI '), Buffer.from('ID3\x04')]) assert.equal((await of(Buffer.concat([f, pad]))).kind, 'unknown')
 })
 
+test('a video written in pieces: its header may hold the first piece’s length, so the worker finds the real one', async () => {
+  const moov = box('moov', Buffer.concat([mvhd(8_000), box('trak', Buffer.alloc(300)), box('mvex', Buffer.alloc(40))]))
+  assert.deepEqual(await of(Buffer.concat([FTYP, moov, box('mdat', Buffer.alloc(5000))])), { kind: 'unknown' })
+})
+
 test('a broken or unfinished file never hangs or throws', async () => {
   assert.equal((await of(Buffer.concat([FTYP, Buffer.alloc(64)]))).kind, 'unknown')
   assert.equal((await of(mp4(MIN, { last: true }).subarray(0, 3000))).kind, 'unknown')
@@ -112,7 +117,36 @@ test('a renamed ZIP is refused with a plain reason before anything is charged', 
 test('a length we cannot read here is not believed: the worker finds it, and the limit is on the video', db, async () => {
   const t = await upload(Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(500)]), 500)
   const { video_id } = await t.finish(1000)
-  const [v] = await sql`SELECT duration_ms, reading_limit_ms FROM videos WHERE id = ${video_id}`
+  const [v] = await sql`SELECT status, duration_ms, reading_limit_ms FROM videos WHERE id = ${video_id}`
   assert.equal(v.duration_ms, null)
+  // (not open yet: with no length Make my clips would offer one clip)
+  assert.equal(v.status, 'uploaded')
   assert.ok(Number(v.reading_limit_ms) > 0)
+})
+
+test('the same WebM again after its video was deleted costs nothing, as the site said', db, async () => {
+  const t = await upload(Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(500)]), 500)
+  const { payFoundReadings, readingPrice } = await import('./readingUsage')
+  const { video_id } = await t.finish(10 * MIN)
+  await sql`UPDATE videos SET status = 'ready', duration_ms = ${10 * MIN} WHERE id = ${video_id}`   // (the worker)
+  await payFoundReadings(t.u)
+  const paid = await t.left()
+  assert.ok(paid < 500)
+  await sql`DELETE FROM videos WHERE id = ${video_id}`
+  assert.equal(await readingPrice(t.u, 10 * MIN, 504).then(p => p.on && p.credits), 0)
+  const again = await t.finish(10 * MIN)
+  await sql`UPDATE videos SET status = 'ready', duration_ms = ${10 * MIN} WHERE id = ${again.video_id}`
+  await payFoundReadings(t.u)
+  assert.equal(await t.left(), paid)
+})
+
+test('a file whose sound came first, and that we cannot measure, loses the length only said', db, async () => {
+  const { finishEarlyRow } = await import('./soundFirst')
+  const t = await upload(mp4(MIN), 500)
+  const [v] = await sql<{ id: string }[]>`INSERT INTO videos (user_id, source_type, status, duration_ms) VALUES (${t.u}, 'upload', 'uploaded', 1000) RETURNING id`
+  const now = async () => (await sql`SELECT duration_ms FROM videos WHERE id = ${v.id}`)[0].duration_ms
+  await finishEarlyRow(v.id, { status: 'ready', durationMs: null, title: null, size: 9 })
+  assert.equal(Number(await now()), 1000)
+  await finishEarlyRow(v.id, { status: 'uploaded', durationMs: null, title: null, size: 9 })
+  assert.equal(await now(), null)
 })

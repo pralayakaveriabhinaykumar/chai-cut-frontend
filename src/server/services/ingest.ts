@@ -288,6 +288,7 @@ export async function completeUpload(userId: string, storagePath: string, durati
   // Its real kind and length, read from the file itself: what it is counted and charged at, whatever was said.
   // (storage not answering just now: as it was said)
   const measured = asset ? null : await measureStored(storagePath, size).catch(e => { console.warn('[ingest] could not measure an upload:', (e as Error).message); return null })
+  const saidMs = durationMs
   if (measured) durationMs = trueLength(measured, durationMs ?? null) ?? undefined
 
   // Check the file as it actually arrived (the size the browser reported could be wrong), and the
@@ -302,7 +303,7 @@ export async function completeUpload(userId: string, storagePath: string, durati
     } else {
       await checkFileSizeQuota(userId, size)
       await checkStorage(userId, size)
-      await checkBeforeUpload(userId, durationMs ?? null, size)
+      await checkBeforeUpload(userId, durationMs ?? null, size, saidMs)
     }
   } catch (e) {
     // (finished twice at once: the other one made the video, and may have used the last credits. Its file stays)
@@ -315,14 +316,15 @@ export async function completeUpload(userId: string, storagePath: string, durati
   await ensureStorageSchema()
   // A format the worker turns into an MP4 first (AVI, WMV, MTS…): not opened until that's done — the worker's
   // upload job marks it ready (the dashboard shows "Preparing your video" meanwhile)
-  const converted = !asset && needsConversion(storagePath)
-  const [video] = early ? await finishEarlyRow(early, { status: converted ? 'uploaded' : 'ready', durationMs: durationMs ?? null, title: title?.trim().slice(0, 120) || null, size }) : await sql.begin(async tx => {
+  // One whose length only the worker can find waits the same way: opened without it, Make my clips would offer one clip
+  const preparing = !asset && (needsConversion(storagePath) || measured?.kind === 'unknown')
+  const [video] = early ? await finishEarlyRow(early, { status: preparing ? 'uploaded' : 'ready', durationMs: durationMs ?? null, title: title?.trim().slice(0, 120) || null, size }) : await sql.begin(async tx => {
     // (one at a time per file: of two finishes at once the second finds the first's video)
     await lockFor(tx, `upload:${storagePath}`)
     if (await madeBefore(tx)) return []
     return tx`
     INSERT INTO videos (user_id, source_type, storage_path, status, duration_ms, title, role, file_size)
-    VALUES (${userId}, 'upload', ${storagePath}, ${converted ? 'uploaded' : 'ready'}, ${durationMs ?? null}, ${title?.trim().slice(0, 120) || null},
+    VALUES (${userId}, 'upload', ${storagePath}, ${preparing ? 'uploaded' : 'ready'}, ${durationMs ?? null}, ${title?.trim().slice(0, 120) || null},
       ${asset ? 'asset' : 'project'}, ${size})
     RETURNING id
   `
@@ -334,7 +336,7 @@ export async function completeUpload(userId: string, storagePath: string, durati
     // Counted now, whatever is done with the video after. Credits spent between the check above and
     // here: the upload is taken back, as if the check had said so.
     try {
-      await recordReading(userId, video.id, durationMs ?? null, size)
+      await recordReading(userId, video.id, durationMs ?? null, size, saidMs)
     } catch (e) {
       await sql`DELETE FROM videos WHERE id = ${video.id}`
       await r2.send(new DeleteObjectCommand({ Bucket: R2_BUCKET, Key: storagePath })).catch(() => {})
@@ -346,7 +348,7 @@ export async function completeUpload(userId: string, storagePath: string, durati
   // (e.g. MKV or iPhone HEVC files). No captions here: they're made when someone asks for them
   // (captions switched on in the editor, Make my clips, Best moments, Ask AI)
   const payload = { video_id: video.id, storage_path: storagePath, transcribe_full: false, ...(early ? { audio_key: soundKeyFor(storagePath) } : {}) }
-  if (!early || await uploadJobNeeded(early)) await sql`INSERT INTO jobs (type, payload, status) VALUES ('transcribe', ${sql.json(payload)}, 'queued')`
+  if (!early || preparing || await uploadJobNeeded(early)) await sql`INSERT INTO jobs (type, payload, status) VALUES ('transcribe', ${sql.json(payload)}, 'queued')`
   // (spec 015, CLIPS_BEFORE_UPLOAD=on: Make my clips runs that started on the words and wait for this file go on; off: nothing).
   // After finishEarlyRow above: only a 'ready' row lets them go on
   await (await import('./clipsEarly')).resumeParkedClips(video.id as string)
