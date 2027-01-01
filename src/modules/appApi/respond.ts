@@ -1,19 +1,23 @@
 import { NextResponse } from 'next/server'
 import type { z } from 'zod'
+import { logError } from '@/server/log'
 import { noSell } from './noSell'
 
 /**
  * The app API's answers. A route answers through ok(), which checks the answer against its contract schema outside
  * production (so a route can't drift from the contract), and fail() / error() for failures, always { error, code }.
  */
+/** One person's own: no phone, proxy or CDN keeps it (it also holds signed links) */
+const PRIVATE = { 'Cache-Control': 'private, no-store' }
+
 export function ok<S extends z.ZodType>(schema: S, body: z.infer<S>, init?: ResponseInit) {
   if (process.env.NODE_ENV !== 'production') schema.parse(body)
-  return NextResponse.json(body, init)
+  return NextResponse.json(body, { ...init, headers: { ...PRIVATE, ...init?.headers } })
 }
 
 export function error(status: number, message: string, code?: string, extra?: { credits?: number }) {
   // (nothing is sold in the app: a message from a shared website service loses its selling sentence)
-  return NextResponse.json({ error: noSell(message), ...(code ? { code } : {}), ...(extra ?? {}) }, { status })
+  return NextResponse.json({ error: noSell(message), ...(code ? { code } : {}), ...(extra ?? {}) }, { status, headers: PRIVATE })
 }
 
 /**
@@ -24,7 +28,7 @@ export function fail(err: unknown) {
   const e = err as { message?: string; status?: number; code?: string; expose?: boolean; credits?: unknown }
   const status = typeof e?.status === 'number' ? e.status : 500
   if (status >= 500 && !e.expose) {
-    console.error('[app-api]', err)
+    logError('app-api', err)
     return error(status, 'Something went wrong. Please try again.', 'server_error')
   }
   // (credits: what a step costs when the app must ask first, e.g. search_costs)

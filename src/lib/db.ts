@@ -32,6 +32,8 @@ if (g._sql && process.env.NODE_ENV === 'development' && g._sqlSettings !== SETTI
 if (!g._sql) {
   g._sql = postgres(process.env.DATABASE_URL!, {
     ssl: SSL, max: POOL_MAX, ...(BEHIND_POOLER ? { prepare: false } : {}),
+    // ("already exists, skipping": 8 lines of log for every table looked at when the site starts)
+    onnotice: () => {},
     idle_timeout: DB_IDLE_TIMEOUT_S, keep_alive: 15, max_lifetime: 30 * 60, connect_timeout: 15,
   })
   g._sqlSettings = SETTINGS

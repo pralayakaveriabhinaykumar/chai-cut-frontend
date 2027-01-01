@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { auth } from '@/auth'
+import { clientIp } from '@/modules/auth/limits'
 import { allowed, cleanReport, recordClientError } from '@/server/services/clientErrors'
 
 export const runtime = 'nodejs'
@@ -21,8 +22,7 @@ export async function POST(req: NextRequest) {
     if (!report) return new NextResponse(null, { status: 204 })
     const session = await auth().catch(() => null)
     const userId = session?.user?.id ?? null
-    const ip = (req.headers.get('x-forwarded-for') ?? '').split(',')[0].trim() || 'unknown'
-    if (!allowed(userId ?? `ip:${ip}`)) return new NextResponse(null, { status: 204 })
+    if (!allowed(userId ?? `ip:${clientIp(req.headers)}`)) return new NextResponse(null, { status: 204 })
     await recordClientError(report, userId)
   } catch {
     /* a broken report is dropped */
