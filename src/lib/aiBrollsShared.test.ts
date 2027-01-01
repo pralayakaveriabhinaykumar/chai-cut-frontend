@@ -2,7 +2,7 @@
 // and the note kept in step with the parts (an Undo of a swap or a size change). Run: npx tsx --test src/lib/aiBrollsShared.test.ts
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cleanAiBroll, followParts, isAiPicture, brollSharedOn, type AiBrollInfo } from './aiBrolls'
+import { cleanAiBroll, cleanAiBrolls, followParts, isAiPicture, brollSharedOn, type AiBrollInfo } from './aiBrolls'
 
 const vid = (ref: string) => ({ ref, provider: 'pixabay', title: ref, thumb: 'https://cdn.pixabay.com/video/7/t.jpg', preview: 'https://cdn.pixabay.com/video/7/p.mp4', url: 'https://cdn.pixabay.com/video/7/v.mp4', width: 1280, height: 720, duration: 9 })
 const AI = 'ai:11111111-2222-4333-8444-555555555555'
@@ -60,3 +60,13 @@ test('9.4: an AI picture swapped to a stock video is no longer counted as AI (th
   assert.equal(on(() => isAiPicture({ ...b, at: 1 })), false)
   assert.equal(isAiPicture({ ...b, at: 1 }), true, 'switch off: as today')
 })
+
+test('9.4: Reset still gives the AI version — the AI\'s own note, read with the switch on and kept in step with the AI\'s own parts, keeps its picks and sizes', () => on(() => {
+  const made = { s1: { ...raw, at: 1 }, s2: { ...raw, format: 'half' }, s3: { ...raw, format: 'attached' } }
+  const notes = cleanAiBrolls(made)
+  const parts: Record<string, { video: string; size: 'full' | 'half' | null }> = { s1: { video: 'v-2', size: 'full' }, s2: { video: 'v-9', size: 'half' }, s3: { video: 'v-3', size: null } }
+  const after = followParts(notes, id => parts[id] ?? null)
+  assert.deepEqual(Object.fromEntries(Object.entries(after).map(([k, v]) => [k, [v.at, v.format ?? 'full']])), { s1: [1, 'full'], s2: [0, 'half'], s3: [0, 'attached'] })
+  // (and the edited clip's note does not leak in: what the AI wrote is all there is — no kept removals, no shown lists)
+  assert.ok(Object.values(notes).every(n => !n.shown))
+}))
