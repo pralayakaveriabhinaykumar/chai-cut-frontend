@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import { SignJWT, jwtVerify, errors as joseErrors } from 'jose'
 import sql from '@/lib/db'
 import { secrets } from '@/modules/auth/secrets'
+import { logError } from '@/server/log'
 import { endReason, endSession, isCurrentSession, startSession } from '@/modules/auth/devices'
 
 /**
@@ -10,8 +11,8 @@ import { endReason, endSession, isCurrentSession, startSession } from '@/modules
  *     account and the sign-in (sid). Signed with a key derived from AUTH_SECRET, so only this backend can make one.
  *   - a REFRESH token: long-lived, kept in the phone's secure storage, used only to get new tokens. It changes every
  *     time it is used; only its SHA-256 is stored. The answer may never reach the phone, so the same old token asked
- *     with again gets the SAME new one, until the new one has been used. An old one coming back after that was copied:
- *     the whole sign-in is ended.
+ *     with again gets the SAME new one, if the phone sends the number it made up for that renewal (a copy has another,
+ *     or none), until the new one has been used. Any other old one coming back was copied: the whole sign-in is ended.
  *
  * Each app sign-in is also a row of user_sessions (modules/auth/devices.ts), exactly like a website sign-in: the plan's
  * device limit (Trial 1, Starter 2, Pro 3) counts phones and browsers together, Shortcut's admin "sign out everywhere"
@@ -25,7 +26,7 @@ export const REFRESH_IDLE_DAYS = 90
 const ISSUER = 'shortcut'
 const AUDIENCE = 'shortcut-app'
 
-/** An old refresh token still gets the same answer this long after the renewal: the first request may arrive after its repeat */
+/** A renewal's first request may arrive this long after its repeat; an app that sends no number (1.0) may ask again this long */
 const LATE_MS = 60_000
 /** prev_refresh_hash once the token after it has been used: that old one coming back is a copy */
 const USED = 'used:'
@@ -37,10 +38,19 @@ function accessKey(secret: string | undefined = secrets()[0]): Uint8Array {
 }
 
 export const hashToken = (token: string): string => crypto.createHash('sha256').update(token).digest('hex')
-const newRefreshToken = (): string => crypto.randomBytes(32).toString('base64url')
-/** The refresh token after this one: always the same, and only this server can work it out */
-const nextToken = (token: string, secret: string): string =>
-  crypto.createHmac('sha256', Buffer.from(crypto.hkdfSync('sha256', secret, 'shortcut-app', 'app-refresh-token-v1', 32))).update(token).digest('base64url')
+const mac = (text: string, secret: string): string =>
+  crypto.createHmac('sha256', Buffer.from(crypto.hkdfSync('sha256', secret, 'shortcut-app', 'app-refresh-token-v1', 32))).update(text).digest('base64url')
+/** A refresh token names its sign-in, signed: one too old to be known still ends the sign-in it was copied from */
+const sealed = (secretPart: string, sid: string, secret: string): string => {
+  const t = `${secretPart}.${sid}`
+  return `${t}.${mac(`seal ${t}`, secret).slice(0, 22)}`
+}
+const sidOf = (token: string): string | null => {
+  const [a, sid, seal] = token.split('.')
+  return seal && secrets().some(k => sealed(a, sid, k) === token) ? sid : null
+}
+/** The refresh token after this one, for the number the phone made up: always the same, and only this server can work it out */
+const nextToken = (token: string, attempt: string, sid: string, secret: string): string => sealed(mac(`next ${attempt} ${token}`, secret), sid, secret)
 const genOf = (hash: string): string => hash.slice(0, 16)
 
 /** gen: which refresh token it came with (after a renewal) */
@@ -113,7 +123,7 @@ export async function issueSession(userId: string, device: Device = {}): Promise
   const agent = [`ShortcutApp/${device.appVersion ?? '?'}`, device.platform, device.deviceName].filter(Boolean).join(' ').slice(0, 300)
   const sid = await startSession(userId, agent)
   if (!sid) throw Object.assign(new Error('Could not sign in right now. Try again.'), { status: 503, code: 'unavailable' })
-  const refreshToken = newRefreshToken()
+  const refreshToken = sealed(crypto.randomBytes(32).toString('base64url'), sid, secrets()[0])
   await sql`
     INSERT INTO app_sessions (id, user_id, platform, device_name, app_version, refresh_hash)
     VALUES (${sid}, ${userId}, ${device.platform?.slice(0, 20) ?? null}, ${device.deviceName?.slice(0, 120) ?? null},
@@ -130,26 +140,33 @@ const arrived = new Map<string, string>()
 /** The phone uses what its last renewal gave it: the refresh token before it is no longer answered */
 export async function renewalArrived(c: AccessClaims): Promise<void> {
   if (!c.gen || arrived.get(c.sid) === c.gen) return
-  await sql`
-    UPDATE app_sessions SET prev_refresh_hash = ${USED} || prev_refresh_hash
-    WHERE id = ${c.sid} AND left(refresh_hash, 16) = ${c.gen} AND prev_refresh_hash NOT LIKE ${USED + '%'}`
+  try {
+    await sql`
+      UPDATE app_sessions SET prev_refresh_hash = ${USED} || prev_refresh_hash
+      WHERE id = ${c.sid} AND left(refresh_hash, 16) = ${c.gen} AND prev_refresh_hash NOT LIKE ${USED + '%'}`
+  } catch (e) { return logError('app-api: a renewal could not be marked as used', e) }
   if (arrived.size > 10_000) arrived.clear()
   arrived.set(c.sid, c.gen)
 }
 
 /**
- * New tokens for a refresh token. The token is swapped for a new one; asked with again because the answer got lost, it
- * gives the same new one. An old one coming back after the new one was used means it was copied: the sign-in is ended
- * for everyone holding it.
+ * New tokens for a refresh token. The token is swapped for a new one; asked with again because the answer got lost
+ * (the same `attempt`), it gives the same new one. Any other old one coming back was copied: the sign-in is ended for
+ * everyone holding it.
  */
-export async function refreshSession(refreshToken: string): Promise<Tokens & { userId: string; sid: string }> {
+export async function refreshSession(refreshToken: string, attempt = ''): Promise<Tokens & { userId: string; sid: string }> {
   await ensureAppSessionsSchema()
   const hash = hashToken(refreshToken)
   const find = async () => (await sql<{ id: string; user_id: string; refresh_hash: string; prev_refresh_hash: string | null; revoked_at: Date | null; refreshed_at: Date }[]>`
     SELECT id, user_id, refresh_hash, prev_refresh_hash, revoked_at, refreshed_at FROM app_sessions
     WHERE refresh_hash = ${hash} OR prev_refresh_hash IN (${hash}, ${USED + hash})`)[0]
   let row = await find()
-  if (!row) throw new RefreshError('refresh_invalid')
+  if (!row) {
+    const sid = sidOf(refreshToken)
+    if (!sid) throw new RefreshError('refresh_invalid')
+    await revokeSession(sid, 'refresh_reused')
+    throw new RefreshError('refresh_reused')
+  }
   if (row.revoked_at) throw new RefreshError('signed_out', await endReason(row.id))
   // Pushed out by a newer sign-in past the plan's devices, or signed out everywhere by Shortcut's admin
   if (!(await isCurrentSession(row.user_id, row.id))) {
@@ -163,7 +180,7 @@ export async function refreshSession(refreshToken: string): Promise<Tokens & { u
   }
   let next: string | undefined
   if (row.refresh_hash === hash) {
-    next = nextToken(refreshToken, secrets()[0])
+    next = nextToken(refreshToken, attempt, row.id, secrets()[0])
     // (only if it is still the current token)
     const swapped = await sql`
       UPDATE app_sessions SET prev_refresh_hash = refresh_hash, refresh_hash = ${hashToken(next)}, refreshed_at = now()
@@ -173,9 +190,10 @@ export async function refreshSession(refreshToken: string): Promise<Tokens & { u
   }
   if (!row || row.revoked_at) throw new RefreshError('signed_out')
   if (!next) {
-    if (row.prev_refresh_hash === hash || Date.now() - new Date(row.refreshed_at).getTime() < LATE_MS) {
+    const { id, refresh_hash } = row, unused = row.prev_refresh_hash === hash, soon = Date.now() - new Date(row.refreshed_at).getTime() < LATE_MS
+    if (attempt ? unused || soon : unused && soon) {
       // (made with the key before the last change of keys, perhaps)
-      next = secrets().map(k => nextToken(refreshToken, k)).find(t => hashToken(t) === row.refresh_hash)
+      next = secrets().map(k => nextToken(refreshToken, attempt, id, k)).find(t => hashToken(t) === refresh_hash)
     }
     if (!next) {
       await revokeSession(row.id, 'refresh_reused')
@@ -190,5 +208,5 @@ export async function refreshSession(refreshToken: string): Promise<Tokens & { u
 export async function revokeSession(sid: string, reason: string): Promise<void> {
   await ensureAppSessionsSchema()
   await sql`UPDATE app_sessions SET revoked_at = now(), revoke_reason = ${reason} WHERE id = ${sid} AND revoked_at IS NULL`
-  await endSession(sid)
+  await endSession(sid, reason)
 }

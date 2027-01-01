@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic'
 export async function POST(req: NextRequest) {
   try {
     const b = await body(req, RefreshBody)
-    const r = await refreshSession(b.refreshToken)
+    const r = await refreshSession(b.refreshToken, b.attempt)
     await checkLock(r.userId)
     return ok(CONTRACT['auth/refresh'].POST, { accessToken: r.accessToken, accessExpiresAt: r.accessExpiresAt, refreshToken: r.refreshToken })
   } catch (e) {

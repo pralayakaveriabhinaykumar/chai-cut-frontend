@@ -309,6 +309,7 @@ export async function createBrandKit(userId: string, body: { name?: unknown; dat
     if (n >= limit) throw err(`Your plan has room for ${limit} brand kit${limit === 1 ? '' : 's'}. Upgrade for more.`, 403)
     const data: BrandKitData = body.data === undefined ? DEFAULT_BRAND_KIT : cleanBrandKitData(body.data, userId)
     const name = cleanName(body.name) || `Brand kit ${n + 1}`
+    if (data.is_default) await tx`UPDATE brand_kits SET data = jsonb_set(data, '{is_default}', 'false'::jsonb), updated_at = now() WHERE user_id = ${userId} AND (data->>'is_default')::boolean`
     const [made] = await tx<Row[]>`
       INSERT INTO brand_kits (user_id, name, data) VALUES (${userId}, ${name}, ${tx.json(data as never)})
       RETURNING id, name, data`

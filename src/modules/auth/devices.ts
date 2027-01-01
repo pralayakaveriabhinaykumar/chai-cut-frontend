@@ -146,19 +146,19 @@ export async function isCurrentSession(userId: string, sid: string | undefined):
   }
 }
 
-/** Why this device was signed out (user_sessions.end_reason: limit, plan, password, admin, signed_out), when known */
+/** Why this device was signed out (user_sessions.end_reason: limit, plan, password, admin, refresh_reused, idle, signed_out), when known */
 export async function endReason(sid: string): Promise<string | undefined> {
   const [r] = await sql<{ end_reason: string | null }[]>`SELECT end_reason FROM user_sessions WHERE id = ${sid}`.catch(() => [])
   return r?.end_reason ?? undefined
 }
 
 /** Signed out on this device: its place is free again */
-export async function endSession(sid: string | undefined): Promise<void> {
+export async function endSession(sid: string | undefined, reason = 'signed_out'): Promise<void> {
   if (!sid) return
   checked.delete(sid)
   try {
     await ensureDevicesSchema()
-    await sql`UPDATE user_sessions SET ended_at = now(), end_reason = 'signed_out' WHERE id = ${sid} AND ended_at IS NULL`
+    await sql`UPDATE user_sessions SET ended_at = now(), end_reason = ${reason} WHERE id = ${sid} AND ended_at IS NULL`
   } catch (err) {
     console.warn('[auth] Could not record the sign-out:', err instanceof Error ? err.message : err)
   }

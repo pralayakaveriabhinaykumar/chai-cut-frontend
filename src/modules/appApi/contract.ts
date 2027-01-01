@@ -407,7 +407,7 @@ export const AppleBody = DeviceInfo.extend({
   familyName: z.string().max(60).nullish(),
 })
 export const GoogleBody = DeviceInfo.extend({ idToken: z.string().min(20) })
-export const RefreshBody = z.object({ refreshToken: z.string().min(20) })
+export const RefreshBody = z.object({ refreshToken: z.string().min(20), attempt: z.string().regex(/^[\w-]{8,80}$/).optional() })
 export const NameBody = z.object({ name: z.string().max(80) })
 export const PasswordChangeBody = z.object({ current: z.string().min(1).max(200), next: z.string().min(1).max(200) })
 /** Deleting needs the password when the account has one, and always the typed word DELETE */

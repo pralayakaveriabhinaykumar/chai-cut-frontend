@@ -69,43 +69,75 @@ test('a sign-in works, refreshes to new tokens, and the old refresh token then e
   await assert.rejects(requireAppUser(req(r.accessToken)), (e: unknown) => e instanceof AppAuthError && e.code === 'signed_out')
 })
 
-test('the answer to a renewal got lost: the phone asks again, hours later too, and stays signed in', db, async () => {
+const reused = (e: unknown) => (e as { code?: string }).code === 'refresh_reused'
+
+test('the answer to a renewal got lost: the phone asks again with its number, hours later too, and stays signed in', db, async () => {
   const { issueSession, refreshSession } = await import('./tokens')
   const { requireAppUser } = await import('./guard')
   const s = await issueSession(await newUser())
-  const lost = await refreshSession(s.refreshToken); await older(s.sid)
-  const r = await refreshSession(s.refreshToken)
+  const lost = await refreshSession(s.refreshToken, 'try-00001'); await older(s.sid)
+  const r = await refreshSession(s.refreshToken, 'try-00001')
   assert.equal(r.refreshToken, lost.refreshToken)
   await requireAppUser(req(r.accessToken))
   // (and the next renewal is an ordinary one)
-  await requireAppUser(req((await refreshSession(r.refreshToken)).accessToken))
+  await requireAppUser(req((await refreshSession(r.refreshToken, 'try-00002')).accessToken))
+})
+
+test('an app that sends no number (1.0): the same answer for a minute, until the new one is used', db, async () => {
+  const { issueSession, refreshSession } = await import('./tokens')
+  const { requireAppUser } = await import('./guard')
+  const a = await issueSession(await newUser()), lost = await refreshSession(a.refreshToken)
+  assert.equal((await refreshSession(a.refreshToken)).refreshToken, lost.refreshToken)
+  await older(a.sid); await assert.rejects(refreshSession(a.refreshToken), reused)
+  const b = await issueSession(await newUser())
+  await requireAppUser(req((await refreshSession(b.refreshToken)).accessToken))
+  await assert.rejects(refreshSession(b.refreshToken), reused)
 })
 
 test('sent twice at one moment, or the first arriving after its repeat was used: one and the same answer', db, async () => {
   const { issueSession, refreshSession } = await import('./tokens')
   const { requireAppUser } = await import('./guard')
   const s = await issueSession(await newUser())
-  const all = await Promise.all([1, 2, 3, 4, 5].map(() => refreshSession(s.refreshToken)))
+  const all = await Promise.all([1, 2, 3, 4, 5].map(() => refreshSession(s.refreshToken, 'try-00001')))
   assert.equal(new Set(all.map(r => r.refreshToken)).size, 1)
   await requireAppUser(req(all[0].accessToken))
-  assert.equal((await refreshSession(s.refreshToken)).refreshToken, all[0].refreshToken)
+  assert.equal((await refreshSession(s.refreshToken, 'try-00001')).refreshToken, all[0].refreshToken)
 })
 
-test('a copy used first: the real phone coming later ends it for both', db, async () => {
-  const { issueSession, refreshSession, RefreshError } = await import('./tokens')
+test('a copied token: however it is used first, the real phone’s next renewal ends it for both, and says why', db, async () => {
+  const { issueSession, refreshSession } = await import('./tokens')
   const { requireAppUser, AppAuthError } = await import('./guard')
-  const s = await issueSession(await newUser())
-  const thief = await refreshSession(s.refreshToken); await requireAppUser(req(thief.accessToken)); await older(s.sid)
-  await assert.rejects(refreshSession(s.refreshToken), (e: unknown) => e instanceof RefreshError && e.code === 'refresh_reused')
-  await assert.rejects(requireAppUser(req(thief.accessToken)), (e: unknown) => e instanceof AppAuthError && e.code === 'signed_out')
+  const ways: [string, (t: string) => Promise<{ accessToken: string }>][] = [
+    ['kept quiet, with no number', t => refreshSession(t)],
+    ['kept quiet, with its own', t => refreshSession(t, 'thief-0001')],
+    ['used', async t => { const r = await refreshSession(t, 'thief-0001'); await requireAppUser(req(r.accessToken)); return r }],
+    ['renewed three times before the phone', async t => { let r = await refreshSession(t, 'thief-0001'); for (const n of [2, 3]) r = await refreshSession(r.refreshToken, `thief-000${n}`); return r }],
+  ]
+  for (const [how, copy] of ways) {
+    const s = await issueSession(await newUser()), thief = await copy(s.refreshToken)
+    await assert.rejects(refreshSession(s.refreshToken, 'phone-0001'), reused, how)
+    await assert.rejects(requireAppUser(req(thief.accessToken)), (e: unknown) => e instanceof AppAuthError && e.code === 'signed_out' && e.reason === 'refresh_reused', how)
+  }
+  // (an old one used right after the phone's own renewal)
+  const s = await issueSession(await newUser()); await refreshSession(s.refreshToken, 'phone-0001')
+  await assert.rejects(refreshSession(s.refreshToken, 'thief-0001'), reused)
+})
+
+test('a made-up token that names someone’s sign-in ends nothing', db, async () => {
+  const { issueSession, refreshSession } = await import('./tokens')
+  const s = await issueSession(await newUser()), [a, sid, seal] = s.refreshToken.split('.')
+  for (const t of [`${a}x.${sid}.${seal}`, `x.${sid}.${seal}`, `${a}.${sid}`, 'nonsense', `x.${sid}.`]) {
+    await assert.rejects(refreshSession(t, 'phone-0001'), (e: unknown) => (e as { code?: string }).code === 'refresh_invalid')
+  }
+  await refreshSession(s.refreshToken, 'phone-0001')
 })
 
 test('the key changed between the renewal and asking again: still the same answer', db, async () => {
   const { issueSession, refreshSession } = await import('./tokens')
-  const s = await issueSession(await newUser()), lost = await refreshSession(s.refreshToken), was = process.env.AUTH_SECRET
+  const s = await issueSession(await newUser()), lost = await refreshSession(s.refreshToken, 'try-00001'), was = process.env.AUTH_SECRET
   try {
     process.env.AUTH_SECRET_OLD = was; process.env.AUTH_SECRET = 'a-new-secret-0123456789abcdef-xyz'
-    assert.equal((await refreshSession(s.refreshToken)).refreshToken, lost.refreshToken)
+    assert.equal((await refreshSession(s.refreshToken, 'try-00001')).refreshToken, lost.refreshToken)
   } finally { process.env.AUTH_SECRET = was; delete process.env.AUTH_SECRET_OLD }
 })
 
