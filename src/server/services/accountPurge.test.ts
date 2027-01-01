@@ -79,3 +79,15 @@ test("a video's files all go with the account: its sound, its editing copy and i
     for (const f of ['v1.mp4', 'v1_audio.flac', 'v1_proxy.mp4', 'v1_poster.jpg']) assert.ok(gone.includes(`raw/${u.id}/${f}`), `${f} was left in storage`)
   } finally { r2.send = send }
 })
+
+test('B-roll AI pictures kept for the creator (broll-ai/<id>/, the worker\'s lib/aiBroll.ts) go with the account', opts, async () => {
+  const { r2 } = await import('@/lib/r2')
+  const listed: string[] = [], send = r2.send
+  // (storage faked: the folders asked for are noted, nothing real is listed or deleted)
+  r2.send = (async (c: { input: { Prefix?: string } }) => { if (c.input.Prefix) listed.push(c.input.Prefix); return {} }) as never
+  try {
+    const [u] = await sql<{ id: string }[]>`INSERT INTO users (email, plan, name, "emailVerified") VALUES (${`purge-${tag}@example.test`}, 'free', 'Test B-roll', now()) RETURNING id`
+    await account.purgeAccount(u.id)
+    assert.ok(listed.includes(`broll-ai/${u.id}/`), listed.join(' | '))
+  } finally { r2.send = send }
+})
