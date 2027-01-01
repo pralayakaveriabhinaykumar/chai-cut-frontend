@@ -130,6 +130,52 @@ test('the website and the phone at one moment: both end, neither half of the oth
   }
 })
 
+test('changed at the very moment the phone opens it: kept, or the phone’s save is refused', db, async () => {
+  const sql = (await import('@/lib/db')).default
+  for (let i = 0; i < 40; i++) {
+    const trims = [[11000 + i, 11500 + i]], opening = call('GET')
+    await new Promise(r => setTimeout(r, i % 8)); await sql`UPDATE clips SET trim_ranges = ${sql.json(trims)} WHERE id = ${clip}`
+    await call('POST', same((await opening).body))
+    const [now] = await sql`SELECT trim_ranges FROM clips WHERE id = ${clip}`
+    assert.deepEqual(now.trim_ranges, trims, `round ${i}`)
+  }
+})
+
+test('key words picked meanwhile stay; changed on the phone, they are saved', db, async () => {
+  const sql = (await import('@/lib/db')).default
+  const stored = async () => (await sql`SELECT emphasis FROM caption_styles WHERE clip_id = ${clip}`)[0].emphasis
+  await sql`UPDATE caption_styles SET emphasis = '{"1": true}' WHERE clip_id = ${clip}`
+  const e = same((await call('GET')).body)
+  await sql`UPDATE caption_styles SET emphasis = '{"2": true}' WHERE clip_id = ${clip}`
+  assert.equal((await call('POST', e)).status, 200); assert.deepEqual(await stored(), { 2: true })
+  const f = same((await call('GET')).body)
+  assert.equal((await call('POST', { ...f, captionStyle: { ...f.captionStyle, emphasis: { 3: true } }, keyWords: true })).status, 200)
+  assert.deepEqual(await stored(), { 3: true })
+})
+
+test('a clip never opened before, opened many times at one moment: one part; no captions yet: it still saves', db, async () => {
+  const sql = (await import('@/lib/db')).default
+  for (let i = 0; i < 5; i++) {
+    const [{ id: fresh }] = await sql<{ id: string }[]>`INSERT INTO clips (video_id, title, start_ms, end_ms, status) VALUES (${video}, 'F', 0, 9000, 'draft') RETURNING id`
+    const all = await Promise.all([1, 2, 3, 4].map(() => call('GET', undefined, undefined, fresh)))
+    assert.deepEqual(all.map(r => [r.status, r.body.segments?.length]), Array(4).fill([200, 1]))
+    assert.equal((await sql`SELECT 1 FROM segments WHERE clip_id = ${fresh}`).length, 1)
+    assert.equal(all[0].body.captionStyle, null)
+    assert.equal((await call('POST', same(all[0].body), undefined, fresh)).status, 200)
+  }
+})
+
+test('a brand kit put on and taken off during saves: neither stops the other', db, async () => {
+  const sql = (await import('@/lib/db')).default
+  const { brandClip } = await import('@/server/services/brandApply')
+  const { saveClip } = await import('@/server/services/clips')
+  const { createBrandKit } = await import('@/server/services/brandKits')
+  const kit = await createBrandKit(user, { name: 'K', data: { handle: 'me', colors: { main: '#112233', accent: '#445566' } } })
+  const e = same((await call('GET')).body)
+  for (let i = 0; i < 60; i++) await Promise.all([saveClip(user, clip, structuredClone(e) as never), brandClip(user, clip, i % 2 ? null : kit.id)])
+  await sql`UPDATE clips SET brand = NULL WHERE id = ${clip}`
+})
+
 test('another person’s clip, and shapes that fit nothing', db, async () => {
   const sql = (await import('@/lib/db')).default
   const { issueSession } = await import('./tokens')

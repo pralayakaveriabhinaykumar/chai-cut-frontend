@@ -200,6 +200,8 @@ async function save(l: Loaded, next: BrandTarget, brand: BrandOn | null) {
   const movedAudio = next.audioTracks.filter(a => wasAudio.has(a.id) && !same(audioOf(a), audioOf(wasAudio.get(a.id)!)))
 
   await sql.begin(async tx => {
+    // (the clip first, as a save of the editor: in another order the two can stop each other)
+    await tx`SELECT 1 FROM clips WHERE id = ${clipId} FOR UPDATE`
     if (removed.length) await tx`DELETE FROM overlays WHERE id = ANY(${removed}) AND clip_id = ${clipId}`
     if (added.length) {
       await tx`INSERT INTO overlays ${tx(added.map(o => ({

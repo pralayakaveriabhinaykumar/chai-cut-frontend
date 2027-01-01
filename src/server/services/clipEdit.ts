@@ -131,19 +131,24 @@ export async function openClip(userId: string, clip: ClipRow, { initialLayout = 
   if (healPromises.length) await Promise.all(healPromises)
 
   if (segments.length === 0) {
-    const [newSeg] = await sql`
-      INSERT INTO segments (clip_id, start_ms, end_ms, layout, sort_order)
-      VALUES (${clipId}, 0, ${clip.end_ms - clip.start_ms}, ${initialLayout}, 0)
-      RETURNING *
-    `
-    if (newSeg) {
-      const [newBox] = await sql`
+    const first = await sql.begin(async tx => {
+      await tx`SELECT 1 FROM clips WHERE id = ${clipId} FOR UPDATE`
+      if ((await tx`SELECT 1 FROM segments WHERE clip_id = ${clipId} LIMIT 1`).length) return null
+      const [newSeg] = await tx`
+        INSERT INTO segments (clip_id, start_ms, end_ms, layout, sort_order)
+        VALUES (${clipId}, 0, ${clip.end_ms - clip.start_ms}, ${initialLayout}, 0)
+        RETURNING *
+      `
+      const [newBox] = await tx`
         INSERT INTO crop_boxes (segment_id, slot_index)
         VALUES (${newSeg.id}, 0)
         RETURNING *
       `
-      segments = [{ ...newSeg, crop_boxes: newBox ? [{ ...newBox, box_keyframes: [] }] : [] }]
-    }
+      return { ...newSeg, crop_boxes: [{ ...newBox, box_keyframes: [] }] }
+    })
+    // (opened twice at one moment, and the other one made it: read again)
+    if (!first) return openClip(userId, clip, { initialLayout, copyRange, made })
+    segments = [first]
   }
 
   // Frame photos (lane items, and slots saved before lanes existed): sign them so the preview can draw them

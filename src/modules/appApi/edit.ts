@@ -22,8 +22,9 @@ const mine = async (userId: string, clipId: string) => {
 /** A clip for the phone's editor: its rows as they are (the app sends back what it doesn't know, untouched), and its version */
 export async function readEdit(userId: string, clipId: string): Promise<z.infer<typeof ClipEdit>> {
   for (let i = 0; ; i++) {
-    const clip = await mine(userId, clipId)
+    // (the version first: a change landing after it makes the save ask, never the other way round)
     const version = await clipVersion(clipId)
+    const clip = await mine(userId, clipId)
     const o = await openClip(userId, clip)
     // (changed while it was read, or old rows put right by opening it: read again, so the version is of what is sent)
     if (await clipVersion(clipId) !== version && i < 3) continue
@@ -56,10 +57,12 @@ export async function readEdit(userId: string, clipId: string): Promise<z.infer<
 /** Saves the phone's edit, only over the version it was made from */
 export async function saveEdit(userId: string, clipId: string, b: z.infer<typeof SaveEditBody>): Promise<{ version: string }> {
   await mine(userId, clipId)
-  const { base, ...edit } = b
+  const { base, keyWords, ...edit } = b
+  // (the key words are also picked by an export or on the website, which is no new version: the stored ones stay, unless changed here)
+  const captionStyle: Record<string, unknown> = { ...edit.captionStyle }
+  if (!keyWords) { delete captionStyle.emphasis; delete captionStyle.line_keys }
   // (any save from an editor: opened, and newer than its last export)
-  const layers = edit.layers === undefined ? undefined
-    : { ...(edit.layers ?? { v: 1, rows: [], cut: [], parts: [] }), opened: true, editedSinceExport: true }
-  const saved = await saveClip(userId, clipId, { ...edit, layers, filters: { brightness: 100, contrast: 100, saturation: 100 } } as never, base)
+  const layers = { ...(edit.layers ?? { v: 1, rows: [], cut: [], parts: [] }), opened: true, editedSinceExport: true }
+  const saved = await saveClip(userId, clipId, { ...edit, captionStyle, layers, filters: { brightness: 100, contrast: 100, saturation: 100 } } as never, base)
   return { version: saved.version! }
 }

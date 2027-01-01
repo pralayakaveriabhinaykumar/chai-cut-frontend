@@ -83,7 +83,7 @@ test('without a sign-in, every address but the open ones refuses', db, async () 
   assert.deepEqual([...new Set(seen)].sort(), [...OPEN].sort(), 'an open address is gone: take it off the list')
 })
 
-const ID = crypto.randomUUID(), EDIT = { base: 'x'.repeat(32), segments: [{ id: ID, start_ms: 0, end_ms: 900, layout: 'vertical', sort_order: 0, crop_boxes: [] }], captionStyle: {}, textOverlays: [], audioTracks: [], transitions: [], overlays: [] }
+const ID = crypto.randomUUID(), EDIT = { base: 'x'.repeat(32), segments: [{ id: ID, start_ms: 0, end_ms: 900, layout: 'vertical', sort_order: 0, crop_boxes: [] }], captionStyle: {}, layers: null, textOverlays: [], audioTracks: [], transitions: [], overlays: [] }
 test('account B gets nothing of account A on any address with an id, and changes nothing', db, async () => {
   const sql = (await import('@/lib/db')).default
   const b = await person()
