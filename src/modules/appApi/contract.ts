@@ -186,6 +186,18 @@ export const MakeJob = z.object({
   foundCount: z.number(),
 })
 
+export const MakeChoices = z.object({
+  captionStyles: z.array(z.object({ id: z.string(), name: z.string(), group: z.string(), color: z.string(), highlight: z.string(), box: z.string().nullable(), upper: z.boolean() })),
+  /** color null: only the letters' edge shows */
+  titleStyles: z.array(z.object({ id: z.string(), name: z.string(), color: z.string().nullable(), box: z.string().nullable(), edge: z.string().nullable(), upper: z.boolean() })),
+  titleFonts: z.array(z.string()),
+  /** captions / title: the kit brings its own look for them */
+  brandKits: z.array(z.object({ id: z.string(), name: z.string(), isDefault: z.boolean(), captions: z.boolean(), title: z.boolean(), logo: z.boolean() })),
+  /** This person may have AI B-rolls (else stock footage only) */
+  aiBrolls: z.boolean(),
+  /** A low-quality video: asked before the first run; answer: what was said before */
+  quality: z.object({ title: z.string(), body: z.string(), sharp: z.string(), anyway: z.string(), answer: z.boolean().nullable() }).nullable(),
+})
 export const MakeClipsState = z.object({
   job: MakeJob.nullable(),
   /** The most clips one run can ask for */
@@ -303,6 +315,7 @@ export const CONTRACT = {
   'clips/[clipId]/export/cancel': { POST: z.object({ clip: ClipDetail }) },
   'clips/[clipId]/download': { GET: z.object({ url: z.string(), fileName: z.string(), expiresAt: iso }) },
   'videos/[videoId]/make-clips': { GET: MakeClipsState, POST: MakeStarted, DELETE: Ok },
+  'videos/[videoId]/make-clips/choices': { GET: MakeChoices },
   'videos/[videoId]/make-clips/confirm': { POST: Ok },
   'activity': { GET: z.object({ running: z.number(), items: z.array(ActivityItem) }) },
   'notices': { GET: Notices },
@@ -372,6 +385,17 @@ export const MakeBody = z.object({
   search: z.enum(['more', 'new']).optional(),
   /** Agreed to a search's credits (asked with code search_costs) */
   pay: z.boolean().optional(),
+  // The looks, from videos/:id/make-clips/choices. Not sent: as before (the usual look; the default brand kit)
+  captionStyle: z.string().max(70).optional(),
+  titleStyle: z.string().max(30).optional(),
+  titleFont: z.string().max(60).optional(),
+  /** 'none', or a kit's id */
+  brandKit: z.string().max(40).optional(),
+  brolls: z.enum(['off', 'stock', 'ai']).optional(),
+  /** With ai: at most about 3, 6 or 8 a minute; auto: as the clip needs */
+  brollAmount: z.enum(['light', 'normal', 'more', 'auto']).optional(),
+  /** The answer to the low-quality question: split layouts anyway */
+  splitsAnyway: z.boolean().optional(),
 })
 export const ClipPatchBody = z.object({ title: z.string().max(200).nullable().optional(), favorite: z.boolean().optional() })
 export const PushBody = z.object({ token: z.string().min(10).max(300), platform: z.enum(['ios', 'android']).optional() })
