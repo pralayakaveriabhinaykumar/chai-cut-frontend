@@ -6,7 +6,10 @@ export async function formUnder(req: Request, max: number, message: string): Pro
   let size = 0
   const reader = req.body?.getReader()
   while (reader) {
-    const { done, value } = await reader.read()
+    // (the phone lost its connection halfway: not a form)
+    const part = await reader.read().catch(() => null)
+    if (!part) return null
+    const { done, value } = part
     if (done) break
     size += value.byteLength
     if (size > max) { await reader.cancel().catch(() => {}); throw tooBig() }

@@ -127,6 +127,7 @@ const CLIP_COLUMNS = sql`
   COALESCE((to_jsonb(c)->>'favorite')::boolean, false) AS favorite,
   to_jsonb(c)->>'ai_reason' AS reason,
   COALESCE(to_jsonb(c)->'layers'->>'editedSinceExport' = 'true', false) AS changed,
+  COALESCE(to_jsonb(c)->'layers'->>'opened' = 'true', false) AS opened,
   (to_jsonb(c)->>'ai_score')::int AS score, to_jsonb(c)->>'post_caption' AS post_caption, to_jsonb(c)->'hashtags' AS hashtags`
 
 async function clipOut(c: Record<string, unknown>): Promise<z.infer<typeof ClipSummary>> {
@@ -144,6 +145,7 @@ async function clipOut(c: Record<string, unknown>): Promise<z.infer<typeof ClipS
     exported,
     changedSinceExport: !!c.changed,
     auto: !!c.auto,
+    edited: !!c.opened,
     favorite: !!c.favorite,
     reason: (c.reason as string | null) ?? null,
     createdAt: iso(c.created_at),
@@ -155,13 +157,24 @@ async function clipOut(c: Record<string, unknown>): Promise<z.infer<typeof ClipS
   }
 }
 
+/** A list of clips, each with where it came from: the suggestion log says which were Ask AI's (no log yet: cut by hand) */
+async function listOut(rows: readonly Record<string, unknown>[]): Promise<z.infer<typeof ClipSummary>[]> {
+  const from = new Map(rows.length ? (await sql<{ clip_id: string; source: string }[]>`
+    SELECT DISTINCT ON (clip_id) clip_id, source FROM ai_suggestion_events
+    WHERE clip_id = ANY(${rows.map(r => r.id as string)}) AND event = 'used' ORDER BY clip_id, created_at DESC`.catch(() => [])).map(r => [r.clip_id, r.source]) : [])
+  return Promise.all(rows.map(async r => {
+    const source = from.get(r.id as string)
+    return { ...await clipOut(r), origin: r.auto ? 'auto' as const : source === 'clip_search' ? 'ask' as const : source === 'best_moments' ? 'best' as const : 'yours' as const }
+  }))
+}
+
 export async function clipsOf(userId: string, videoId: string): Promise<z.infer<typeof ClipSummary>[]> {
   await video(userId, videoId)
   const rows = await sql`
     SELECT ${CLIP_COLUMNS} FROM clips c JOIN videos v ON v.id = c.video_id
     WHERE c.video_id = ${videoId} AND v.user_id = ${userId}
     ORDER BY c.start_ms, c.created_at`
-  return Promise.all(rows.map(clipOut))
+  return listOut(rows)
 }
 
 /** Every clip of the account, newest first (the app's Clips tab) */
@@ -170,7 +183,7 @@ export async function allClips(userId: string, limit = 100): Promise<z.infer<typ
     SELECT ${CLIP_COLUMNS} FROM clips c JOIN videos v ON v.id = c.video_id
     WHERE v.user_id = ${userId} AND v.role IS DISTINCT FROM 'asset'
     ORDER BY c.created_at DESC LIMIT ${limit}`
-  return Promise.all(rows.map(clipOut))
+  return listOut(rows)
 }
 
 export async function clip(userId: string, clipId: string): Promise<z.infer<typeof ClipSummary>> {

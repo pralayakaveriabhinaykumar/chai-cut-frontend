@@ -140,6 +140,10 @@ export const ClipSummary = z.object({
   changedSinceExport: z.boolean(),
   /** Made by Make my clips */
   auto: z.boolean(),
+  /** Where it came from: Make my clips, Ask AI, the old Best moments, or cut by hand (in lists; the website's boards) */
+  origin: z.enum(['auto', 'ask', 'best', 'yours']).optional(),
+  /** Opened in the editor at least once */
+  edited: z.boolean().optional(),
   favorite: z.boolean(),
   /** Why the AI picked it */
   reason: z.string().nullable(),

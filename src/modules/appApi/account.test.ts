@@ -160,6 +160,10 @@ test('Ask AI: the price is asked first; a repeat of one tap pays once; a failed 
     assert.equal(made.status, 200, JSON.stringify(made.body))
     const [e] = await sql`SELECT source, suggestion FROM ai_suggestion_events WHERE clip_id = ${made.body.clip.id} AND event = 'used'`
     assert.deepEqual([e?.source, e?.suggestion?.query, e?.suggestion?.score], ['clip_search', 'funny', m.score])
+    const { GET: board } = await import('@/app/api/app/v1/clips/route')
+    await sql`UPDATE clips SET layers = ${sql.json({ opened: true })} WHERE id = ${clip}`
+    const all = (await read(await board(req('GET', token)))).body.clips as { id: string; origin: string; edited: boolean }[]
+    assert.deepEqual([clip, made.body.clip.id].map(id => { const c = all.find(x => x.id === id)!; return [c.origin, c.edited] }), [['yours', true], ['ask', false]])
 
     const { forgetSwitches } = await import('@/server/switches')
     await sql`INSERT INTO switches (name, off) VALUES ('ask_ai', true) ON CONFLICT (name) DO UPDATE SET off = true`
