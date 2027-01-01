@@ -14,7 +14,7 @@ import { cancelRender, freeExports, queueRender, RENDER_CANCELLED } from '@/serv
 import { activity } from '@/server/services/notices'
 import { checkId, clip, video } from './data'
 import { captionStyleOf, kitUsed, mayUseAiBrolls } from './makeChoices'
-import type { ActivityItem, ClipDetail, MakeBody, MakeClipsState, MakeJob, MakeStarted } from './contract'
+import type { ActivityItem, ClipDetail, MakeBody, MakeClipsState, MakeJob, MakeStarted, NewClipBody } from './contract'
 
 /**
  * The app's clip routes (plan stage 4): Make my clips, the clip board, exports and downloads. Everything goes through
@@ -99,7 +99,7 @@ export async function stopMakeClips(userId: string, videoId: string) {
 // ── By hand ──────────────────────────────────────────────────────────────────
 
 /** A new clip of this stretch of the video. Nothing is charged and nothing is made yet: it can be watched, and exported */
-export async function newClip(userId: string, videoId: string, b: { startMs: number; endMs: number; title?: string }) {
+export async function newClip(userId: string, videoId: string, b: z.infer<typeof NewClipBody>) {
   const v = await video(userId, videoId)
   const bad = (message: string) => Object.assign(new Error(message), { status: 400, code: 'bad_request' })
   if (v.status !== 'ready') throw Object.assign(new Error('This video is still processing. Try again once it is ready.'), { status: 409, code: 'not_ready' })
@@ -108,7 +108,8 @@ export async function newClip(userId: string, videoId: string, b: { startMs: num
   if (length < MIN_CLIP_MS) throw bad('A clip must be at least 1 second')
   if (length > MAX_CLIP_MS) throw bad('A clip can be up to 5 minutes')
   if (v.durationMs && (b.startMs >= v.durationMs || b.endMs > v.durationMs + 1000)) throw bad('That is past the end of the video')
-  const { clip_id } = await createClip(userId, { video_id: v.id, start_ms: b.startMs, end_ms: b.endMs, title: b.title || undefined })
+  const { clip_id } = await createClip(userId, { video_id: v.id, start_ms: b.startMs, end_ms: b.endMs, title: b.title || undefined,
+    ...(b.ask && { from: { source: 'clip_search', suggestion: { title: b.title || undefined, start_ms: b.startMs, end_ms: b.endMs, reason: b.ask.reason ?? undefined, score: b.ask.score ?? undefined, query: b.ask.query } } }) })
   return clip_id as string
 }
 

@@ -1,0 +1,149 @@
+import { test, after, before, mock } from 'node:test'
+import assert from 'node:assert/strict'
+import { NextRequest } from 'next/server'
+
+// Devices, photo, the brand on a clip and Ask AI, as the phone calls them. Needs a LOCAL Postgres (DATABASE_URL … AUTH_SECRET)
+const LOCAL = /@(127\.0\.0\.1|localhost)[:/]/.test(process.env.DATABASE_URL ?? '') && !!process.env.AUTH_SECRET
+const db = { skip: LOCAL ? false : 'needs a local database' }
+
+const params = <T>(p: T) => ({ params: Promise.resolve(p) })
+const req = (method: string, token: string, body?: unknown, key?: string) => new NextRequest('http://localhost/api/app/v1/x', {
+  method, headers: { authorization: `Bearer ${token}`, ...(key ? { 'idempotency-key': key } : {}) },
+  ...(body === undefined ? {} : { body: body instanceof FormData ? body : JSON.stringify(body) }),
+})
+const read = async (res: Response) => ({ status: res.status, body: await res.json() })
+const ids: string[] = []
+let me = '', other = '', token = '', video = '', clip = '', kit = '', theirs = ''
+
+before(async () => {
+  if (!LOCAL) return
+  Object.assign(process.env, { CREDITS_MODE: 'on', GEMINI_API_KEY: 'test', AI_CLIPS_STRONG_MODEL: 'off' })
+  delete process.env.GOOGLE_CLOUD_PROJECT
+  const sql = (await import('@/lib/db')).default
+  const { issueSession } = await import('./tokens')
+  const { grant, ensureCreditsSchema } = await import('@/server/services/credits')
+  const { createBrandKit } = await import('@/server/services/brandKits')
+  await ensureCreditsSchema()
+  for (const tag of ['me', 'other']) {
+    const [u] = await sql`INSERT INTO users (email, "emailVerified") VALUES (${`app-account-${tag}-${Date.now()}@example.com`}, now()) RETURNING id`
+    ids.push(u.id as string)
+    await sql`INSERT INTO admin_plan_grants (user_id, plan, granted_by, reason) VALUES (${u.id}, 'creator', 'app-account-test', 'test')`
+  }
+  ;[me, other] = ids
+  await grant(me, { kind: 'plan', amount: 500, expiresAt: null, sourceRef: `app-account-test:${me}` })
+  token = (await issueSession(me)).accessToken
+  ;[{ id: video }] = await sql`INSERT INTO videos (user_id, source_type, title, status, duration_ms) VALUES (${me}, 'upload', 'Talk', 'ready', 120000) RETURNING id`
+  ;[{ id: clip }] = await sql`INSERT INTO clips (video_id, start_ms, end_ms, title) VALUES (${video}, 0, 20000, 'One') RETURNING id`
+  const [t] = await sql`INSERT INTO transcripts ${sql({ video_id: video, whole_video: true } as never)} RETURNING id`
+  // (40 sentences of 5 words, 3 s each)
+  await sql`INSERT INTO transcript_words ${sql(Array.from({ length: 200 }, (_, i) => ({ transcript_id: t.id as string, word: i % 5 === 4 ? 'end.' : `word${i}`, start_ms: i * 600, end_ms: i * 600 + 500 })) as never)}`
+  kit = (await createBrandKit(me, { name: 'Mine' })).id
+  theirs = (await createBrandKit(other, { name: 'Theirs' })).id
+})
+after(async () => {
+  if (!LOCAL) return
+  const sql = (await import('@/lib/db')).default
+  for (const id of ids) await sql`DELETE FROM users WHERE id = ${id}`
+  await sql.end({ timeout: 2 })
+})
+
+test('a browser is named as people say it', async () => {
+  const { deviceName } = await import('./account')
+  assert.equal(deviceName('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36'), 'Chrome on Windows')
+  assert.equal(deviceName('Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Chrome/130.0 Safari/537.36 Edg/130.0'), 'Edge on Windows')
+  assert.equal(deviceName('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605 Version/18.0 Safari/604'), 'Safari on iPhone')
+  assert.equal(deviceName('Khushi’s iPhone'), 'Khushi’s iPhone')
+  assert.equal(deviceName(null), 'A device')
+})
+
+test('devices: this phone first; signing out the others leaves it, and nobody else’s, signed in', db, async () => {
+  const sql = (await import('@/lib/db')).default
+  const { issueSession } = await import('./tokens')
+  const { registerToken } = await import('./push')
+  const { verifyAccess } = await import('./tokens')
+  const { GET, DELETE } = await import('@/app/api/app/v1/me/devices/route')
+  const second = (await issueSession(me)).accessToken
+  const stranger = (await issueSession(other)).accessToken
+  await registerToken(me, (await verifyAccess(second)).sid, 'ExponentPushToken[second-phone]', 'ios')
+  const list = await read(await GET(req('GET', token)))
+  assert.deepEqual([list.status, list.body.devices.length, list.body.devices[0].current, list.body.devices[1].current], [200, 2, true, false])
+  assert.equal((await DELETE(req('DELETE', token))).status, 200)
+  assert.equal((await DELETE(req('DELETE', token))).status, 200)
+  assert.equal((await read(await GET(req('GET', token)))).body.devices.length, 1)
+  assert.equal((await read(await GET(req('GET', second)))).body.code, 'signed_out')
+  assert.equal((await GET(req('GET', stranger))).status, 200)
+  assert.equal((await sql`SELECT 1 FROM push_tokens WHERE user_id = ${me}`).length, 0)
+})
+
+test('photo: put up, shown as a link of its own, taken off; what isn’t a picture is refused', db, async () => {
+  const { r2 } = await import('@/lib/r2')
+  const sent = mock.method(r2, 'send', async () => ({}))
+  try {
+    const { GET, POST, DELETE } = await import('@/app/api/app/v1/me/photo/route')
+    const form = (bytes: number[]) => { const f = new FormData(); f.set('file', new File([new Uint8Array(bytes)], 'me.jpg')); return f }
+    assert.equal((await read(await GET(req('GET', token)))).body.url, null)
+    assert.equal((await POST(req('POST', token, form([1, 2, 3, 4])))).status, 400)
+    assert.equal(sent.mock.callCount(), 0)
+    const put = await read(await POST(req('POST', token, form([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1]))))
+    assert.equal(put.status, 200, JSON.stringify(put.body))
+    assert.match(put.body.url, new RegExp(`avatars/${me}/`))
+    assert.equal((await DELETE(req('DELETE', token))).status, 200)
+    assert.equal((await read(await GET(req('GET', token)))).body.url, null)
+  } finally { sent.mock.restore() }
+})
+
+test('brand: mine goes on and comes off; another person’s kit is refused; not while the clip exports', db, async () => {
+  const sql = (await import('@/lib/db')).default
+  const { GET, POST } = await import('@/app/api/app/v1/clips/[clipId]/brand/route')
+  const p = params({ clipId: clip })
+  const on = await read(await POST(req('POST', token, { kit }), p))
+  assert.deepEqual([on.status, on.body.kit], [200, kit], JSON.stringify(on.body))
+  const now = await read(await GET(req('GET', token), p))
+  assert.deepEqual([now.body.kit, now.body.kits.map((k: { id: string }) => k.id)], [kit, [kit]])
+  assert.equal((await POST(req('POST', token, { kit: theirs }), p)).status, 403)
+  await sql`UPDATE clips SET status = 'rendering' WHERE id = ${clip}`
+  assert.equal((await read(await POST(req('POST', token, { kit: null }), p))).body.code, 'busy')
+  await sql`UPDATE clips SET status = 'draft' WHERE id = ${clip}`
+  assert.equal((await read(await POST(req('POST', token, { kit: null }), p))).body.kit, null)
+})
+
+test('Ask AI: the price is asked first; a repeat of one tap pays once; a failed search costs nothing; a result becomes an Ask AI clip', db, async () => {
+  const sql = (await import('@/lib/db')).default
+  const { balance } = await import('@/server/services/credits')
+  const { GET, POST } = await import('@/app/api/app/v1/videos/[videoId]/ask/route')
+  const p = params({ videoId: video })
+  const have = async () => (await balance(me)).balance
+  const was = await have()
+  const real = globalThis.fetch
+  let asked = 0, up = true
+  globalThis.fetch = (async () => {
+    asked++
+    if (!up) return new Response('no', { status: 400 })
+    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify([{ start_line: 1, end_line: 8, title: 'A funny bit', summary: 's', reason: 'It is funny', hook: 9, emotion: 9, story: 9, value: 9, clarity: 9 }]) }] } }] })
+  }) as typeof fetch
+  try {
+    const price = await read(await GET(req('GET', token), p))
+    assert.ok(price.body.credits > 0 && price.body.balance === was, JSON.stringify(price.body))
+    const first = await read(await POST(req('POST', token, { query: 'funny' }), p))
+    assert.deepEqual([first.status, first.body.code, first.body.credits, asked, await have()], [402, 'ask_costs', price.body.credits, 0, was])
+
+    up = false
+    assert.ok((await POST(req('POST', token, { query: 'funny', pay: true }, 'tap-fails-1'), p)).status >= 500)
+    assert.equal(await have(), was)
+
+    up = true
+    const found = await read(await POST(req('POST', token, { query: 'funny', pay: true }, 'tap-works-1'), p))
+    assert.equal(found.status, 200, JSON.stringify(found.body))
+    assert.equal(found.body.moments[0].title, 'A funny bit')
+    const calls = asked
+    const again = await read(await POST(req('POST', token, { query: 'funny', pay: true }, 'tap-works-1'), p))
+    assert.deepEqual([again.body, asked, await have()], [found.body, calls, was - price.body.credits])
+
+    const m = found.body.moments[0]
+    const { POST: add } = await import('@/app/api/app/v1/videos/[videoId]/clips/route')
+    const made = await read(await add(req('POST', token, { startMs: m.startMs, endMs: m.endMs, title: m.title, ask: { query: 'funny', reason: m.reason, score: m.score } }), p))
+    assert.equal(made.status, 200, JSON.stringify(made.body))
+    const [e] = await sql`SELECT source, suggestion FROM ai_suggestion_events WHERE clip_id = ${made.body.clip.id} AND event = 'used'`
+    assert.deepEqual([e?.source, e?.suggestion?.query, e?.suggestion?.score], ['clip_search', 'funny', m.score])
+  } finally { globalThis.fetch = real }
+})

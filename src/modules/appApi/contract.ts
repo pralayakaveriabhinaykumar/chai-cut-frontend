@@ -186,6 +186,13 @@ export const MakeJob = z.object({
   foundCount: z.number(),
 })
 
+/** A sign-in of this account; `name` as people say it ("iPhone", "Chrome on Windows") */
+export const Device = z.object({ id, name: z.string(), lastSeenAt: iso, current: z.boolean() })
+/** What one Ask AI search of this video costs (0: included), `length`: why, in words */
+export const AskPrice = z.object({ credits: z.number(), balance: z.number().nullable(), length: z.string() })
+/** A moment Ask AI found; adding it to the clips: POST videos/[videoId]/clips with `ask` */
+export const Moment = z.object({ id: z.string(), title: z.string(), startMs: z.number(), endMs: z.number(), summary: z.string(), reason: z.string().nullable(), score: z.number().nullable() })
+
 export const MakeChoices = z.object({
   captionStyles: z.array(z.object({ id: z.string(), name: z.string(), group: z.string(), color: z.string(), highlight: z.string(), box: z.string().nullable(), upper: z.boolean() })),
   /** color null: only the letters' edge shows */
@@ -325,6 +332,11 @@ export const CONTRACT = {
   'videos/[videoId]/make-clips/confirm': { POST: Ok },
   'activity': { GET: z.object({ running: z.number(), items: z.array(ActivityItem) }) },
   'notices': { GET: Notices },
+  'me/devices': { GET: z.object({ devices: z.array(Device), most: z.number() }), DELETE: Ok },
+  'me/photo': { GET: z.object({ url: z.string().nullable() }), POST: z.object({ url: z.string().nullable() }), DELETE: Ok },
+  'me/people': { GET: z.object({ on: z.boolean() }), DELETE: Ok },
+  'clips/[clipId]/brand': { GET: z.object({ kit: z.string().nullable(), kits: z.array(z.object({ id, name: z.string(), isDefault: z.boolean(), shared: z.boolean() })) }), POST: z.object({ kit: z.string().nullable() }) },
+  'videos/[videoId]/ask': { GET: AskPrice, POST: z.object({ moments: z.array(Moment) }) },
   'uploads/price': { POST: ReadingPrice },
   'uploads/start': { POST: UploadStarted },
   'uploads/parts': { POST: z.object({ urls: z.record(z.string(), z.string()) }) },
@@ -409,6 +421,12 @@ export const VideoPatchBody = z.object({ title: words.pipe(z.string().min(1).max
 /** All of them or none: one that isn't theirs, or is being worked on, and nothing is deleted */
 export const DeleteManyBody = z.object({ ids: z.array(z.string().uuid()).min(1).max(100) })
 /** A clip cut by hand: its stretch of the video */
-export const NewClipBody = z.object({ startMs: z.number().int().min(0).max(2_147_483_647), endMs: z.number().int().max(2_147_483_647), title: words.pipe(z.string().max(200)).optional() })
+export const NewClipBody = z.object({ startMs: z.number().int().min(0).max(2_147_483_647), endMs: z.number().int().max(2_147_483_647), title: words.pipe(z.string().max(200)).optional(),
+  /** Found by Ask AI: the words searched for and why it was picked (the clip board tells such a clip by it) */
+  ask: z.object({ query: words.pipe(z.string().max(200)), reason: z.string().max(5000).nullish(), score: z.number().min(0).max(100).nullish() }).optional() })
 export const ClipPatchBody = z.object({ title: z.string().max(200).nullable().optional(), favorite: z.boolean().optional() })
 export const PushBody = z.object({ token: z.string().min(10).max(300), platform: z.enum(['ios', 'android']).optional() })
+
+export const BrandBody = z.object({ kit: z.uuid().nullable() })
+/** `pay`: its price was agreed to */
+export const AskBody = z.object({ query: words.pipe(z.string().min(1).max(200)), pay: z.boolean().optional() })
