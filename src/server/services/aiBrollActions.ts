@@ -9,6 +9,7 @@
  */
 import sql from '@/lib/db'
 import { searchCandidates, brollPhotosOn, type StockCandidate } from './brollPick'
+import { brollSharedOn } from '@/lib/aiBrolls'
 
 const fail = (message: string, status: number) => Object.assign(new Error(message), { status, expose: true })
 
@@ -50,6 +51,8 @@ export function remakeShot(b: Record<string, unknown>) {
     said: text(b.said, 400), idea: text(b.idea, 200), feeling: text(b.feeling, 60), subject: text(b.subject, 40), kind,
     indian: b.indian !== false, prompt: text(b.prompt, 600), length_ms: Number.isFinite(len) ? Math.max(1500, Math.min(3500, Math.round(len))) : 2500,
     motion: b.motion === 'zoom_out' ? 'zoom_out' as const : 'zoom_in' as const,
+    // (B-roll v2 task 9.4: its size, so the worker frames a half close — its remakeRules)
+    ...(brollSharedOn() && (b.size === 'half' || b.size === 'full') ? { size: b.size } : {}),
   }
 }
 
@@ -131,7 +134,7 @@ function ensureFeedback(): Promise<void> {
   return feedbackReady
 }
 
-export const FEEDBACK_ACTIONS = ['swap', 'remake', 'remove', 'own', 'find_stock'] as const
+export const FEEDBACK_ACTIONS = ['swap', 'remake', 'remove', 'own', 'find_stock', 'resize'] as const
 export const FEEDBACK_REASONS = ['wrong_idea', 'looks_fake', 'text_or_defect', 'not_here', 'other'] as const
 
 /** One swap, remake, removal or own upload, with why (what the planner learns from) */
@@ -146,6 +149,8 @@ export async function logFeedback(userId: string, clipId: string, f: { action?: 
   await ensureFeedback()
   await sql`INSERT INTO broll_feedback (user_id, clip_id, action, reason, note, shot)
     VALUES (${userId}, ${clipId}, ${f.action as string}, ${FEEDBACK_REASONS.includes(f.reason as never) ? f.reason as string : null}, ${text(f.note, 300) || null}, ${sql.json(shot as never)})`
+  // (B-roll v2 10.1, BROLL_LEARN=on: the press's outcome on the decision the shot names — the action and the reason only)
+  await (await import('./brollLearn')).recordOutcome(userId, clipId, f.action as string, f.reason, s.plan_n).catch(e => console.error('[broll] outcome not kept:', e instanceof Error ? e.message : e))
 }
 
 /** A shot Make my clips planned but didn't lay, and why (the worker's decision record, ai_broll_runs: 2026-12-28 plan stage 1) */

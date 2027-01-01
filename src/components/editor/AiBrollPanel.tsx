@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react'
 import type { BrollAlt } from '@chai-cut/shared'
-import { isAiAlt, licenceLink, creditsToCopy, type AiBrollInfo } from '@/lib/aiBrolls'
+import { isAiAlt, licenceLink, creditsToCopy, shownReasons, type AiBrollInfo } from '@/lib/aiBrolls'
 
 /**
  * The editor's AI B-rolls tool (user, 2026-12-14: "make an section naming ai brolls … a button get
@@ -29,7 +29,11 @@ export interface AiBrollSuggestion {
   at: number | null
 }
 /** An AI B-roll in the clip: its id (B-roll part or photo), when it shows now, and what was picked and why */
-export interface AiBrollInClip { id: string; start_ms: number; end_ms: number; hidden?: boolean; info: AiBrollInfo }
+export interface AiBrollInClip {
+  id: string; start_ms: number; end_ms: number; hidden?: boolean; info: AiBrollInfo
+  /** B-roll v2 task 9.4 (NEXT_PUBLIC_BROLL_SHARED): its size as laid now, and whether a half screen can go there (one person under it) */
+  size?: 'full' | 'half' | null; canHalf?: boolean
+}
 
 const label = (ms: number) => {
   const s = Math.max(0, Math.round(ms / 1000))
@@ -207,9 +211,11 @@ function sourceName(info: AiBrollInfo) {
   return `Stock video${size}`
 }
 
-function InClipRow({ b, busy, busyLabel, onSeek, onSwap, onRemove, onFindStock, onRemake, onOwn, onChat }: {
+function InClipRow({ b, busy, busyLabel, onSeek, onSwap, onRemove, onFindStock, onRemake, onOwn, onChat, onResize }: {
   b: AiBrollInClip; busy: boolean; busyLabel?: string | null; onSeek: () => void; onSwap: (alt: number) => void; onRemove: (reason: string | null) => void
   onFindStock?: () => void; onRemake?: (note: string) => void; onOwn?: (file: File) => void
+  /** (9.4) one tap full screen ↔ half screen */
+  onResize?: (to: 'full' | 'half') => void
   /** Change it by typing: the worker's answer back (null: nothing to say) */
   onChat?: (message: string) => Promise<string | null>
 }) {
@@ -227,6 +233,9 @@ function InClipRow({ b, busy, busyLabel, onSeek, onSwap, onRemove, onFindStock, 
   // (a graphic is changed in the Graphic panel — its words and colours — not swapped for a picture)
   const isGraphic = i.source === 'graphic'
   const findStock = isGraphic ? undefined : onFindStock, ownFile = isGraphic ? undefined : onOwn, chatTo = isGraphic ? undefined : onChat
+  // (9.4: a video shot full or half screen — never a graphic, a corner picture or a photo)
+  const resizeTo = !onResize || isGraphic || i.kind !== 'video' ? null : b.size === 'half' ? 'full' as const : b.size === 'full' && b.canHalf ? 'half' as const : null
+  const { chose, sizeWhy } = shownReasons(i)
   return (
     <li className="rounded-lg p-2 flex flex-col gap-2" style={{ background: 'rgb(var(--ed-fg) / 0.04)', border: '1px solid rgb(var(--ed-fg) / 0.08)', opacity: b.hidden ? 0.6 : 1 }}>
       <div className="flex gap-2">
@@ -251,7 +260,7 @@ function InClipRow({ b, busy, busyLabel, onSeek, onSwap, onRemove, onFindStock, 
               {licenceLink(a.credit) && <> · <a href={licenceLink(a.credit)!} target="_blank" rel="noopener noreferrer" className="underline hover:opacity-80">licence</a></>}
             </span>
           )}
-          {(i.why || i.options?.length || i.prompt) && (
+          {(i.why || i.options?.length || i.prompt || chose || sizeWhy) && (
             <button type="button" onClick={() => setWhyOpen(v => !v)} className="self-start text-[10.5px] font-semibold hover:underline" style={muted} aria-expanded={whyOpen}>
               {whyOpen ? 'Hide why' : 'Why this shot'}
             </button>
@@ -260,6 +269,8 @@ function InClipRow({ b, busy, busyLabel, onSeek, onSwap, onRemove, onFindStock, 
             <div className="flex flex-col gap-0.5 text-[10.5px] leading-snug" style={muted}>
               {i.options?.length ? <span>Ideas it had: {i.options.map(o => quote(o)).join(' · ')}</span> : null}
               {i.why ? <span>Chose this because: {i.why}</span> : null}
+              {chose ? <span>{chose}</span> : null}
+              {sizeWhy ? <span>Its size: {sizeWhy.join(' · ')}</span> : null}
               {i.prompt && sourceName(i) === 'AI picture' ? <span title={i.prompt} className="line-clamp-3">Picture made from: {i.prompt}</span> : null}
             </div>
           )}
@@ -290,6 +301,10 @@ function InClipRow({ b, busy, busyLabel, onSeek, onSwap, onRemove, onFindStock, 
         {i.alts.length > 1 && (
           <button type="button" className={btn} style={swapping ? accent : plain} disabled={busy} onClick={() => setSwapping(v => !v)}
             title="Pick another picture found for this moment">Swap</button>
+        )}
+        {resizeTo && (
+          <button type="button" className={btn} style={plain} disabled={busy} onClick={() => onResize?.(resizeTo)}
+            title={resizeTo === 'half' ? 'The picture on top, you below' : 'The picture fills the screen'}>{resizeTo === 'half' ? 'Half screen' : 'Full screen'}</button>
         )}
         {findStock && (
           <button type="button" className={btn} style={plain} disabled={busy} onClick={() => { setSwapping(true); findStock() }}
@@ -372,7 +387,7 @@ function DroppedList({ dropped, onSeek }: { dropped: AiBrollDropped[]; onSeek: (
   )
 }
 
-export function AiBrollPanel({ level, usedLevel, onLevel, inClip, suggestions, finding, error, busyKey, busyLabel, onFind, onAdd, onDismiss, onSeek, onSelect, onSwap, onRemove, onFindStock, onRemake, onOwn, aiLabel, dropped, onChat }: {
+export function AiBrollPanel({ level, usedLevel, onLevel, inClip, suggestions, finding, error, busyKey, busyLabel, onFind, onAdd, onDismiss, onSeek, onSelect, onSwap, onRemove, onFindStock, onRemake, onOwn, aiLabel, dropped, onChat, onResize, undo }: {
   /** How much B-roll Get B-rolls finds (1 Minimal … 5 Max), and the level the suggestions shown were found at */
   level: number
   usedLevel: number | null
@@ -404,6 +419,9 @@ export function AiBrollPanel({ level, usedLevel, onLevel, inClip, suggestions, f
   dropped?: AiBrollDropped[] | null
   /** Change one shot by typing (NEXT_PUBLIC_AI_BROLL_CHAT=on): the worker's answer back */
   onChat?: (b: AiBrollInClip, message: string) => Promise<string | null>
+  /** B-roll v2 task 9.4 (NEXT_PUBLIC_BROLL_SHARED): one tap full ↔ half, and the editor's Undo (a swap, a size, a removal) */
+  onResize?: (b: AiBrollInClip, to: 'full' | 'half') => void
+  undo?: { can: boolean; onUndo: () => void } | null
 }) {
   const picked = suggestions?.filter(s => s.at !== null).length ?? 0
   return (
@@ -449,7 +467,12 @@ export function AiBrollPanel({ level, usedLevel, onLevel, inClip, suggestions, f
       )}
 
       <section className="flex flex-col gap-2" aria-label="AI B-rolls in this clip">
-        <h3 className="text-[12px] font-semibold text-[var(--ed-text)]">In this clip <span style={muted}>({inClip.length})</span></h3>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-[12px] font-semibold text-[var(--ed-text)]">In this clip <span style={muted}>({inClip.length})</span></h3>
+          {undo && (
+            <button type="button" className={btn} style={plain} disabled={!undo.can} onClick={undo.onUndo} title="Undo the last change (Ctrl+Z)">Undo</button>
+          )}
+        </div>
         {aiLabel && (
           <div className="rounded-lg p-2 flex flex-col gap-1.5" style={{ background: 'rgb(124 92 255 / 0.10)', border: '1px solid rgb(124 92 255 / 0.35)' }}>
             <span className="text-[11.5px] leading-snug text-[var(--ed-text)]">
@@ -467,7 +490,7 @@ export function AiBrollPanel({ level, usedLevel, onLevel, inClip, suggestions, f
               <InClipRow key={b.id} b={b} busy={busyKey === b.id} busyLabel={busyKey === b.id ? busyLabel : null} onSeek={() => onSelect(b)} onSwap={alt => onSwap(b, alt)}
                 onRemove={reason => onRemove(b, reason)} onFindStock={onFindStock ? () => onFindStock(b) : undefined}
                 onRemake={onRemake ? note => onRemake(b, note) : undefined} onOwn={onOwn ? file => onOwn(b, file) : undefined}
-                onChat={onChat ? message => onChat(b, message) : undefined} />
+                onChat={onChat ? message => onChat(b, message) : undefined} onResize={onResize ? to => onResize(b, to) : undefined} />
             ))}
           </ul>
           : <p className="text-[11.5px]" style={muted}>None yet. Make my clips adds them when its B-roll switch is on, or use Get B-rolls.</p>}

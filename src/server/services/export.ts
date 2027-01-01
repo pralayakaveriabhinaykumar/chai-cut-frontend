@@ -55,7 +55,11 @@ export async function queueRender(userId: string, clipId: string, quality: Rende
     return startRender(tx, userId, clipId, row.storage_path as string, quality, retranscribe, fillers, hold, plan)
   })
   // Not awaited: the log never slows the export down
-  if (made.job_id) import('./suggestionEvents').then(m => m.logClipEvents(userId, [clipId], 'exported')).catch(() => {})
+  if (made.job_id) {
+    import('./suggestionEvents').then(m => m.logClipEvents(userId, [clipId], 'exported')).catch(() => {})
+    // (B-roll v2 10.1, BROLL_LEARN=on: what became of each shot the plan chose, read from the clip as saved — gate 10)
+    import('./brollLearn').then(m => m.outcomesAtExport(userId, clipId)).catch(() => {})
+  }
   return made
 }
 

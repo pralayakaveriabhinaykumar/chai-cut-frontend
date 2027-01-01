@@ -29,7 +29,19 @@ export interface AiBrollInfo {
   format?: 'half' | 'attached' | 'pop'
   /** (graphic: a card drawn from what was said — a full-screen B-roll part or a pop over the speaker; it has no other options) */
   source?: 'library video' | 'library photo' | 'ai picture' | 'ai video' | 'graphic' | 'upload'; prompt?: string
+  /** B-roll v2 task 9.4 (NEXT_PUBLIC_BROLL_SHARED): why the plan chose it, in plain words (the worker's planClip chosenWhy) */
+  chose?: string
+  /** (and its size's points and reasons, the worker's Stage 4; `full_video`: the 9:16 video a half cut to 9:8 keeps) */
+  size?: { points: number; why: string[]; full_video?: string }
+  /** (the videos each candidate shows as, by its ref: the editor reads which one the part shows — an Undo of a swap) */
+  shown?: Record<string, string[]>
+  /** B-roll v2 gate 10: the plan's decision it is (the worker's broll_decisions n) and the picture first laid — what became
+   *  of it is found by this (server/services/brollLearn.ts), never by its time */
+  plan?: { n: number; ref: string }
 }
+
+/** B-roll v2 Stage 9 in the editor (task 9.4): why this picture, reserves as Swap, one tap full or half, Undo — off: as before */
+export const brollSharedOn = () => process.env.NEXT_PUBLIC_BROLL_SHARED === 'on'
 
 /**
  * The AI label (Agentic B-roll stage 6, 2026-12-28): India's IT rules (in force 20 Feb 2026) ask realistic AI-made
@@ -52,7 +64,9 @@ export function withAiLabel(caption: string | null | undefined, on: boolean): st
   return [...body, ...(body.length ? [''] : []), AI_LABEL, ...(credits.length ? [''] : []), ...credits].join('\n')
 }
 /** A shot shows an AI-made picture */
-export const isAiPicture = (b: Pick<AiBrollInfo, 'source' | 'alts' | 'at'>) => b.source === 'ai picture' || isAiAlt(b.alts[b.at])
+export const isAiPicture = (b: Pick<AiBrollInfo, 'source' | 'alts' | 'at'>) =>
+  // (BROLL_SHARED: an AI picture's Swap has stock videos too — swapped to one, what shows is no AI picture)
+  (b.source === 'ai picture' && !(brollSharedOn() && b.alts[b.at] && !isAiAlt(b.alts[b.at]))) || isAiAlt(b.alts[b.at])
 
 /** An AI B-roll picture's candidate: "ai:<its asset video id>" (no library file; its title is its description) */
 export const AI_ALT = /^ai:[0-9a-f-]{36}$/
@@ -113,7 +127,76 @@ function reasons(b: Record<string, unknown>): Partial<AiBrollInfo> {
   if (options.length) out.options = options
   if (SOURCES.includes(b.source as never)) out.source = b.source as AiBrollInfo['source']
   if (b.format === 'half' || b.format === 'attached' || b.format === 'pop') out.format = b.format
+  // (gate 10: the decision the worker named — kept whatever the switch, like the size: a save must not lose it)
+  const p = b.plan as { n?: unknown; ref?: unknown } | null | undefined
+  if (p && typeof p === 'object' && typeof p.n === 'number' && Number.isInteger(p.n) && p.n >= 0 && p.n < 100000 && typeof p.ref === 'string') out.plan = { n: p.n, ref: STR(p.ref, 80) }
+  // (kept whatever the switch: the worker writes them with BROLL_SIZE / BROLL_SHARED, and a save must not lose the size's
+  // full-screen copy — the audit of 1 Jan 2027, fault E; the editor shows them only with the switch on: shownReasons)
+  Object.assign(out, sharedReasons(b))
   return out
+}
+
+/** (9.4) What the editor shows of why the plan chose a shot and its size's reasons: nothing with the switch off (as today) */
+export function shownReasons(i: Pick<AiBrollInfo, 'chose' | 'size'>): { chose: string | null; sizeWhy: string[] | null } {
+  if (!brollSharedOn()) return { chose: null, sizeWhy: null }
+  return { chose: i.chose || null, sizeWhy: i.size?.why.length ? i.size.why : null }
+}
+
+const ID = /^[\w:.-]{1,64}$/
+/** (9.4) why the plan chose it, its size's reasons, what each candidate shows as — made safe */
+function sharedReasons(b: Record<string, unknown>): Partial<AiBrollInfo> {
+  const out: Partial<AiBrollInfo> = {}
+  const chose = STR(b.chose, 400).trim()
+  if (chose) out.chose = chose
+  const z = b.size as Record<string, unknown> | null | undefined
+  if (z && typeof z === 'object') {
+    const why = (Array.isArray(z.why) ? z.why : []).flatMap(w => (typeof w === 'string' && w.trim() ? [w.trim().slice(0, 120)] : [])).slice(0, 12)
+    out.size = { points: NUM(z.points) ?? 0, why, ...(typeof z.full_video === 'string' && /^[0-9a-f-]{36}$/.test(z.full_video) ? { full_video: z.full_video } : {}) }
+  }
+  const shown = b.shown as Record<string, unknown> | null | undefined
+  if (shown && typeof shown === 'object' && !Array.isArray(shown)) {
+    const kept = Object.entries(shown).slice(0, 24).flatMap(([ref, v]) => {
+      const ids = (Array.isArray(v) ? v : []).filter((x): x is string => typeof x === 'string' && ID.test(x)).slice(0, 4)
+      return ID.test(ref) && ids.length ? [[ref, ids] as const] : []
+    })
+    if (kept.length) out.shown = Object.fromEntries(kept)
+  }
+  return out
+}
+
+/**
+ * (9.4) The notes kept in step with the parts — an Undo brings back a part the note had moved on from: which candidate
+ * shows (read from the video the part shows, `shown`) and its size (a Split is a half, a Vertical full; a corner picture
+ * or a graphic over the speaker is left as it is). `part`: the note's part now (null: not in the clip — kept as it is,
+ * an Undo may bring it back). The same object when nothing changed.
+ */
+export function followParts(notes: Record<string, AiBrollInfo>, part: (id: string) => { video: string | null; size: 'full' | 'half' | null } | null): Record<string, AiBrollInfo> {
+  let out: Record<string, AiBrollInfo> | null = null
+  for (const [id, n] of Object.entries(notes)) {
+    const p = part(id)
+    if (!p || n.kind !== 'video') continue
+    let next = n
+    if (p.video) {
+      const shown = n.shown ?? {}
+      const ref = Object.entries(shown).find(([, ids]) => ids.includes(p.video!))?.[0]
+      const at = ref === undefined ? -1 : n.alts.findIndex(a => a.ref === ref)
+      if (at >= 0 && at !== n.at) next = { ...next, at }
+      // (first sight: what shows is the note's pick)
+      else if (ref === undefined && !Object.keys(shown).length && n.alts[n.at]) next = { ...next, shown: { [n.alts[n.at].ref]: [p.video] } }
+    }
+    if (n.format !== 'attached' && n.format !== 'pop') {
+      if (p.size === 'half' && n.format !== 'half') next = { ...next, format: 'half' }
+      if (p.size === 'full' && n.format === 'half') { const { format: _f, ...rest } = next; next = rest }
+    }
+    if (next !== n) (out ??= { ...notes })[id] = next
+  }
+  return out ?? notes
+}
+
+/** (9.4) A candidate's video added to what it shows as (a swap, a size change to another file) */
+export function withShown(n: AiBrollInfo, ref: string, video: string): AiBrollInfo {
+  const ids = n.shown?.[ref] ?? []
+  return ids.includes(video) ? n : { ...n, shown: { ...(n.shown ?? {}), [ref]: [...ids, video].slice(-4) } }
 }
 
 /** A clip note's AI B-rolls made safe (ids as the database makes them) */

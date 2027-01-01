@@ -122,6 +122,8 @@ interface EditorActions {
   retimeBroll: (id: string, startMs: number, endMs: number, moved: boolean) => void
   /** Take a video on top out: the sections under it show again, as they were */
   removeBroll: (id: string) => void
+  /** B-roll v2 task 9.4: a B-roll part put in again resized (brollSize.ts), its views with it; `gone`: boxes it no longer has */
+  replaceBroll: (id: string, seg: SegmentLocal, gone: string[]) => void
   // Keyframes
   upsertKeyframe: (boxId: string, kf: Omit<BoxKeyframe, 'id' | 'box_id'>) => void
   /** Replace all of a box's keyframes (e.g. one static framing for the whole position). */
@@ -645,6 +647,13 @@ export const useEditorStore = create<EditorState & EditorActions>()((set, get) =
       segments: s.segments.map(x => (x.id === id ? { ...x, start_ms: startMs, end_ms: endMs, crop_boxes } : x)).sort((a, b) => a.start_ms - b.start_ms),
       keyframes,
     }
+  }),
+
+  replaceBroll: (id, seg, gone) => set(s => {
+    if (!s.segments.some(x => x.id === id)) return s
+    const keyframes = withBoxes(s.keyframes, seg.crop_boxes)
+    for (const b of gone) delete keyframes[b]
+    return { segments: s.segments.map(x => (x.id === id ? { ...seg, id } : x)), keyframes }
   }),
 
   removeBroll: (id) => set(s => {
