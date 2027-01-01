@@ -23,6 +23,7 @@
  * server agree on it (src/lib/deviceTasks.ts rolloutOn).
  */
 import { rolloutOn } from '@/lib/deviceTasks'
+import { limits } from '@/server/limits'
 
 export const SOUND_TYPE = 'audio/mp4'
 export const SOUND_MAX_BYTES = 300 * 1024 * 1024
@@ -47,26 +48,12 @@ export function soundSwitchOn(storagePath: string, spec: string | undefined | nu
 const ownUpload = (userId: string, key: unknown): key is string =>
   typeof key === 'string' && key.startsWith(`raw/${userId}/`) && !key.includes('..') && !key.endsWith('.sound.m4a') && /\.[A-Za-z0-9]{1,8}$/.test(key)
 
-/** The site's limiter pattern (auth/check, restore-link): a sliding minute per account, in this process */
-export function minuteLimiter(perMin: number, now: () => number = Date.now) {
-  const hits = new Map<string, number[]>()
-  return (who: string): boolean => {
-    const t = now()
-    const recent = (hits.get(who) ?? []).filter(x => t - x < 60_000)
-    if (recent.length >= perMin) { hits.set(who, recent); return false }
-    recent.push(t)
-    hits.set(who, recent)
-    if (hits.size > 5000) hits.delete(hits.keys().next().value as string)
-    return true
-  }
-}
-
 export interface SoundVideoRow { id: string; storage_path: string | null; audio_key: string | null; file_size: number | string | null }
 
 export interface SoundDeps {
   /** DEVICE_TASKS (server) */
   spec: string | undefined | null
-  allow(userId: string): boolean
+  allow(userId: string): Promise<boolean>
   signPut(key: string, bytes: number, contentType: string, ttlS: number): Promise<string>
   head(key: string): Promise<{ size: number; type: string | null } | null>
   remove(key: string): Promise<void>
@@ -92,7 +79,7 @@ const positiveInt = (v: unknown) => (typeof v === 'number' && Number.isInteger(v
 export async function signSoundUpload(userId: string, body: { storage_path?: unknown; bytes?: unknown } | null, deps: SoundDeps) {
   if (!body || !ownUpload(userId, body.storage_path)) throw err('Not your upload', 403)
   if (!soundSwitchOn(body.storage_path, deps.spec)) throw err('Sound first is off', 409)
-  if (!deps.allow(userId)) throw err('Too many requests. Wait a minute and try again.', 429)
+  if (!await deps.allow(userId)) throw err('Too many requests. Wait a minute and try again.', 429)
   const bytes = positiveInt(body.bytes)
   if (!bytes) throw err('Sound size missing', 400)
   if (bytes > SOUND_MAX_BYTES) throw err('The sound file is too big', 413)
@@ -114,7 +101,7 @@ function cleanProbe(p: unknown): unknown {
 /** Step 2: the sound is in */
 export async function soundDone(userId: string, body: SoundDoneBody | null, deps: SoundDeps): Promise<{ video_id: string; already?: true; queued: boolean }> {
   if (!body) throw err('Invalid request', 400)
-  if (!deps.allow(userId)) throw err('Too many requests. Wait a minute and try again.', 429)
+  if (!await deps.allow(userId)) throw err('Too many requests. Wait a minute and try again.', 429)
   let row: SoundVideoRow | null = null
   if (typeof body.videoId === 'string') {
     if (!/^[0-9a-f-]{36}$/i.test(body.videoId)) throw err('Not found', 404)
@@ -219,7 +206,6 @@ export async function finishEarlyRow(videoId: string, v: { status: 'ready' | 'up
 
 // ── The real outside world ───────────────────────────────────────────────────
 
-const limiter = minuteLimiter(SOUND_PER_MIN)
 
 export async function realSoundDeps(): Promise<SoundDeps> {
   const [{ default: sql }, { r2, R2_BUCKET }, s3, { getSignedUrl }, { ensureSoundSchema }] = await Promise.all([
@@ -228,7 +214,7 @@ export async function realSoundDeps(): Promise<SoundDeps> {
   await ensureSoundSchema()
   return {
     spec: process.env.DEVICE_TASKS,
-    allow: limiter,
+    allow: userId => limits.allow('sound', userId, { max: SOUND_PER_MIN, windowMs: 60_000 }),
     signPut: (Key, bytes, ContentType, ttl) =>
       getSignedUrl(r2, new s3.PutObjectCommand({ Bucket: R2_BUCKET, Key, ContentType, ContentLength: bytes }), { expiresIn: ttl, signableHeaders: new Set(['content-type', 'content-length']) }),
     async head(Key) {

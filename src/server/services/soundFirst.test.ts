@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  signSoundUpload, soundDone, soundKeyFor, soundSwitchOn, minuteLimiter, soundFirstPending, uploadJobNeeded,
+  signSoundUpload, soundDone, soundKeyFor, soundSwitchOn, soundFirstPending, uploadJobNeeded,
   SOUND_MAX_BYTES, SOUND_URL_TTL_S, MAX_PENDING_EARLY, type SoundDeps, type SoundVideoRow,
 } from './soundFirst'
 
@@ -23,7 +23,7 @@ function world(o: { spec?: string | null; head?: { size: number; type: string | 
   let allow = true
   const deps: SoundDeps = {
     spec: o.spec === undefined ? ON : o.spec,
-    allow: () => allow,
+    allow: async () => allow,
     async signPut(key, bytes, type, ttl) { signed.push({ key, bytes, type, ttl }); return `https://r2.example/${key}?sig` },
     async head(key) { log.push(`head ${key}`); return o.head === undefined ? { size: 1000, type: 'audio/mp4' } : o.head },
     async remove(key) { removed.push(key) },
@@ -131,16 +131,11 @@ test('done: the size limit and the file as it arrived (there, that size, audio/m
   assert.equal(wrong.rows.length, 0)
 })
 
-test('done: the rate limit (the site\'s limiter pattern)', async () => {
+test('done: the rate limit', async () => {
   const w = world()
   w.block()
   await rejects(soundDone(U, { storage_path: PATH, bytes: 1000 }, w.deps), 429)
   await rejects(signSoundUpload(U, { storage_path: PATH, bytes: 1000 }, w.deps), 429)
-  let t = 0
-  const allow = minuteLimiter(3, () => t)
-  assert.deepEqual([allow('a'), allow('a'), allow('a'), allow('a'), allow('b')], [true, true, true, false, true])
-  t += 61_000
-  assert.equal(allow('a'), true)
 })
 
 test('done: switch off → refused, nothing read or written', async () => {

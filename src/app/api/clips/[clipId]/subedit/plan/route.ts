@@ -29,7 +29,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ cli
     if (!Array.isArray(range) || range.length !== 2 || !range.every(v => typeof v === 'number' && Number.isFinite(v)) || range[1] <= range[0]) {
       return NextResponse.json({ error: 'The clip’s stretch is missing.' }, { status: 400 })
     }
-    if (!mayPlan(user.id, options.length)) return NextResponse.json({ error: 'Too many changes at once. Wait a moment and try again.' }, { status: 429 })
+    if (!await mayPlan(user.id, options.length)) return NextResponse.json({ error: 'Too many changes at once. Wait a moment and try again.' }, { status: 429 })
 
     const { cast } = await subEditCast(user.id, clipId)
     if (!cast) return NextResponse.json({ error: 'This clip has no Sub-edit reading. Sub-edit it first.' }, { status: 409 })

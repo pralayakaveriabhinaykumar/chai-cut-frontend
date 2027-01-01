@@ -26,6 +26,7 @@ import { shotAt, tapAt, type ShotHere } from '@/server/subedit/shots'
 import { DEFAULT_OPTIONS, type Cast, type ManualCutaway, type PlanSection, type SubEditOptions, type ViewLayout } from '@/server/subedit/types'
 import { fixedOptions, fixesOn, planFixed } from './subeditFixes'
 import type { PlanPart, PlanResult, ReadingSummary, SubEditMark } from '@/lib/subeditPlan'
+import { limits } from '@/server/limits'
 
 /** The reel Sub-edit plans for (the worker plans for the same: backend jobs/subedit_job.ts CANVAS) */
 export const CANVAS_AR = 9 / 16
@@ -197,22 +198,13 @@ export function cleanOptions(raw: unknown): SubEditOptions | null {
 }
 
 // ── How often one person may plan ──
-// A change of choice is one request; holding a key down or a stuck page must not keep the server planning. Per
-// server, in memory: generous for a person clicking (and the panel asks ahead for a few likely choices).
+// A change of choice is one request; holding a key down or a stuck page must not keep the server planning. Generous for
+// a person clicking (and the panel asks ahead for a few likely choices).
 
-const WINDOW_MS = 30_000
-const PER_WINDOW = 120
-const asked = new Map<string, number[]>()
+const PLANS_AT_ONCE = { max: 120, windowMs: 30_000 }
 
 /** True when this person may plan `count` more times now (and counts them) */
-export function mayPlan(userId: string, count = 1, now = Date.now()): boolean {
-  const recent = (asked.get(userId) ?? []).filter(t => now - t < WINDOW_MS)
-  if (recent.length + count > PER_WINDOW) { asked.set(userId, recent); return false }
-  for (let i = 0; i < count; i++) recent.push(now)
-  asked.set(userId, recent)
-  if (asked.size > 5000) for (const [k, v] of asked) if (!v.some(t => now - t < WINDOW_MS)) asked.delete(k)
-  return true
-}
+export const mayPlan = (userId: string, count = 1): Promise<boolean> => limits.allow('plans', userId, PLANS_AT_ONCE, count)
 
 // ── The worker's requests ──
 

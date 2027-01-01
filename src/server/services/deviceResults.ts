@@ -9,30 +9,15 @@
 import { rolloutOn } from '@/lib/deviceTasks'
 import { checkDeviceResult, MAX_RESULT_BYTES, type ResultTask } from '@/modules/device/validate'
 import type { FingerprintData } from '@/modules/device/types'
-
-/** A sliding window count per key (per process: each copy of the website counts on its own) */
-export class RateLimiter {
-  private hits = new Map<string, number[]>()
-  constructor(private max: number, private windowMs: number, private now: () => number = Date.now) {}
-  /** True when this hit is allowed (and counted) */
-  take(key: string): boolean {
-    const t = this.now()
-    const recent = (this.hits.get(key) ?? []).filter(x => t - x < this.windowMs)
-    if (recent.length >= this.max) { this.hits.set(key, recent); return false }
-    recent.push(t)
-    this.hits.set(key, recent)
-    if (this.hits.size > 10_000) this.hits.delete(this.hits.keys().next().value as string)
-    return true
-  }
-}
+import { limits } from '@/server/limits'
 
 /** Per user: 5 tasks a video, a few retries, a few uploads a minute */
 export const RESULTS_PER_MINUTE = 30
-const limiter = new RateLimiter(RESULTS_PER_MINUTE, 60_000)
 
 export interface DeviceResultsDeps {
   env: Record<string, string | undefined>
-  limiter: RateLimiter
+  /** True when this person may send one more now (and it is counted) */
+  allow(userId: string): Promise<boolean>
   videoOf(videoId: string): Promise<{ user_id: string; duration_ms: number | null } | null>
   /** True when stored (no row yet, or the stored one is older) */
   store(videoId: string, task: ResultTask, version: number, data: unknown): Promise<boolean>
@@ -45,7 +30,7 @@ export type Answer = { status: number; body: Record<string, unknown> }
 const answer = (status: number, body: Record<string, unknown>): Answer => ({ status, body })
 
 export async function postDeviceResult(userId: string, videoId: string, raw: string, deps: DeviceResultsDeps = defaultDeps()): Promise<Answer> {
-  if (!deps.limiter.take(userId)) return answer(429, { error: 'Too many results. Wait a minute and try again.' })
+  if (!await deps.allow(userId)) return answer(429, { error: 'Too many results. Wait a minute and try again.' })
   if (raw.length > MAX_RESULT_BYTES) return answer(413, { error: 'Result too large' })
   let body: unknown
   try { body = JSON.parse(raw) } catch { return answer(400, { error: 'Body must be JSON' }) }
@@ -82,7 +67,7 @@ export async function storeDeviceResult(videoId: string, task: ResultTask, versi
 function defaultDeps(): DeviceResultsDeps {
   return {
     env: process.env,
-    limiter,
+    allow: userId => limits.allow('results', userId, { max: RESULTS_PER_MINUTE, windowMs: 60_000 }),
     videoOf: async videoId => {
       const { default: sql } = await import('@/lib/db')
       const [v] = await sql<{ user_id: string; duration_ms: number | null }[]>`SELECT user_id, duration_ms FROM videos WHERE id = ${videoId}`

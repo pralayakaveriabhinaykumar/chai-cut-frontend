@@ -68,13 +68,11 @@ test('the choices a page sends are checked', () => {
   assert.deepEqual(cleanOptions({ follow: 'talking', planner: 'mine' }), { ...DEFAULT_OPTIONS })
 })
 
-test('one person may plan often, but not without end', () => {
-  const now = 1_000_000
+test('one person may plan often, but not without end', async () => {
   let n = 0
-  while (mayPlan('u1', 1, now)) n++
+  while (await mayPlan('u1')) n++
   assert.equal(n, 120)
-  assert.equal(mayPlan('u2', 1, now), true, 'someone else is not held up')
-  assert.equal(mayPlan('u1', 1, now + 31_000), true, 'and a little later it is fine again')
+  assert.equal(await mayPlan('u2'), true, 'someone else is not held up')
 })
 
 // ── The parts (moved from the worker's subedit_clip.test.ts with its toClip: the worker gets its parts from here) ──

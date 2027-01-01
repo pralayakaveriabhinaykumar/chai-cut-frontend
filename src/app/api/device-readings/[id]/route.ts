@@ -15,7 +15,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   try {
     const body = readWorkerBody(Buffer.from(await req.arrayBuffer()), req.headers.get('content-encoding')) as { progress?: unknown; cast?: unknown; failed?: unknown } | null
     if (!body || typeof body !== 'object') return NextResponse.json({ error: 'That couldn’t be read.' }, { status: 400 })
-    if (body.cast !== undefined && !maySend(user.id)) return NextResponse.json({ error: 'Too many readings at once.' }, { status: 429 })
+    if (body.cast !== undefined && !await maySend(user.id)) return NextResponse.json({ error: 'Too many readings at once.' }, { status: 429 })
     return NextResponse.json(await answerReading(user.id, id, body))
   } catch (err) {
     return apiError(err)

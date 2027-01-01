@@ -24,7 +24,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ cli
   const { clipId } = await params
   const noStore = { headers: { 'Cache-Control': 'no-store' } }
   try {
-    if (!maySend(user.id)) return NextResponse.json({ error: 'Too many readings at once. Wait a few minutes and try again.' }, { status: 429 })
+    if (!await maySend(user.id)) return NextResponse.json({ error: 'Too many readings at once. Wait a few minutes and try again.' }, { status: 429 })
     // (gzip allowed; at most 64 MB once unpacked: readWorkerBody)
     const body = readWorkerBody(Buffer.from(await req.arrayBuffer()), req.headers.get('content-encoding')) as
       { check?: unknown; cast?: unknown; pay?: unknown; tryId?: unknown; cant?: unknown; failed?: unknown; stopped?: unknown; reason?: unknown } | null

@@ -16,6 +16,7 @@ import sql from '@/lib/db'
 import { charge, settle } from './credits'
 import { beforeSubjectsPrice, lockSubjects, subjectsPrice } from './subjects'
 import type { Cast } from '@/server/subedit/types'
+import { limits } from '@/server/limits'
 
 /** Does this person's Sub-edit read on their device? SUBEDIT_READER=device: everyone; SUBEDIT_READER_USERS: these
  * accounts only (comma-separated emails: a trial on QA); else the server reads, as before */
@@ -345,16 +346,8 @@ export async function keepDeviceReading(userId: string, clipId: string, cast: un
 }
 
 // At most this many readings sent by one person in ten minutes (a reading takes the device minutes; more is a fault)
-const SENDS = 30, WINDOW_MS = 10 * 60_000
-const sends = new Map<string, number[]>()
-export function maySend(userId: string, now = Date.now()): boolean {
-  const recent = (sends.get(userId) ?? []).filter(t => now - t < WINDOW_MS)
-  if (recent.length >= SENDS) { sends.set(userId, recent); return false }
-  recent.push(now)
-  sends.set(userId, recent)
-  if (sends.size > 10_000) sends.delete(sends.keys().next().value!)
-  return true
-}
+const SENDS = { max: 30, windowMs: 10 * 60_000 }
+export const maySend = (userId: string): Promise<boolean> => limits.allow('readings', userId, SENDS)
 
 // ── Make my clips read on the device (stage 9) ────────────────────────────────────
 // The worker asks (a row in device_readings: backend jobs/device_reading.ts) and waits; the person's open page lists

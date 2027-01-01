@@ -13,6 +13,7 @@ import { r2, R2_BUCKET } from '@/lib/r2'
 import { aiProvider, withGeminiUsage } from '@/lib/gemini'
 import { pickBrollMoments, searchCandidates, chooseAndVerify, commonsPhotoById, unsplashPhotoById, reportPhotoUse, photoKey, COMMONS_HEADERS, type StockCandidate, type BrollLevel } from './brollPick'
 import type { FinderWord } from './clipFinder'
+import { limits } from '@/server/limits'
 
 /** One suggestion: where (timeline ms), what is said there, what was searched, every candidate, and the AI's pick (null: none fits) */
 export interface AiBrollSuggestion {
@@ -28,7 +29,6 @@ export interface AiBrollSuggestion {
 
 /** One Get B-rolls per user this often (it's free; each ask is two Gemini calls) */
 export const GAP_MS = 20_000
-const lastAsk = new Map<string, number>()
 
 // (`expose`: the editor shows the message, a 503 one too)
 const fail = (message: string, status: number) => Object.assign(new Error(message), { status, expose: true })
@@ -46,9 +46,8 @@ export async function suggestBrolls(userId: string, clipId: string, words: Finde
   if (clip.user_id !== userId) throw fail('Forbidden', 403)
   if (!aiProvider()) throw fail('AI is not set up on this server', 503)
   if (!process.env.PIXABAY_API_KEY && !process.env.PEXELS_API_KEY) throw fail('Stock footage is not set up on this server', 503)
-  const since = Date.now() - (lastAsk.get(userId) ?? 0)
-  if (since < GAP_MS) throw fail(`Please wait ${Math.ceil((GAP_MS - since) / 1000)} s before asking again`, 429)
-  lastAsk.set(userId, Date.now())
+  const wait = await limits.wait('brolls', userId, { max: 1, windowMs: GAP_MS })
+  if (wait) throw fail(`Please wait ${Math.ceil(wait / 1000)} s before asking again`, 429)
 
   // What it cost (admin Costs: "B-roll"); recording never fails the answer
   const onUsage = (u: { model: string; inputTokens: number; outputTokens: number; via?: 'key' | 'vertex' }) => {

@@ -64,11 +64,9 @@ test('nobody real in a reading: no people (still pictures and glimpses don’t c
   assert.equal(hasPeople(g), false)
 })
 
-test('one person can send at most 30 readings in ten minutes', () => {
-  const t = 1_000_000
-  for (let i = 0; i < 30; i++) assert.equal(maySend('u-test', t + i), true)
-  assert.equal(maySend('u-test', t + 31), false)
-  assert.equal(maySend('u-test', t + 11 * 60_000), true)
+test('one person can send at most 30 readings in ten minutes', async () => {
+  for (let i = 0; i < 30; i++) assert.equal(await maySend('u-test'), true)
+  assert.equal(await maySend('u-test'), false)
 })
 
 test('who reads on their device: everyone with SUBEDIT_READER=device, else only the accounts named', async () => {

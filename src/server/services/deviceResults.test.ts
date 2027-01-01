@@ -1,6 +1,7 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { postDeviceResult, RateLimiter, type DeviceResultsDeps } from './deviceResults'
+import { Limits } from '@/server/limits'
+import { postDeviceResult, type DeviceResultsDeps } from './deviceResults'
 
 const OWNER = '00000000-0000-4000-8000-0000000000a1'
 const OTHER = '00000000-0000-4000-8000-0000000000b2'
@@ -8,12 +9,12 @@ const VID = '11111111-2222-4333-8444-555555555555'
 const ON = { DEVICE_TASKS: 'faces:100,cuts:100,silence:100,thumbs:100,fingerprint:100' }
 
 /** An in-memory store with the endpoint's version rule (the SQL is tested against Postgres below) */
-function fakeDeps(o: { env?: Record<string, string | undefined>; durationMs?: number | null; limiter?: RateLimiter } = {}) {
+function fakeDeps(o: { env?: Record<string, string | undefined>; durationMs?: number | null; allow?: DeviceResultsDeps['allow'] } = {}) {
   const rows = new Map<string, { version: number; data: unknown }>()
   const after: string[] = []
   const deps: DeviceResultsDeps = {
     env: o.env ?? ON,
-    limiter: o.limiter ?? new RateLimiter(100, 60_000),
+    allow: o.allow ?? (async () => true),
     videoOf: async id => (id === VID ? { user_id: OWNER, duration_ms: o.durationMs === undefined ? 60_000 : o.durationMs } : null),
     store: async (videoId, task, version, data) => {
       const k = `${videoId}:${task}`
@@ -68,8 +69,8 @@ test('a second result replaces the first only when its version is newer', async 
 
 test('rate limit: past the limit a user gets 429 until the window passes', async () => {
   let now = 1_000_000
-  const limiter = new RateLimiter(3, 60_000, () => now)
-  const { deps } = fakeDeps({ limiter })
+  const limits = new Limits()
+  const { deps } = fakeDeps({ allow: who => limits.allow('results', who, { max: 3, windowMs: 60_000 }, 1, now) })
   for (let i = 1; i <= 3; i++) assert.equal((await postDeviceResult(OWNER, VID, body({ version: i }), deps)).status, 200)
   assert.equal((await postDeviceResult(OWNER, VID, body({ version: 9 }), deps)).status, 429)
   // (another user has their own count)
