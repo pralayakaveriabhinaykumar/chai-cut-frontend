@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireUser } from '@/server/auth'
+import { sessionId } from '@/modules/auth/sessionId'
 import { changePassword } from '@/server/services/account'
 
 export const runtime = 'nodejs'
@@ -10,7 +11,7 @@ export async function POST(req: NextRequest) {
   const user = await requireUser()
   try {
     const body = await req.json().catch(() => ({}))
-    await changePassword(user.id, body?.current, body?.next)
+    await changePassword(user.id, body?.current, body?.next, await sessionId(req))
     return NextResponse.json({ ok: true })
   } catch (err) {
     const e = err as Error & { status?: number }

@@ -12,7 +12,7 @@ export async function POST(req: NextRequest) {
   try {
     const user = await requireAppUser(req)
     const b = await body(req, PasswordChangeBody)
-    await changePassword(user.id, b.current, b.next)
+    await changePassword(user.id, b.current, b.next, user.sid)
     return ok(CONTRACT['me/password'].POST, { ok: true })
   } catch (e) { return fail(e) }
 }

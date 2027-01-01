@@ -3,6 +3,7 @@ import { REEL_FOLDER } from '@/lib/reelTemplateRules'
 import sql from '@/lib/db'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import { hashPassword, validatePassword, verifyPassword } from '@/modules/auth/password'
+import { endSessions, ensureDevicesSchema } from '@/modules/auth/devices'
 import { deleteWithFiles } from './fileDeletions'
 import { posterKeyFor, proxyKeyFor } from './videos'
 import { getUserPlanConfig } from './quota'
@@ -112,8 +113,8 @@ export async function readPhoto(userId: string): Promise<{ body: Uint8Array; con
   }
 }
 
-/** Change the password: the current one must be right, and the new one must pass the same rules as signup */
-export async function changePassword(userId: string, current: unknown, next: unknown): Promise<void> {
+/** Change the password: the current one must be right, and the new one must pass the same rules as signup. Every device but `sid` (the one it is changed on) is signed out */
+export async function changePassword(userId: string, current: unknown, next: unknown, sid: string | undefined): Promise<void> {
   if (typeof current !== 'string' || typeof next !== 'string' || !current || !next) {
     throw Object.assign(new Error('Enter your current password and a new one'), { status: 400 })
   }
@@ -125,7 +126,12 @@ export async function changePassword(userId: string, current: unknown, next: unk
   if (current === next) throw Object.assign(new Error('Choose a password different from the current one'), { status: 400 })
   const problem = validatePassword(next)
   if (problem) throw Object.assign(new Error(problem), { status: 400 })
-  await sql`UPDATE users SET password_hash = ${await hashPassword(next)} WHERE id = ${userId}`
+  const hash = await hashPassword(next)
+  await ensureDevicesSchema()
+  await sql.begin(async tx => {
+    await tx`UPDATE users SET password_hash = ${hash} WHERE id = ${userId}`
+    await endSessions(userId, 'password', sid, tx as unknown as typeof sql)
+  })
 }
 
 /**

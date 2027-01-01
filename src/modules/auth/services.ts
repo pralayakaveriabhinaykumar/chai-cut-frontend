@@ -7,6 +7,7 @@ import { hashPassword, validatePassword } from './password'
 import { generateOtp, hashOtp, verifyOtpHash } from './otp'
 import { sendOtpEmail } from './mailer'
 import { allowCodeSend, clearLoginFailures } from './limits'
+import { endSessions, ensureDevicesSchema } from './devices'
 
 const OTP_TTL_MS = 10 * 60 * 1000   // 10 minutes
 const MAX_ATTEMPTS = 5
@@ -110,19 +111,22 @@ export async function verifyOtp(
     throw Object.assign(new Error('Too many attempts. Please request a new code.'), { status: 429 })
   }
 
-  // Increment attempt before checking — prevents brute-force timing attacks
-  await sql`UPDATE verification_otps SET attempts = attempts + 1 WHERE id = ${row.id}`
+  // The try is taken in the database before checking: of many guesses at the same moment, only MAX_ATTEMPTS get one
+  const [mine] = await sql`
+    UPDATE verification_otps SET attempts = attempts + 1 WHERE id = ${row.id} AND attempts < ${MAX_ATTEMPTS} RETURNING attempts`
+  if (!mine) throw Object.assign(new Error('Too many attempts. Please request a new code.'), { status: 429 })
 
   if (!verifyOtpHash(otp.trim(), row.otp_hash)) {
-    const left = MAX_ATTEMPTS - (Number(row.attempts) + 1)
+    const left = MAX_ATTEMPTS - Number(mine.attempts)
     const msg = left > 0
       ? `Incorrect code. ${left} attempt${left === 1 ? '' : 's'} remaining.`
       : 'Too many incorrect attempts. Please request a new code.'
     throw Object.assign(new Error(msg), { status: 400 })
   }
 
-  // Valid — consume it
-  await sql`DELETE FROM verification_otps WHERE id = ${row.id}`
+  // Valid — consume it (once: the same code sent twice at the same moment, the second finds it gone)
+  const used = await sql`DELETE FROM verification_otps WHERE id = ${row.id} RETURNING id`
+  if (!used.length) throw Object.assign(new Error('This code was already used. Please request a new one.'), { status: 400 })
 
   if (purpose === 'signup') {
     await sql`UPDATE users SET "emailVerified" = NOW() WHERE email = ${norm}`
@@ -156,7 +160,12 @@ export async function resetPassword(
   await verifyOtp(norm, otp, 'password_reset')
 
   const passwordHash = await hashPassword(newPassword)
-  await sql`UPDATE users SET password_hash = ${passwordHash} WHERE email = ${norm}`
+  await ensureDevicesSchema()
+  // (whoever knew the old password is signed out everywhere, the website and the phone app)
+  await sql.begin(async tx => {
+    const [user] = await tx<{ id: string }[]>`UPDATE users SET password_hash = ${passwordHash} WHERE email = ${norm} RETURNING id`
+    if (user) await endSessions(user.id, 'password', undefined, tx as unknown as typeof sql)
+  })
   // (a new password: its owner is no longer locked out by the wrong tries before it)
   await clearLoginFailures(norm)
 }

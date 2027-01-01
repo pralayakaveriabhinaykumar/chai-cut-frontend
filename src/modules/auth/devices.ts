@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import type { Sql } from 'postgres'
 import sql from '@/lib/db'
 import { PLANS, type PlanKey } from '@/lib/plans'
 
@@ -149,4 +150,12 @@ export async function endSession(sid: string | undefined): Promise<void> {
   } catch (err) {
     console.warn('[auth] Could not record the sign-out:', err instanceof Error ? err.message : err)
   }
+}
+
+/** Signs the account out on every device but `keep` (a new password), in the caller's transaction (ensureDevicesSchema first) */
+export async function endSessions(userId: string, reason: string, keep: string | undefined, db: Sql): Promise<void> {
+  const ended = await db<{ id: string }[]>`
+    UPDATE user_sessions SET ended_at = now(), end_reason = ${reason}
+    WHERE user_id = ${userId} AND ended_at IS NULL AND id IS DISTINCT FROM ${keep ?? null} RETURNING id`
+  for (const { id } of ended) checked.delete(id)
 }
