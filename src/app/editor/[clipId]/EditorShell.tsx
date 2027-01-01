@@ -147,7 +147,8 @@ import { transcriptWindowQuery } from '@/modules/editor/transcriptWindow'
 import { liveInterval } from '@/lib/useLiveUpdates'
 import { uploadFetch } from '@/lib/directUpload'
 import { AiBrollPanel, type AiBrollSuggestion, type AiBrollInClip, type AiBrollDropped } from '@/components/editor/AiBrollPanel'
-import { cleanAiBrolls, withAiBrolls, aiBrollCredits, brollView, isAiAlt, isAiPicture, hasAiLabel, withAiLabel, type AiBrollInfo } from '@/lib/aiBrolls'
+import { cleanAiBrolls, withAiBrolls, aiBrollCredits, brollView, isAiAlt, isAiPicture, hasAiLabel, withAiLabel, brollSharedOn, followParts, withShown, type AiBrollInfo } from '@/lib/aiBrolls'
+import { sizeOf as brollSizeOf, toHalf, toFull } from '@/modules/editor/brollSize'
 
 type Tool = ToolId
 /** Media: the user's imported media, or Library (stock footage) */
@@ -509,7 +510,7 @@ export function EditorShell({
     hydrate: hydrateEditor, updateSegment, removeSegment,
     splitAtMs, updateBoxSource, applyLayout, setSegmentEdge, addFormat, moveJunction, absorbSection,
     neighbourFraming, joinSameLayoutNeighbours, setViewAt, recordMotionAt, removeViewChange, moveViewChange,
-    placeBroll, retimeBroll: retimeShot, removeBroll: removeBrollShot, duplicateViewChange,
+    placeBroll, retimeBroll: retimeShot, removeBroll: removeBrollShot, replaceBroll, duplicateViewChange,
     upsertKeyframe, setBoxKeyframes, getPositionAt, updateFrameBand,
     updateFrame, addFrameItem, updateFrameItem, removeFrameItem, splitFrameItem,
     setActiveSegmentId, setActiveBoxId,
@@ -6879,10 +6880,21 @@ export function EditorShell({
   // The AI B-rolls still in the clip, where they show now (moved or trimmed since, perhaps)
   const aiInClip = useMemo<AiBrollInClip[]>(() => Object.entries(aiBrolls).flatMap(([id, info]) => {
     const shot = shots.find(s => s.id === id)
-    if (shot) return [{ id, start_ms: shot.start_ms, end_ms: shot.end_ms, hidden: !!shot.crop_boxes[0]?.hidden, info }]
+    // (B-roll v2 task 9.4, NEXT_PUBLIC_BROLL_SHARED: its size now, and whether a half screen can go there)
+    if (shot) return [{ id, start_ms: shot.start_ms, end_ms: shot.end_ms, hidden: !!shot.crop_boxes[0]?.hidden, info, ...(brollSharedOn() ? { size: brollSizeOf(shot, mainVideoId), canHalf: !!halfUnder(shot) } : {}) }]
     const o = overlays.find(x => x.id === id)
     return o ? [{ id, start_ms: o.start_ms, end_ms: o.end_ms, hidden: !!o.hidden, info }] : []
-  }).sort((a, b) => a.start_ms - b.start_ms), [aiBrolls, shots, overlays])
+  }).sort((a, b) => a.start_ms - b.start_ms), [aiBrolls, shots, overlays, sections, mainVideoId, timelineToVideo]) // eslint-disable-line react-hooks/exhaustive-deps
+  // (9.4) The notes kept in step with the parts: an Undo of a swap or a size change brings the note back with the part
+  useEffect(() => {
+    if (!brollSharedOn()) return
+    const next = followParts(aiBrollsRef.current, id => {
+      const sh = shots.find(x => x.id === id)
+      return sh ? { video: sh.crop_boxes[0]?.source_video_id ?? null, size: brollSizeOf(sh, mainVideoId) } : null
+    })
+    if (next !== aiBrollsRef.current) setAiBrolls(next)
+  }, [shots, aiBrolls, mainVideoId]) // eslint-disable-line react-hooks/exhaustive-deps
+  const canUndoNow = useHistory(h => h.canUndo)
   // A photo taken out or hidden anywhere (the timeline too): its credit leaves the post caption
   const aiPhotosShown = aiInClip.filter(b => b.info.kind === 'photo' && !b.hidden).map(b => `${b.id}:${b.info.at}`).join()
   const aiPhotosSeenRef = useRef(aiPhotosShown)
@@ -6970,6 +6982,49 @@ export function EditorShell({
   }
 
   const isAiShot = (id: string) => useEditorStore.getState().segments.some(s => s.id === id && isShot(s, mainVideoId))
+  /**
+   * (9.4) The main part a half screen of this shot would go over: one part under all of it, a Vertical of the clip's own
+   * video, shown, with no cut inside (the speaker below plays on from the shot's start, as the worker lays one) — else null
+   */
+  function halfUnder(shot: { start_ms: number; end_ms: number }) {
+    const sec = sections.find(x => x.start_ms <= shot.start_ms + 1 && x.end_ms >= shot.end_ms - 1)
+    const mb = sec?.crop_boxes[0]
+    if (!sec || !mb || sec.layout !== 'vertical' || sec.crop_boxes.length !== 1 || sec.hidden || mb.hidden || mb.image_path) return null
+    if (mb.source_video_id && mb.source_video_id !== mainVideoId) return null
+    const toV = (t: number) => (timelineToVideo ? timelineToVideo(t) : clip.start_ms + t)
+    if (Math.abs(toV(shot.end_ms - 1) - toV(shot.start_ms) - (shot.end_ms - 1 - shot.start_ms)) > 80) return null
+    return sec
+  }
+
+  /** (9.4) One tap full screen ↔ half screen: one step, so Undo takes it back */
+  function resizeAiBroll(b: AiBrollInClip, to: 'full' | 'half') {
+    if (aiBusy || !mainVideoId || blocked({ kind: 'broll', id: b.id })) return
+    const st = useEditorStore.getState()
+    const seg = st.segments.find(x => x.id === b.id)
+    const now = seg ? brollSizeOf(seg, mainVideoId) : null
+    if (!seg || !now || now === to) return
+    const box0 = seg.crop_boxes[0]
+    const view = (k: { t_ms: number; x: number; y: number; w: number; h: number }) => ({ t_ms: k.t_ms, x: k.x, y: k.y, w: k.w, h: k.h })
+    const kfs = (st.keyframes[box0.id] ?? []).map(view)
+    const alt = b.info.alts[b.info.at]
+    // (a half cut to 9:8 by the worker keeps its 9:16 video: full screen goes back to that)
+    const fullVideo = b.info.size?.full_video
+    const cut = now === 'half' && !!fullVideo && box0.source_video_id !== fullVideo
+    const shotAR = cut ? 9 / 8 : alt && alt.width > 0 && alt.height > 0 ? alt.width / alt.height : 9 / 16
+    if (to === 'half') {
+      const sec = halfUnder(seg)
+      if (!sec) { notifyLocked('A half screen needs one part of you under all of this B-roll.'); return }
+      const mb = sec.crop_boxes[0]
+      const speaker = [{ t_ms: seg.start_ms, ...getPositionAt(mb.id, seg.start_ms) }, ...(st.keyframes[mb.id] ?? []).filter(k => k.t_ms > seg.start_ms && k.t_ms < seg.end_ms).map(view)]
+      const speakerAt = timelineToVideo ? timelineToVideo(seg.start_ms) : clip.start_ms + seg.start_ms
+      const r = toHalf(seg, { shotAR, kfs, speaker, speakerAt, mainVideoId, boxId: crypto.randomUUID() })
+      replaceBroll(b.id, r.seg, r.gone)
+    } else {
+      const r = toFull(seg, { shotAR, kfs, ...(cut ? { fullVideo } : {}) })
+      replaceBroll(b.id, r.seg, r.gone)
+      if (cut && alt && box0.source_video_id) setAiBrolls({ ...aiBrollsRef.current, [b.id]: withShown(withShown(b.info, alt.ref, box0.source_video_id), alt.ref, fullVideo!) })
+    }
+  }
 
   /** Show another of the candidates the AI found for that moment: in place when it's the same kind, else the new one where the old one was */
   async function swapAiBroll(b: AiBrollInClip, alt: number) {
@@ -6987,7 +7042,8 @@ export function EditorShell({
         const videoId = isAiAlt(c) ? c.ref.slice(3) : await importStock(c)
         const box = useEditorStore.getState().segments.find(s => s.id === b.id)?.crop_boxes[0]
         if (box) updateBoxSource(b.id, box.id, videoId, 0)
-        setAiBrolls({ ...aiBrollsRef.current, [b.id]: info })
+        // (9.4: which video this candidate shows as — an Undo of the swap brings the note back with it)
+        setAiBrolls({ ...aiBrollsRef.current, [b.id]: brollSharedOn() ? withShown(info, c.ref, videoId) : info })
       } else if (c.kind === 'photo' && !shot && !corner) {
         const res = await fetch('/api/stock/photos/reel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ref: c.ref }) })
         const data = await res.json().catch(() => ({}))
@@ -7059,7 +7115,9 @@ export function EditorShell({
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           part_id: b.id, note,
-          shot: { said: i.said, idea: i.idea, feeling: i.feeling, subject: i.subject, shot_kind: i.shot_kind, prompt: i.prompt, length_ms: b.end_ms - b.start_ms },
+          shot: { said: i.said, idea: i.idea, feeling: i.feeling, subject: i.subject, shot_kind: i.shot_kind, prompt: i.prompt, length_ms: b.end_ms - b.start_ms,
+            // (9.4: its size, so a half is framed close)
+            ...(brollSharedOn() ? { size: i.format === 'half' ? 'half' : 'full' } : {}) },
         }),
       })
       const data = await res.json().catch(() => ({}))
@@ -7105,7 +7163,9 @@ export function EditorShell({
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           part_id: b.id, note: message, mode: 'chat',
-          shot: { said: i.said, idea: i.idea, feeling: i.feeling, subject: i.subject, shot_kind: i.shot_kind, prompt: i.prompt, length_ms: b.end_ms - b.start_ms },
+          shot: { said: i.said, idea: i.idea, feeling: i.feeling, subject: i.subject, shot_kind: i.shot_kind, prompt: i.prompt, length_ms: b.end_ms - b.start_ms,
+            // (9.4: its size, so a half is framed close)
+            ...(brollSharedOn() ? { size: i.format === 'half' ? 'half' : 'full' } : {}) },
         }),
       })
       const data = await res.json().catch(() => ({}))
@@ -7181,8 +7241,11 @@ export function EditorShell({
       deleteOverlay(b.id)
       if (activeOverlayId === b.id) setActiveOverlayId(null)
     }
-    const { [b.id]: _was, ...rest } = aiBrollsRef.current // eslint-disable-line @typescript-eslint/no-unused-vars
-    setAiBrolls(rest)
+    // (9.4: the note is kept — Undo brings the part back, and it is still an AI B-roll; the save keeps only those in the clip)
+    if (!brollSharedOn()) {
+      const { [b.id]: _was, ...rest } = aiBrollsRef.current // eslint-disable-line @typescript-eslint/no-unused-vars
+      setAiBrolls(rest)
+    }
     syncCredits()
     logAiBroll('remove', b, { reason })
   }
@@ -9880,6 +9943,7 @@ export function EditorShell({
                 onSeek={ms => { pause(); seekToMs(ms) }} onSelect={selectAiBroll} onSwap={swapAiBroll} onRemove={removeAiBroll}
                 busyLabel={aiBusyLabel} onFindStock={findStockForAiBroll} onRemake={remakeAiBroll} onOwn={ownAiBroll}
                 onChat={process.env.NEXT_PUBLIC_AI_BROLL_CHAT === 'on' ? chatAiBroll : undefined}
+                onResize={brollSharedOn() ? resizeAiBroll : undefined} undo={brollSharedOn() ? { can: canUndoNow, onUndo: undo } : null}
                 // (a clip with AI-made pictures says so, and offers the AI label line in the post caption)
                 aiLabel={aiInClip.some(b => !b.hidden && isAiPicture(b.info))
                   ? { on: hasAiLabel(postText.post_caption), onToggle: () => setPostText(p => ({ ...p, post_caption: withAiLabel(p.post_caption, !hasAiLabel(p.post_caption)) })) }

@@ -9,6 +9,7 @@
  */
 import sql from '@/lib/db'
 import { searchCandidates, brollPhotosOn, type StockCandidate } from './brollPick'
+import { brollSharedOn } from '@/lib/aiBrolls'
 
 const fail = (message: string, status: number) => Object.assign(new Error(message), { status, expose: true })
 
@@ -50,6 +51,8 @@ export function remakeShot(b: Record<string, unknown>) {
     said: text(b.said, 400), idea: text(b.idea, 200), feeling: text(b.feeling, 60), subject: text(b.subject, 40), kind,
     indian: b.indian !== false, prompt: text(b.prompt, 600), length_ms: Number.isFinite(len) ? Math.max(1500, Math.min(3500, Math.round(len))) : 2500,
     motion: b.motion === 'zoom_out' ? 'zoom_out' as const : 'zoom_in' as const,
+    // (B-roll v2 task 9.4: its size, so the worker frames a half close — its remakeRules)
+    ...(brollSharedOn() && (b.size === 'half' || b.size === 'full') ? { size: b.size } : {}),
   }
 }
 

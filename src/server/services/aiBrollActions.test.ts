@@ -44,3 +44,15 @@ test('a real moment stays a real moment for Make again (never an AI picture of a
 test('a graphic stays a graphic for Make again (it is changed in the Graphic panel)', () => {
   assert.equal(remakeShot({ shot_kind: 'graphic', said: 's' }).kind, 'graphic')
 })
+
+test('9.4 (NEXT_PUBLIC_BROLL_SHARED): Make again tells the worker the shot\'s size (a half is framed close); off: as before', async () => {
+  const { remakeShot } = await import('./aiBrollActions')
+  const shot = { said: 'a farmer ploughs', idea: 'a plough in a field', shot_kind: 'concrete', size: 'half' }
+  assert.ok(!('size' in remakeShot(shot)))
+  process.env.NEXT_PUBLIC_BROLL_SHARED = 'on'
+  try {
+    assert.equal((remakeShot(shot) as { size?: string }).size, 'half')
+    assert.equal((remakeShot({ ...shot, size: 'full' }) as { size?: string }).size, 'full')
+    assert.ok(!('size' in remakeShot({ ...shot, size: 'huge' })))
+  } finally { delete process.env.NEXT_PUBLIC_BROLL_SHARED }
+})
