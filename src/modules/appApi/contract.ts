@@ -197,8 +197,28 @@ export const AskPrice = z.object({ credits: z.number(), balance: z.number().null
 /** A moment Ask AI found; adding it to the clips: POST videos/[videoId]/clips with `ask` */
 export const Moment = z.object({ id: z.string(), title: z.string(), startMs: z.number(), endMs: z.number(), summary: z.string(), reason: z.string().nullable(), score: z.number().nullable() })
 
+const CaptionLook = z.object({ id: z.string(), name: z.string(), group: z.string(), color: z.string(), highlight: z.string(), box: z.string().nullable(), upper: z.boolean() })
+
+/** A brand kit as the app shows and changes it */
+export const AppBrandKit = z.object({
+  id: z.string(), name: z.string(), isDefault: z.boolean(),
+  /** Who shared it with this person (null: their own), and whether they may change it */
+  sharedBy: z.string().nullable(), canEdit: z.boolean(),
+  colors: z.object({ main: z.string(), accent: z.string(), extra: z.array(z.string()) }),
+  /** colours: the logo's own. size: share of the frame's width. smart: moves to a corner clear of captions and faces */
+  logo: z.object({
+    url: z.string().nullable(), on: z.boolean(), colours: z.array(z.string()), size: z.number(), opacity: z.number(), corner: z.enum(['tl', 'tr', 'bl', 'br']),
+    show: z.enum(['all', 'start', 'end']), seconds: z.number(), smart: z.boolean(),
+  }),
+  handle: z.string(),
+  title: z.object({ on: z.boolean(), font: z.string().nullable(), color: z.string() }),
+  captions: z.object({ on: z.boolean(), look: z.string().nullable(), font: z.string().nullable(), color: z.string(), highlight: z.string() }),
+  /** Their own fonts: family is what text uses, name what people read */
+  fonts: z.array(z.object({ family: z.string(), name: z.string() })),
+})
+
 export const MakeChoices = z.object({
-  captionStyles: z.array(z.object({ id: z.string(), name: z.string(), group: z.string(), color: z.string(), highlight: z.string(), box: z.string().nullable(), upper: z.boolean() })),
+  captionStyles: z.array(CaptionLook),
   /** color null: only the letters' edge shows */
   titleStyles: z.array(z.object({ id: z.string(), name: z.string(), color: z.string().nullable(), box: z.string().nullable(), edge: z.string().nullable(), upper: z.boolean() })),
   titleFonts: z.array(z.string()),
@@ -340,6 +360,14 @@ export const CONTRACT = {
   'me/photo': { GET: z.object({ url: z.string().nullable() }), POST: z.object({ url: z.string().nullable() }), DELETE: Ok },
   'me/people': { GET: z.object({ on: z.boolean() }), DELETE: Ok },
   'clips/[clipId]/brand': { GET: z.object({ kit: z.string().nullable(), kits: z.array(z.object({ id, name: z.string(), isDefault: z.boolean(), shared: z.boolean() })) }), POST: z.object({ kit: z.string().nullable() }) },
+  'brand-kits': {
+    GET: z.object({ kits: z.array(AppBrandKit), limit: z.number(), looks: z.array(CaptionLook), fonts: z.array(z.string()) }),
+    POST: z.object({ kit: AppBrandKit }),
+  },
+  'brand-kits/[kitId]': { PATCH: z.object({ kit: AppBrandKit }), DELETE: Ok },
+  'brand-kits/[kitId]/logo': { POST: z.object({ kit: AppBrandKit }) },
+  'brand-kits/[kitId]/font': { POST: z.object({ kit: AppBrandKit }) },
+  'brand-kits/[kitId]/link': { POST: z.object({ kit: AppBrandKit, found: z.array(z.string()) }) },
   'videos/[videoId]/ask': { GET: AskPrice, POST: z.object({ moments: z.array(Moment) }) },
   'uploads/price': { POST: ReadingPrice },
   'uploads/start': { POST: UploadStarted },
@@ -431,6 +459,23 @@ export const NewClipBody = z.object({ startMs: z.number().int().min(0).max(2_147
 export const ClipPatchBody = z.object({ title: z.string().max(200).nullable().optional(), favorite: z.boolean().optional() })
 export const PushBody = z.object({ token: z.string().min(10).max(300), platform: z.enum(['ios', 'android']).optional() })
 
+const Hex = z.string().regex(/^#[0-9a-fA-F]{6}$/)
+const KitName = z.string().trim().min(1).max(40)
+const Family = z.string().max(80).nullable()
+export const NewKitBody = z.object({ name: KitName.optional() })
+/** Only what was changed; the rest of the kit stays */
+export const BrandKitChange = z.object({
+  name: KitName, isDefault: z.boolean(), handle: z.string().trim().max(40),
+  colors: z.object({ main: Hex, accent: Hex, extra: z.array(Hex).max(3) }).partial(),
+  logo: z.object({
+    remove: z.literal(true), size: z.number().min(0.06).max(0.5), opacity: z.number().min(0.1).max(1), corner: z.enum(['tl', 'tr', 'bl', 'br']),
+    show: z.enum(['all', 'start', 'end']), seconds: z.number().min(1).max(15), smart: z.boolean(),
+  }).partial(),
+  title: z.object({ on: z.boolean(), font: Family, color: Hex }).partial(),
+  captions: z.object({ on: z.boolean(), look: z.string().max(60).nullable(), font: Family, color: Hex, highlight: Hex }).partial(),
+  removeFont: z.string().max(80),
+}).partial()
+export const KitLinkBody = z.object({ url: z.string().trim().min(3).max(500) })
 export const BrandBody = z.object({ kit: z.uuid().nullable() })
 /** `pay`: its price was agreed to */
 export const AskBody = z.object({ query: words.pipe(z.string().min(1).max(200)), pay: z.boolean().optional() })

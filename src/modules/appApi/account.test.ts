@@ -174,3 +174,74 @@ test('Ask AI: the price is asked first; a repeat of one tap pays once; a failed 
     assert.deepEqual([offNow.status, offNow.body.code], [503, 'off'])
   } finally { globalThis.fetch = real }
 })
+
+test('brand kits: a change keeps what the app does not show; a shared kit is changed only by who may; the plan’s number holds', db, async () => {
+  const sql = (await import('@/lib/db')).default
+  const { GET, POST } = await import('@/app/api/app/v1/brand-kits/route')
+  const { PATCH, DELETE } = await import('@/app/api/app/v1/brand-kits/[kitId]/route')
+  const at = (id: string) => params({ kitId: id })
+  const all = async () => (await read(await GET(req('GET', token)))).body as { kits: { id: string; name: string; canEdit: boolean; sharedBy: string | null; isDefault: boolean }[]; limit: number; looks: { id: string }[] }
+  const first = await all()
+  assert.deepEqual(first.kits.map(k => [k.name, k.canEdit, k.sharedBy]), [['Mine', true, null]])
+
+  // (what only the website's page has: the Branded card's title, a gradient, more caption looks)
+  await sql`UPDATE brand_kits SET data = jsonb_set(data, '{card_title}', '"My show"') WHERE id = ${kit}`
+  const made = await read(await PATCH(req('PATCH', token, { handle: '@ana', colors: { accent: '#FF0000' }, captions: { on: true, look: first.looks[1].id }, logo: { corner: 'bl', size: 0.3 } }), at(kit)))
+  assert.deepEqual([made.status, made.body.kit.handle, made.body.kit.colors.accent, made.body.kit.captions.look, made.body.kit.logo.corner], [200, 'ana', '#ff0000', first.looks[1].id, 'bl'])
+  await PATCH(req('PATCH', token, { title: { color: '#00ff00' } }), at(kit))
+  const [{ data }] = await sql`SELECT data FROM brand_kits WHERE id = ${kit}`
+  assert.deepEqual([data.card_title, data.handle, data.captions.on, data.title.color, data.colors.auto ?? false], ['My show', 'ana', true, '#00ff00', false])
+
+  assert.equal((await read(await PATCH(req('PATCH', token, { captions: { look: 'no-such-look' } }), at(kit)))).status, 400)
+  for (const id of [theirs, 'not-an-id']) assert.equal((await read(await PATCH(req('PATCH', token, { handle: 'x' }), at(id)))).status, 404)
+  // (shared: "can use" may not change it, "can edit" may, neither may delete it)
+  await sql`DELETE FROM brand_kit_shares WHERE kit_id = ${theirs}`
+  await sql`UPDATE admin_plan_grants SET ended_at = NULL, ends_at = NULL, plan = 'creator' WHERE user_id = ${other}`
+  await sql`INSERT INTO brand_kit_shares (kit_id, user_id, role) VALUES (${theirs}, ${me}, 'use')`
+  assert.equal((await read(await PATCH(req('PATCH', token, { handle: 'x' }), at(theirs)))).status, 403)
+  await sql`UPDATE brand_kit_shares SET role = 'edit' WHERE kit_id = ${theirs}`
+  assert.deepEqual([(await read(await PATCH(req('PATCH', token, { handle: 'x' }), at(theirs)))).status, (await read(await DELETE(req('DELETE', token), at(theirs)))).status], [200, 404])
+  await sql`DELETE FROM brand_kit_shares WHERE kit_id = ${theirs}`
+
+  // (Pro: four; one tap sent twice makes one)
+  const one = await read(await POST(req('POST', token, {}, 'kit-tap-1')))
+  assert.equal((await read(await POST(req('POST', token, {}, 'kit-tap-1')))).body.kit.id, one.body.kit.id)
+  await POST(req('POST', token, {})); await POST(req('POST', token, {}))
+  const over = await read(await POST(req('POST', token, {})))
+  assert.deepEqual([over.status, /upgrade/i.test(over.body.error), (await all()).kits.length], [403, false, 4])
+  // (one default; deleting)
+  await PATCH(req('PATCH', token, { isDefault: true }), at(kit)); await PATCH(req('PATCH', token, { isDefault: true }), at(one.body.kit.id))
+  assert.deepEqual((await all()).kits.filter(k => k.isDefault).map(k => k.id), [one.body.kit.id])
+  assert.equal((await read(await DELETE(req('DELETE', token), at(one.body.kit.id)))).status, 200)
+  assert.equal((await all()).kits.length, 3)
+})
+
+test('a kit’s logo and font: put up, on the kit, with the logo’s shape and colours; colours chosen by hand stay', db, async () => {
+  const sql = (await import('@/lib/db')).default
+  const { r2 } = await import('@/lib/r2')
+  const sent = mock.method(r2, 'send', async () => ({}))
+  try {
+    const { POST: logo } = await import('@/app/api/app/v1/brand-kits/[kitId]/logo/route')
+    const { POST: font } = await import('@/app/api/app/v1/brand-kits/[kitId]/font/route')
+    const { createBrandKit } = await import('@/server/services/brandKits')
+    const sharp = (await import('sharp')).default
+    const png = await sharp({ create: { width: 200, height: 100, channels: 3, background: '#c01020' } }).png().toBuffer()
+    const form = (bytes: Uint8Array, name: string, type: string) => { const f = new FormData(); f.append('file', new File([new Uint8Array(bytes)], name, { type })); return f }
+    const mine = await createBrandKit(me, { name: 'Logo kit' }), at = params({ kitId: mine.id })
+    const r = await read(await logo(req('POST', token, form(png, 'l.png', 'image/png')), at))
+    assert.deepEqual([r.status, r.body.kit.logo.on, r.body.kit.colors.main === '#1c1c22'], [200, true, false])
+    const [{ data }] = await sql`SELECT data FROM brand_kits WHERE id = ${mine.id}`
+    assert.equal(data.logo.ratio, 0.5)
+    await sql`UPDATE brand_kits SET data = jsonb_set(data, '{colors}', '{"main":"#123456","accent":"#654321","extra":[]}') WHERE id = ${mine.id}`
+    assert.equal((await read(await logo(req('POST', token, form(png, 'l.png', 'image/png')), at))).body.kit.colors.main, '#123456')
+    assert.equal((await read(await logo(req('POST', token, form(png, 'l.gif', 'image/gif')), at))).status, 400)
+    assert.equal((await read(await font(req('POST', token, form(png, 'f.ttf', 'font/ttf')), at))).status, 400)
+    const ttf = new Uint8Array([0, 1, 0, 0, 9, 9])
+    const withFont = await read(await font(req('POST', token, form(ttf, 'My-Font.ttf', 'font/ttf')), at))
+    assert.deepEqual(withFont.body.kit.fonts.map((f: { name: string }) => f.name), ['My Font'])
+    const uploads = sent.mock.callCount()
+    const no = params({ kitId: theirs })
+    assert.equal((await read(await logo(req('POST', token, form(png, 'l.png', 'image/png')), no))).status, 404)
+    assert.equal(sent.mock.callCount(), uploads)
+  } finally { sent.mock.restore() }
+})

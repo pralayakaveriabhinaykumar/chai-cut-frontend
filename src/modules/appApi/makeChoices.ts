@@ -22,6 +22,9 @@ export async function mayUseAiBrolls(userId: string): Promise<boolean> {
   return aiBrollAllowed(process.env, { id: userId, email: u?.email as string | undefined })
 }
 
+/** Every caption look, as the phone draws it in its picker */
+export const captionLooks = () => CAPTION_TEMPLATE_LIST.map(t => ({ id: t.id, name: t.label, group: t.group, color: t.color, highlight: t.hl, box: t.box ?? null, upper: !!t.upper }))
+
 /** The website's own lists (its Make my clips card), so a look added there is on the phone too */
 export async function makeChoices(userId: string, videoId: string): Promise<z.infer<typeof MakeChoices>> {
   await video(userId, videoId)
@@ -33,7 +36,7 @@ export async function makeChoices(userId: string, videoId: string): Promise<z.in
   ])
   const q = qualityQuestion(v?.width && v.height ? { width: v.width, height: v.height } : null, v?.picture as Partial<PictureBox> | null)
   return {
-    captionStyles: CAPTION_TEMPLATE_LIST.map(t => ({ id: t.id, name: t.label, group: t.group, color: t.color, highlight: t.hl, box: t.box ?? null, upper: !!t.upper })),
+    captionStyles: captionLooks(),
     titleStyles: TEXT_PRESETS.map(({ id, name, style: s }) => ({
       id, name, color: hex(s.color), box: hex(s.bg_color), edge: hex(s.stroke_color), upper: !!s.uppercase,
     })),
