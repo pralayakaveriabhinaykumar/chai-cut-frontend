@@ -10,7 +10,7 @@ export const metadata: Metadata = {
   description: 'How to delete your Shortcut account and what happens to your data.',
 }
 
-const UPDATED = 'October 8, 2026'
+const UPDATED = 'January 1, 2027'
 const mail = <EmailLink />
 
 // Steps match the Delete account card in app/settings/page.tsx, and "What Gets Deleted" matches
@@ -34,7 +34,7 @@ const CARDS: LegalCard[] = [
   {
     icon: Clock,
     title: 'Deletion Timeline',
-    body: <>When you delete your account in the app or on the website, your account, videos, clips and files are deleted immediately and you are signed out. When you ask us by email, we delete everything within 7 business days of confirming your request and email you when it’s done. Any remaining copies in our backups are permanently removed within 30 days.</>,
+    body: <>When you delete your account in the app or on the website, your account, videos, clips and files are deleted immediately and you are signed out. When you ask us by email, we delete everything within 7 business days of confirming your request and email you when it’s done. Any remaining copies in our backups are permanently removed within 30 days; stored YouTube API Data, including backup copies, is deleted within 7 calendar days.</>,
   },
   {
     icon: AlertTriangle,
@@ -44,7 +44,7 @@ const CARDS: LegalCard[] = [
   {
     icon: Link2,
     title: 'Third-Party Data',
-    body: <>Shortcut does not connect to your YouTube, Instagram or other social media accounts, so there is no access to revoke. Clips you have already posted on those platforms are not affected by deleting Shortcut; remove them on those platforms if you want to. The service providers that process data for us, listed in our <Link href="/privacy">Privacy Policy</Link>, process it only on our behalf to provide Shortcut.</>,
+    body: <>If you connected YouTube or Instagram at integrations.shortcutapp.in with the same email address, deleting your Shortcut account also deletes that account, its connections and all data stored for them, and we ask Google and Meta to end Shortcut’s access. If you used a different email address there, use Delete account on that site or write to us. Clips you have already posted on those platforms are not affected by deleting Shortcut; remove them on those platforms if you want to. The service providers that process data for us, listed in our <Link href="/privacy">Privacy Policy</Link>, process it only on our behalf to provide Shortcut.</>,
   },
   {
     icon: RotateCcw,

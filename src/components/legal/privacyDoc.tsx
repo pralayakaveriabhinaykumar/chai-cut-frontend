@@ -6,7 +6,7 @@ import { EmailLink } from '@/components/ui/email-link'
 
 // Privacy Policy: its words, shared by its page (app/privacy) and the popup in the profile menu
 // (components/ui/account-menu.tsx) — one place to change them.
-const UPDATED = 'December 18, 2026'
+const UPDATED = 'January 1, 2027'
 const mail = <EmailLink />
 
 // The services named in "Sharing of Information" must stay in step with the code (src/lib, src/server/services).
@@ -38,7 +38,9 @@ export const privacyCards: LegalCard[] = [
       <br /><br />
       <strong>How we use and protect it.</strong> This data is used only to show your own channel and account information and performance to you, and to post the videos you ask us to post. It is not used for advertising, not sold, not used to train AI models, and not shared with anyone except Google and Meta themselves when you post or refresh your data. Access tokens are stored encrypted, and only you can see your connected data.
       <br /><br />
-      <strong>How long we keep it.</strong> Stored YouTube statistics are deleted after 30 days at most; unfinished upload details after 24 hours; your upload and posting history until you disconnect. We check each connection daily, and if you have removed Shortcut’s access we delete the data stored for it.
+      <strong>How long we keep it.</strong> YouTube statistics are deleted within 30 calendar days. All other YouTube API Data we store, such as your channel details and upload history, is refreshed or deleted within 30 calendar days; unfinished upload details are deleted after 24 hours. Your Instagram posting history is kept until you disconnect. We check each connection daily, and if you have removed Shortcut’s access we delete the data stored for it.
+      <br /><br />
+      <strong>Deletion within 7 days.</strong> When you ask us to delete your data, disconnect YouTube, or delete your account, we delete all stored YouTube API Data, including backup copies, as soon as possible and within 7 calendar days.
       <br /><br />
       <strong>Disconnecting and deleting.</strong> Disconnect in Shortcut deletes the stored connection, its tokens and all data stored for it; for YouTube we also revoke Shortcut’s access with Google. You can also remove access yourself at any time in your <a href="https://myaccount.google.com/connections" target="_blank" rel="noopener noreferrer">Google Account’s third-party connections</a> (or <a href="https://security.google.com/settings/security/permissions" target="_blank" rel="noopener noreferrer">security settings</a>), or for Instagram in your Meta business settings under Integrations → Connected apps; Meta then tells us to delete your data, and we do. Deleting your data in Shortcut does not delete anything on YouTube or Instagram itself. To ask us to delete it, write to {mail}.
       <br /><br />
@@ -58,12 +60,12 @@ export const privacyCards: LegalCard[] = [
   {
     icon: UserCheck,
     title: 'Your Rights',
-    body: <>You have the right to access, correct, or delete your personal data at any time, and to withdraw your consent, as provided under India’s Digital Personal Data Protection Act, 2023. You can update your name and password in Account settings, and delete your account and all of its data from Account settings → Delete my account (see <Link href="/delete-account">Delete your account</Link>). To request a copy of your data or exercise any other right, please contact us at {mail}. We will respond within 30 days.</>,
+    body: <>You have the right to access, correct, or delete your personal data at any time, and to withdraw your consent, as provided under India’s Digital Personal Data Protection Act, 2023. You can update your name and password in Account settings, and delete your account and all of its data from Account settings → Delete my account (see <Link href="/delete-account">Delete your account</Link>). To request a copy of your data or exercise any other right, please contact us at {mail}. We will respond within 30 days. If you ask us to delete your data, all stored YouTube API Data, including backup copies, is deleted within 7 calendar days of your request.</>,
   },
   {
     icon: Clock,
     title: 'Data Retention',
-    body: <>We retain your account data for as long as your account is active. Your videos, with their clips and transcripts, are deleted automatically when your plan’s storage period ends (shown on our pricing page, counted from each upload); we email you a few days before, and on plans that offer it you can choose to keep a video. You can also delete them at any time. If your plan ends, your videos are deleted 7 days later. When you delete your account, we delete your account details, videos, audio, clips, transcripts and project data, and backup copies are removed within 30 days. We keep limited records, such as payment and tax records, only as long as the law requires.</>,
+    body: <>We retain your account data for as long as your account is active. Your videos, with their clips and transcripts, are deleted automatically when your plan’s storage period ends (shown on our pricing page, counted from each upload); we email you a few days before, and on plans that offer it you can choose to keep a video. You can also delete them at any time. If your plan ends, your videos are deleted 7 days later. When you delete your account, we delete your account details, videos, audio, clips, transcripts and project data, and backup copies are removed within 30 days. Stored YouTube API Data is deleted sooner: all of it, including backup copies, within 7 calendar days of a deletion request or of your account being deleted, and any YouTube API Data other than statistics is refreshed or deleted within 30 calendar days while your account is active. We keep limited records, such as payment and tax records, only as long as the law requires.</>,
   },
   {
     icon: RefreshCw,

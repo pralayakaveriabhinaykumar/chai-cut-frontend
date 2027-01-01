@@ -1,3 +1,4 @@
+import { deleteIntegrationsAccount } from './integrationsAccount'
 import { GetObjectCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3'
 import sql from '@/lib/db'
 import { r2, R2_BUCKET } from '@/lib/r2'
@@ -150,6 +151,9 @@ export async function deleteAccount(userId: string, password: unknown): Promise<
 export async function purgeAccount(userId: string): Promise<void> {
   const [row] = await sql<{ email: string }[]>`SELECT email FROM users WHERE id = ${userId}`
   if (!row) return
+
+  // The YouTube and Instagram data on the integrations site, before anything here goes (it throws if it can't be done)
+  await deleteIntegrationsAccount(row.email)
 
   // Files first (best effort: a missing file shouldn't keep the account alive)
   const videos = await sql<{ storage_path: string | null }[]>`SELECT storage_path FROM videos WHERE user_id = ${userId}`
