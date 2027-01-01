@@ -4,6 +4,7 @@ import { PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import { LOGO_LINK_SECONDS } from './brandKits'
+import { pinnedGet } from './pinnedGet'
 import { readSiteStyle, mergePalette, googleFontFamilies, loadSharp, logoColors } from './brandStyle'
 // (the logo's colours are read where the other brand colours are: brandStyle.ts)
 export { logoColors } from './brandStyle'
@@ -58,8 +59,8 @@ export function privateAddress(ip: string): boolean {
     || v6.startsWith('fea') || v6.startsWith('feb') || v6.startsWith('ff')
 }
 
-/** The link as a URL the server may fetch, or an error for the user */
-async function safeUrl(raw: string): Promise<URL> {
+/** The link as a URL the server may fetch and the address to fetch it from, or an error for the user */
+async function safeUrl(raw: string): Promise<{ url: URL; address: string }> {
   let url: URL
   try { url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`) } catch { throw err('That doesn’t look like a link', 400) }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') throw err('Use a website or profile link (https://…)', 400)
@@ -70,32 +71,32 @@ async function safeUrl(raw: string): Promise<URL> {
   const addrs = net.isIP(host) ? [host] : (await dns.lookup(host, { all: true }).catch(() => [])).map(a => a.address)
   if (!addrs.length) throw err('That website couldn’t be found', 400)
   if (addrs.some(privateAddress)) throw err('That link can’t be read', 400)
-  return url
+  // (an IPv4 one first: not every server has IPv6 out)
+  return { url, address: addrs.find(a => net.isIPv4(a)) ?? addrs[0] }
 }
 
 /** GET with every redirect checked again, a time limit, and at most `max` bytes read */
-async function fetchSafe(raw: string, max: number, accept: string, ms = TIMEOUT_MS): Promise<{ body: Buffer; type: string; url: URL }> {
-  let url = await safeUrl(raw)
+export async function fetchSafe(raw: string, max: number, accept: string, ms = TIMEOUT_MS): Promise<{ body: Buffer; type: string; url: URL }> {
+  let { url, address } = await safeUrl(raw)
   for (let hop = 0; hop < 5; hop++) {
-    const res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(ms), headers: { 'User-Agent': UA, Accept: accept } })
-    if (res.status >= 300 && res.status < 400 && res.headers.get('location')) {
-      url = await safeUrl(new URL(res.headers.get('location')!, url).toString())
+    const res = await pinnedGet(url, address, { 'User-Agent': UA, Accept: accept }, ms)
+    if (res.status >= 300 && res.status < 400 && res.headers.location) {
+      res.body.destroy();
+      ({ url, address } = await safeUrl(new URL(res.headers.location, url).toString()))
       continue
     }
+    if (res.status !== 200) res.body.destroy()
     if (res.status === 401 || res.status === 403 || res.status === 429) throw err('That site doesn’t let us read it — add your logo and colours below instead', 400)
     if (res.status === 404 || res.status === 410) throw err('That page isn’t there — check the link', 400)
-    if (!res.ok || !res.body) throw err('That page couldn’t be opened. Check the link, or fill the kit in by hand.', 400)
+    if (res.status !== 200) throw err('That page couldn’t be opened. Check the link, or fill the kit in by hand.', 400)
     const chunks: Uint8Array[] = []
     let n = 0
-    const reader = res.body.getReader()
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      n += value.length
-      if (n > max) { await reader.cancel().catch(() => {}); break }
-      chunks.push(value)
+    for await (const part of res.body as AsyncIterable<Uint8Array>) {
+      n += part.length
+      if (n > max) break   // (leaving the loop closes the connection)
+      chunks.push(part)
     }
-    return { body: Buffer.concat(chunks), type: (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase(), url }
+    return { body: Buffer.concat(chunks), type: (res.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase(), url }
   }
   throw err('That link redirects too many times', 400)
 }

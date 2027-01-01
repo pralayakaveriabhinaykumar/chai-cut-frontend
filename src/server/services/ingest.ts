@@ -7,6 +7,7 @@ import type postgres from 'postgres'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import sql from '@/lib/db'
 import { lockFor } from './credits'
+import { measureStored, trueLength } from './measure'
 import { finishEarlyRow, soundFirstPending, soundKeyFor, uploadJobNeeded } from './soundFirst'
 import { uploadEvent } from './jobEvents'
 import { ACCEPTED_VIDEO_EXTENSIONS, UPLOAD_VIDEO_EXTENSIONS, UPLOAD_FORMATS_TEXT, needsConversion, VOICE_EXTENSIONS, isVoiceFile, notAVideoMessage } from '@chai-cut/shared'
@@ -284,12 +285,18 @@ export async function completeUpload(userId: string, storagePath: string, durati
     throw err('Your upload couldn\'t be verified — please try uploading again.', 404)
   }
 
+  // Its real kind and length, read from the file itself: what it is counted and charged at, whatever was said.
+  // (storage not answering just now: as it was said)
+  const measured = asset ? null : await measureStored(storagePath, size).catch(e => { console.warn('[ingest] could not measure an upload:', (e as Error).message); return null })
+  if (measured) durationMs = trueLength(measured, durationMs ?? null) ?? undefined
+
   // Check the file as it actually arrived (the size the browser reported could be wrong), and the
   // storage again (it was checked when the upload started, which may be a while ago: another upload may have finished since)
   const { checkFileSizeQuota, checkBrollSize } = await import('./quota')
   const { checkStorage, ensureStorageSchema } = await import('./storage')
   const { checkBeforeUpload, recordReading } = await import('./readingUsage')
   try {
+    if (measured?.kind === 'other') throw Object.assign(err(`This file isn't a video: it's ${measured.what}. Please upload the video itself.`, 415), { expose: true })
     if (asset) {
       await checkBrollSize(userId, size)
     } else {

@@ -19,7 +19,8 @@ const MB = 1024 * 1024
 /** Storage's limits for one multipart upload: parts of 5 MB+ (but the last), at most 10,000 */
 const MIN_PART = 16 * MB
 const MAX_PARTS = 10_000
-const URL_TTL_S = 6 * 3600
+/** A day: a large video on a slow connection, sent while the phone sleeps, must not find its addresses ended */
+const URL_TTL_S = 24 * 3600
 
 const err = (message: string, status: number, code?: string) => Object.assign(new Error(message), { status, code, expose: true })
 
@@ -69,7 +70,7 @@ export async function startUpload(userId: string, f: FileInfo) {
   return { key, uploadId: made.UploadId, partSize, partCount: Math.ceil(f.size / partSize) }
 }
 
-/** Addresses the phone sends parts to (good for 6 hours), up to 100 at a time */
+/** Addresses the phone sends parts to (good for a day), up to 100 at a time */
 export async function signParts(userId: string, key: string, uploadId: string, partNumbers: number[]): Promise<Record<string, string>> {
   if (!ownKey(userId, key)) throw err('Not your upload', 403, 'forbidden')
   if (!partNumbers.length || partNumbers.length > 100 || partNumbers.some(n => !Number.isInteger(n) || n < 1 || n > MAX_PARTS)) {
