@@ -67,6 +67,12 @@ test('a hook that is ready: its looks, sounds and title with links; the clip ope
   assert.ok(back.media[v].url.startsWith('http') && back.musicUrls[track.id].startsWith('http'), JSON.stringify([back.media, back.musicUrls]))
 })
 
+test('the same press again after its hook was made (the answer was lost): no second one', db, async () => {
+  const before = (await rows()).length
+  assert.equal((await send(await hook(), 'POST', { do: 'make', pay: true, sfx: false }, { key: 'hook-key-1' })).status, 200)
+  assert.equal((await rows()).length, before)
+})
+
 test('another, another style, one not in the clip; each once', db, async () => {
   assert.deepEqual([(await send(await hook(), 'POST', { do: 'style', mood: 'mass', pay: true })).status, (await rows()).length], [409, 1])
   await Promise.all([1, 2].map(async () => send(await hook(), 'POST', { do: 'another', pay: true })))

@@ -1,5 +1,6 @@
 import type { z } from 'zod'
 import { addThumbnailPhoto, coverDownloaded, getThumbnails, makeThumbnails, saveThumbnail, setThumbnailLang } from '@/server/services/thumbnails'
+import { cleanChoice } from '@/modules/thumbnail/types'
 import type { CoverBody, SaveCoverBody } from './contract'
 import { ID, notFound } from './edit'
 
@@ -20,7 +21,8 @@ export async function coverDo(userId: string, clipId: string, b: z.infer<typeof 
 }
 export async function saveCover(userId: string, clipId: string, b: z.infer<typeof SaveCoverBody>) {
   known(clipId)
-  return saveThumbnail(userId, clipId, { ...b.choice, set: b.set })
+  // (what is kept: the phone tells by it whether the website changed the cover since)
+  return { ...await saveThumbnail(userId, clipId, { ...b.choice, set: b.set }), choice: cleanChoice(b.choice, clipId) }
 }
 export async function coverPhoto(userId: string, clipId: string, file: File) {
   known(clipId)

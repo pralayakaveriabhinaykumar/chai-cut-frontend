@@ -47,7 +47,10 @@ test('made: the covers with links and none of the worker’s own notes; what is 
   const { cover: c } = (await send(await cover(), 'GET')).body
   assert.deepEqual([c.status, c.set, c.lang.now, 'art' in c.plan, 'key' in c.plan.designs[0].paint], ['done', 'set1', 'native', false, false])
   assert.match(c.plan.designs[0].paint.url, /^http/)
-  assert.deepEqual(await send(await cover(), 'PATCH', { set: 'set1', choice }), { status: 200, body: { ok: true } })
+  const kept = await send(await cover(), 'PATCH', { set: 'set1', choice })
+  assert.deepEqual([kept.status, kept.body.ok], [200, true])
+  // (the phone compares what is there later with this)
+  assert.deepEqual((await send(await cover(), 'GET')).body.cover.choice, kept.body.choice)
   await send(await cover(), 'PATCH', { set: 'older', choice: { ...choice, texts: {} } })
   const now = (await send(await cover(), 'GET')).body.cover.choice
   assert.deepEqual([now.texts.t0r0, now.custom[100].o.t0r0], ['కొత్త మాట', { dx: 40, s: 1.2, font: 'Anton' }])
