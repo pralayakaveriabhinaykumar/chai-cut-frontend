@@ -195,7 +195,7 @@ export interface VideoTranscriptState {
 }
 
 /** What Stop writes on the reading's job (the worker's READING_STOPPED: it stops when it sees it) */
-const READING_STOPPED = 'Stopped by the user'
+export const READING_STOPPED = 'Stopped by the user'
 
 async function ownVideo(userId: string, videoId: string) {
   const [video] = await sql<{ user_id: string; duration_ms: number | null }[]>`SELECT user_id, duration_ms FROM videos WHERE id = ${videoId}`
@@ -329,7 +329,7 @@ export async function stopClipCaptions(userId: string, jobId: string): Promise<b
 }
 
 /** Why a reading failed, in a sentence: the worker's own message, without a failed command's pages of output */
-function readingFailure(error: string | null): string {
+export function readingFailure(error: string | null): string {
   const first = (error ?? '').split('\n')[0].trim()
   if (!first || /^Command failed/i.test(first)) return 'The video file could not be read.'
   const text = first.length > 240 ? `${first.slice(0, 240)}…` : first

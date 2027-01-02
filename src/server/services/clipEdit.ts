@@ -15,15 +15,30 @@ import { transcriptWindow } from '@/modules/editor/transcriptWindow'
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type ClipRow = Record<string, any> & { id: string; video_id: string; start_ms: number; end_ms: number }
 
+/** The clip's words, from the newest transcript that has any: only the stretch this clip can reach, not the whole video's (F2 bug 8), as the brand writes them (brand kit Phase 5: its spellings, its hidden words) */
+export async function clipWords(userId: string, clip: ClipRow): Promise<TranscriptWord[]> {
+  const span = transcriptWindow(clip as unknown as Parameters<typeof transcriptWindow>[0])
+  const { brandWordsFor } = await import('@/server/services/brandKits')
+  const [rows, brand] = await Promise.all([sql`
+    SELECT tw.* FROM transcript_words tw
+    WHERE tw.transcript_id = (
+      SELECT t.id FROM transcripts t
+      WHERE t.video_id = ${clip.video_id}
+        AND EXISTS (SELECT 1 FROM transcript_words WHERE transcript_id = t.id)
+      ORDER BY t.created_at DESC LIMIT 1
+    )
+      AND tw.start_ms < ${span.to} AND tw.end_ms > ${span.from}
+    ORDER BY tw.start_ms`, brandWordsFor(userId, clip.id)])
+  return brandCaptionWords([...rows] as unknown as TranscriptWord[], brand)
+}
+
 /** What an editor shows of a clip: its rows, the words it can reach and signed links to its files. `clip`: its row with the video's storage_path and proxy_path */
 export async function openClip(userId: string, clip: ClipRow, { initialLayout = 'vertical', copyRange = false, made = false }: { initialLayout?: string; copyRange?: boolean; made?: boolean } = {}) {
   const clipId = clip.id
-  // Only the stretch of the transcript this clip can reach, not the whole video's (F2 bug 8)
-  const wordsWindow = transcriptWindow(clip as unknown as Parameters<typeof transcriptWindow>[0])
   // Fire all independent queries in parallel — one round-trip after the clip fetch
   const [
     signedUrl,
-    wordsRaw,
+    words,
     segmentsRaw,
     captionStylesRaw,
     textOverlaysRaw,
@@ -36,18 +51,7 @@ export async function openClip(userId: string, clip: ClipRow, { initialLayout = 
     clip.storage_path
       ? getSignedUrl(r2, new GetObjectCommand({ Bucket: R2_BUCKET, Key: (copyRange ? null : clip.proxy_path) || clip.storage_path }), { expiresIn: 43200 })
       : Promise.resolve(''),
-    // Prefer newest transcript that has words; fall back to newest empty if none
-    sql`
-      SELECT tw.* FROM transcript_words tw
-      WHERE tw.transcript_id = (
-        SELECT t.id FROM transcripts t
-        WHERE t.video_id = ${clip.video_id}
-          AND EXISTS (SELECT 1 FROM transcript_words WHERE transcript_id = t.id)
-        ORDER BY t.created_at DESC LIMIT 1
-      )
-        AND tw.start_ms < ${wordsWindow.to} AND tw.end_ms > ${wordsWindow.from}
-      ORDER BY tw.start_ms
-    `,
+    clipWords(userId, clip),
     sql`
       SELECT s.*, COALESCE(
         json_agg(
@@ -80,9 +84,6 @@ export async function openClip(userId: string, clip: ClipRow, { initialLayout = 
     sql`SELECT * FROM overlays WHERE clip_id = ${clipId} ORDER BY z_index`,
   ])
 
-  // As the brand writes them (brand kit Phase 5: its spellings, its hidden words)
-  const { brandWordsFor } = await import('@/server/services/brandKits')
-  const words: TranscriptWord[] = brandCaptionWords([...wordsRaw] as unknown as TranscriptWord[], await brandWordsFor(userId, clipId))
   // Only this clip's own captions are waited for: a whole-video reading (AI edit) can take many
   // minutes, and the clip's captions are made on their own, for just its stretch, when asked
   const [pendingJob] = await sql`

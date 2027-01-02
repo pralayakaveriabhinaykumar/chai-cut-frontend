@@ -96,7 +96,7 @@ test('account B gets nothing of account A on any address with an id, and changes
     if (!route.includes('[')) return
     tried++
     // (a body each of these accepts, so it is the owner check that answers)
-    const r = await call({ token: b.token, ids: { videoId: videoA, clipId: clipA, kitId: kitA }, raw: /(logo|font)$/.test(route) ? file() : route.endsWith('/edit') ? JSON.stringify(EDIT) : route.startsWith('brand-kits/') ? JSON.stringify({ handle: 'mine', url: 'https://example.com' }) : JSON.stringify({ title: method === 'PATCH' ? 'Mine now' : route === 'videos/[videoId]/clips' ? 'x' : true, favorite: true, count: 3, startMs: 0, endMs: 5000, kit: null, query: 'funny', pay: true }) })
+    const r = await call({ token: b.token, ids: { videoId: videoA, clipId: clipA, kitId: kitA }, raw: /(logo|font)$/.test(route) ? file() : route.endsWith('/edit') ? JSON.stringify(EDIT) : route.endsWith('/captions') ? JSON.stringify({ id: clipA, field: 'word', text: 'Mine now', job: clipA }) : route.startsWith('brand-kits/') ? JSON.stringify({ handle: 'mine', url: 'https://example.com' }) : JSON.stringify({ title: method === 'PATCH' ? 'Mine now' : route === 'videos/[videoId]/clips' ? 'x' : true, favorite: true, count: 3, startMs: 0, endMs: 5000, kit: null, query: 'funny', pay: true }) })
     assert.deepEqual([r.status, AppError.parse(r.body).code], [404, 'not_found'], `${method} ${route}: ${JSON.stringify(r.body)}`)
     assert.ok(!JSON.stringify(r.body).includes('Secret'), `${method} ${route}`)
   })

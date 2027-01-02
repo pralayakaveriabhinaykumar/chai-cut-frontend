@@ -8,9 +8,9 @@ import { saveClip } from '@/server/services/clips'
 import type { ClipEdit, SaveEditBody } from './contract'
 import { PLAY_SECONDS, sign } from './clips'
 
-const notFound = () => Object.assign(new Error('Clip not found'), { status: 404, code: 'not_found' })
-const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
-const mine = async (userId: string, clipId: string) => {
+export const notFound = () => Object.assign(new Error('Clip not found'), { status: 404, code: 'not_found' })
+export const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+export const mine = async (userId: string, clipId: string) => {
   const [clip] = await sql<ClipRow[]>`
     SELECT c.*, v.storage_path, v.status AS video_status, v.title AS video_title, v.duration_ms AS video_duration_ms,
       to_jsonb(v)->>'proxy_path' AS proxy_path, to_jsonb(v)->'picture_box' AS picture_box

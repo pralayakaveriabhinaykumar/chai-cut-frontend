@@ -349,6 +349,14 @@ export const ClipEdit = z.object({
   tools: z.object({ enhance: z.boolean(), colour: z.boolean() }),
 })
 
+/** A clip's captions: their reading, or the words */
+export const Captions = z.object({
+  job: z.string().nullable(), state: z.enum(['none', 'waiting', 'reading', 'done', 'failed']), place: z.number().nullable(), reason: z.string().nullable(),
+  words: z.array(Loose).nullable(),
+  /** What reading the clip costs: what has no words yet, and all of it again. Null: credits are off */
+  credits: z.object({ missing: z.number(), fresh: z.number() }).nullable(),
+})
+
 export const CONTRACT = {
   'health': { GET: Health },
   'config': { GET: z.object({ off: z.record(z.string(), z.string()), minAppVersion: z.string(), updateUrl: z.string().nullable() }) },
@@ -378,6 +386,8 @@ export const CONTRACT = {
   'clips': { GET: z.object({ clips: z.array(ClipSummary), next: z.string().nullable() }) },
   'clips/[clipId]': { GET: z.object({ clip: ClipDetail }), PATCH: z.object({ clip: ClipDetail }) },
   'clips/[clipId]/edit': { GET: ClipEdit, POST: z.object({ version: z.string() }) },
+  /** ?job=: that reading, else the one on its way. `words`: when none is. POST: read (only what has no words; `fresh`: all of it again), charged as on the website. PATCH: a word put right */
+  'clips/[clipId]/captions': { GET: Captions, POST: z.object({ job: z.string().nullable() }), PATCH: Ok, DELETE: z.object({ stopped: z.boolean() }) },
   'clips/[clipId]/export': { POST: z.object({ clip: ClipDetail }) },
   'clips/[clipId]/export/cancel': { POST: z.object({ clip: ClipDetail }) },
   'clips/[clipId]/download': { GET: z.object({ url: z.string(), fileName: z.string(), expiresAt: iso }) },
@@ -494,6 +504,10 @@ const EditRow = z.looseObject({ id: z.uuid() })
 const Ms = z.number().min(-1e9).max(1e9)
 const Timed = EditRow.extend({ start_ms: Ms, end_ms: Ms })
 /** What the phone's editor saves: the same as the website's, and the version it was made from */
+export const CaptionsBody = z.object({ language: z.enum(['unknown', 'te-IN', 'hi-IN', 'en-IN']).default('unknown'), fresh: z.boolean().default(false) })
+export const StopCaptionsBody = z.object({ job: z.uuid() })
+export const WordBody = z.object({ id: z.uuid(), field: z.enum(['word', 'word_roman']), text: z.string().trim().min(1).max(100) })
+
 export const SaveEditBody = z.object({
   base: z.string().length(32),
   segments: z.array(Timed.extend({ layout: z.string().max(40), sort_order: z.number(), crop_boxes: z.array(EditRow.extend({
