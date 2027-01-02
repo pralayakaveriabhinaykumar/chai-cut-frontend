@@ -10,6 +10,7 @@ import sql from '@/lib/db'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import { GetObjectCommand } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
+import { isSound, maxMinutes, tooMuchFootage } from '@/lib/footageLimit'
 
 export const proEditOn = () => (process.env.PRO_EDIT ?? '').trim().toLowerCase() === 'on'
 /** The chat says what it saw and asks first (proEditChat.ts). The worker's own PRO_BRIEF goes on before this one */
@@ -33,10 +34,21 @@ export const proWideOn = () => proEditOn() && (process.env.PRO_WIDE ?? '').trim(
 export const refFollowOn = () => proEditOn() && (process.env.REF_FOLLOW ?? '').trim().toLowerCase() === 'on'
 /** REEL_PANEL=on: “Edit video” opens for a reel cut to music too (services/proEditPanel.ts). The worker's own REEL_PANEL goes on before this one */
 export const reelPanelOn = () => proEditOn() && (process.env.REEL_PANEL ?? '').trim().toLowerCase() === 'on'
+/** PRO_EDIT_MAX_MINUTES: how much footage one new edit takes, in minutes. Not set or 0: no limit. The worker has the same setting, as the last guard */
+export const proMaxMinutes = () => maxMinutes(process.env.PRO_EDIT_MAX_MINUTES)
+/** Null: these clips fit in one edit. A length not known yet adds nothing: the worker measures it before anything is paid */
+export async function overFootage(ids: string[]): Promise<string | null> {
+  const most = proMaxMinutes()
+  if (!most) return null
+  const rows = await sql`SELECT duration_ms, storage_path FROM videos WHERE id = ANY(${[...new Set(ids)]})`
+  return tooMuchFootage(rows.map(r => ({ ms: r.duration_ms as number | null, sound: isSound(r.storage_path as string | null) })), most)
+}
 /** A finished upload handed to the worker to read: the creator's own, once. False: not read ahead */
 export async function readAhead(userId: string, videoId: string): Promise<boolean> {
   if (!readAheadOn() || !/^[0-9a-f-]{36}$/i.test(videoId)) return false
   if ((await switches()).off.pro_edit) return false
+  // (no edit can be made with it: reading it is not paid for)
+  if (await overFootage([videoId])) return false
   const made = await sql`
     INSERT INTO jobs (type, payload, status)
     SELECT 'pro_edit', jsonb_build_object('ahead', true, 'video_id', id::text, 'user_id', user_id::text), 'queued' FROM videos
@@ -105,6 +117,8 @@ export async function startProEdit(userId: string, videoId: string, prompt?: str
   const more = [...new Set(moreTakes.filter(t => typeof t === 'string' && t !== videoId))], over = clips60On() ? overTakes(more.length + 1) : null
   if (over) throw Object.assign(new Error(over), { status: 400 })
   const extra = clips60On() ? more : more.slice(0, MAX_TAKES - 1)
+  const long = await overFootage([videoId, ...extra])
+  if (long) throw Object.assign(new Error(long), { status: 400 })
   const reading: string[] = []
   for (const t of extra) {
     const v = await ownedVideo(userId, t)
@@ -172,6 +186,7 @@ function friendlyError(error: string | null): string {
   const e = String(error ?? '')
   // (the worker's own words when they are meant for the person: a video with no one speaking — retrying cannot help)
   if (/anyone speaking in it|no one speaking in it/i.test(e)) return e.replace(/^Error:\s*/, '')
+  if (/^(?:Error:\s*)?Your (?:footage|voiceover) is \d/.test(e)) return e.replace(/^Error:\s*/, '')
   if (/No words in this video/i.test(e)) return "The video's words weren't ready. Start again once they are."
   if (/not set up/i.test(e)) return 'Pro edit is switched off on this server right now.'
   return 'The edit could not be finished. Try again; if it fails again, tell us.'
