@@ -64,7 +64,7 @@ export interface SoundDeps {
     videoById(userId: string, videoId: string): Promise<SoundVideoRow | null>
     pendingEarly(userId: string): Promise<number>
     /** Makes the row unless one with this storage_path exists (then null) */
-    createEarly(userId: string, v: { storagePath: string; audioKey: string; title: string | null; durationMs: number | null; probe: unknown }): Promise<string | null>
+    createEarly(userId: string, v: { storagePath: string; audioKey: string; title: string | null; durationMs: number | null; probe: unknown; /** Uploaded inside a Pro edit */ proEdit?: true }): Promise<string | null>
     /** Sets audio_key (and the probe) only while it is not set: false when it was (a second call) */
     setSound(videoId: string, audioKey: string, probe: unknown): Promise<boolean>
     /** A transcribe job for the video waiting or running */
@@ -89,7 +89,7 @@ export async function signSoundUpload(userId: string, body: { storage_path?: unk
 }
 
 export interface SoundDoneBody {
-  storage_path?: unknown; videoId?: unknown; bytes?: unknown; duration_ms?: unknown; title?: unknown; device_probe?: unknown
+  storage_path?: unknown; videoId?: unknown; bytes?: unknown; duration_ms?: unknown; title?: unknown; device_probe?: unknown; pro_edit?: unknown
 }
 
 /** A device probe as stored: only a small plain object (it's the browser's word, kept for the numbers) */
@@ -139,7 +139,7 @@ export async function soundDone(userId: string, body: SoundDoneBody | null, deps
   const durationMs = positiveInt(typeof body.duration_ms === 'number' ? Math.round(body.duration_ms) : null)
   await deps.checkBeforeUpload(userId, durationMs)
   const title = typeof body.title === 'string' ? body.title.trim().slice(0, 120) || null : null
-  const id = await deps.db.createEarly(userId, { storagePath, audioKey, title, durationMs, probe })
+  const id = await deps.db.createEarly(userId, { storagePath, audioKey, title, durationMs, probe, ...(body.pro_edit === true ? { proEdit: true as const } : {}) })
   if (!id) {
     // (made a moment ago by another call: that one queued it)
     const again = await deps.db.videoByPath(userId, storagePath)
@@ -213,6 +213,7 @@ export async function realSoundDeps(): Promise<SoundDeps> {
     import('@/lib/db'), import('@/lib/r2'), import('@aws-sdk/client-s3'), import('@aws-sdk/s3-request-presigner'), import('./soundSchema'),
   ])
   await ensureSoundSchema()
+  await (await import('./storage')).ensureStorageSchema()   // (pro_edit_upload)
   return {
     spec: process.env.DEVICE_TASKS,
     allow: userId => limits.allow('sound', userId, { max: SOUND_PER_MIN, windowMs: 60_000 }),
@@ -246,8 +247,8 @@ export async function realSoundDeps(): Promise<SoundDeps> {
       },
       async createEarly(userId, v) {
         const [r] = await sql<{ id: string }[]>`
-          INSERT INTO videos (user_id, source_type, storage_path, status, duration_ms, title, role, audio_key, device_probe)
-          SELECT ${userId}, 'upload', ${v.storagePath}, 'uploaded', ${v.durationMs}, ${v.title}, 'project', ${v.audioKey}, ${v.probe == null ? null : sql.json(v.probe as never)}
+          INSERT INTO videos (user_id, source_type, storage_path, status, duration_ms, title, role, audio_key, device_probe, pro_edit_upload)
+          SELECT ${userId}, 'upload', ${v.storagePath}, 'uploaded', ${v.durationMs}, ${v.title}, 'project', ${v.audioKey}, ${v.probe == null ? null : sql.json(v.probe as never)}, ${!!v.proEdit}
           WHERE NOT EXISTS (SELECT 1 FROM videos WHERE storage_path = ${v.storagePath})
           RETURNING id`
         return r?.id ?? null

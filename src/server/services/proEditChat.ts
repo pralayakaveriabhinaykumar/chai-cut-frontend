@@ -136,12 +136,14 @@ export const sign = (key?: string | null) => key
 /** The chats (newest first) and the account's videos to send (its projects, newest first) */
 export async function listChats(userId: string): Promise<{ chats: ChatSummary[]; videos: ChatVideo[]; /** VOICEOVER on: a sound file may be sent, and so many clips */ voiceover?: { most: number }; /** CLIPS_60 on: any edit takes so many, with a list and one count for all uploads */ clips?: { most: number }; /** Each upload is handed over as it comes in (api/pro-edit/ahead) */ ahead?: boolean; /** TALK_SONG on: they may add their own song */ song?: boolean; /** …and a reel takes it too, a finished one as well */ reel_song?: boolean; /** PLAN_MORE on: a message may be as long as a script */ long?: boolean; /** REF_FOLLOW on: with a reference reel they are asked about its song */ ref_song?: boolean }> {
   guard()
+  // (a folder renamed on the dashboard: its chat has the name too. Loaded here: that file needs this one)
+  const named = await import('./proEditFolders').then(async f => { if (!f.proFoldersOn()) return false; await f.ensureFolderSchema(); return true })
   const chats = await sql`
     WITH RECURSIVE thread AS (
       SELECT id AS root, id FROM pro_edit_jobs WHERE user_id = ${userId} AND parent_id IS NULL
       UNION ALL SELECT t.root, p.id FROM pro_edit_jobs p JOIN thread t ON p.parent_id = t.id
     )
-    SELECT r.id, r.created_at, r.status, coalesce(nullif(r.prompt, ''), v.title, 'Pro edit') AS title,
+    SELECT r.id, r.created_at, r.status, coalesce(${named ? sql`r.name` : sql`NULL::text`}, nullif(r.prompt, ''), v.title, 'Pro edit') AS title,
       (SELECT count(*)::int FROM thread t WHERE t.root = r.id) AS edits
     FROM pro_edit_jobs r LEFT JOIN videos v ON v.id = r.video_id
     WHERE r.user_id = ${userId} AND r.parent_id IS NULL ORDER BY r.created_at DESC LIMIT 60`

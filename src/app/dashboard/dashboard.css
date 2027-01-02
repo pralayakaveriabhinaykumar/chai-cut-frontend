@@ -1018,3 +1018,55 @@
   .dash-tools > :not(.dash-search) { flex: 1; }
   .dash-tools .dash-sort-btn { width: 100%; justify-content: center; }
 }
+
+/* A Pro edit's folder (owner, 2027-01-02): a card like a video's, with a folder's tab on top and its first four clips as
+   the picture; the page it opens (.fpage-*) has the finished video, then the clips as the dashboard's own cards */
+.fcard { color: inherit; text-decoration: none; margin-top: 9px; }
+.fcard::before {
+  content: ''; position: absolute; left: 16px; top: -9px; width: 84px; height: 9px; border-radius: 9px 9px 0 0;
+  background: var(--surface); border: 1px solid var(--border-strong); border-bottom: 0; transition: border-color .25s;
+}
+.fcard:hover::before { border-color: color-mix(in srgb, var(--text) 26%, transparent); }
+.fcard:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.fcard.is-aside { opacity: .4; cursor: default; }
+.fcard.is-aside:hover { transform: none; box-shadow: none; }
+.fcard-pics { display: grid; gap: 3px; grid-template-columns: 1fr 1fr; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+.fcard-pics[data-n="1"] { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr); }
+.fcard-pics[data-n="2"] { grid-template-rows: minmax(0, 1fr); }
+.fcard-pics[data-n="3"] .fcard-pic:first-child { grid-row: span 2; }
+.fcard-pic { min-width: 0; min-height: 0; overflow: hidden; display: grid; place-items: center; background: var(--surface-2); color: var(--text-dim); }
+.fcard-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.fcard .vcard-title, .fcard .vcard-meta { display: block; }
+.fcard .vcard-meta { display: flex; flex-wrap: wrap; }
+.fcard-state { display: inline-flex; align-items: center; gap: 6px; }
+.fcard-state[data-state="asking"] { color: #f5a623; }
+.fcard-state[data-state="failed"] { color: var(--danger); }
+.dash-modal p.dash-modal-also { color: #f5a623; }
+
+.fpage-back { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; margin-bottom: 14px; font-size: 13px; font-weight: 600; color: var(--text-muted); text-decoration: none; }
+.fpage-back:hover { color: var(--text); }
+.fpage-link { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.fpage-title { min-width: 0; max-width: 100%; }
+.fpage-title .dash-title { min-width: 0; overflow-wrap: anywhere; }
+.fpage-rename { width: min(560px, 80vw); margin: 0; font-size: 18px; }
+.fpage-edit { flex-shrink: 0; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--border); background: transparent; color: var(--text-muted); cursor: pointer; }
+.fpage-edit:hover { color: var(--text); border-color: var(--border-strong); }
+.fpage-final { display: flex; align-items: center; gap: 24px; padding: 16px; margin-bottom: 32px; border-radius: 18px; background: var(--surface); border: 1px solid var(--border-strong); }
+.fpage-final video { flex-shrink: 0; height: 320px; aspect-ratio: 9 / 16; border-radius: 12px; background: #000; }
+.fpage-final video.is-wide { width: min(480px, 55%); height: auto; aspect-ratio: 16 / 9; }
+.fpage-final-text { min-width: 0; padding: 4px 8px; }
+.fpage-final-text h2 { margin: 0 0 6px; font-size: 18px; font-weight: 800; color: var(--text); }
+.fpage-final-text p { margin: 0 0 16px; font-size: 13px; color: var(--text-muted); }
+.fpage-open { text-decoration: none; }
+.fpage-clips { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.fpage-clips h2 { margin: 0; font-size: 16px; font-weight: 700; color: var(--text); }
+.fpage-clips h2 span { margin-left: 4px; color: var(--text-muted); font-weight: 600; }
+@media (max-width: 560px) {
+  .fpage-final { flex-direction: column; align-items: stretch; gap: 14px; margin-bottom: 24px; }
+  .fpage-final video { align-self: center; height: min(56vh, 420px); max-width: 100%; }
+  .fpage-final video.is-wide { width: 100%; height: auto; }
+  .fpage-final .fpage-open { width: 100%; justify-content: center; }
+  .fpage-edit { width: 44px; height: 44px; }
+  .fpage-rename { font-size: 16px; }
+}
+@media (max-width: 560px) { .fcard .vcard-meta { gap: 2px 6px; } .fcard .vcard-meta-dot { display: none; } .fcard-state { width: 100%; } }

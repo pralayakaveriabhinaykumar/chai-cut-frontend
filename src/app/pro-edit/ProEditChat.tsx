@@ -197,7 +197,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
     loadList()
     const next = queueRef.current.shift()
     if (next) setTimeout(() => upload.start(next), 50)
-  }, { voice: !!voiceover })
+  }, { voice: !!voiceover, proEdit: true })
   const queue = useUploadQueue(upload)
   function pickFiles(files: FileList | null) {
     if (!files?.length) return

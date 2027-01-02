@@ -51,7 +51,7 @@ function realDeps(): SoundFirstDeps {
 
 export function startSoundFirst(
   file: File, storagePath: string,
-  opts: { durationMs?: number; title?: string; headStartMs?: number; deps?: SoundFirstDeps } = {},
+  opts: { durationMs?: number; title?: string; proEdit?: boolean; headStartMs?: number; deps?: SoundFirstDeps } = {},
 ): SoundFirstRun | null {
   const deps = opts.deps ?? realDeps()
   if (!rolloutOn(deps.spec, 'sound', storagePath)) return null
@@ -83,7 +83,7 @@ export function startSoundFirst(
       if (!put) return null
       const doneRes = await json('/api/ingest/sound-done', {
         storage_path: storagePath, bytes, device_probe: probe,
-        ...(opts.durationMs ? { duration_ms: opts.durationMs } : {}), ...(opts.title ? { title: opts.title } : {}),
+        ...(opts.durationMs ? { duration_ms: opts.durationMs } : {}), ...(opts.title ? { title: opts.title } : {}), ...(opts.proEdit ? { pro_edit: true } : {}),
       })
       if (!doneRes.ok) return null
       const d = await doneRes.json() as { video_id?: string }

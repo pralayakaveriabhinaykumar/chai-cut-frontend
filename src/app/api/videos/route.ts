@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireUser } from '@/server/auth'
 import { listVideos, deleteVideos, cleanIds, manualClipCounts } from '@/server/services/videos'
 import { apiError } from '@/lib/api-error'
+import { foldersOf, proFoldersOn, type ListedVideo } from '@/server/services/proEditFolders'
 import { refreshExpiry } from '@/server/services/expiry'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
@@ -21,6 +22,8 @@ export async function GET(req: NextRequest) {
     const rows = await listVideos(user.id, forEditor)
     // (the dashboard's "Open clips": how many are cut by hand, the rest the AI's; a hiccup only leaves it out)
     const manual = forEditor ? {} : await manualClipCounts(rows.filter(v => v.clip_count > 0).map(v => v.id as string)).catch(() => null)
+    // (the dashboard: each Pro edit is a folder. Something wrong with them: every video is shown, as without folders)
+    const pro = !forEditor && proFoldersOn() ? await foldersOf(user.id, rows as unknown as ListedVideo[]).catch(e => { console.warn('[folders] not read:', e instanceof Error ? e.message : e); return null }) : null
     const videos = await Promise.all(
       rows.map(async (v, i) => {
         let video_url: string | null = null
@@ -63,10 +66,11 @@ export async function GET(req: NextRequest) {
           // keeps stock footage on its B-roll lane and the user's own videos on the Videos lane
           is_asset: !!v.is_asset,
           is_upload_asset: !!v.is_upload_asset,
+          ...(pro?.only.has(v.id as string) ? { folder_only: true } : {}),
         }
       }),
     )
-    return NextResponse.json({ videos })
+    return NextResponse.json({ videos, ...(pro ? { folders: pro.folders } : {}) })
   } catch (err) {
     return apiError(err)
   }

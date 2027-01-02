@@ -137,7 +137,7 @@ function online(): Promise<void> {
 interface Multipart { key: string; uploadId: string; etags: (string | null)[] }
 
 /** `asset`: B-roll uploaded in the editor (kept off the dashboard, not counted as a video) */
-export function useVideoUpload(onDone: (videoId: string, credits?: CreditsInfo) => void, { asset = false, voice = false }: { asset?: boolean; /** A sound file may be sent too (a voiceover: the Pro edit chat) */ voice?: boolean } = {}) {
+export function useVideoUpload(onDone: (videoId: string, credits?: CreditsInfo) => void, { asset = false, voice = false, proEdit = false }: { /** Uploaded inside a Pro edit: kept in its folder on the dashboard */ proEdit?: boolean; asset?: boolean; /** A sound file may be sent too (a voiceover: the Pro edit chat) */ voice?: boolean } = {}) {
   const [state, setState] = useState<UploadState>(IDLE)
   const fileRef = useRef<File | null>(null)
   /** This upload's id (spec 015 T044): made at pick, sent as x-upload-id on each ingest request */
@@ -434,7 +434,7 @@ export function useVideoUpload(onDone: (videoId: string, credits?: CreditsInfo) 
     const res = await fetch('/api/ingest/complete', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...uploadIdHeaders(uploadIdRef.current) },
-      body: JSON.stringify({ storage_path: key, title: file.name.replace(/\.[^.]+$/, ''), ...(durationMs ? { duration_ms: durationMs } : {}), ...(asset ? { asset: true } : {}) }),
+      body: JSON.stringify({ storage_path: key, title: file.name.replace(/\.[^.]+$/, ''), ...(durationMs ? { duration_ms: durationMs } : {}), ...(asset ? { asset: true } : {}), ...(proEdit ? { pro_edit: true } : {}) }),
     })
     const data = await res.json().catch(() => ({}))
     if (!res.ok) throw userError(data.error ?? 'Upload failed', res.status < 500)
@@ -455,7 +455,7 @@ export function useVideoUpload(onDone: (videoId: string, credits?: CreditsInfo) 
           await askReadingPrice(file)
           mpRef.current = (early ? await earlyResume(file, PART_SIZE, sign) : null) ?? await create(file)
           if (early) earlyStarted(file, mpRef.current, PART_SIZE)
-          if (!asset) soundRef.current = startSoundFirst(file, mpRef.current.key, { durationMs: durationRef.current, title: file.name.replace(/\.[^.]+$/, '') })
+          if (!asset) soundRef.current = startSoundFirst(file, mpRef.current.key, { durationMs: durationRef.current, title: file.name.replace(/\.[^.]+$/, ''), proEdit })
         }
         const mp = mpRef.current
         await soundRef.current?.headStart()

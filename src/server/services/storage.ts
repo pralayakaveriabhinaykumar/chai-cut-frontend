@@ -22,6 +22,10 @@ export function ensureStorageSchema(): Promise<void> {
     await sql`ALTER TABLE videos ADD COLUMN IF NOT EXISTS file_size BIGINT`
     // (the link import's columns: the worker and ingest.ts add them too)
     await sql`ALTER TABLE videos ADD COLUMN IF NOT EXISTS download_total BIGINT`
+    // Uploaded inside a Pro edit (proEditFolders.ts: kept in its folder, off the dashboard). Two statements on purpose: a video
+    // from before this stays empty ("not known"), and every new one, however it is added, says no unless told otherwise
+    await sql`ALTER TABLE videos ADD COLUMN IF NOT EXISTS pro_edit_upload BOOLEAN`
+    await sql`ALTER TABLE videos ALTER COLUMN pro_edit_upload SET DEFAULT false`
   })().catch(e => { ready = null; throw e })
   return ready
 }

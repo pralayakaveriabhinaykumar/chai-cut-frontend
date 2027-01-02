@@ -265,7 +265,7 @@ async function signReelUpload(userId: string, method: SignUploadRequest['method'
 // the resumable upload above (useVideoUpload + signUploadRequest) and removed.
 
 /** `asset`: B-roll uploaded in the editor — kept off the dashboard and out of the plan's video count */
-export async function completeUpload(userId: string, storagePath: string, durationMs?: number, title?: string, asset = false) {
+export async function completeUpload(userId: string, storagePath: string, durationMs?: number, title?: string, asset = false, /** Uploaded inside a Pro edit: proEditFolders.ts */ proEdit = false) {
   // Only a file this user uploaded (it could otherwise claim someone else's upload)
   if (!storagePath.startsWith(`raw/${userId}/`) || storagePath.includes('..')) throw err('Not your upload', 403)
   // Already turned into a video (e.g. the reply was lost and the browser asked again): answer
@@ -326,9 +326,9 @@ export async function completeUpload(userId: string, storagePath: string, durati
     await lockFor(tx, `upload:${storagePath}`)
     if (await madeBefore(tx)) return []
     return tx`
-    INSERT INTO videos (user_id, source_type, storage_path, status, duration_ms, title, role, file_size)
+    INSERT INTO videos (user_id, source_type, storage_path, status, duration_ms, title, role, file_size, pro_edit_upload)
     VALUES (${userId}, 'upload', ${storagePath}, ${preparing ? 'uploaded' : 'ready'}, ${durationMs ?? null}, ${title?.trim().slice(0, 120) || null},
-      ${asset ? 'asset' : 'project'}, ${size})
+      ${asset ? 'asset' : 'project'}, ${size}, ${proEdit && !asset})
     RETURNING id
   `
   })

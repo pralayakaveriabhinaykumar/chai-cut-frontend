@@ -47,7 +47,9 @@ export async function listVideos(userId: string, includeAssets = false) {
       (to_jsonb(videos)->>'download_bytes')::bigint AS download_bytes, (to_jsonb(videos)->>'download_total')::bigint AS download_total,
       (SELECT COUNT(*)::int FROM clips c WHERE c.video_id = videos.id) AS clip_count,
       -- When it expires (null: never, or expiry off) and whether it is kept (Pro's ★ Keep): server/services/expiry.ts
-      to_jsonb(videos)->>'expires_at' AS expires_at, COALESCE((to_jsonb(videos)->>'kept')::boolean, false) AS kept
+      to_jsonb(videos)->>'expires_at' AS expires_at, COALESCE((to_jsonb(videos)->>'kept')::boolean, false) AS kept,
+      -- Uploaded inside a Pro edit (null: from before it was written down): server/services/proEditFolders.ts
+      (to_jsonb(videos)->>'pro_edit_upload')::boolean AS pro_edit_upload
     -- Stock clips saved for auto B-roll are the user's assets, not videos they uploaded
     -- (a clip's hook is a video of its own, made for that clip: never offered in the media library)
     FROM videos WHERE user_id = ${userId} AND (${includeAssets} OR role <> 'asset') AND to_jsonb(videos)->>'hook_for_clip' IS NULL

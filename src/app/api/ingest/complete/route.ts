@@ -13,7 +13,7 @@ export async function POST(req: NextRequest) {
   const durationMs = typeof body.duration_ms === 'number' ? Math.round(body.duration_ms) : undefined
   const title = typeof body.title === 'string' ? body.title : undefined
   try {
-    const made = await completeUpload(user.id, body.storage_path, durationMs, title, body.asset === true)
+    const made = await completeUpload(user.id, body.storage_path, durationMs, title, body.asset === true, body.pro_edit === true)
     await saveUploadId(made.video_id, parseUploadId(req.headers.get(UPLOAD_ID_HEADER)), 'upload')   // (spec 015 T044; never fails)
     return NextResponse.json(made)
   } catch (err) {
