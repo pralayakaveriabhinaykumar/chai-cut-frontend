@@ -51,7 +51,7 @@ test('made: the covers with links and none of the worker’s own notes; what is 
   assert.deepEqual([kept.status, kept.body.ok], [200, true])
   // (the phone compares what is there later with this)
   assert.deepEqual((await send(await cover(), 'GET')).body.cover.choice, kept.body.choice)
-  await send(await cover(), 'PATCH', { set: 'older', choice: { ...choice, texts: {} } })
+  assert.deepEqual([kept.body.kept, (await send(await cover(), 'PATCH', { set: 'older', choice: { ...choice, texts: {} } })).body.kept], [true, false])
   const now = (await send(await cover(), 'GET')).body.cover.choice
   assert.deepEqual([now.texts.t0r0, now.custom[100].o.t0r0], ['కొత్త మాట', { dx: 40, s: 1.2, font: 'Anton' }])
   const l = await send(await cover(), 'POST', { do: 'language', lang: 'hybrid' })

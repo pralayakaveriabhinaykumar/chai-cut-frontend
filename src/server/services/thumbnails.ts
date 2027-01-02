@@ -240,15 +240,16 @@ export async function setThumbnailLang(userId: string, clipId: string, raw: unkn
 
 /** New people cut out for covers, a day (each a few seconds of the worker, no AI) */
 /** Keeps what was chosen and typed for a clip's cover */
-export async function saveThumbnail(userId: string, clipId: string, body: unknown): Promise<{ ok: true }> {
+export async function saveThumbnail(userId: string, clipId: string, body: unknown): Promise<{ ok: true; kept: boolean }> {
   await ownClips(userId, clipIdsOf([clipId]))
   const choice = cleanChoice(body, clipId), set = (body as { set?: unknown } | null)?.set
-  let events: Array<{ style: number; event: CoverEvent }> = []
+  let events: Array<{ style: number; event: CoverEvent }> = [], kept = false
   await sql.begin(async tx => {
     const [row] = await tx<{ now: Stored[] | null; prev: Stored[] | null; designs: never; prevDesigns: never; kept: boolean; was: ThumbChoice | null }[]>`
       SELECT photos AS now, plan->'prev'->'photos' AS prev, plan->'designs' AS designs, plan->'prev'->'plan'->'designs' AS "prevDesigns", coalesce(plan ? 'prev', false) AS kept, choice AS was FROM clip_thumbnails WHERE clip_id = ${clipId} AND plan IS NOT NULL FOR UPDATE`
     // (changes to the old covers that come after the new ones are there: nothing to put them on)
     if (!row || (typeof set === 'string' && set !== coverSet(row.kept ? row.prev : row.now, row.kept ? row.prevDesigns : row.designs))) return
+    kept = true
     if (row.kept) await tx`UPDATE clip_thumbnails SET plan = jsonb_set(plan, '{prev,choice}', ${tx.json(choice as never)}) WHERE clip_id = ${clipId}`
     else {
       await tx`UPDATE clip_thumbnails SET choice = ${tx.json(choice as never)} WHERE clip_id = ${clipId}`
@@ -257,7 +258,7 @@ export async function saveThumbnail(userId: string, clipId: string, body: unknow
     }
   })
   logCoverEvents(clipId, events)
-  return { ok: true }
+  return { ok: true, kept }
 }
 
 /** A cover downloaded (its style): into the covers' log (phase 5) */

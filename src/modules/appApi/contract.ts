@@ -459,7 +459,7 @@ export const CONTRACT = {
   'clips/[clipId]/silences': { GET: Silences, POST: Silences },
   /** 404 while the tool is off. POST `measure`: listen to the clip (free); else do the steps, charged as on the website: 402 clean_sound_cost unless `pay` is the price shown. PATCH: another version, or the original. DELETE: stop */
   'clips/[clipId]/hook': { GET: Hooks, POST: Hooks },
-  'clips/[clipId]/cover': { GET: Cover, POST: Cover, PATCH: z.object({ ok: z.literal(true), choice: z.custom<ThumbChoice>() }) },
+  'clips/[clipId]/cover': { GET: Cover, POST: Cover, PATCH: z.object({ ok: z.literal(true), kept: z.boolean(), choice: z.custom<ThumbChoice>() }) },
   'clips/[clipId]/cover/photo': { POST: z.object({ key: z.string(), url: z.string() }) },
   'clips/[clipId]/clean-sound': { GET: CleanSound, POST: CleanSound, PATCH: CleanSound, DELETE: CleanSound },
   'media': { GET: z.object({ items: z.array(MediaFile) }), POST: z.object({ item: MediaFile }), DELETE: Ok },
