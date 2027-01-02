@@ -3,7 +3,8 @@
 import { useEffect, useRef } from 'react'
 import type { CaptionStyle, TranscriptWord } from '@chai-cut/shared'
 import { DEFAULT_CAPTION_STYLE } from '@chai-cut/shared'
-import { buildCaptionChunks, captionWordsPerLine, drawCaptions } from './VideoPreview'
+import { buildCaptionChunks, captionWordsPerLine } from '@/modules/captions/lines'
+import { drawCaptions } from './VideoPreview'
 import type { TextCase } from './CaptionStyler'
 
 /**

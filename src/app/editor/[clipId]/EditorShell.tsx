@@ -15,7 +15,8 @@ import { isVoiceTrack, mainQuietRanges, voiceRanges, inRanges, voiceName, makeRo
 import { VoiceRecorder, type VoiceTake } from '@/components/editor/VoiceRecorder'
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useSyncExternalStore } from 'react'
 import type { Clip, Segment, CropBox, BoxKeyframe, CaptionStyle, TextOverlay, AudioTrack, Transition, TranscriptWord, LayoutType, Overlay } from '@chai-cut/shared'
-import { VideoPreview, OutputCanvas, buildCaptionChunks, captionWordsPerLine, captionDefaultY } from '@/components/editor/VideoPreview'
+import { VideoPreview, OutputCanvas } from '@/components/editor/VideoPreview'
+import { buildCaptionChunks, captionDefaultY, captionWordsPerLine } from '@/modules/captions/lines'
 import { withoutRanges, computeCutRanges, reactionRanges } from '@/lib/cuts'
 import { inLineText } from '@/lib/inLine'
 import { CAPTION_CREDITS_PER_MINUTE, CAPTION_GAP_MS, captionCredits, captionSpan, exportCredits } from '@/lib/credits'
@@ -112,6 +113,7 @@ import { CAPTION_TEMPLATES } from '@/modules/captions/templates'
 import { useMediaStore } from '@/modules/media/store'
 import { rowsToLocal, normalizeCoverage, uncoveredRanges, defaultCropForSlot, msToLabel } from '@/modules/editor/utils'
 import { isShot, flattenShots, toSaved, asMainPart } from '@/modules/editor/shots'
+import { withCaptionParts, withExportMark, withGroupsSaved, withLanes } from '@/modules/editor/savedLayers'
 import { endCut, startCut, pinToEdges } from '@/modules/editor/endCut'
 import { stateFromRows, type SegmentRow } from '@/modules/editor/loadRows'
 import { applyGroupShots, applyFormatSpans } from '@/modules/editor/groupShots'
@@ -10866,38 +10868,9 @@ function LiveTime() {
   return <>{msToHundredths(useLiveTimeMs())}</>
 }
 
-/** The tracks of photos, text and music, saved beside the clip's rows (read back by savedLanes, tracks.ts) */
-/** The caption parts saved beside the rows (clips.layers.captionParts: the export reads them too); none: left out */
-function withCaptionParts<L extends object>(layers: L | null, parts: CaptionPart[]): L | { v: 1; rows: string[]; cut: never[]; parts: string[]; captionParts: CaptionPart[] } | null {
-  if (!parts.length) return layers
-  return { ...(layers ?? { v: 1 as const, rows: [], cut: [], parts: [] }), captionParts: parts } as L & { captionParts: CaptionPart[] }
-}
-
-/** Edited since the last export (clips.layers.editedSinceExport, user 2026-11-12): saved only while true */
-function withExportMark<L extends object>(layers: L | null, edited: boolean): L | { v: 1; rows: string[]; cut: never[]; parts: string[]; editedSinceExport: true } | null {
-  if (!edited) return layers
-  return { ...(layers ?? { v: 1 as const, rows: [], cut: [], parts: [] }), editedSinceExport: true } as L & { editedSinceExport: true }
-}
-
 /** The photos that are templates' parts (each template's first text lists them) */
 function tplPhotoSet(texts: TextOverlay[]): Set<string> {
   return new Set(texts.flatMap(t => (t.tpl_id && t.tpl ? t.tpl.images : [])))
-}
-
-/** The timeline's groups saved beside the rows (clips.layers.groups: groups.ts); none: left out */
-function withGroupsSaved<L extends object>(layers: L | null, groups: Groups): L | { v: 1; rows: string[]; cut: never[]; parts: string[]; groups: Groups } | null {
-  if (!groups.length) return layers
-  return { ...(layers ?? { v: 1 as const, rows: [], cut: [], parts: [] }), groups } as L & { groups: Groups }
-}
-
-function withLanes<L extends object>(layers: L | null, items: Array<{ id: string; track?: number }>, below = 0): L | { v: 1; rows: string[]; cut: never[]; parts: string[]; lanes: Record<string, number>; below?: number } | null {
-  const lanes: Record<string, number> = {}
-  for (const x of items) if (x.track != null) lanes[x.id] = x.track
-  // (`below` is kept with no photo, text or sound on a row too: a clip with only a video under the
-  // main video lost it, and the video came back above the main video when opened again, 2026-11-06)
-  if (!Object.keys(lanes).length && !(below > 0)) return layers
-  // (`below`: how many of the rows sit under the main video on the timeline)
-  return { ...(layers ?? { v: 1 as const, rows: [], cut: [], parts: [] }), lanes, ...(below > 0 ? { below } : {}) } as L & { lanes: Record<string, number>; below?: number }
 }
 
 // ── What's in a section (Format panel) ─────────────────────────────────────────
