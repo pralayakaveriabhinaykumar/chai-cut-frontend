@@ -6,6 +6,7 @@ import { r2, R2_BUCKET } from '@/lib/r2'
 import { hashPassword, validatePassword, verifyPassword } from '@/modules/auth/password'
 import { endSessions, ensureDevicesSchema } from '@/modules/auth/devices'
 import { clipFolders, deleteWithFiles } from './fileDeletions'
+import { deletedBefore, forgetAccount, unlinkCosts } from './forget'
 import { ensureLimitsSchema } from '@/modules/auth/limits'
 import { ensureRecords, record } from '@/server/records'
 import { posterKeyFor, proxyKeyFor } from './videos'
@@ -163,6 +164,7 @@ export async function deleteAccount(userId: string, password: unknown): Promise<
  *     row already holds its own frozen copy of the customer's and the seller's details (billingSchema.ts), so an
  *     invoice still prints in full without the account. The Delete account page and Privacy policy promise this.
  *   - ai_usage: what the AI cost us, for the company's own accounts (no personal details in it).
+ *     (job_costs, what each job cost, the same: it has no foreign key, so forget.ts unlinks it)
  * Both tables were made to keep their rows (ON DELETE SET NULL); purgeAccount deleted them anyway until now.
  */
 export const KEPT_UNLINKED = new Set(['payments', 'ai_usage'])
@@ -214,6 +216,9 @@ export async function purgeAccount(userId: string): Promise<void> {
   await ensureDeletedAccountsSchema()
   await ensureRecords()
   await ensureLimitsSchema()
+  // (videos and clips deleted before the account: rows about them can still be there)
+  const before = await deletedBefore(userId), allVideos = [...videoIds, ...before.videoIds], allClips = [...clipIds, ...before.clipIds]
+  const edits = (await sql<{ id: string }[]>`SELECT id FROM pro_edit_jobs WHERE user_id = ${userId}`.catch(e => { if (e?.code === '42P01') return []; throw e })).map(r => r.id)
 
   // Then every row pointing at the user, found from the database's own foreign keys (so a table
   // added later is covered too), then the user. One transaction: all of it or none of it.
@@ -235,6 +240,7 @@ export async function purgeAccount(userId: string): Promise<void> {
     `
     // (a checkout paid, or a renewal, after this: billing.ts activate stops it)
     await tx`INSERT INTO billing_gone (razorpay_subscription_id) SELECT razorpay_subscription_id FROM subscriptions WHERE user_id = ${userId} AND razorpay_subscription_id IS NOT NULL ON CONFLICT DO NOTHING`
+    await unlinkCosts(tx, userId, allVideos)
     // Videos first: their clips, formats, captions… go with them (cascade)
     refs.sort((a, b) => (a.tbl === 'videos' ? -1 : b.tbl === 'videos' ? 1 : 0))
     for (const r of refs) {
@@ -248,8 +254,12 @@ export async function purgeAccount(userId: string): Promise<void> {
       const [has] = await tx`SELECT 1 FROM information_schema.columns WHERE table_name = ${t} AND column_name = 'user_id'`
       if (has) await tx`DELETE FROM ${tx(t)} WHERE user_id = ${userId}`
     }
-    // What the worker was asked to do, and with what
-    await tx`DELETE FROM jobs WHERE payload->>'user_id' = ${userId} OR payload->>'video_id' = ANY(${videoIds}) OR payload->>'clip_id' = ANY(${clipIds})`
+    // What the worker was asked to do, and with what. (A video's jobs name the person only in the file's path)
+    const jobs = await tx<{ id: string; edit: string | null }[]>`
+      DELETE FROM jobs WHERE payload->>'user_id' = ${userId} OR starts_with(COALESCE(payload->>'storage_path', payload->>'video_storage_path'), ${`raw/${userId}/`}) OR payload->>'video_id' = ANY(${allVideos}) OR payload->>'clip_id' = ANY(${allClips}) OR payload->>'signals_clip_id' = ANY(${allClips})
+      RETURNING id, payload->>'pro_edit_job_id' AS edit`
+    // Tables that name the person, a video or a clip with no foreign key, some of them the worker's
+    await forgetAccount(tx, { userId, email: row.email, videoIds: allVideos, clipIds: allClips, jobIds: jobs.map(j => j.id), editIds: [...new Set([...edits, ...jobs.flatMap(j => j.edit ?? [])])] })
     // Sign-in codes and tries are kept by email, not user id
     await tx`DELETE FROM verification_otps WHERE email = ${row.email}`
     await tx`DELETE FROM auth_events WHERE email = ${row.email.toLowerCase().trim()}`
