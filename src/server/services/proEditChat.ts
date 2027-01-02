@@ -14,11 +14,12 @@ import { r2, R2_BUCKET } from '@/lib/r2'
 import { GetObjectCommand, HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
 import { randomUUID } from 'node:crypto'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
-import { clips60On, mostTakes, overTakes, proBriefOn, proEditOn, proVoiceoverOn, proWideOn, readAhead, readAheadOn, reelPanelOn, refFollowOn } from './proEdit'
+import { clips60On, mostTakes, overFootage, overTakes, proBriefOn, proEditOn, proMaxMinutes, proVoiceoverOn, proWideOn, readAhead, readAheadOn, reelPanelOn, refFollowOn } from './proEdit'
 import { checkedSong, songFor, songShown, talkSongOn, withoutMute, type SongShown } from './talkSong'
 import { messageOf, moreAnswers, planMoreOn, shownMore, type SavedMore, type ShownMore } from './planMore'
 import { lacksSong, planMusic, songPicksOn, USE, type PlanMusic } from './planMusic'
 import { titleOf } from '@/app/pro-edit/message'
+import { isSound } from '@/lib/footageLimit'
 import { highlightAnswer, highlightSays } from './highlight'
 import { REMEMBERED } from './people'
 import type { Aside, NextUp } from './proEditMore'
@@ -34,7 +35,7 @@ const LANGUAGES: Record<string, string> = {
 const PROMPT_MAX = 800
 
 export interface ChatSummary { id: string; title: string; created_at: string; status: string; edits: number }
-export interface ChatVideo { id: string; title: string | null; duration_ms: number | null; created_at: string; status: string; words_ready: boolean; thumb_url: string | null }
+export interface ChatVideo { id: string; title: string | null; duration_ms: number | null; created_at: string; status: string; words_ready: boolean; thumb_url: string | null; /** A sound file (only said where there is a limit on the footage) */ sound?: true }
 export interface ChatMessage {
   id: string
   parent_id: string | null
@@ -139,8 +140,9 @@ export const sign = (key?: string | null) => key
 /** The chat's page: listChats, for who has Pro edit */
 export async function chatsOf(userId: string) { await guardFor(userId); return listChats(userId) }
 /** The chats (newest first) and the account's videos to send (its projects, newest first) */
-export async function listChats(userId: string): Promise<{ chats: ChatSummary[]; videos: ChatVideo[]; /** VOICEOVER on: a sound file may be sent, and so many clips */ voiceover?: { most: number }; /** CLIPS_60 on: any edit takes so many, with a list and one count for all uploads */ clips?: { most: number }; /** Each upload is handed over as it comes in (api/pro-edit/ahead) */ ahead?: boolean; /** TALK_SONG on: they may add their own song */ song?: boolean; /** …and a reel takes it too, a finished one as well */ reel_song?: boolean; /** PLAN_MORE on: a message may be as long as a script */ long?: boolean; /** REF_FOLLOW on: with a reference reel they are asked about its song */ ref_song?: boolean }> {
+export async function listChats(userId: string): Promise<{ chats: ChatSummary[]; videos: ChatVideo[]; /** VOICEOVER on: a sound file may be sent, and so many clips */ voiceover?: { most: number }; /** CLIPS_60 on: any edit takes so many, with a list and one count for all uploads */ clips?: { most: number }; /** Each upload is handed over as it comes in (api/pro-edit/ahead) */ ahead?: boolean; /** TALK_SONG on: they may add their own song */ song?: boolean; /** …and a reel takes it too, a finished one as well */ reel_song?: boolean; /** PLAN_MORE on: a message may be as long as a script */ long?: boolean; /** REF_FOLLOW on: with a reference reel they are asked about its song */ ref_song?: boolean; /** PRO_EDIT_MAX_MINUTES: how much footage a new edit takes */ max_minutes?: number }> {
   guard()
+  const most = proMaxMinutes()
   const chats = await sql`
     WITH RECURSIVE thread AS (
       SELECT id AS root, id FROM pro_edit_jobs WHERE user_id = ${userId} AND parent_id IS NULL
@@ -151,16 +153,16 @@ export async function listChats(userId: string): Promise<{ chats: ChatSummary[];
     FROM pro_edit_jobs r LEFT JOIN videos v ON v.id = r.video_id
     WHERE r.user_id = ${userId} AND r.parent_id IS NULL ORDER BY r.created_at DESC LIMIT 60`
   const videos = await sql`
-    SELECT v.id, v.title, v.duration_ms, v.created_at, v.status, to_jsonb(v)->>'poster_path' AS poster,
+    SELECT v.id, v.title, v.duration_ms, v.created_at, v.status, to_jsonb(v)->>'poster_path' AS poster, to_jsonb(v)->>'storage_path' AS file,
       EXISTS (SELECT 1 FROM transcripts t WHERE t.video_id = v.id AND EXISTS (SELECT 1 FROM transcript_words tw WHERE tw.transcript_id = t.id)) AS words_ready
     FROM videos v WHERE v.user_id = ${userId} AND v.role IS DISTINCT FROM 'asset' AND v.status IN ('ready', 'transcribing', 'uploaded')
     ORDER BY v.created_at DESC LIMIT ${proVoiceoverOn() || clips60On() ? 100 : 40}`
   return {
-    ...(clips60On() ? { clips: { most: mostTakes() } } : {}), ...(proVoiceoverOn() ? { voiceover: { most: mostTakes() } } : {}), ...(readAheadOn() ? { ahead: true } : {}), ...(talkSongOn() ? { song: true, ...(songFor('music') ? { reel_song: true } : {}) } : {}), ...(planMoreOn() ? { long: true } : {}), ...(proWideOn() ? { wide: true } : {}), ...(refFollowOn() ? { ref_song: true } : {}),
+    ...(clips60On() ? { clips: { most: mostTakes() } } : {}), ...(proVoiceoverOn() ? { voiceover: { most: mostTakes() } } : {}), ...(readAheadOn() ? { ahead: true } : {}), ...(talkSongOn() ? { song: true, ...(songFor('music') ? { reel_song: true } : {}) } : {}), ...(planMoreOn() ? { long: true } : {}), ...(proWideOn() ? { wide: true } : {}), ...(refFollowOn() ? { ref_song: true } : {}), ...(most ? { max_minutes: most } : {}),
     chats: chats.map(c => ({ id: c.id, title: planMoreOn() ? titleOf(String(c.title)) : String(c.title).slice(0, 80), created_at: c.created_at, status: c.status, edits: c.edits })),
     videos: await Promise.all(videos.map(async v => ({
       id: v.id, title: v.title, duration_ms: v.duration_ms, created_at: v.created_at, status: v.status, words_ready: v.words_ready,
-      thumb_url: await sign(v.poster as string | null),
+      thumb_url: await sign(v.poster as string | null), ...(most && isSound(v.file as string | null) ? { sound: true as const } : {}),
     }))),
   }
 }
@@ -185,6 +187,8 @@ async function ownedTakes(userId: string, ids: string[]) {
     if (!v || v.user_id !== userId) fail('Video not found', 404)
     if (v!.status === 'failed') fail(`"${v!.title ?? 'A video'}" could not be read. Remove it and try again.`, 409)
   }
+  const long = await overFootage(uniq)
+  if (long) fail(long, 400)
   return uniq.map(id => byId.get(id)!) as { id: string; title: string | null }[]
 }
 
@@ -711,7 +715,7 @@ export function friendly(error: string | null): string {
   const e = String(error ?? '')
   // (the worker's own words when they are meant for the person: a video with no one speaking — retrying cannot help)
   if (/anyone speaking in it|no one speaking in it/i.test(e)) return e.replace(/^Error:\s*/, '')
-  if (/^(?:Error:\s*)?(?:Your voiceover (?:is \d|could not be opened)|You sent only (?:a voice|voices):|There are no words in your voiceover)/.test(e)) return e.replace(/^Error:\s*/, '')
+  if (/^(?:Error:\s*)?(?:Your footage is \d|Your voiceover (?:is \d|could not be opened)|You sent only (?:a voice|voices):|There are no words in your voiceover)/.test(e)) return e.replace(/^Error:\s*/, '')
   if (/^(?:Error:\s*)?(?:These clips (?:do not have enough different moments|could not be put together)|There is no song called)/.test(e)) return e.replace(/^Error:\s*/, '')
   if (/None of the clips could be read|A clip was deleted while/i.test(e)) return 'Your clips could not be opened. Check that they play on your phone, then upload them again.'
   if (/^(?:Error:\s*)?We could not finish this edit\./.test(e)) return e.replace(/^Error:\s*/, '')
