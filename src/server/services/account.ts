@@ -175,6 +175,7 @@ export const KEPT_UNLINKED = new Set(['payments', 'ai_usage'])
 export async function purgeAccount(userId: string): Promise<void> {
   const [row] = await sql<{ email: string }[]>`SELECT email FROM users WHERE id = ${userId}`
   if (!row) return
+  await (await import('./billing')).stopAllBefore(userId)
 
   // Its files, written down with the deletion of the rows and deleted after it (fileDeletions.ts: tried again when storage is down)
   const videos = await sql<{ storage_path: string | null }[]>`SELECT storage_path FROM videos WHERE user_id = ${userId}`

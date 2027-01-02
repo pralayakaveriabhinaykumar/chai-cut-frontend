@@ -166,7 +166,7 @@ async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Pr
   if (!res.ok) {
     // Razorpay's reason goes to the log, not to the customer
     console.error(`[razorpay] ${method} ${path} → ${res.status}: ${text.slice(0, 300)}`)
-    throw Object.assign(new Error('The payment service did not accept the request. Please try again.'), { status: 502, expose: true })
+    throw Object.assign(new Error('The payment service did not accept the request. Please try again.'), { status: 502, expose: true, razorpayStatus: res.status })
   }
   return JSON.parse(text) as T
 }

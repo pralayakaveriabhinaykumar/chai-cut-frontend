@@ -9,7 +9,15 @@ export function ensureBillingSchema(): Promise<void> {
     // site can tell its person; NULL for one cancelled, or ended because the account was deleted
     await sql`ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS ended_reason TEXT`
     // A replaced subscription Razorpay has not yet said it stopped (billing.ts stopOwed)
-    await sql`ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS cancel_owed_at TIMESTAMPTZ`
+    // (once, with the column: those replaced before it were asked to stop a single time, and nobody knows whether they did)
+    await sql`
+      DO $$ BEGIN
+        IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'subscriptions' AND column_name = 'cancel_owed_at') THEN
+          ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS cancel_owed_at TIMESTAMPTZ;
+          UPDATE subscriptions SET cancel_owed_at = now() WHERE status = 'replaced' AND razorpay_subscription_id IS NOT NULL;
+        END IF;
+      END $$`
+    await sql`ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS cancel_tried_at TIMESTAMPTZ`
     await sql`CREATE UNIQUE INDEX IF NOT EXISTS subscriptions_razorpay_sub_uq ON subscriptions (razorpay_subscription_id) WHERE razorpay_subscription_id IS NOT NULL`
     await sql`
       CREATE TABLE IF NOT EXISTS billing_plans (

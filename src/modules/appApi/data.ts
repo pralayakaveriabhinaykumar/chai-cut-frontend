@@ -157,7 +157,10 @@ const CLIP_COLUMNS = sql`
 
 async function clipOut(c: Record<string, unknown>): Promise<z.infer<typeof ClipSummary>> {
   const exported = c.status === 'done' && !!c.output_storage_path
-  const videoUrl = exported ? await steadyLink(c.output_storage_path as string) : null
+  // (not the steady link: a new export takes the old one's place under the same name)
+  const videoUrl = exported
+    ? await getSignedUrl(r2, new GetObjectCommand({ Bucket: R2_BUCKET, Key: c.output_storage_path as string }), { expiresIn: 43200 }).catch(() => null)
+    : null
   return {
     id: c.id as string,
     videoId: c.video_id as string,

@@ -7,7 +7,7 @@ const local = ['127.0.0.1', 'localhost'].includes(URL.parse(process.env.DATABASE
 const opts = { skip: local ? false : 'DATABASE_URL is not a local database' }
 let sql: typeof import('@/lib/db').default, billing: typeof import('./billing')
 const users: string[] = [], real = globalThis.fetch
-let cancel: (id: string) => Response, status = 'active', asked: string[] = []
+let cancel: (id: string) => Response, status = 'active', asked: string[] = [], look: (id: string) => Response
 const json = (b: object, s = 200) => new Response(JSON.stringify(b), { status: s })
 
 before(async () => {
@@ -18,10 +18,10 @@ before(async () => {
     const m = String(u).match(/\/subscriptions\/([^/]+)(\/cancel)?$/)
     if (!m) throw new Error(`not expected: ${u}`)
     asked.push(`${i?.method} ${m[1]}${m[2] ?? ''}`)
-    return m[2] ? cancel(m[1]) : json({ id: m[1], status })
+    return m[2] ? cancel(m[1]) : look(m[1])
   }) as typeof fetch
 })
-beforeEach(() => { asked = []; status = 'active'; cancel = id => json({ id, status: 'cancelled' }) })
+beforeEach(() => { asked = []; status = 'active'; look = id => json({ id, status }); cancel = id => json({ id, status: 'cancelled' }) })
 after(async () => {
   if (!local) return
   globalThis.fetch = real
@@ -39,7 +39,7 @@ async function changing() {
   await sql`INSERT INTO subscriptions (user_id, plan, status, razorpay_subscription_id) VALUES (${u.id}, 'starter', 'active', ${old}), (${u.id}, 'creator', 'created', ${next})`
   const on = (subscriptionId: string, plan: string, ev: string) => billing.activate({ kind: 'active', userId: u.id as string, subscriptionId, plan: plan as never, expiresAt: new Date(Date.now() + 30 * 86_400_000) }, { id: `owed-${k}-${ev}`, type: 'subscription.charged' })
   const row = async (id: string) => (await sql`SELECT status, cancel_owed_at IS NOT NULL AS owed FROM subscriptions WHERE razorpay_subscription_id = ${id}`)[0]
-  return { user: u.id as string, old, next, on, row, plan: async () => (await sql`SELECT plan FROM users WHERE id = ${u.id}`)[0].plan }
+  return { user: u.id as string, k, old, next, on, row, plan: async () => (await sql`SELECT plan FROM users WHERE id = ${u.id}`)[0].plan }
 }
 
 test('the old subscription is stopped with the change, and then owed no more', opts, async () => {
@@ -75,4 +75,64 @@ test('the old one charged once more: the plan they chose stays, and the old one 
   assert.equal(await c.on(c.old, 'starter', '2'), false)
   assert.equal(await c.plan(), 'creator')
   assert.deepEqual([(await c.row(c.next)).status, asked], ['active', [`POST ${c.old}/cancel`]])
+})
+
+test('a failed renewal, then another plan, then the old one is charged after all: the plan they chose stays', opts, async () => {
+  const c = await changing()
+  await billing.endSubscription({ kind: 'ended', subscriptionId: c.old, expiresAt: null } as never, { id: `owed-${c.k}-h`, type: 'subscription.halted' })
+  await c.on(c.next, 'creator', '1')
+  assert.deepEqual([asked, (await c.row(c.old)).status], [[`POST ${c.old}/cancel`], 'replaced'])
+  assert.equal(await c.on(c.old, 'starter', '2'), false)
+  assert.deepEqual([await c.plan(), (await c.row(c.next)).status], ['creator', 'active'])
+})
+
+test('two checkouts, the first one’s payment told last: the later choice stays, the first is stopped', opts, async () => {
+  const c = await changing()
+  await sql`UPDATE subscriptions SET status = 'created', created_at = now() - interval '5 minutes' WHERE razorpay_subscription_id = ${c.old}`
+  await c.on(c.next, 'creator', '1')
+  assert.equal(await c.on(c.old, 'starter', '2'), false)
+  assert.deepEqual([await c.plan(), { ...await c.row(c.old) }, asked], ['creator', { status: 'replaced', owed: false }, [`POST ${c.old}/cancel`]])
+})
+
+test('sixty that can’t be stopped don’t keep one that can waiting', opts, async () => {
+  const c = await changing(), stuck = Array.from({ length: 60 }, (_, i) => `sub_stuck${c.k}${i}`)
+  await sql`INSERT INTO subscriptions (user_id, plan, status, razorpay_subscription_id, cancel_owed_at) SELECT ${c.user}, 'starter', 'replaced', s, now() - interval '1 day' FROM unnest(${stuck}::text[]) s`
+  await sql`UPDATE subscriptions SET status = 'replaced', cancel_owed_at = now() WHERE razorpay_subscription_id = ${c.old}`
+  cancel = id => (id === c.old ? json({ id, status: 'cancelled' }) : json({}, 400))
+  await billing.stopOwed(c.user); await billing.stopOwed(c.user)
+  assert.equal((await c.row(c.old)).owed, false)
+})
+
+test('those replaced before this was written down are owed, once', opts, async () => {
+  const c = await changing()
+  const b = (await import('node:fs')).readFileSync(new URL('./billingSchema.ts', import.meta.url), 'utf8').match(/DO \$\$[\s\S]*?END \$\$/)![0]
+  await sql.begin(async tx => {
+    await tx`UPDATE subscriptions SET status = 'replaced' WHERE razorpay_subscription_id = ${c.old}`
+    await tx`ALTER TABLE subscriptions DROP COLUMN cancel_owed_at`
+    await tx.unsafe(b)
+    const owed = async () => (await tx`SELECT cancel_owed_at IS NOT NULL AS o FROM subscriptions WHERE razorpay_subscription_id = ${c.old}`)[0].o
+    assert.equal(await owed(), true)
+    await tx`UPDATE subscriptions SET cancel_owed_at = NULL WHERE razorpay_subscription_id = ${c.old}`; await tx.unsafe(b)
+    assert.equal(await owed(), false)
+    throw new Error('undo')
+  }).catch(e => { if (e.message !== 'undo') throw e })
+})
+
+test('deleting an account stops what it pays first; not stopped: nothing is deleted; unknown to Razorpay: deleted', opts, async () => {
+  const { purgeAccount } = await import('./account'), { r2 } = await import('@/lib/r2'), send = r2.send
+  r2.send = (async () => ({})) as never
+  const there = async (u: string) => (await sql`SELECT 1 FROM users WHERE id = ${u}`).length === 1
+  try {
+    const c = await changing()
+    cancel = () => json({}, 500)
+    await assert.rejects(purgeAccount(c.user), { status: 503 })
+    assert.deepEqual([await there(c.user), (await c.row(c.old)).status], [true, 'active'])
+    cancel = id => json({ id, status: 'cancelled' }); asked = []
+    await purgeAccount(c.user)
+    assert.deepEqual([await there(c.user), asked.sort()], [false, [`POST ${c.next}/cancel`, `POST ${c.old}/cancel`].sort()])
+    const d = await changing()
+    cancel = look = () => json({ error: 'The id provided does not exist' }, 400)
+    await purgeAccount(d.user)
+    assert.equal(await there(d.user), false)
+  } finally { r2.send = send }
 })
