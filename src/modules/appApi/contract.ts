@@ -261,6 +261,14 @@ export const MakeStarted = z.object({
 
 // ── Finished work ────────────────────────────────────────────────────────────
 
+/** What is still being made (GET jobs). progress: percent, when known. mark: changes when a job starts, moves on or ends */
+export const RunningJobs = z.object({
+  jobs: z.array(z.object({ id, kind: z.enum(['reading', 'clips', 'export']), status: z.enum(['queued', 'processing']), videoId: id, clipId: id.nullable(), progress: z.number().nullable(), stage: z.string().nullable() })),
+  mark: z.string(),
+  /** null: nothing is running, so no need to */
+  askAgainMs: z.number().nullable(),
+})
+
 export const ActivityItem = z.object({
   id,
   kind: z.enum(['reading', 'clips', 'export']),
@@ -374,6 +382,7 @@ export const CONTRACT = {
   'videos/[videoId]/make-clips': { GET: MakeClipsState, POST: MakeStarted, DELETE: Ok },
   'videos/[videoId]/make-clips/choices': { GET: MakeChoices },
   'videos/[videoId]/make-clips/confirm': { POST: Ok },
+  'jobs': { GET: RunningJobs },
   'activity': { GET: z.object({ running: z.number(), items: z.array(ActivityItem) }) },
   'notices': { GET: Notices },
   'me/devices': { GET: z.object({ devices: z.array(Device), most: z.number() }), DELETE: Ok },
