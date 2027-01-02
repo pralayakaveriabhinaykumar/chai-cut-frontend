@@ -34,9 +34,10 @@ function titlesOf(cast: Cast, shotOf: number[]): Map<number, FBox[]> {
     const f = flat.frames[i], said = new Map<number, string>()
     for (const b of lines) {
       const k = key(b), at = seen.get(k) ?? []
-      if (at.at(-1) !== i) seen.set(k, [...at, i])
-      const n = f.tx!.findIndex(t => t[0] === b.x && t[1] === b.y && t[2] === b.w)
-      said.set(row(b), (said.get(row(b)) ?? '') + (f.ts?.[n] ?? '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, ''))
+      if (at.at(-1) !== i) at.push(i)
+      seen.set(k, at)
+      const nth = f.tx!.findIndex(t => t[0] === b.x && t[1] === b.y && t[2] === b.w)
+      said.set(row(b), (said.get(row(b)) ?? '') + (f.ts?.[nth] ?? '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, ''))
     }
     // (what is said on a row, as new lines: a title that moves, is typed on, or is read in pieces stays one)
     for (const [r, line] of said) {
@@ -45,11 +46,11 @@ function titlesOf(cast: Cast, shotOf: number[]): Map<number, FBox[]> {
     }
   }
   // (there all clip long, and never gone for half of it: an opening and a closing card are two)
-  const always = (b: FBox) => { const at = seen.get(key(b))!, n = cast.frames.length; return at.at(-1)! - at[0] >= n * ALWAYS && at.every((v, k) => !k || v - at[k - 1] < n / 2) }
+  const n = cast.frames.length, always = new Set([...seen].filter(([, at]) => at.at(-1)! - at[0] >= n * ALWAYS && at.every((v, k) => !k || v - at[k - 1] < n / 2)).map(([k]) => k))
   return new Map([...words].map(([i, lines]) => [i, lines.filter(b => {
     const x = b.x + b.w / 2, y = mid(b)
     if (y > UNDER && ((rows.get(row(b))?.length ?? 0) >= LINES || lines.some(l => mid(l) > LOW && mid(l) - y < NEXT * Math.max(l.h, b.h)))) return false
-    return y <= LOW && !(y < TOP && Math.abs(x - 0.5) > SIDE) && !always(b)
+    return y <= LOW && !(y < TOP && Math.abs(x - 0.5) > SIDE) && !always.has(key(b))
   })]))
 }
 
