@@ -22,7 +22,7 @@ export async function GET(req: NextRequest, { params }: Ctx) {
 export async function POST(req: NextRequest, { params }: Ctx) {
   try {
     const user = await requireAppUser(req), { chatId } = await params, b = await body(req, ProMessageBody)
-    await once(req, user.id, `pro-edit:${chatId}`, () => sayToProEdit(user.id, chatId, b))
-    return ok(C.POST, await proEdit(user.id, chatId))
+    const { note } = await once(req, user.id, `pro-edit:${chatId}`, () => sayToProEdit(user.id, chatId, b))
+    return ok(C.POST, { ...await proEdit(user.id, chatId), ...(note && { note }) })
   } catch (e) { return fail(e) }
 }

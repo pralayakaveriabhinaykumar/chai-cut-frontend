@@ -57,6 +57,8 @@ test('from a video to a finished one: a double tap makes one edit, its plan is a
   await planned(id)
   c = await send(await chat(), 'GET', id)
   assert.deepEqual([c.body.messages[0].status, c.body.messages[0].brief.questions[0].choices.length], ['asking', 2])
+  const state = async () => (await send(await all(), 'GET')).body.chats.map((x: any) => x.status)
+  assert.deepEqual(await state(), ['asking'], 'the list says the plan waits for them')
   const go = await Promise.all([1, 2].map(async () => send(await brief(), 'POST', id, { round: 0, choices: { song: 1 } })))
   assert.deepEqual([go.map(g => g.status), (await queued(id)).length], [[200, 200], 2], 'watched once, edited once')
   assert.deepEqual(go[0].body.messages[0].answered, ['House'])
@@ -66,8 +68,13 @@ test('from a video to a finished one: a double tap makes one edit, its plan is a
   const k2 = crypto.randomUUID()
   // (what a change needs is saved for a minute after the video is there)
   await (await q())`UPDATE pro_edit_jobs SET created_at = now() - interval '1 hour' WHERE id = ${id}`
+  // (cut by the service without a word, where long messages are off)
+  const long = await send(await chat(), 'POST', id, { prompt: 'x'.repeat(801) })
+  assert.deepEqual([long.status, (await edits()).filter(e => e.parent_id).length], [400, 0])
+  assert.equal((await send(await all(), 'POST', undefined, { takes: [video], prompt: 'x'.repeat(801) })).status, 400)
   const said = [await send(await chat(), 'POST', id, { prompt: 'faster' }, { key: k2 }), await send(await chat(), 'POST', id, { prompt: 'faster' }, { key: k2 })]
   assert.deepEqual([said.map(s => s.status), (await edits()).filter(e => e.parent_id).map(e => e.prompt)], [[200, 200], ['faster']], JSON.stringify(said[0].body).slice(0, 200))
+  assert.deepEqual(await state(), ['queued'], 'a change is being made: not ready')
   assert.deepEqual(said[1].body.next, [], 'sent again, it does not wait for its turn as a second change')
 })
 

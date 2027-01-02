@@ -360,7 +360,7 @@ export const Hooks = z.object({
 /** A clip's covers, as the website's own drawing takes them (modules/thumbnail): the phone draws them with the same code */
 type Chats = Awaited<ReturnType<typeof listChats>>; type Chat = Awaited<ReturnType<typeof getChat>>
 export const ProEdits = z.custom<Chats>(v => Array.isArray((v as Chats)?.chats) && Array.isArray((v as Chats).videos))
-export const ProEdit = z.custom<Chat>(v => !!v && typeof (v as Chat).id === 'string' && Array.isArray((v as Chat).messages))
+export const ProEdit = z.custom<Chat & { note?: string }>(v => !!v && typeof (v as Chat).id === 'string' && Array.isArray((v as Chat).messages))
 export const Cover = z.object({ cover: z.custom<ThumbState>(v => !!v && typeof (v as ThumbState).clip_id === 'string' && typeof (v as ThumbState).status === 'string') })
 /** AI B-roll (lib/aiBrolls.ts): a picture found for a moment, and the moments where one helps (`at` null: none of them fits) */
 const BrollAlt = z.object({ ref: z.string(), provider: z.string(), kind: z.enum(['video', 'photo']).optional(), title: z.string(), thumb: z.string(), preview: z.string(), url: z.string(), width: z.number(), height: z.number(), duration: z.number(), credit: z.string().optional() })
