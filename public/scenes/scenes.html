@@ -941,6 +941,9 @@ const kitSign = s => /\d[\d\s-]{6,}|\bcall\b|whats ?app/i.test(s) ? 'phone' : /^
 
 // the closing page: one field of the mix's colour, the line as large as it fits, the contact lines under it, each on its own
 // moment; the whole of it moves slowly from its first picture to its last and stays whole until the cut
+// ("captions in capital letters": the last card writes the speaker's own line, so in the same letters, all of it. Half of it was small, QA 10,
+// 1 January 2027. A handle or a website stays as it is written)
+const askedCaps = e => { if (look.caption_upper && !e.classList.contains('indic') && !/@|[\p{L}\p{N}]\.\p{L}/u.test(e.textContent)) e.style.textTransform = 'uppercase'; return e }
 function kitEnd(d, dur) {
   const r = root(), pal = look.palette || {}, bg = pal.bg || '#0B0B0E', tone = kitTone(bg, light(bg) ? 5 : 4), room = scene && scene.glass_image, on = room ? '#FFFFFF' : onAccentFor(tone), h0 = H / U
   r.style.display = 'block'
@@ -961,21 +964,21 @@ function kitEnd(d, dur) {
   const col = el('div'); Object.assign(col.style, { position: 'absolute', left: px(few ? (room ? 80 : 44) : 56), top: px(top - 36), width: px(headW), height: px(tall), display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: few ? 'center' : 'flex-start', transformOrigin: few ? '50% 50%' : '0 50%' })
   const said = String(d.text || '').trim(), same = x => String(x || '').trim().toLowerCase() === said.toLowerCase()
   const rows = d.cta && !same(d.cta) ? String(d.cta).split(' · ').map(x => x.trim()).filter(Boolean).slice(0, 4) : [], parts = []
-  if (d.subtitle && !same(d.subtitle)) { const e = el('div', 'body', d.subtitle); Object.assign(e.style, { fontSize: px(54), lineHeight: '1.3', color: 'inherit', opacity: 0.8, textAlign: side, marginBottom: px(30), maxWidth: px(inW) }); const w = el('div'); w.append(e); col.append(w); parts.push(w) }
+  if (d.subtitle && !same(d.subtitle)) { const e = el('div', 'body', d.subtitle); Object.assign(e.style, { fontSize: px(54), lineHeight: '1.3', color: 'inherit', opacity: 0.8, textAlign: side, marginBottom: px(30), maxWidth: px(inW) }); askedCaps(e); const w = el('div'); w.append(e); col.append(w); parts.push(w) }
   // (the heading as the mix has it: a quiet part and the part that speaks)
   const way = (look.kit || {}).heading, ws = said.split(/\s+/), two = ['duo', 'lead', 'two_tone'].includes(way) && ws.length > 1 && ws.length <= 7, cut_ = !two ? 0 : way === 'two_tone' ? ws.length - 1 : Math.max(1, Math.floor(ws.length / 2))
   // (never a word of two or three letters as a part of its own: "Contact / us")
   const small = x => (x.join('').match(/\p{L}/gu) || []).length <= 3, cut = cut_ && !small(ws.slice(0, cut_)) && !small(ws.slice(cut_)) ? cut_ : 0
   const left = tall - rows.length * 150 - (d.subtitle ? 110 : 0) - (rows.length ? 56 : 0)
-  if (cut) { const e = el('div', 'head', ws.slice(0, cut).join(' ')); Object.assign(e.style, { color: 'inherit', textAlign: side, opacity: 0.78, maxWidth: px(headW), lineHeight: e.classList.contains('indic') ? '1.4' : '1.1', ...(way === 'two_tone' ? {} : { fontFamily: "'Body', 'IndicB'" }) }); kitFit(e, way === 'two_tone' ? 200 : few ? 170 : 124, 56, headW, left * 0.34); const w = el('div'); w.append(e); col.append(w); parts.push(w) }
+  if (cut) { const e = el('div', 'head', ws.slice(0, cut).join(' ')); Object.assign(e.style, { color: 'inherit', textAlign: side, opacity: 0.78, maxWidth: px(headW), lineHeight: e.classList.contains('indic') ? '1.4' : '1.1', ...(way === 'two_tone' ? {} : { fontFamily: "'Body', 'IndicB'" }) }); askedCaps(e); kitFit(e, way === 'two_tone' ? 200 : few ? 170 : 124, 56, headW, left * 0.34); const w = el('div'); w.append(e); col.append(w); parts.push(w) }
   const m = el('div', 'head', ws.slice(cut).join(' ')); Object.assign(m.style, { color: 'inherit', textAlign: side, maxWidth: px(headW), textWrap: 'balance', lineHeight: m.classList.contains('indic') ? '1.36' : '1.04' })
   if (way === 'duo' && cut) Object.assign(m.style, { ...(SET ? duoCut() : { fontFamily: "'TyS', 'TySi', serif", fontWeight: 400 }), letterSpacing: '0', textTransform: 'none' })
-  kitFit(m, m.classList.contains('indic') ? 240 : SET && ws.length > 3 ? 250 : few ? 380 : 300, 64, headW, left * (cut ? 0.62 : 0.94)); const mw = el('div'); mw.append(m); col.append(mw); parts.push(mw)
+  askedCaps(m); kitFit(m, m.classList.contains('indic') ? 240 : SET && ws.length > 3 ? 250 : few ? 380 : 300, 64, headW, left * (cut ? 0.62 : 0.94)); const mw = el('div'); mw.append(m); col.append(mw); parts.push(mw)
   rows.forEach((x, i) => {
     const b = el('div'), n = el('div', 'body', whole(x))
     Object.assign(b.style, { minHeight: px(132), marginTop: px(i ? 18 : 56), padding: `${px(20)} ${px(48)} ${px(20)} ${px(40)}`, borderRadius: px(66), display: 'flex', alignItems: 'center', gap: px(26), maxWidth: px(inW), ...(i ? { border: `${px(3)} solid ${rgba(on, 0.4)}`, color: on } : look.accent_edge ? { background: pal.accent, color: onAccentFor(pal.accent) } : room ? { background: pill, color: onAccentFor(pill) } : { background: on, color: tone }) })
     const ic = iconEl({ svg: KIT_ICONS[kitSign(x)] }, 60 * U); ic.setAttribute('stroke', 'currentColor')
-    Object.assign(n.style, { color: 'inherit', lineHeight: n.classList.contains('indic') ? '1.35' : '1.12', textAlign: 'left' }); kitFit(n, 68, 48, inW - 178, 90, true); b.append(ic, n); col.append(b); parts.push(b)
+    Object.assign(n.style, { color: 'inherit', lineHeight: n.classList.contains('indic') ? '1.35' : '1.12', textAlign: 'left' }); askedCaps(n); kitFit(n, 68, 48, inW - 178, 90, true); b.append(ic, n); col.append(b); parts.push(b)
   })
   field.append(col); r.append(field)
   const step = Math.min(170, dur * 0.4 / Math.max(1, parts.length))
@@ -1170,8 +1173,8 @@ T.endcard = (d, dur) => {
   if (look.kit) return kitEnd(d, dur)
   const r = root(); r.style.gap = px(34); r.style.padding = `0 ${px(70)}`
   const sub = el('div', 'kicker', d.subtitle || ''); sub.style.fontSize = px(42)
-  const h = el('div', 'head', d.text || ''); h.style.fontSize = px(150); h.style.maxWidth = px(960); h.style.color = 'var(--accent)'
-  const cta = el('div', 'head', d.cta || ''); Object.assign(cta.style, { fontSize: px(52), background: 'var(--text)', color: 'var(--bg)', padding: `${px(24)} ${px(56)}`, borderRadius: px(200), marginTop: px(20) })
+  const h = el('div', 'head', d.text || ''); h.style.fontSize = px(150); h.style.maxWidth = px(960); h.style.color = 'var(--accent)'; askedCaps(h)
+  const cta = askedCaps(el('div', 'head', d.cta || '')); Object.assign(cta.style, { fontSize: px(52), background: 'var(--text)', color: 'var(--bg)', padding: `${px(24)} ${px(56)}`, borderRadius: px(200), marginTop: px(20) })
   // (their own colour on the button too: it was white on a black and gold page, QA round, 31 Dec 2026)
   if (look.accent_edge) Object.assign(cta.style, { background: 'var(--accent)', color: 'var(--onAccent)' })
   fit(cta, 960)
@@ -1371,7 +1374,7 @@ T.name_big = (d, dur) => {
   const at = items.map((it, i) => it.at_ms ?? i * 700)
   return t => {
     dusk.style.opacity = easeOut(prog(t, 0, 300))
-    lines.forEach((l, i) => { const q = easeOut(prog(t, at[i], 240)), gone = i + 1 < n ? prog(t, at[i + 1] - 60, 140) : 0; l.style.opacity = clamp(q * 1.8) * (1 - gone); l.style.transform = `translateY(${px((1 - q) * 46 - gone * 40)}) scale(${0.9 + 0.1 * q})` })
+    lines.forEach((l, i) => { const q = easeOut(prog(t, at[i], 240)), gone = i + 1 < n ? prog(t, at[i + 1] - 140, 140) : 0; l.style.opacity = clamp(q * 1.8) * (1 - gone); l.style.transform = `translateY(${px((1 - q) * 46 - gone * 40)}) scale(${0.9 + 0.1 * q})` })
     small.forEach((c, i) => { if (!c) return; const q = i + 1 < n ? prog(t, at[i + 1], 220) : prog(t, at[i] + 500, 220); c.style.display = q > 0 ? 'flex' : 'none'; c.style.opacity = q })
   }
 }
@@ -1381,17 +1384,19 @@ T.logos = (d, dur) => {
   if (d.named) return nameGrid(d, dur)
   const r = root(); r.style.gap = px(44)
   const h = el('div', 'head', d.title || ''); h.style.fontSize = px(68 * big()); h.style.maxWidth = px(980)
-  const items = (d.items || []).filter(it => it._icon).slice(0, 9)
+  // (sized to what is in it, d.fit: a name without a logo is a name still; "Django" was not there at all)
+  const items = (d.items || []).filter(it => it._icon || d.fit && it.text).slice(0, 9)
   const cols = items.length <= 4 ? 2 : 3
   const grid = el('div'); Object.assign(grid.style, { display: 'grid', gridTemplateColumns: `repeat(${cols}, ${px(260)})`, gap: px(26), justifyContent: 'center' })
   const cells = items.map(it => {
     const c = el('div', 'card'); Object.assign(c.style, { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: px(16), padding: `${px(30)} ${px(16)}` })
+    if (!it._icon) { const e = el('div', 'head', it.text); Object.assign(e.style, { fontSize: px(44), lineHeight: px(120), whiteSpace: 'nowrap' }); c.style.justifyContent = 'center'; c.append(e); grid.append(c); fit(e, 228); return [c, it.at_ms] }
     c.append(iconEl(it._icon, 120 * U)); const t = el('div', 'body', it.text || it._icon.title || ''); Object.assign(t.style, { fontSize: px(40), color: 'var(--mute)', textAlign: 'center' }); c.append(t)
     grid.append(c); return [c, it.at_ms]
   })
   if (d.title) r.append(h)
   r.append(grid)
-  return t => { slideIn(h, t, 0, 400, 0); cells.forEach(([c, at], i) => pop(c, t, Math.max(200 + i * 140, at ?? 0), 450, 30)) }
+  return t => { slideIn(h, t, 0, 400, 0); cells.forEach(([c, at], i) => pop(c, t, d.fit && at != null ? (at <= 0 && stays() ? -1000 : at) : Math.max(200 + i * 140, at ?? 0), 450, 30)) }
 }
 
 // ── over the speaker (a see-through frame): stay in the top band or above the captions ──
@@ -1689,7 +1694,7 @@ T.prompt_box = (d, dur) => {
 T.app_pair = (d, dur) => {
   const r = band({ position: d.position || 'top', place: d.place })
   const row = el('div'); Object.assign(row.style, { display: 'flex', alignItems: 'center', gap: px(40) })
-  const items = (d.items || []).slice(0, 2)
+  const items = (d.items || []).slice(0, 2), over = d.fit || !!(scene && scene.transparent)   // (the footage is behind it, whoever planned it: the names on plates)
   const tile = it => {
     const c = el('div'); Object.assign(c.style, { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: px(14) })
     const sq = el('div', 'card'); glassify(sq)
@@ -1697,14 +1702,14 @@ T.app_pair = (d, dur) => {
     sq.append(iconEl(it._icon, 110 * U) || (() => { const e = el('div', 'head', String(it.text || '?').slice(0, 2)); e.style.fontSize = px(72); return e })())
     const nm = el('div', 'body', it.text || ''); Object.assign(nm.style, { fontSize: px(48), color: 'var(--text)', textShadow: `0 ${px(2)} ${px(10)} rgba(0,0,0,0.6)` })
     // (over the footage of a talk with an edit map: the name on a plate of its own; white on a cream wall was not read, 31 Dec 2026)
-    if (d.fit) Object.assign(nm.style, { color: '#FFFFFF', textShadow: 'none', background: 'rgba(16,16,18,0.72)', borderRadius: px(16), padding: `${px(2)} ${px(18)}`, fontSize: px(44), lineHeight: '1.2' })
+    if (over) Object.assign(nm.style, { color: '#FFFFFF', textShadow: 'none', background: 'rgba(16,16,18,0.72)', borderRadius: px(16), padding: `${px(2)} ${px(18)}`, fontSize: px(d.fit ? 44 : 48), lineHeight: '1.2' })
     // (no logo: the whole name in its card; "Fr" and "Ba" read as cut words)
     if (d.fit && !it._icon) { sq.textContent = ''; const e = el('div', 'head', it.text || ''); Object.assign(e.style, { fontSize: px(56), whiteSpace: 'nowrap' }); Object.assign(sq.style, { width: 'auto', maxWidth: px(430), height: px(132), padding: `0 ${px(36)}`, borderRadius: px(32) }); sq.append(e); c.append(sq); return [c, it.at_ms] }
     c.append(sq, nm); return [c, it.at_ms]
   }
   const tiles = items.map(tile)
   const link = el('div', 'head', { plus: '+', vs: 'VS', cross: '✕', arrow: '→' }[d.link] || '→'); Object.assign(link.style, { fontSize: px(d.link === 'vs' ? 56 : 80), color: 'var(--accent)' })
-  if (d.fit) Object.assign(link.style, { color: '#FFFFFF', background: 'rgba(16,16,18,0.72)', borderRadius: px(60), fontSize: px(d.link === 'vs' ? 36 : 46), lineHeight: px(72), height: px(72), minWidth: px(72), textAlign: 'center', marginBottom: items.some(it => it._icon) ? px(66) : '0' })
+  if (over) Object.assign(link.style, { color: '#FFFFFF', background: 'rgba(16,16,18,0.72)', borderRadius: px(60), fontSize: px(d.link === 'vs' ? 36 : 46), lineHeight: px(72), height: px(72), minWidth: px(72), textAlign: 'center', marginBottom: items.some(it => it._icon) ? px(66) : '0' })
   if (tiles[0]) row.append(tiles[0][0]); row.append(link); if (tiles[1]) row.append(tiles[1][0])
   r.append(row)
   return t => {
@@ -2552,7 +2557,7 @@ function tyWord(text, role, size, colour) {
   if (SET) {
     const c = ind ? indicCut(scriptIn(text), role) : cutOf(role)
     e.style.fontWeight = ind ? Math.max(role === 'K' ? 800 : 0, c.weight) : c.weight; e.style.fontStretch = `${c.stretch || 100}%`
-    if (!ind && role === 'X') e.style.textTransform = SET.special.upper ? 'uppercase' : 'none'
+    if (!ind && role === 'X') e.style.textTransform = SET.special.upper || look.caption_upper ? 'uppercase' : 'none'
     else if (!ind && VOICE.upper && !(CASE === 'said')) e.style.textTransform = 'uppercase'
     if (role !== 'X' && ['H', 'K', 'T'].includes(role) && !ind) e.style.letterSpacing = '-0.012em'
   }
@@ -2883,25 +2888,37 @@ T.type = (d, dur) => {
     items.push(item)
   }
   WORN = null
+  // (one line at a time: a line is gone when the next one begins to come, whatever it says itself, and where the next is right behind it, it
+  // goes quicker, so that its last word is not read through a fade. "UNNA" stood over "PROBLEM" for two pictures, QA 03, 1 January 2027)
+  const begins = ph => ph.at - (ph.lead ?? 90), next_ = (d.phrases || []).filter(ph => (ph.words || []).some(w => String(w.text || '').trim()))
+  for (const it of items) {
+    const after = Math.min(Infinity, ...next_.filter(p => p !== it.ph && p.at > it.ph.at).map(begins))
+    it.until = Math.min(it.ph.until, after); it.out = it.ph.out ?? (after - it.until < 120 ? 120 : 200)
+    // (word by word the same: each has the place to itself. One said very fast is given its 200 ms and the next waits, while the line has the time)
+    const said = it.parts.filter(p => p[3] === 'single' || p[3] === 'bounce'), own = said.map(p => Math.max(begins(it.ph), p[1] - 60))
+    let at = -Infinity
+    said.forEach((p, i) => { at = Math.max(own[i], Math.min(Math.max(own[i], at + 200), it.until - 200 * (said.length - i))); p[5] = at })
+    said.forEach((p, i) => { p[6] = said[i + 1] ? said[i + 1][5] : Infinity })
+  }
   return t => {
     for (const it of items) {
       const { ph, outer, parts, ink } = it
-      const a = ph.at - (ph.lead ?? 90), z = ph.until   // (lead: no earlier than the picture it belongs to, typeset.py)
+      const a = begins(ph), z = it.until   // (lead: no earlier than the picture it belongs to, typeset.py)
       if (t < a - 40 || t > z + 40) { outer.style.opacity = 0; continue }
-      const pin = expoOut(prog(t, a, 160)), pout = clamp((z - t) / 200)
+      const pin = expoOut(prog(t, a, 160)), pout = clamp((z - t) / it.out)
       // ("quick", render_scenes.cjs: between its way in and its way out a line only drifts, by under half a pixel a picture: ten times a second is enough)
       const drift = 1 + 0.025 * clamp(((scene.quick && pin === 1 && pout === 1 ? Math.floor(t / 100) * 100 : t) - a) / Math.max(1, z - a))
       outer.style.opacity = Math.min(pin, pout)
       outer.style.filter = pout < 1 ? `blur(${px((1 - pout) * 10)})` : 'none'
       outer.style.transform = `translate(${it.x}px, ${it.y - (1 - pout) * 16 * U}px) scale(${it.k * drift})`
-      for (const [e, at, hero, kind, next] of parts) {
-        const wa = Math.max(a, at - 60)
+      for (const [e, at, hero, kind, next, from, to] of parts) {
+        const wa = from ?? Math.max(a, at - 60)
         if (kind === 'karaoke') {
           if (e.dataset.base) { e.style.opacity = 1; e.style.color = e.dataset.base; continue }   // (spec 006b: one colour, the emphasis by its font)
           const on = t >= wa && t < next - 30; e.style.opacity = 1; e.style.color = on ? accLit : ink; continue
         }
         if (kind === 'single') {
-          const on = t >= wa && t < Math.max(wa + 220, next - 40)
+          const on = t >= wa && t < to
           if (!on) { e.style.opacity = 0; continue }
           tyIn(e, t, wa, hero); continue
         }
@@ -2911,7 +2928,7 @@ T.type = (d, dur) => {
         if (kind === 'marker') { const on = t >= wa && t < next - 20; e.style.background = on ? e.dataset.on : 'transparent'; e.style.color = on ? e.dataset.ink : ink; e.style.textShadow = on ? 'none' : ''; e.style.opacity = 1; continue }
         if (kind === 'type') { const all = [...(e.dataset.txt ?? e.textContent)], n = t < wa ? 0 : Math.min(all.length, Math.floor((t - wa) / 42) + 1); if (e.dataset.n !== String(n)) { e.dataset.n = n; e.style.minWidth = e.style.minWidth || `${e.offsetWidth}px`; e.textContent = all.slice(0, n).join('') || '\u200b' } e.style.opacity = n ? 1 : 0; continue }
         if (kind === 'bounce') {
-          if (!(t >= wa && t < Math.max(wa + 200, next - 30))) { e.style.opacity = 0; continue }
+          if (!(t >= wa && t < to)) { e.style.opacity = 0; continue }
           const s = t - wa; e.style.opacity = clamp(s / 60 + 0.4); e.style.transform = `translateY(${px(-90 * Math.exp(-s / 95) * Math.abs(Math.cos(s / 44)))}) scale(${1 + 0.16 * Math.exp(-s / 90) * Math.cos(s / 34)})`; continue
         }
         if (kind === 'poster') { const p = expoOut(prog(t, wa, 260)); e.style.opacity = t >= wa ? clamp(p * 2) : 0; e.style.transform = `translateX(${px(-44 * (1 - p))})`; continue }
