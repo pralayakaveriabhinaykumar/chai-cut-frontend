@@ -4,6 +4,7 @@ import { secrets } from './modules/auth/secrets'
 import { isAuthPage, needsSignIn } from './lib/publicPaths'
 import { gateDecision, LAUNCH_PAGE, PREVIEW_COOKIE, PREVIEW_DAYS, PREVIEW_PARAM } from './lib/launchGate'
 import { launchSettings } from './server/services/launchSettings'
+import { ownAddress } from './lib/siteHost'
 
 export const authConfig = {
   // AUTH_TRUST_HOST isn't reliably picked up on Railway (vs. Vercel, which sets it for you) —
@@ -21,6 +22,10 @@ export const authConfig = {
       const { nextUrl } = request
       const isLoggedIn = !!auth?.user
       const { pathname } = nextUrl
+
+      // Signed out on www.: to the site's own address, where a Google sign-in comes back to (lib/siteHost.ts)
+      const own = isLoggedIn ? null : ownAddress(request, nextUrl)
+      if (own) return NextResponse.redirect(own)
 
       // Launch countdown (lib/launchGate.ts): before LAUNCH_AT every page shows the countdown, signed in
       // or not; checked before the sign-in rules so nobody is sent to a sign-in page they can't open.
