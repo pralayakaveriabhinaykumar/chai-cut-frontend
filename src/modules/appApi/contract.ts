@@ -414,6 +414,7 @@ export const CONTRACT = {
   ]) },
   'media': { GET: z.object({ items: z.array(MediaFile) }), POST: z.object({ item: MediaFile }), DELETE: Ok },
   'media/sounds': { GET: Sounds, POST: z.object({ item: MediaFile }) },
+  'media/template': { POST: z.object({ path: z.string(), url: z.string() }) },
   'clips/[clipId]/export': { POST: z.object({ clip: ClipDetail }) },
   'clips/[clipId]/export/cancel': { POST: z.object({ clip: ClipDetail }) },
   'clips/[clipId]/download': { GET: z.object({ url: z.string(), fileName: z.string(), expiresAt: iso }) },
@@ -526,6 +527,7 @@ export const NewClipBody = z.object({ startMs: z.number().int().min(0).max(2_147
   /** Found by Ask AI: the words searched for and why it was picked (the clip board tells such a clip by it) */
   ask: z.object({ query: words.pipe(z.string().max(200)), reason: z.string().max(5000).nullish(), score: z.number().min(0).max(100).nullish() }).optional() })
 /** A row of a clip as it is stored: what an app doesn't know of it is kept and sent back */
+export const TemplatePictureBody = z.union([z.object({ icon: z.enum(['instagram', 'youtube', 'whatsapp']) }), z.object({ kit: z.string().max(40) })])
 export const RemoveMediaBody = z.object({ kind: z.enum(['video', 'image', 'audio']), id: z.string().min(1).max(500) })
 export const SoundBody = z.object({ id: z.string().min(1).max(200) })
 const EditRow = z.looseObject({ id: z.uuid() })

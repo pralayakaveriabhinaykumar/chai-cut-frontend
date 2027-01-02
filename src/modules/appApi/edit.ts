@@ -69,7 +69,8 @@ function files(x: unknown, out: string[] = []): string[] {
  */
 export async function onlyTheirFiles(userId: string, clipId: string, edit: unknown, known = false) {
   const up = (p: string) => p.split('/').includes('..'), own = new RegExp(`^[a-z-]+/${userId}/`)
-  let other = files(edit).filter(p => !own.test(p) || up(p))
+  // (the platforms' icons on templates are ours, the same for everyone)
+  let other = files(edit).filter(p => !/^templates\/icons\/[a-z]+-v\d+\.png$/.test(p) && (!own.test(p) || up(p)))
   if (!other.length) return
   const has = new Set(files(await readEdit(userId, clipId)))
   other = other.filter(p => !has.has(p))

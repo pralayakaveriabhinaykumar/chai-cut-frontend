@@ -104,3 +104,23 @@ test('a song with dots in its name is a song like any other', db, async () => {
   assert.match(song, /Wait-for-it\.mp3$/)
   assert.equal((await send(await media(), 'DELETE', { kind: 'audio', id: song })).status, 200)
 })
+
+test('a template’s pictures: an icon, a photo cut round, a kit’s logo only for who can use the kit', db, async () => {
+  const sharp = (await import('sharp')).default, { r2 } = await import('@/lib/r2'), was = (r2 as any).send
+  const real = await sharp({ create: { width: 40, height: 20, channels: 3, background: '#c8ff00' } }).png().toBuffer()
+  ;(r2 as any).send = async (c: any) => (c.constructor.name === 'GetObjectCommand' ? { Body: { transformToByteArray: async () => new Uint8Array(real) } } : was(c))
+  const t = await import('@/app/api/app/v1/media/template/route'), sql = await q()
+  const kit = async (who: string) => (await sql<{ id: string }[]>`INSERT INTO brand_kits (user_id, name, data) VALUES (${who}, 'K', ${sql.json({ logo: { path: `brand/${who}/l.png` } })}) RETURNING id`)[0].id
+  const mine = await kit(user), theirs = await kit(other)
+  try {
+    assert.equal((await send(t, 'POST', { icon: 'youtube' })).body.path, 'templates/icons/youtube-v1.png')
+    assert.equal((await send(t, 'POST', { icon: '../x' })).status, 400)
+    const photo = await send(t, 'POST', form('image', new Uint8Array(real), 'Me.png', 'image/png'))
+    assert.match(photo.body.path, new RegExp(`^overlays/${user}/`), JSON.stringify(photo.body))
+    const n = kept.length
+    for (const bytes of [PNG, new Uint8Array([1, 2, 3])]) assert.equal((await send(t, 'POST', form('image', bytes, 'Me.png', 'image/png'))).status, 400)
+    assert.equal((await send(t, 'POST', { kit: theirs })).status, 404)
+    assert.equal(kept.length, n)
+    assert.match((await send(t, 'POST', { kit: mine })).body.path, new RegExp(`^overlays/${user}/`))
+  } finally { (r2 as any).send = was; await sql`DELETE FROM brand_kits WHERE id IN (${mine}, ${theirs})` }
+})

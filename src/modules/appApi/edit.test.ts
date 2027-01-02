@@ -210,13 +210,13 @@ test('files a save may name: their own Pro edit’s always; on the website only 
     const [phone, site] = await Promise.all([false, true].map(async known => {
       const out: Record<string, boolean> = {}
       for (const [name, path] of Object.entries({
-        mine: `overlays/${user}/a.png`, myPro: `pro_edits/${own}/edit/1_jazz.mp3`, ours: 'templates/icons/instagram-v1.png',
+        mine: `overlays/${user}/a.png`, myPro: `pro_edits/${own}/edit/1_jazz.mp3`, ours: 'templates/icons/instagram-v1.png', oursUp: 'templates/icons/../../raw/x.png',
         other: `overlays/${o.id}/secret.png`, otherCase: `overlays/${o.id.toUpperCase()}/secret.png`, otherPro: `pro_edits/${theirs}/edit/1_jazz.mp3`, otherLogo: `brand/${o.id}/x.png`, up: `overlays/${user}/../${o.id}/secret.png`,
       })) out[name] = await ok(path, known)
       return out
     }))
     const no = { other: false, otherCase: false, otherPro: false, otherLogo: false, up: false }
-    assert.deepEqual(phone, { mine: true, myPro: true, ours: false, ...no })
-    assert.deepEqual(site, { mine: true, myPro: true, ours: true, ...no })
+    assert.deepEqual(phone, { mine: true, myPro: true, ours: true, oursUp: false, ...no })
+    assert.deepEqual(site, { mine: true, myPro: true, ours: true, oursUp: false, ...no })
   } finally { await sql`DELETE FROM users WHERE id = ${o.id}`; await sql`DELETE FROM pro_edit_jobs WHERE id = ANY(${[own, theirs]})` }
 })
