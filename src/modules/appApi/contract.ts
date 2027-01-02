@@ -362,6 +362,15 @@ export const Captions = z.object({
   credits: z.object({ missing: z.number(), fresh: z.number() }).nullable(),
 })
 
+/** A clip's Sub-edit: the choices it was planned with, who is in its reading (null: not read yet), and how a reading on our server is going */
+export const SubEdit = z.object({
+  options: Loose.nullable(),
+  read: z.object({ startMs: z.number(), endMs: z.number(), people: z.array(z.object({ id: z.number(), seenMs: z.number(), alive: z.boolean(), bestMs: z.number(), bestBox: z.array(z.number()) })) }).nullable(),
+  job: z.object({ status: z.enum(['none', 'queued', 'processing', 'done', 'failed', 'stopped']), error: z.string().nullable(), elapsed_ms: z.number().nullable(), ahead: z.number().nullable(), estimate_ms: z.number() }),
+})
+/** One planned stretch, in the clip's own time: its layout and each box's moves, top to bottom */
+const PlanPart = z.object({ start_ms: z.number(), end_ms: z.number(), layout: z.string(), slotKfs: z.array(z.array(z.object({ t_ms: z.number(), x: z.number(), y: z.number(), w: z.number(), h: z.number() }))), subedit: Loose })
+
 export const CONTRACT = {
   'health': { GET: Health },
   'config': { GET: z.object({ off: z.record(z.string(), z.string()), minAppVersion: z.string(), updateUrl: z.string().nullable() }) },
@@ -393,6 +402,16 @@ export const CONTRACT = {
   'clips/[clipId]/edit': { GET: ClipEdit, POST: z.object({ version: z.string() }) },
   /** ?job=: that reading, else the one on its way. `words`: when none is. POST: read (only what has no words; `fresh`: all of it again), charged as on the website. PATCH: a word put right */
   'clips/[clipId]/captions': { GET: Captions, POST: z.object({ job: z.string().nullable() }), PATCH: Ok, DELETE: z.object({ stopped: z.boolean() }) },
+  /** GET: as it is. POST: read on our server (the phone couldn't), charged as on the website; 402 subjects_cost: ask, then `pay`. DELETE: stop */
+  'clips/[clipId]/subedit': { GET: SubEdit, POST: SubEdit, DELETE: SubEdit },
+  /** Planned on our server only. `options`: up to 6 sets of choices, a plan each; with `tap`: one person at a moment, as a cutaway */
+  'clips/[clipId]/subedit/plan': { POST: z.union([z.object({ plans: z.array(z.object({ parts: z.array(PlanPart), report: Loose, shots: z.array(Loose) })) }), z.object({ cutaway: Loose.nullable() })]) },
+  /** The phone's own reading (gzip allowed): `check` first (what to read, the price), then `cast`; or how a try ended */
+  'clips/[clipId]/subedit/reading': { POST: z.union([
+    SubEdit,
+    z.object({ credits: z.number(), startMs: z.number(), endMs: z.number(), video: z.object({ url: z.string(), size: z.number(), copy: z.boolean() }).nullable(), tryId: z.string().nullable(), reader: z.number() }),
+    z.object({ tries: z.number() }),
+  ]) },
   'media': { GET: z.object({ items: z.array(MediaFile) }), POST: z.object({ item: MediaFile }), DELETE: Ok },
   'media/sounds': { GET: Sounds, POST: z.object({ item: MediaFile }) },
   'clips/[clipId]/export': { POST: z.object({ clip: ClipDetail }) },
@@ -514,6 +533,7 @@ const Ms = z.number().min(-1e9).max(1e9)
 const Timed = EditRow.extend({ start_ms: Ms, end_ms: Ms })
 /** What the phone's editor saves: the same as the website's, and the version it was made from */
 export const CaptionsBody = z.object({ language: z.enum(['unknown', 'te-IN', 'hi-IN', 'en-IN']).default('unknown'), fresh: z.boolean().default(false) })
+export const SubEditBody = z.object({ pay: z.boolean().default(false), style: z.enum(['auto', 'film', 'podcast']).default('auto') })
 export const StopCaptionsBody = z.object({ job: z.uuid() })
 export const WordBody = z.object({ id: z.uuid(), field: z.enum(['word', 'word_roman']), text: z.string().trim().min(1).max(100) })
 

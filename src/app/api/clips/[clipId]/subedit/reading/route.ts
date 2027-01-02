@@ -1,8 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireUser } from '@/server/auth'
-import { keepDeviceReading, maySend, mayRead, noteTry } from '@/server/services/deviceReading'
-import { readWorkerBody } from '@/server/services/subeditPlan'
-import { subEditReading } from '@/server/services/subjects'
+import { takeReading } from '@/server/services/subeditAsk'
 import { apiError } from '@/lib/api-error'
 
 export const runtime = 'nodejs'
@@ -22,28 +20,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ cli
   const user = await requireUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const { clipId } = await params
-  const noStore = { headers: { 'Cache-Control': 'no-store' } }
   try {
-    if (!await maySend(user.id)) return NextResponse.json({ error: 'Too many readings at once. Wait a few minutes and try again.' }, { status: 429 })
-    // (gzip allowed; at most 64 MB once unpacked: readWorkerBody)
-    const body = readWorkerBody(Buffer.from(await req.arrayBuffer()), req.headers.get('content-encoding')) as
-      { check?: unknown; cast?: unknown; pay?: unknown; tryId?: unknown; cant?: unknown; failed?: unknown; stopped?: unknown; reason?: unknown } | null
-    if (!body || typeof body !== 'object') return NextResponse.json({ error: 'The reading couldn’t be read.' }, { status: 400 })
-    if (body.check === true) return NextResponse.json(await mayRead(user.id, clipId, body.pay), noStore)
-    if (body.cant !== undefined || body.failed !== undefined || body.stopped !== undefined) return NextResponse.json(await noteTry(user.id, clipId, body), noStore)
-    if (!body.cast) return NextResponse.json({ error: 'No reading was sent.' }, { status: 400 })
-    try {
-      await keepDeviceReading(user.id, clipId, body.cast, body.pay, undefined, { tryId: body.tryId })
-    } catch (err) {
-      // (refused: a try that didn't work — the page is told how many, to offer the backup reader after 3)
-      if ((err as { code?: string })?.code === 'reading_refused') {
-        const state = await noteTry(user.id, clipId, {}).catch(() => ({ tries: 0, backup: false }))
-        return NextResponse.json({ error: (err as Error).message, code: 'reading_refused', ...state }, { status: 400 })
-      }
-      throw err
-    }
-    return NextResponse.json(await subEditReading(user.id, clipId), noStore)
+    return NextResponse.json(await takeReading(user.id, clipId, req), { headers: { 'Cache-Control': 'no-store' } })
   } catch (err) {
+    const { code, state, message } = err as { code?: string; state?: object; message?: string }
+    if (code === 'reading_refused') return NextResponse.json({ error: message, code, ...state }, { status: 400 })
     return apiError(err)
   }
 }
