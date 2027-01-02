@@ -76,18 +76,21 @@ export async function onlyTheirFiles(userId: string, clipId: string, edit: unkno
   other = other.filter(p => !has.has(p))
   // (taken out, saved, and put back with Undo: a picture drawn for a clip of theirs, a shared kit's logo)
   const ids = [...new Set(other.map(p => p.split('/')[1]?.toLowerCase()).filter(x => ID.test(x ?? '')))]
+  // (a folder is named after a person, or a clip, video or Pro edit of theirs: clips/<clip>/output.mp4, device/<video>/…)
   const owners = new Map(ids.length ? (await sql<{ k: string; owner: string }[]>`
-    SELECT 'graphics/' || c.id AS k, v.user_id AS owner FROM clips c JOIN videos v ON v.id = c.video_id WHERE c.id = ANY(${ids})
-    UNION ALL SELECT 'pro_edits/' || id, user_id FROM pro_edit_jobs WHERE id = ANY(${ids})
+    SELECT c.id::text AS k, v.user_id AS owner FROM clips c JOIN videos v ON v.id = c.video_id WHERE c.id = ANY(${ids})
+    UNION ALL SELECT id::text, user_id FROM videos WHERE id = ANY(${ids})
+    UNION ALL SELECT id::text, user_id FROM pro_edit_jobs WHERE id = ANY(${ids})
     UNION ALL SELECT id::text, id FROM users WHERE id = ANY(${ids})`).map(r => [r.k, r.owner]) : [])
-  const owner = (p: string) => { const [folder, id = ''] = p.split('/'); return owners.get(`${folder}/${id.toLowerCase()}`) ?? owners.get(id.toLowerCase()) }
+  const owner = (p: string) => owners.get(p.split('/')[1]?.toLowerCase() ?? '')
   other = other.filter(p => up(p) || owner(p) !== userId || !/^(graphics|pro_edits)\//.test(p))
   if (other.some(p => p.startsWith('brand/') && !up(p))) {
     const { listBrandKits } = await import('@/server/services/brandKits')
     const logos = new Set((await listBrandKits(userId)).kits.flatMap(k => [k.data.logo.path, k.data.logo.source?.path]))
     other = other.filter(p => up(p) || !logos.has(p))
   }
-  if (known) other = other.filter(p => up(p) || (owner(p) ?? userId) !== userId)
+  // (a shared kit's logo stays on a clip when its owner changes it or stops sharing: only who used the kit knows its random name)
+  if (known) other = other.filter(p => up(p) || (!p.startsWith('brand/') && (owner(p) ?? userId) !== userId))
   if (other.length) throw Object.assign(new Error('A file in this clip isn’t yours. Add it again.'), { status: 400, code: 'bad_request' })
 }
 

@@ -205,18 +205,20 @@ test('files a save may name: their own Pro edit’s always; on the website only 
   const [video] = await sql<{ video_id: string }[]>`SELECT video_id FROM clips WHERE id = ${clip}`
   const pro = async (who: string) => (await sql<{ id: string }[]>`INSERT INTO pro_edit_jobs (video_id, user_id, video_ids, status) VALUES (${video.video_id}, ${who}, ${sql.json([video.video_id])}, 'done') RETURNING id`)[0].id
   const own = await pro(user), theirs = await pro(o.id)
+  const [v2] = await sql<{ id: string }[]>`INSERT INTO videos (user_id, source_type, storage_path, status, duration_ms, title) VALUES (${o.id}, 'upload', 'raw/a.mp4', 'ready', 60000, 'V') RETURNING id`
+  const [c2] = await sql<{ id: string }[]>`INSERT INTO clips (video_id, title, start_ms, end_ms, status) VALUES (${v2.id}, 'C', 0, 4000, 'done') RETURNING id`
   const ok = (path: string, known: boolean) => onlyTheirFiles(user, clip, { overlays: [{ storage_path: path }] }, known).then(() => true, () => false)
   try {
     const [phone, site] = await Promise.all([false, true].map(async known => {
       const out: Record<string, boolean> = {}
       for (const [name, path] of Object.entries({
         mine: `overlays/${user}/a.png`, myPro: `pro_edits/${own}/edit/1_jazz.mp3`, ours: 'templates/icons/instagram-v1.png', oursUp: 'templates/icons/../../raw/x.png',
-        other: `overlays/${o.id}/secret.png`, otherCase: `overlays/${o.id.toUpperCase()}/secret.png`, otherPro: `pro_edits/${theirs}/edit/1_jazz.mp3`, otherLogo: `brand/${o.id}/x.png`, up: `overlays/${user}/../${o.id}/secret.png`,
+        other: `overlays/${o.id}/secret.png`, otherCase: `overlays/${o.id.toUpperCase()}/secret.png`, otherPro: `pro_edits/${theirs}/edit/1_jazz.mp3`, otherLogo: `brand/${o.id}/x.png`, otherExport: `clips/${c2.id}/output.mp4`, otherFrames: `device/${v2.id}/thumbs/1.jpg`, logoUp: `brand/${o.id}/../../raw/${o.id}/x.mp4`, up: `overlays/${user}/../${o.id}/secret.png`,
       })) out[name] = await ok(path, known)
       return out
     }))
-    const no = { other: false, otherCase: false, otherPro: false, otherLogo: false, up: false }
+    const no = { other: false, otherCase: false, otherPro: false, otherLogo: false, otherExport: false, otherFrames: false, logoUp: false, up: false }
     assert.deepEqual(phone, { mine: true, myPro: true, ours: true, oursUp: false, ...no })
-    assert.deepEqual(site, { mine: true, myPro: true, ours: true, oursUp: false, ...no })
+    assert.deepEqual(site, { mine: true, myPro: true, ours: true, oursUp: false, ...no, otherLogo: true })
   } finally { await sql`DELETE FROM users WHERE id = ${o.id}`; await sql`DELETE FROM pro_edit_jobs WHERE id = ANY(${[own, theirs]})` }
 })
