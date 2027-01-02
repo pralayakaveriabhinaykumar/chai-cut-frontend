@@ -351,7 +351,7 @@ export const ClipEdit = z.object({
   musicUrls: z.record(z.string(), z.string()),
   words: z.array(Loose), captionsPending: z.boolean(), captionStyle: Loose.nullable(),
   segments: z.array(Loose), textOverlays: z.array(Loose), audioTracks: z.array(Loose), transitions: z.array(Loose), overlays: z.array(Loose),
-  tools: z.object({ enhance: z.boolean(), colour: z.boolean() }),
+  tools: z.object({ enhance: z.boolean(), colour: z.boolean(), cleanSound: z.boolean() }),
 })
 
 /** A clip's captions: their reading, or the words */
@@ -367,6 +367,18 @@ export const SubEdit = z.object({
   options: Loose.nullable(),
   read: z.object({ startMs: z.number(), endMs: z.number(), people: z.array(z.object({ id: z.number(), seenMs: z.number(), alive: z.boolean(), bestMs: z.number(), bestBox: z.array(z.number()) })) }).nullable(),
   job: z.object({ status: z.enum(['none', 'queued', 'processing', 'done', 'failed', 'stopped']), error: z.string().nullable(), elapsed_ms: z.number().nullable(), ahead: z.number().nullable(), estimate_ms: z.number() }),
+})
+const ScanStatus = z.enum(['queued', 'running', 'done', 'failed'])
+/** The clip's silent stretches (the video's own ms), or how looking for them is going */
+export const Silences = z.object({ status: z.enum(['none', 'queued', 'running', 'done', 'failed', 'unavailable']), error: z.string().nullable(), ranges: z.array(z.tuple([z.number(), z.number()])), scan_start_ms: z.number().nullable(), scan_end_ms: z.number().nullable() })
+const CleanVersion = z.object({ id: z.string(), steps: z.array(z.string()), strength: z.string(), said: z.array(z.string()), start_ms: z.number(), end_ms: z.number() })
+/** Clean sound on a clip (lib/shared/cleanSound.ts CleanSoundView): what was heard and is suggested, the press on its way, the versions and which one plays */
+export const CleanSound = z.object({
+  run: z.object({ id: z.string(), status: ScanStatus, step: z.string().nullable(), changed: z.boolean().nullable(), said: z.array(z.string()), error: z.string().nullable() }).nullable(),
+  sound: CleanVersion.extend({ url: z.string(), before_lufs: z.number().nullable(), after_lufs: z.number().nullable() }).nullable(),
+  trail: z.array(CleanVersion), at: z.number(), kept: z.array(CleanVersion),
+  measure: z.object({ status: ScanStatus, strength: z.string(), steps: z.array(z.object({ id: z.string(), suggested: z.boolean(), why: z.string().nullable() })), nothing: z.string(), error: z.string().nullable() }).nullable(),
+  price: z.number().nullable(),
 })
 /** One planned stretch, in the clip's own time: its layout and each box's moves, top to bottom */
 const PlanPart = z.object({ start_ms: z.number(), end_ms: z.number(), layout: z.string(), slotKfs: z.array(z.array(z.object({ t_ms: z.number(), x: z.number(), y: z.number(), w: z.number(), h: z.number() }))), subedit: Loose })
@@ -412,6 +424,10 @@ export const CONTRACT = {
     z.object({ credits: z.number(), startMs: z.number(), endMs: z.number(), video: z.object({ url: z.string(), size: z.number(), copy: z.boolean() }).nullable(), tryId: z.string().nullable(), reader: z.number() }),
     z.object({ tries: z.number() }),
   ]) },
+  /** Clean up: the clip's silences. POST: look for them between two moments of the video (free) */
+  'clips/[clipId]/silences': { GET: Silences, POST: Silences },
+  /** 404 while the tool is off. POST `measure`: listen to the clip (free); else do the steps, charged as on the website: 402 clean_sound_cost unless `pay` is the price shown. PATCH: another version, or the original. DELETE: stop */
+  'clips/[clipId]/clean-sound': { GET: CleanSound, POST: CleanSound, PATCH: CleanSound, DELETE: CleanSound },
   'media': { GET: z.object({ items: z.array(MediaFile) }), POST: z.object({ item: MediaFile }), DELETE: Ok },
   'media/sounds': { GET: Sounds, POST: z.object({ item: MediaFile }) },
   'media/template': { POST: z.object({ path: z.string(), url: z.string() }) },
@@ -536,6 +552,10 @@ const Timed = EditRow.extend({ start_ms: Ms, end_ms: Ms })
 /** What the phone's editor saves: the same as the website's, and the version it was made from */
 export const CaptionsBody = z.object({ language: z.enum(['unknown', 'te-IN', 'hi-IN', 'en-IN']).default('unknown'), fresh: z.boolean().default(false) })
 export const SubEditBody = z.object({ pay: z.boolean().default(false), style: z.enum(['auto', 'film', 'podcast']).default('auto') })
+const Cut = { start_ms: z.number().min(0).max(1e9), end_ms: z.number().min(0).max(1e9) }
+export const SilencesBody = z.object(Cut)
+export const CleanSoundBody = z.object({ ...Cut, measure: z.boolean().default(false), steps: z.array(z.string().max(20)).max(20).default([]), strength: z.string().max(20).default('normal'), pay: z.number().optional() })
+export const CleanSoundGoBody = z.union([z.object({ at: z.number().int().min(0) }), z.object({ id: z.string().max(100).nullable() })])
 export const StopCaptionsBody = z.object({ job: z.uuid() })
 export const WordBody = z.object({ id: z.uuid(), field: z.enum(['word', 'word_roman']), text: z.string().trim().min(1).max(100) })
 
