@@ -85,7 +85,7 @@ test('without a sign-in, every address but the open ones refuses', db, async () 
 
 const ID = crypto.randomUUID(), EDIT = { base: 'x'.repeat(32), segments: [{ id: ID, start_ms: 0, end_ms: 900, layout: 'vertical', sort_order: 0, crop_boxes: [] }], captionStyle: {}, layers: null, textOverlays: [], audioTracks: [], transitions: [], overlays: [] }
 /** What the newer tools ask for: silences, clean sound, AI B-roll, hooks */
-const FITS = { start_ms: 0, end_ms: 5000, id: null, words: [{ word: 'hi', start_ms: 0, end_ms: 500 }], queries: ['a'], ref: 'coverr:x', part: 'p', shot: { said: 'x' }, action: 'remove', do: 'make' }
+const FITS = { start_ms: 0, end_ms: 5000, id: null, words: [{ word: 'hi', start_ms: 0, end_ms: 500 }], queries: ['a'], ref: 'coverr:x', part: 'p', shot: { said: 'x' }, action: 'remove', do: 'make', set: 's', choice: {} }
 test('account B gets nothing of account A on any address with an id, and changes nothing', db, async () => {
   const sql = (await import('@/lib/db')).default
   const b = await person()
@@ -98,7 +98,7 @@ test('account B gets nothing of account A on any address with an id, and changes
     if (!route.includes('[')) return
     tried++
     // (a body each of these accepts, so it is the owner check that answers)
-    const r = await call({ token: b.token, ids: { videoId: videoA, clipId: clipA, kitId: kitA }, raw: /(logo|font)$/.test(route) ? file() : route.endsWith('/edit') ? JSON.stringify(EDIT) : route.endsWith('/captions') ? JSON.stringify({ id: clipA, field: 'word', text: 'Mine now', job: clipA }) : route.startsWith('brand-kits/') ? JSON.stringify({ handle: 'mine', url: 'https://example.com' }) : JSON.stringify({ title: method === 'PATCH' || route.endsWith('/brolls/file') ? 'Mine now' : route === 'videos/[videoId]/clips' ? 'x' : true, favorite: true, count: 3, startMs: 0, endMs: 5000, kit: null, query: 'funny', pay: route.endsWith('/clean-sound') ? 1 : true, ...FITS }) })
+    const r = await call({ token: b.token, ids: { videoId: videoA, clipId: clipA, kitId: kitA }, raw: /(logo|font|photo)$/.test(route) ? file() : route.endsWith('/edit') ? JSON.stringify(EDIT) : route.endsWith('/captions') ? JSON.stringify({ id: clipA, field: 'word', text: 'Mine now', job: clipA }) : route.startsWith('brand-kits/') ? JSON.stringify({ handle: 'mine', url: 'https://example.com' }) : JSON.stringify({ title: method === 'PATCH' || route.endsWith('/brolls/file') ? 'Mine now' : route === 'videos/[videoId]/clips' ? 'x' : true, favorite: true, count: 3, startMs: 0, endMs: 5000, kit: null, query: 'funny', pay: route.endsWith('/clean-sound') ? 1 : true, ...FITS }) })
     assert.deepEqual([r.status, AppError.parse(r.body).code], [404, 'not_found'], `${method} ${route}: ${JSON.stringify(r.body)}`)
     assert.ok(!JSON.stringify(r.body).includes('Secret'), `${method} ${route}`)
   })
