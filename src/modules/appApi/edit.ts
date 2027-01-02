@@ -1,3 +1,4 @@
+import { hooksOn } from '@/server/services/hooks'
 import { cleanSoundOn, getCleanSound } from '@/server/services/cleanSound'
 import type { z } from 'zod'
 import sql from '@/lib/db'
@@ -52,7 +53,7 @@ export async function readEdit(userId: string, clipId: string): Promise<z.infer<
       videoUrl: o.signedUrl || null, media, musicUrls: o.initialMusicUrls as Record<string, string>,
       words: o.words as never, captionsPending: o.pendingJob, captionStyle: (o.captionStyles[0] ?? null) as never,
       segments: o.segments, textOverlays: o.textOverlays as never, audioTracks: o.audioTracks as never, transitions: o.transitions as never, overlays: o.overlays as never,
-      tools: { enhance: videoEnhanceOn(), colour: colourGradeOn() }, cleanSound: cleanSoundOn() ? await getCleanSound(userId, clipId) : null,
+      tools: { enhance: videoEnhanceOn(), colour: colourGradeOn(), hook: hooksOn() }, cleanSound: cleanSoundOn() ? await getCleanSound(userId, clipId) : null,
     }
   }
 }

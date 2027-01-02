@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { ThumbChoice, ThumbState } from '@/modules/thumbnail/types'
 
 /**
  * The Shortcut phone app's API contract (plan: SHORTCUT_APP_PLAN.md, section 1: "a stable API for the app").
@@ -341,6 +342,22 @@ export const CleanSound = z.object({
   measure: z.object({ status: ScanStatus, strength: z.string(), steps: z.array(z.object({ id: z.string(), suggested: z.boolean(), why: z.string().nullable() })), nothing: z.string(), error: z.string().nullable() }).nullable(),
   price: z.number().nullable(),
 })
+const HookJoin = z.object({ kind: z.string(), ms: z.number() }).nullable()
+/** A hook (server/services/hooks.ts ClipHook): a few seconds of the clip's best moment, a video of its own to put first */
+const Hook = z.object({
+  id: z.string(), kind: z.enum(['make', 'another', 'restyle']), status: z.enum(['queued', 'running', 'ready', 'none', 'failed']), progress: z.number(), user_message: z.string().nullable(),
+  mood: z.string().nullable(), style: z.string().nullable(), hook_video_id: z.string().nullable(), duration_ms: z.number().nullable(), url: z.string().nullable(), transition: HookJoin,
+  choices_left: z.number(), moods: z.array(z.string()), fits: z.boolean(), stale: z.boolean(), risks: z.array(z.string()), asks: z.boolean(), more_looks: z.array(z.string()),
+  start_later: z.object({ cut_ms: z.number(), first_words: z.string(), done: z.boolean() }).nullable(), title: z.object({ text: z.string(), roman: z.string().nullable() }).nullable(),
+  looks: z.array(z.object({ look: z.string(), video_id: z.string(), duration_ms: z.number().nullable(), url: z.string(), transition: HookJoin,
+    sounds: z.array(z.object({ slot: z.number(), name: z.string(), at_ms: z.number(), ms: z.number(), storage_path: z.string(), lufs: z.number().nullable(), url: z.string() })).optional() })),
+})
+export const Hooks = z.object({
+  enabled: z.boolean(), hooks: z.array(Hook), prices: z.object({ make: z.number(), redo: z.number() }),
+  captions: z.enum(['ok', 'none', 'no_speech']).optional(), min_ms: z.number().optional(), silent_ok: z.boolean().optional(),
+})
+/** A clip's covers, as the website's own drawing takes them (modules/thumbnail): the phone draws them with the same code */
+export const Cover = z.object({ cover: z.custom<ThumbState>(v => !!v && typeof (v as ThumbState).clip_id === 'string' && typeof (v as ThumbState).status === 'string') })
 /** AI B-roll (lib/aiBrolls.ts): a picture found for a moment, and the moments where one helps (`at` null: none of them fits) */
 const BrollAlt = z.object({ ref: z.string(), provider: z.string(), kind: z.enum(['video', 'photo']).optional(), title: z.string(), thumb: z.string(), preview: z.string(), url: z.string(), width: z.number(), height: z.number(), duration: z.number(), credit: z.string().optional() })
 export const Brolls = z.object({ suggestions: z.array(z.object({
@@ -370,7 +387,7 @@ export const ClipEdit = z.object({
   musicUrls: z.record(z.string(), z.string()),
   words: z.array(Loose), captionsPending: z.boolean(), captionStyle: Loose.nullable(),
   segments: z.array(Loose), textOverlays: z.array(Loose), audioTracks: z.array(Loose), transitions: z.array(Loose), overlays: z.array(Loose),
-  tools: z.object({ enhance: z.boolean(), colour: z.boolean() }),
+  tools: z.object({ enhance: z.boolean(), colour: z.boolean(), hook: z.boolean() }),
   /** Null: the tool is off */
   cleanSound: CleanSound.nullable(),
 })
@@ -441,6 +458,9 @@ export const CONTRACT = {
   'clips/[clipId]/brolls/feedback': { POST: z.object({ ok: z.literal(true) }) },
   'clips/[clipId]/silences': { GET: Silences, POST: Silences },
   /** 404 while the tool is off. POST `measure`: listen to the clip (free); else do the steps, charged as on the website: 402 clean_sound_cost unless `pay` is the price shown. PATCH: another version, or the original. DELETE: stop */
+  'clips/[clipId]/hook': { GET: Hooks, POST: Hooks },
+  'clips/[clipId]/cover': { GET: Cover, POST: Cover, PATCH: z.object({ ok: z.literal(true), kept: z.boolean(), choice: z.custom<ThumbChoice>() }) },
+  'clips/[clipId]/cover/photo': { POST: z.object({ key: z.string(), url: z.string() }) },
   'clips/[clipId]/clean-sound': { GET: CleanSound, POST: CleanSound, PATCH: CleanSound, DELETE: CleanSound },
   'media': { GET: z.object({ items: z.array(MediaFile) }), POST: z.object({ item: MediaFile }), DELETE: Ok },
   'media/sounds': { GET: Sounds, POST: z.object({ item: MediaFile }) },
@@ -576,6 +596,20 @@ export const BrollFileBody = z.object({ ref: z.string().max(80), url: z.string()
 export const BrollRemakeBody = z.object({ part: z.string().max(64), shot: Shot, note: z.string().max(300).default('') })
 export const BrollFeedbackBody = z.object({ action: z.enum(['swap', 'remake', 'remove', 'own', 'find_stock']), reason: z.string().max(40).nullish(), note: z.string().max(300).nullish(), shot: Shot })
 export const CleanSoundBody = z.object({ ...Cut, measure: z.boolean().default(false), steps: z.array(z.string().max(20)).max(20).default([]), strength: z.string().max(20).default('normal'), pay: z.number().optional() })
+const HookPress = { pay: z.boolean().default(false), /** false: without sound effects */ sfx: z.boolean().default(true) }
+export const HookBody = z.discriminatedUnion('do', [
+  z.object({ do: z.literal('make'), ...HookPress, anyway: z.boolean().default(false) }), z.object({ do: z.literal('another'), ...HookPress }),
+  z.object({ do: z.literal('style'), ...HookPress, mood: z.string().max(20).optional(), look: z.string().max(20).optional() }),
+])
+const Words = z.string().max(200).default('')
+export const CoverBody = z.discriminatedUnion('do', [
+  /** `text`: words typed instead of the AI's */
+  z.object({ do: z.literal('make'), again: z.boolean().default(false), lang: z.enum(['english', 'native', 'hybrid']).optional(), text: z.object({ top: Words, key: Words, bottom: Words }).optional() }),
+  z.object({ do: z.literal('language'), lang: z.enum(['english', 'native', 'hybrid']) }),
+  z.object({ do: z.literal('downloaded'), style: z.number().int() }),
+])
+/** What was chosen and changed (cleaned by the website's own cleanChoice); `set`: the covers it was done on */
+export const SaveCoverBody = z.object({ set: z.string().max(200), choice: z.record(z.string(), z.unknown()) })
 export const CleanSoundGoBody = z.union([z.object({ at: z.number().int().min(0) }), z.object({ id: z.string().max(100).nullable() })])
 export const StopCaptionsBody = z.object({ job: z.uuid() })
 export const WordBody = z.object({ id: z.uuid(), field: z.enum(['word', 'word_roman']), text: z.string().trim().min(1).max(100) })
