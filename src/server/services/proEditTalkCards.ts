@@ -6,7 +6,7 @@
 import { GetObjectCommand } from '@aws-sdk/client-s3'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import { planOf, readPlan, samePlan, saysPlan, type TalkLine, type TalkRow, type TalkShot } from '@/app/pro-edit/talkRow'
-import { addVersion, fail, guard, handEditsOf, languageOf, sign, thread, type ManualEdits } from './proEditChat'
+import { addVersion, fail, guardFor, handEditsOf, languageOf, sign, thread, type ManualEdits } from './proEditChat'
 
 type Rows = Awaited<ReturnType<typeof thread>>
 type SavedShot = Omit<TalkShot, 'url'> & { picture?: string | null }
@@ -23,7 +23,7 @@ async function saved(rows: Rows, editId: string): Promise<Saved> {
   return JSON.parse(text!) as Saved
 }
 export async function getTalkCards(userId: string, chatId: string, editId: string): Promise<TalkRow> {
-  guard()
+  await guardFor(userId)
   const s = await saved(await thread(userId, chatId), editId), shots = (v: SavedShot[]) => Promise.all(v.map(async ({ picture, ...x }) => ({ ...x, url: await sign(picture) })))
   return { edit_id: editId, kind: 'talk', length_ms: s.length_ms, lines: await Promise.all(s.lines.map(async ({ picture, ...l }) => ({ ...l, url: await sign(picture), shots: await shots(l.shots) }))), loose: await shots(s.loose) }
 }
@@ -40,7 +40,7 @@ function newest(rows: Rows, editId: string, busy: string) {
 const BUSY = 'Wait for this edit to finish, then change its lines.'
 
 export async function sendTalkCards(userId: string, chatId: string, editId: string, planIn: unknown): Promise<{ id: string; kept: boolean; notKept: string[]; older: boolean }> {
-  guard()
+  await guardFor(userId)
   const rows = await thread(userId, chatId), { last, ids } = newest(rows, editId, BUSY), s = await saved(rows, editId), row = s as unknown as TalkRow, plan = readPlan(planIn, row)
   if (typeof plan === 'string') return fail(plan, 400)
   if (samePlan(plan, planOf(row))) fail('Nothing was changed.', 400)
@@ -53,7 +53,7 @@ export async function sendTalkCards(userId: string, chatId: string, editId: stri
 
 /** Which of two changes to the same part stays: an answer for every part that was asked about, or cancel */
 export async function answerClash(userId: string, chatId: string, editId: string, answer: unknown): Promise<{ id: string }> {
-  guard()
+  await guardFor(userId)
   const rows = await thread(userId, chatId), { last, ids } = newest(rows, editId, BUSY), items = askedIn(last.result), a = (answer && typeof answer === 'object' ? answer : {}) as { cancel?: unknown; choices?: unknown }
   if (!items) return fail('There is no question to answer any more. Load the page again.', 409)
   const given = (a.choices && typeof a.choices === 'object' ? a.choices : {}) as Record<string, unknown>, choices = Object.fromEntries(items.flatMap(i => Object.hasOwn(given, i.part) && (given[i.part] === 'keep' || given[i.part] === 'override') ? [[i.part, given[i.part] as string]] : []))

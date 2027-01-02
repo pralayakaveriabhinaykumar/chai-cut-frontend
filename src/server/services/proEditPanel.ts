@@ -6,7 +6,7 @@ import { r2, R2_BUCKET } from '@/lib/r2'
 import { changesOf, firstDraft, laid, longestOf, sameDraft, wrongIn, type Draft, type DraftCut, type DraftTitle, type ReelPanel } from '@/app/pro-edit/reelCuts'
 import { isCamera, isYou, kindOf, mostCuts } from '@/app/pro-edit/reelKinds'
 import { EFFECTS, SPEEDS, WAYS } from '@/app/pro-edit/reelFx'
-import { addVersion, fail, guard, languageOf, sign, thread } from './proEditChat'
+import { addVersion, fail, guardFor, languageOf, sign, thread } from './proEditChat'
 import { reelPanelOn, songFor } from './proEdit'
 import { checkedSong } from './talkSong'
 
@@ -33,7 +33,7 @@ async function saved(rows: Row[], editId: string): Promise<{ of: string; panel: 
 const mine = (userId: string, ids: string[]) => sql<{ id: string; storage_path: string | null; proxy_path: string | null }[]>`SELECT id, storage_path, to_jsonb(videos)->>'proxy_path' AS proxy_path FROM videos WHERE id = ANY(${ids}) AND user_id = ${userId}`
 
 export async function getPanel(userId: string, chatId: string, editId: string): Promise<PanelOpen> {
-  guard()
+  await guardFor(userId)
   const { of, panel, edit } = await saved(await thread(userId, chatId), editId), rec = panel.song?.clip, ids = [...new Set([...Object.keys(panel.clips), ...(rec ? [rec] : [])])]
   const [videos, row] = await Promise.all([mine(userId, ids), read<{ cards?: { window: string; picture?: string | null }[]; spare?: { window: string; picture?: string | null }[] }>(`pro_edits/${of}/cards.json`)])
   const links = await Promise.all(ids.map(async id => { const v = videos.find(v => v.id === id); return [id, v ? await sign(v.proxy_path || v.storage_path) : null] as const }))
@@ -74,7 +74,7 @@ export function cleanDraft(v: unknown, p: ReelPanel): Draft {
 
 /** The reel as the creator set it: a new version, made from this one */
 export async function sendPanel(userId: string, chatId: string, editId: string, draft: unknown): Promise<{ id: string }> {
-  guard()
+  await guardFor(userId)
   if (!reelPanelOn()) fail('Not found', 404)
   const rows = await thread(userId, chatId) as Row[], busy = 'A new version is being made now. Wait for it to finish, then save your changes.'
   const last = [...rows].reverse().find(r => r.status === 'done')

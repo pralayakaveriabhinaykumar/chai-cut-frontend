@@ -1,6 +1,7 @@
 import sql from '@/lib/db'
 import { deleteNoted, withFiles } from './fileDeletions'
 import { proBriefOn } from './proEdit'
+import { mayProEdit } from './proEditAccess'
 
 /**
  * "Forget the people in my videos" (Account settings): the faces Pro edit remembers for this creator and the names they gave them, wiped at once.
@@ -13,7 +14,7 @@ const missing = (e: unknown) => ['42P01', '42883'].includes((e as { code?: strin
 
 /** Whether the settings page offers it: where Pro edit asks about people, or once did */
 export async function remembersPeople(userId: string): Promise<boolean> {
-  if (proBriefOn()) return true
+  if (proBriefOn() && await mayProEdit(userId)) return true
   return (await sql`SELECT 1 FROM footage_people WHERE user_id = ${userId} LIMIT 1`.catch(e => { if (missing(e)) return []; throw e })).length > 0
 }
 

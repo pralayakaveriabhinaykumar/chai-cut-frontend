@@ -4,6 +4,7 @@ import { requireUser } from '@/server/auth'
 import { EditorShell } from './EditorShell'
 import { EditorShellMobile } from './EditorShellMobile'
 import sql from '@/lib/db'
+import { mayProEdit } from '@/server/services/proEditAccess'
 import { proEditChatOf } from '@/server/services/proEditChat'
 import { isProEditTitle } from '@/modules/editor/proSimple'
 import { creditsMode } from '@/lib/credits'
@@ -17,6 +18,7 @@ import { colourGradeOn, videoEnhanceOn } from '@/server/services/look'
 import { cleanBrandOn } from '@/lib/shared/brandOn'
 import { copyRangeOn } from '@/server/services/copyPieces'
 import { cleanSoundOn, cleanSoundView, NO_CLEAN_SOUND } from '@/server/services/cleanSound'
+import { thumbnailsOn } from '@/server/switches'
 import { copyMode } from '@/modules/editor/copyPieces'
 
 export const dynamic = 'force-dynamic'
@@ -118,7 +120,7 @@ export default async function EditorPage({
   }
 
   const [initialCredits, initialBrandKits, toolGuideLoops, exportIncluded, initialHooks] = await headStart
-  const proChat = await proChatStart
-  return isMobile ? <EditorShellMobile {...shellProps} cleanSound={cleanSound} addedPlay={burstOn()} />
-    : <EditorShell {...shellProps} cleanSound={cleanSound} backStart={backStart} aiMade={aiMade} initialCredits={initialCredits} initialBrandKits={initialBrandKits} toolGuideLoops={toolGuideLoops} toolGuideWho={user.id} exportIncluded={exportIncluded} openTool={tool === 'thumbnail' ? 'thumbnail' : undefined} hooksEnabled={hooksOn()} initialHooks={initialHooks} proChat={proChat} />
+  const proChat = await proChatStart, thumbnails = await thumbnailsOn(), proEditOpen = (!proChat && !isProEditTitle(clip.title as string | null)) || await mayProEdit(user.id)
+  return isMobile ? <EditorShellMobile {...shellProps} thumbnails={thumbnails} cleanSound={cleanSound} addedPlay={burstOn()} />
+    : <EditorShell {...shellProps} cleanSound={cleanSound} backStart={backStart} aiMade={aiMade} initialCredits={initialCredits} initialBrandKits={initialBrandKits} toolGuideLoops={toolGuideLoops} toolGuideWho={user.id} exportIncluded={exportIncluded} thumbnails={thumbnails} openTool={thumbnails && tool === 'thumbnail' ? 'thumbnail' : undefined} hooksEnabled={hooksOn()} initialHooks={initialHooks} proChat={proChat} proEditOpen={proEditOpen} />
 }

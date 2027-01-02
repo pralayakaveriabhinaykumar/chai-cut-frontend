@@ -183,8 +183,8 @@ export async function signUploadRequest(userId: string, r: SignUploadRequest): P
     await mustBeOn('upload')
     if (!r.file?.name || !(r.file.size > 0)) throw err('File details missing', 400)
     if (r.template === true) return signReelUpload(userId, r.method, r.file)
-    const { proVoiceoverOn } = await import('./proEdit')
-    const ext = uploadExtension(r.file.name, r.file.type, r.asset === true, r.voice === true && proVoiceoverOn())
+    const { proVoiceoverOn } = await import('./proEdit'), { mayProEdit } = await import('./proEditAccess')
+    const ext = uploadExtension(r.file.name, r.file.type, r.asset === true, r.voice === true && proVoiceoverOn() && await mayProEdit(userId))
     const { checkFileSizeQuota, checkBrollSize } = await import('./quota')
     if (r.asset === true) {
       await checkBrollSize(userId, r.file.size)

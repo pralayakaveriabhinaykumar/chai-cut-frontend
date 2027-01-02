@@ -6,10 +6,11 @@ import sql from '@/lib/db'
  * the oldest app version that still works, for each kind of phone. Changed in the database, e.g.
  *   INSERT INTO switches (name, off) VALUES ('make_clips', true) ON CONFLICT (name) DO UPDATE SET off = EXCLUDED.off;
  * The database not answering never turns anything off: the last rows read are kept, at first everything is on.
+ * Thumbnails can be off from the start too: THUMBNAILS=off (a restart), whatever the table says.
  */
 export const SWITCHES = {
   upload: 'Uploading', link_import: 'Importing from a link', make_clips: 'Make my clips', export: 'Exporting',
-  captions: 'Making captions', subedit: 'Sub-edit', pro_edit: 'Pro edit', make_hook: 'Making hooks', brolls: 'Finding B-roll', ask_ai: 'Ask AI',
+  captions: 'Making captions', subedit: 'Sub-edit', pro_edit: 'Pro edit', make_hook: 'Making hooks', brolls: 'Finding B-roll', ask_ai: 'Ask AI', thumbnail: 'Thumbnail',
 } as const
 export type SwitchName = keyof typeof SWITCHES
 /** What the user reads when a row has no message of its own */
@@ -40,7 +41,16 @@ async function read(): Promise<State> {
   return { off, versions: Object.fromEntries(versions.map(v => [v.platform, { min: v.min_version, url: v.update_url }])) }
 }
 
+/** What is off now: the table's rows, and THUMBNAILS=off */
 export async function switches(): Promise<State> {
+  const s = await rows()
+  if ((process.env.THUMBNAILS ?? '').trim().toLowerCase() !== 'off') return s
+  return { ...s, off: { thumbnail: words('thumbnail'), ...s.off } }
+}
+/** Whether the Thumbnail buttons are shown (services/thumbnails.ts refuses by itself) */
+export const thumbnailsOn = async () => !(await switches()).off.thumbnail
+
+async function rows(): Promise<State> {
   if (Date.now() - kept.at < CACHE_MS) return kept.v
   loading ??= (async () => {
     let timer: ReturnType<typeof setTimeout> | undefined

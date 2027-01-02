@@ -4,6 +4,7 @@ import { createServer, type Server } from 'node:http'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { Row } from '@/app/pro-edit/ShotCards'
+process.env.PRO_EDIT_USERS = 'all'
 
 // The row of shot cards: the site's side of it. A throwaway Postgres (it makes its own stand-in tables, so never the site's):
 //   DATABASE_URL=postgres://postgres@127.0.0.1:55482/web DB_SSL=off npx tsx --test src/server/services/proEditCards.test.ts

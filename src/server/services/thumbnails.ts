@@ -2,6 +2,7 @@ import { GetObjectCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-s
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import sql from '@/lib/db'
 import { r2, R2_BUCKET } from '@/lib/r2'
+import { mustBeOn } from '@/server/switches'
 import { brandPalette, showHandle, type BrandKitData } from '@/lib/shared/brandKit'
 import { captionCredits, creditsMode } from '@/lib/credits'
 import { choiceEvents, cleanStyle, logCoverEvents, type CoverEvent } from './coverEvents'
@@ -32,6 +33,7 @@ export function clipIdsOf(raw: unknown): string[] {
 
 interface Clip { id: string; start_ms: number; end_ms: number; title: string | null; hook_text: string | null; video_id: string; kit: string | null }
 async function ownClips(userId: string, ids: string[]): Promise<Clip[]> {
+  await mustBeOn('thumbnail')   // (every call comes through here: THUMBNAILS=off, or the row in `switches`)
   const rows = await sql<(Clip & { brand?: { kit_id?: string } | null })[]>`
     SELECT c.* FROM clips c JOIN videos v ON v.id = c.video_id WHERE c.id = ANY(${ids}) AND v.user_id = ${userId}`
   if (rows.length !== ids.length) throw err('Clip not found', 404)

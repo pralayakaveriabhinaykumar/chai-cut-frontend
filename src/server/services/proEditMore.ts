@@ -12,7 +12,7 @@ import sql from '@/lib/db'
 import { approves } from '@/app/pro-edit/approves'
 import { waits } from '@/app/pro-edit/waits'
 import { MOST, tooLong, tidy } from '@/app/pro-edit/message'
-import { answerBrief, cleanAnswers, fail, guard, sendChange, stillSaving, thread } from './proEditChat'
+import { answerBrief, cleanAnswers, fail, guardFor, sendChange, stillSaving, thread } from './proEditChat'
 import { proEditOn } from './proEdit'
 import { askedIn } from './proEditTalkCards'
 import { planMoreOn } from './planMore'
@@ -75,7 +75,7 @@ async function planOf(userId: string, chatId: string, rows: readonly Row[]): Pro
 /** What they typed, wherever the chat is. song: with a new plan or a finished edit; answers: what is tapped on the plan */
 export async function sendMessage(userId: string, chatId: string, prompt: string, songIn?: unknown, answersIn?: unknown): Promise<object> {
   if (!chatMoreOn()) return sendChange(userId, chatId, prompt, songIn)
-  guard()
+  await guardFor(userId)
   await ensureSaid()
   for (let again = 2; ; again--) {
     const rows = await thread(userId, chatId), plan = await planOf(userId, chatId, rows)
@@ -223,7 +223,7 @@ export async function sendWaiting(userId: string, chatId: string): Promise<void>
 
 /** A held message sent again */
 export async function sendAgain(userId: string, chatId: string, id: string): Promise<{ id: string }> {
-  await mayTouch(chatId, id)
+  await mayTouch(userId, chatId, id)
   const now = busy(await thread(userId, chatId))
   await sql`UPDATE pro_edit_said SET state = 'waiting', why = NULL, tries = 0, waits_for = ${now?.id ?? null}, created_at = clock_timestamp() WHERE id = ${id} AND chat_id = ${chatId} AND user_id = ${userId} AND state = 'held'`
   await sendWaiting(userId, chatId)
@@ -231,13 +231,14 @@ export async function sendAgain(userId: string, chatId: string, id: string): Pro
 }
 /** Taken back, while it is not being made yet */
 export async function takeBack(userId: string, chatId: string, id: string): Promise<{ id: string }> {
-  await mayTouch(chatId, id)
+  await mayTouch(userId, chatId, id)
   const gone = await sql`DELETE FROM pro_edit_said WHERE id = ${id} AND chat_id = ${chatId} AND user_id = ${userId} AND state IN ('waiting', 'held') RETURNING 1`
   if (!gone.length && (await sql`SELECT 1 FROM pro_edit_said WHERE id = ${id} AND user_id = ${userId} AND state = 'sent'`).length) fail('I have started on this already.', 409)
   return { id: chatId }
 }
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
-async function mayTouch(chatId: string, id: unknown) {
+async function mayTouch(userId: string, chatId: string, id: unknown) {
+  await guardFor(userId)
   if (!chatMoreOn() || !UUID.test(chatId) || typeof id !== 'string' || !UUID.test(id)) fail('Not found', 404)
   await ensureSaid()
 }
