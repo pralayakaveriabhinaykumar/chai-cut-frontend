@@ -120,3 +120,53 @@ test('1,000 phones: a look with nothing to tell is 2 questions; a notice Expo di
   await Promise.all([pushSweep(expo), pushSweep(expo), pushSweep(expo)])
   assert.deepEqual(got, [one, two])
 })
+
+test('one person’s trouble is theirs alone: a database error, a notice Expo will not have, no result for a phone, a copy stopped before sending (DB)', db, async () => {
+  const sql = (await import('@/lib/db')).default, { pushSweep } = await import('./push'), k = Date.now()
+  const who: { id: string; token: string }[] = []
+  for (const n of [1, 2, 3]) {
+    const [u] = await sql`INSERT INTO users (email, "emailVerified") VALUES (${`app-push-t${k}-${n}@example.com`}, now()) RETURNING id`
+    users.push(u.id as string); const token = `ExponentPushToken[t${n}-${k}]`, sid = `t${k}-${n}`
+    await sql`INSERT INTO user_sessions (id, user_id, created_at) VALUES (${sid}, ${u.id}, now() - interval '1 hour')`
+    await sql`INSERT INTO push_tokens (token, user_id, sid) VALUES (${token}, ${u.id}, ${sid})`
+    who.push({ id: u.id as string, token })
+  }
+  const done = async () => { for (const w of who) {
+    const [v] = await sql`INSERT INTO videos (user_id, source_type, title, status) VALUES (${w.id}, 'upload', 'Trouble', 'ready') RETURNING id`
+    await sql`INSERT INTO jobs (type, payload, status) VALUES ('transcribe', ${sql.json({ video_id: v.id })}, 'done')`
+  } }
+  let got: string[] = [], refuse = '', silent = false
+  const ours = new Set(who.map(w => w.token))
+  const expo = async (_u: string, init: { body: string }) => {
+    const b = JSON.parse(init.body) as { to: string }[]
+    if (b.some(m => m.to === refuse)) return { ok: false, status: 400, json: async () => ({}) }
+    if (silent) return { ok: true, status: 200, json: async () => ({}) }
+    got.push(...b.map(m => m.to).filter(t => ours.has(t)))
+    return { ok: true, status: 200, json: async () => ({ data: b.map(() => ({ status: 'ok' })) }) }
+  }
+  const all = who.map(w => w.token).sort()
+  // the database refuses one person's claim
+  await sql.unsafe(`CREATE OR REPLACE FUNCTION push_test_no() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.user_id = '${who[1].id}' THEN RAISE EXCEPTION 'no'; END IF; RETURN NEW; END $$; CREATE TRIGGER push_test_no BEFORE INSERT ON push_sent FOR EACH ROW EXECUTE FUNCTION push_test_no()`)
+  await done()
+  try { await pushSweep(expo) } finally { await sql.unsafe('DROP TRIGGER push_test_no ON push_sent; DROP FUNCTION push_test_no()') }
+  assert.deepEqual(got.sort(), [all[0], all[2]])
+  await pushSweep(expo); assert.deepEqual(got.sort(), all)
+  // Expo answers 400 for a batch with this one in it
+  got = []; refuse = who[0].token; await done(); await pushSweep(expo)
+  assert.deepEqual(got.sort(), [all[1], all[2]])
+  refuse = ''; await pushSweep(expo); assert.deepEqual(got.sort(), all)
+  // Expo says nothing about them
+  got = []; silent = true; await done(); await pushSweep(expo); silent = false
+  await pushSweep(expo); assert.deepEqual(got.sort(), all)
+  // a copy that stopped between its claim and sending: free again after two minutes
+  got = []; await done(); let stop = true
+  void pushSweep((async (u: string, i: { body: string }) => { if (stop) await new Promise(() => {}); return expo(u, i) }) as never)
+  await new Promise(r => setTimeout(r, 1500)); stop = false
+  await pushSweep(expo); assert.deepEqual(got, [])
+  await sql`UPDATE push_sent SET sent_at = now() - interval '3 minutes' WHERE user_id = ANY(${who.map(w => w.id)}) AND NOT told`
+  await pushSweep(expo); await pushSweep(expo); assert.deepEqual(got.sort(), all)
+  // signed in again only now: what was done before is no news
+  await sql`DELETE FROM push_sent WHERE user_id = ${who[0].id}`
+  await sql`UPDATE user_sessions SET created_at = now() WHERE user_id = ${who[0].id}`
+  got = []; await pushSweep(expo); assert.deepEqual(got, [])
+})
