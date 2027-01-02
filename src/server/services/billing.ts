@@ -283,7 +283,6 @@ export async function activateAfterCheckout(userId: string, subscriptionId: stri
   const on = await activate({
     kind: 'active', subscriptionId, userId, plan,
     expiresAt: typeof remote.current_end === 'number' ? new Date(remote.current_end * 1000) : null,
-    ...(typeof remote.current_start === 'number' ? { startedAt: new Date(remote.current_start * 1000) } : {}),
   }, undefined, paymentId)
   // The invoice for this payment (the webhook brings the same payment later: it is recorded once)
   await recordCheckoutPayment(userId, subscriptionId, plan, paymentId).catch(e => console.error('[billing] could not record the checkout payment:', e instanceof Error ? e.message : e))

@@ -165,6 +165,16 @@ test('one person’s trouble is theirs alone: a database error, a notice Expo wi
   await pushSweep(expo); assert.deepEqual(got, [])
   await sql`UPDATE push_sent SET sent_at = now() - interval '3 minutes' WHERE user_id = ANY(${who.map(w => w.id)}) AND NOT told`
   await pushSweep(expo); await pushSweep(expo); assert.deepEqual(got.sort(), all)
+  // Expo so slow that the claims grow old while they are being sent: another copy looking meanwhile sends none of them
+  got = []; await done(); let asked = 0
+  await pushSweep((async (u: string, i: { body: string }) => {
+    if (++asked === 1) return { ok: false, status: 400, json: async () => ({}) }
+    if (asked === 3) { await pushSweep(expo); await pushSweep(expo) }
+    const r = await expo(u, i)
+    await sql`UPDATE push_sent SET sent_at = now() - interval '3 minutes' WHERE user_id = ANY(${who.map(w => w.id)}) AND NOT told`
+    return r
+  }) as never)
+  assert.deepEqual(got.sort(), all)
   // signed in again only now: what was done before is no news
   await sql`DELETE FROM push_sent WHERE user_id = ${who[0].id}`
   await sql`UPDATE user_sessions SET created_at = now() WHERE user_id = ${who[0].id}`

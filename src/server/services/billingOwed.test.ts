@@ -155,6 +155,14 @@ test('an older checkout paid last is the later choice: it is turned on, the othe
   assert.deepEqual([page.plan, await c.plan(), { ...await c.row(c.next) }], ['starter', 'starter', { status: 'replaced', owed: false }])
 })
 
+test('paid in the browser just now: on, whatever start Razorpay gives its month', opts, async () => {
+  const c = await changing()
+  await sql`UPDATE subscriptions SET status = 'created', created_at = now() - interval '5 minutes' WHERE razorpay_subscription_id = ${c.old}`
+  await c.on(c.next, 'creator', '1', new Date(Date.now() - 110 * 60_000))
+  look = id => json({ id, status: 'active', current_start: Math.floor(Date.now() / 1000) - 36_000 })
+  assert.equal((await billing.activateAfterCheckout(c.user, c.old, `pay_${c.k}y`)).plan, 'starter')
+})
+
 test('deleting an account: an unpaid checkout Razorpay won’t cancel holds nothing up; one being paid does, and the plan in use is not touched', opts, async () => {
   const { purgeAccount } = await import('./account'), { r2 } = await import('@/lib/r2'), send = r2.send
   r2.send = (async () => ({})) as never

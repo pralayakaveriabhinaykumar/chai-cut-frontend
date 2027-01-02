@@ -111,13 +111,13 @@ export async function sendExpo(messages: PushMessage[], send: Fetch = expo): Pro
   return { sent, gone, again }
 }
 
-/** Longer than sending twenty people's notices takes */
+/** Longer than one request to Expo takes */
 const CLAIM_MS = 2 * 60_000
 /** A job told to a phone (a claim of before has the job alone) */
 const claimOf = (jobId: string, token: string) => `${jobId}|${createHash('md5').update(token).digest('hex')}`
 
 /** One pass: the jobs finished lately, told to every phone of their person that was not told yet */
-export async function pushSweep(send?: Fetch): Promise<number> {
+export async function pushSweep(send: Fetch = expo): Promise<number> {
   await ensurePushSchema()
   const since = new Date(Date.now() - LOOKBACK_MS)
   // Only the people with something to tell, in one question however many phones there are
@@ -148,7 +148,11 @@ export async function pushSweep(send?: Fetch): Promise<number> {
       for (const c of claimed) claims.set(c.job_id, mine.get(c.job_id)!)
     } catch (e) { console.warn(`[push] ${user_id}: looked at again next time:`, e instanceof Error ? e.message : e) }
     if (!claims.size) continue
-    const { sent, again } = await sendExpo([...claims.values()], send)
+    // (each request renews the claims still to be told: a slow Expo never makes them look left behind)
+    const { sent, again } = await sendExpo([...claims.values()], async (...a) => {
+      await sql`UPDATE push_sent SET sent_at = now() WHERE job_id = ANY(${[...claims.keys()]}) AND NOT told`
+      return send(...a)
+    })
     total += sent
     const back = new Set(again.map(m => claimOf(m.data.jobId, m.to)))
     if (back.size) await sql`DELETE FROM push_sent WHERE job_id = ANY(${[...back]})`
