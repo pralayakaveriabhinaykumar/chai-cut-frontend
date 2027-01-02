@@ -10,6 +10,7 @@ import { CANVAS_AR, planClip, planParts, toParts } from '../subeditPlan'
 import { ontoBodies } from './bodies'
 import { shotsToShowWhole } from './graphics'
 import { FIXES, fixesOn, planFixed } from './index'
+import { titleShots } from './titles'
 import { notPeople, withoutNotPeople } from './people'
 
 const recorded = JSON.parse(readFileSync(join(process.cwd(), 'src/server/subedit/__tests__/scene-cast.json'), 'utf8')) as Cast
@@ -98,6 +99,48 @@ test('words that fit the crop, or none, keep the crop; so does a shot the person
   const cast = slide([[0.2, 0.3, 0.55, 0.1, 0.99]], ['Quarterly results'])
   const opts = { ...DEFAULT_OPTIONS, style: 'podcast' as const, shots: { '3000': 0 } }
   assert.deepEqual(planFixed(cast, opts, CANVAS_AR, new Set(['graphics'])).sections, subEdit(cast, opts, CANVAS_AR).sections)
+})
+
+// (as our reader read a film's tilted card on QA, 2 Jan 2027: too tall for the planner's line of text)
+const CARD = [[0.42, 0.36, 0.14, 0.13, 0.86], [0.35, 0.42, 0.31, 0.205, 0.96]], SAYS = ['ONCE AGAIN', 'BIGGEST FUN RIDE']
+test('a title is shown whole in every style, tilted or filling the picture, without any fix set', () => {
+  const none = new Set<never>()
+  for (const style of ['film', 'podcast', 'auto'] as const) {
+    for (const [tx, ts] of [[CARD, SAYS], [[[0.15, 0.3, 0.7, 0.4, 0.97]], ['KALKI']], [[[0.2, 0.3, 0.55, 0.1, 0.99]], ['Quarterly results']]] as const) {
+      const cast = slide(tx as unknown as number[][], ts as unknown as string[]), opts = { ...DEFAULT_OPTIONS, style }
+      const { sections } = planFixed(cast, opts, CANVAS_AR, none), part = sections.find(s => s.startMs === 3000)!
+      assert.deepEqual([part.layout, part.whole, part.chosen, part.endMs], ['wide', 'title', undefined, 5000], `${style} ${ts[0]}`)
+      assert.ok(sections.filter(s => s.startMs !== 3000).every(s => s.layout === 'vertical'))
+    }
+  }
+  assert.equal(subEdit(slide(CARD, SAYS), { ...DEFAULT_OPTIONS, style: 'film' }, CANVAS_AR).sections.find(s => s.startMs === 3000)!.layout, 'vertical', 'the planner alone crops it')
+})
+test('a title the person gave to someone, words that fit, a texture, and words beside a large person keep the crop', () => {
+  const at3 = (cast: Cast, o = {}) => planFixed(cast, { ...DEFAULT_OPTIONS, style: 'film', ...o }, CANVAS_AR, new Set()).sections.find(s => s.startMs === 3000)!.layout
+  assert.equal(at3(slide(CARD, SAYS), { shots: { '3000': 0 } }), 'vertical')
+  assert.equal(at3(slide([[0.44, 0.3, 0.12, 0.1, 0.99]], ['Results'])), 'vertical')
+  assert.equal(at3(slide([[0.1, 0.2, 0.8, 0.5, 0.95]], ['l.l.I,l|1'])), 'vertical')
+  assert.equal(at3(slide([[0.1, 0.2, 0.8, 0.5, 0.6]], ['ROCK'])), 'vertical')
+  const beside = clip(8, t => ({ s: [face(0, 0.45)], ...(t >= 3000 && t < 5000 ? { tx: CARD, ts: SAYS } : {}) }), [3000, 5000])
+  assert.equal(at3(beside), 'vertical')
+})
+
+test('subtitles and a channel’s name are not titles, however few shots they are in', () => {
+  const wideShots = (cast: Cast) => (['auto', 'podcast', 'film'] as const).flatMap(style => planFixed(cast, { ...DEFAULT_OPTIONS, style }, CANVAS_AR, new Set()).sections.filter(s => s.layout === 'wide'))
+  const says = { tx: [[0.2, 0.85, 0.6, 0.06, 0.99]], ts: ['and then we went home'] }, name = { tx: [[0.03, 0.05, 0.34, 0.06, 0.99]], ts: ['Galatta Plus'] }, talk = { s: [face(0, 0.45)] }
+  for (const words of [says, name]) {
+    assert.deepEqual(wideShots(clip(8, t => (t >= 3000 && t < 5000 ? words : talk), [3000, 5000])), [], 'one shot of it')
+    assert.deepEqual(wideShots(clip(8, () => words, [4000])), [], 'one cut, all through')
+    assert.deepEqual(wideShots(clip(8, () => words)), [], 'no cut')
+  }
+  // (a name in the middle of the picture all clip long)
+  assert.deepEqual(wideShots(clip(8, () => ({ tx: [[0.3, 0.3, 0.4, 0.06, 0.99]], ts: ['Galatta Plus'] }))), [])
+})
+test('a title is found in a picture with black bars, and not asked for where it would not help', () => {
+  const card = slide([[0.35, 0.4, 0.3, 0.1, 0.99]], ['Chapter two']), opts = { ...DEFAULT_OPTIONS, style: 'podcast' as const }, bars = { ...card, picture: [0, 0.13, 1, 0.74] }
+  for (const cast of [card, bars]) assert.deepEqual(titleShots(cast, opts, CANVAS_AR), ['3000'])
+  assert.deepEqual(titleShots(card, opts, 16 / 9), [])
+  assert.deepEqual(planFixed(card, { ...opts, only: 0 }, CANVAS_AR, new Set()).sections, subEdit(card, { ...opts, only: 0 }, CANVAS_AR).sections)
 })
 
 test('a channel’s logo and subtitles are not a slide', () => {
