@@ -5,19 +5,22 @@
  * A chat is its first edit (the root) and the changes after it. Every finished edit is also a clip the editor opens
  * (result.clip_id), to change any bit by hand.
  *
- * Only where PRO_EDIT=on (QA while it is being built).
+ * Only where PRO_EDIT=on, for the accounts in PRO_EDIT_USERS (proEditAccess.ts).
  */
+import { mayProEdit } from './proEditAccess'
 import { mustBeOn } from '@/server/switches'
 import sql from '@/lib/db'
 import { r2, R2_BUCKET } from '@/lib/r2'
-import { GetObjectCommand, HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
+import { GetObjectCommand } from '@aws-sdk/client-s3'
 import { randomUUID } from 'node:crypto'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
-import { clips60On, mostTakes, overTakes, proBriefOn, proEditOn, proVoiceoverOn, proWideOn, readAhead, readAheadOn, reelPanelOn, refFollowOn } from './proEdit'
+import { r2UploadStore } from './directUploadsR2'
+import { clips60On, mostTakes, overFootage, overTakes, proBriefOn, proEditOn, proMaxMinutes, proVoiceoverOn, proWideOn, readAhead, readAheadOn, reelPanelOn, refFollowOn } from './proEdit'
 import { checkedSong, songFor, songShown, talkSongOn, withoutMute, type SongShown } from './talkSong'
 import { messageOf, moreAnswers, planMoreOn, shownMore, type SavedMore, type ShownMore } from './planMore'
 import { lacksSong, planMusic, songPicksOn, USE, type PlanMusic } from './planMusic'
 import { titleOf } from '@/app/pro-edit/message'
+import { isSound } from '@/lib/footageLimit'
 import { highlightAnswer, highlightSays } from './highlight'
 import { REMEMBERED } from './people'
 import type { Aside, NextUp } from './proEditMore'
@@ -33,7 +36,7 @@ const LANGUAGES: Record<string, string> = {
 const PROMPT_MAX = 800
 
 export interface ChatSummary { id: string; title: string; created_at: string; status: string; edits: number }
-export interface ChatVideo { id: string; title: string | null; duration_ms: number | null; created_at: string; status: string; words_ready: boolean; thumb_url: string | null }
+export interface ChatVideo { id: string; title: string | null; duration_ms: number | null; created_at: string; status: string; words_ready: boolean; thumb_url: string | null; /** A sound file (only said where there is a limit on the footage) */ sound?: true }
 export interface ChatMessage {
   id: string
   parent_id: string | null
@@ -127,15 +130,20 @@ export interface BriefAnswers { choices: Record<string, Tapped>; fixes: { shot: 
 
 export const fail = (message: string, status: number): never => { throw Object.assign(new Error(message), { status }) }
 export const guard = () => { if (!proEditOn()) fail('Not found', 404) }
+/** Every call of the chat begins with it: Pro edit is on here, and this account has it (proEditAccess.ts) */
+export const guardFor = async (userId: string) => { if (!await mayProEdit(userId)) fail('Not found', 404) }
 const clean = (s: unknown) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, PROMPT_MAX)
 
 export const sign = (key?: string | null) => key
   ? getSignedUrl(r2, new GetObjectCommand({ Bucket: R2_BUCKET, Key: key }), { expiresIn: 43200 }).catch(() => null)
   : Promise.resolve(null)
 
+/** The chat's page: listChats, for who has Pro edit */
+export async function chatsOf(userId: string) { await guardFor(userId); return listChats(userId) }
 /** The chats (newest first) and the account's videos to send (its projects, newest first) */
-export async function listChats(userId: string): Promise<{ chats: ChatSummary[]; videos: ChatVideo[]; /** VOICEOVER on: a sound file may be sent, and so many clips */ voiceover?: { most: number }; /** CLIPS_60 on: any edit takes so many, with a list and one count for all uploads */ clips?: { most: number }; /** Each upload is handed over as it comes in (api/pro-edit/ahead) */ ahead?: boolean; /** TALK_SONG on: they may add their own song */ song?: boolean; /** …and a reel takes it too, a finished one as well */ reel_song?: boolean; /** PLAN_MORE on: a message may be as long as a script */ long?: boolean; /** REF_FOLLOW on: with a reference reel they are asked about its song */ ref_song?: boolean }> {
+export async function listChats(userId: string): Promise<{ chats: ChatSummary[]; videos: ChatVideo[]; /** VOICEOVER on: a sound file may be sent, and so many clips */ voiceover?: { most: number }; /** CLIPS_60 on: any edit takes so many, with a list and one count for all uploads */ clips?: { most: number }; /** Each upload is handed over as it comes in (api/pro-edit/ahead) */ ahead?: boolean; /** TALK_SONG on: they may add their own song */ song?: boolean; /** …and a reel takes it too, a finished one as well */ reel_song?: boolean; /** PLAN_MORE on: a message may be as long as a script */ long?: boolean; /** REF_FOLLOW on: with a reference reel they are asked about its song */ ref_song?: boolean; /** PRO_EDIT_MAX_MINUTES: how much footage a new edit takes */ max_minutes?: number }> {
   guard()
+  const most = proMaxMinutes()
   const chats = await sql`
     WITH RECURSIVE thread AS (
       SELECT id AS root, id FROM pro_edit_jobs WHERE user_id = ${userId} AND parent_id IS NULL
@@ -146,16 +154,16 @@ export async function listChats(userId: string): Promise<{ chats: ChatSummary[];
     FROM pro_edit_jobs r LEFT JOIN videos v ON v.id = r.video_id
     WHERE r.user_id = ${userId} AND r.parent_id IS NULL ORDER BY r.created_at DESC LIMIT 60`
   const videos = await sql`
-    SELECT v.id, v.title, v.duration_ms, v.created_at, v.status, to_jsonb(v)->>'poster_path' AS poster,
+    SELECT v.id, v.title, v.duration_ms, v.created_at, v.status, to_jsonb(v)->>'poster_path' AS poster, to_jsonb(v)->>'storage_path' AS file,
       EXISTS (SELECT 1 FROM transcripts t WHERE t.video_id = v.id AND EXISTS (SELECT 1 FROM transcript_words tw WHERE tw.transcript_id = t.id)) AS words_ready
     FROM videos v WHERE v.user_id = ${userId} AND v.role IS DISTINCT FROM 'asset' AND v.status IN ('ready', 'transcribing', 'uploaded')
     ORDER BY v.created_at DESC LIMIT ${proVoiceoverOn() || clips60On() ? 100 : 40}`
   return {
-    ...(clips60On() ? { clips: { most: mostTakes() } } : {}), ...(proVoiceoverOn() ? { voiceover: { most: mostTakes() } } : {}), ...(readAheadOn() ? { ahead: true } : {}), ...(talkSongOn() ? { song: true, ...(songFor('music') ? { reel_song: true } : {}) } : {}), ...(planMoreOn() ? { long: true } : {}), ...(proWideOn() ? { wide: true } : {}), ...(refFollowOn() ? { ref_song: true } : {}),
+    ...(clips60On() ? { clips: { most: mostTakes() } } : {}), ...(proVoiceoverOn() ? { voiceover: { most: mostTakes() } } : {}), ...(readAheadOn() ? { ahead: true } : {}), ...(talkSongOn() ? { song: true, ...(songFor('music') ? { reel_song: true } : {}) } : {}), ...(planMoreOn() ? { long: true } : {}), ...(proWideOn() ? { wide: true } : {}), ...(refFollowOn() ? { ref_song: true } : {}), ...(most ? { max_minutes: most } : {}),
     chats: chats.map(c => ({ id: c.id, title: planMoreOn() ? titleOf(String(c.title)) : String(c.title).slice(0, 80), created_at: c.created_at, status: c.status, edits: c.edits })),
     videos: await Promise.all(videos.map(async v => ({
       id: v.id, title: v.title, duration_ms: v.duration_ms, created_at: v.created_at, status: v.status, words_ready: v.words_ready,
-      thumb_url: await sign(v.poster as string | null),
+      thumb_url: await sign(v.poster as string | null), ...(most && isSound(v.file as string | null) ? { sound: true as const } : {}),
     }))),
   }
 }
@@ -180,6 +188,8 @@ async function ownedTakes(userId: string, ids: string[]) {
     if (!v || v.user_id !== userId) fail('Video not found', 404)
     if (v!.status === 'failed') fail(`"${v!.title ?? 'A video'}" could not be read. Remove it and try again.`, 409)
   }
+  const long = await overFootage(uniq)
+  if (long) fail(long, 400)
   return uniq.map(id => byId.get(id)!) as { id: string; title: string | null }[]
 }
 
@@ -200,7 +210,7 @@ async function readWords(ids: string[]) {
 
 /** An upload of a chat still being written: watched, and what is said in it read, while the others come in (READ_AHEAD=on) */
 export async function uploadIn(userId: string, videoId: string): Promise<boolean> {
-  if (!await readAhead(userId, videoId)) return false
+  if (!await mayProEdit(userId) || !await readAhead(userId, videoId)) return false
   await readWords([videoId])
   return true
 }
@@ -230,29 +240,33 @@ export function cleanContact(c: unknown): Contact | undefined {
 }
 
 const REF_MAX_BYTES = 300 * 1024 * 1024
+/** It is there in storage, and not over the limit: one that is (a link from before sizes were signed) is thrown away, so the worker never fetches it */
+async function uploaded(key: string, missing: string, tooBig: string): Promise<void> {
+  const there = await r2UploadStore.head(key)
+  if (!there) return fail(missing, 409)
+  if (there.size > REF_MAX_BYTES) { await r2UploadStore.remove(key).catch(() => {}); fail(tooBig, 413) }
+}
 const refPrefix = (userId: string) => `pro_edit_refs/${userId}/`
 
 /** Where the browser puts a style reference reel (a signed upload straight to storage: no reading, no credits) */
 export async function referenceUpload(userId: string, name: string, type: string, size: number): Promise<{ key: string; url: string }> {
-  guard()
+  await guardFor(userId)
   if (!/^video\//.test(type)) fail('Choose a video for the reference.', 400)
-  if (!(size > 0) || size > REF_MAX_BYTES) fail('The reference video must be under 300 MB.', 400)
+  if (!Number.isSafeInteger(size) || size < 1 || size > REF_MAX_BYTES) fail('The reference video must be under 300 MB.', 400)
   const ext = (String(name).match(/\.(mp4|mov|m4v|webm)$/i)?.[1] ?? 'mp4').toLowerCase()
   const key = `${refPrefix(userId)}${randomUUID()}.${ext}`
-  const url = await getSignedUrl(r2, new PutObjectCommand({ Bucket: R2_BUCKET, Key: key, ContentType: type }), { expiresIn: 3600 })
-  return { key, url }
+  return { key, url: await r2UploadStore.signPut(key, type, size, 3600) }
 }
 
 const clipPrefix = (userId: string) => `pro_edit_clips/${userId}/`
 /** Where the browser puts the creator's own clip for a B-roll shot (Edit video: "Use my clip"; a signed upload) */
 export async function clipUpload(userId: string, name: string, type: string, size: number): Promise<{ key: string; url: string }> {
-  guard()
+  await guardFor(userId)
   if (!/^video\//.test(type)) fail('Choose a video clip.', 400)
-  if (!(size > 0) || size > REF_MAX_BYTES) fail('The clip must be under 300 MB.', 400)
+  if (!Number.isSafeInteger(size) || size < 1 || size > REF_MAX_BYTES) fail('The clip must be under 300 MB.', 400)
   const ext = (String(name).match(/\.(mp4|mov|m4v|webm)$/i)?.[1] ?? 'mp4').toLowerCase()
   const key = `${clipPrefix(userId)}${randomUUID()}.${ext}`
-  const url = await getSignedUrl(r2, new PutObjectCommand({ Bucket: R2_BUCKET, Key: key, ContentType: type }), { expiresIn: 3600 })
-  return { key, url }
+  return { key, url: await r2UploadStore.signPut(key, type, size, 3600) }
 }
 
 /** A reference sent with a new edit: this account's own upload, there in storage */
@@ -260,14 +274,13 @@ export async function checkedReference(userId: string, ref: unknown): Promise<{ 
   const r = (ref && typeof ref === 'object' ? ref : null) as { key?: unknown; name?: unknown; song?: unknown } | null
   if (!r || typeof r.key !== 'string') return null
   if (!r.key.startsWith(refPrefix(userId)) || r.key.includes('..')) fail('Reference not found.', 404)
-  const head = await r2.send(new HeadObjectCommand({ Bucket: R2_BUCKET, Key: r.key })).catch(() => null)
-  if (!head) fail('The reference video did not finish uploading. Add it again.', 409)
+  await uploaded(r.key, 'The reference video did not finish uploading. Add it again.', 'The reference video must be under 300 MB.')
   return { key: r.key, name: clean(r.name).slice(0, 80) || 'Reference reel', ...(typeof r.song === 'boolean' && refFollowOn() ? { song: r.song } : {}) }
 }
 
 /** A new chat: these videos (in order: several are edited into one) and what to make of them */
 export async function startChat(userId: string, takeIds: string[], prompt: string, contactIn?: unknown, referenceIn?: unknown, songIn?: unknown, shapeIn?: unknown): Promise<{ id: string }> {
-  guard()
+  await guardFor(userId)
   const style = messageOf(prompt, clean), takes = await ownedTakes(userId, takeIds)
   await readWords(takes.map(t => t.id))
   const language = await languageOf(takes[0].id)
@@ -308,7 +321,7 @@ export function cleanAnswers(b: SavedBrief | null, input: unknown): BriefAnswers
 
 /** The brief answered, or "Go with your plan" (nothing in it): now, and only once, the edit starts */
 export async function answerBrief(userId: string, chatId: string, input: unknown): Promise<{ id: string }> {
-  guard()
+  await guardFor(userId)
   if (!UUID.test(chatId)) fail('Not found', 404)
   // (one that never had a brief at all is not found, whatever else is wrong)
   const [row] = await sql`SELECT status, brief, coalesce((start->>'round')::int, 0) AS round FROM pro_edit_briefs WHERE edit_id = ${chatId} AND user_id = ${userId}`.catch(e => { if (e?.code === '42P01') return []; throw e })
@@ -394,7 +407,7 @@ export function stillSaving(result: unknown, createdAt: unknown, now = Date.now(
 
 /** A chat's messages: each edit with what was asked, how far it is, and when done the video and the answer */
 export async function getChat(userId: string, chatId: string): Promise<{ id: string; messages: ChatMessage[]; /** CHAT_MORE on: they can write at any time; and what waits for the video being made */ more?: true; next?: NextUp[] }> {
-  guard()
+  await guardFor(userId)
   const rows = await thread(userId, chatId)
   const allIds = [...new Set(rows.flatMap(r => (Array.isArray(r.video_ids) && r.video_ids.length ? r.video_ids : [r.video_id]) as string[]))]
   const vids = await sql`SELECT id, title, duration_ms FROM videos WHERE id = ANY(${allIds})`
@@ -523,7 +536,7 @@ export async function handEditsOf(userId: string, edit: { id: string; result: un
 
 /** The next message: a change to the chat's latest finished edit */
 export async function sendChange(userId: string, chatId: string, prompt: string, songIn?: unknown, also?: Also): Promise<{ id: string; kept: boolean; notKept: string[]; older: boolean }> {
-  guard()
+  await guardFor(userId)
   const song = await checkedSong(userId, songIn)
   // (a song may be the whole message)
   const change = messageOf(prompt, clean) || (song ? 'Use my song.' : '')
@@ -575,7 +588,7 @@ export interface ManualEdits {
 
 /** What is in one finished edit of this chat, for the edit screen, with its video */
 export async function getElements(userId: string, chatId: string, editId: string): Promise<{ edit_id: string; video_url: string | null; wide?: true; elements: Elements }> {
-  guard()
+  await guardFor(userId)
   const rows = await thread(userId, chatId)
   const edit = rows.find(r => r.id === editId)
   if (!edit || edit.status !== 'done') fail('Not found', 404)
@@ -634,15 +647,14 @@ function cleanManual(m: unknown): ManualEdits {
 
 /** The creator's edits from the edit screen: a new edit made from that one, exactly as typed (no AI in between) */
 export async function sendManual(userId: string, chatId: string, editId: string, manualIn: unknown): Promise<{ id: string }> {
-  guard()
+  await guardFor(userId)
   const manual = cleanManual(manualIn)
   if (!Object.keys(manual).length) fail('Nothing was changed.', 400)
   // the creator's own clips: this account's uploads, finished
   for (const b of manual.broll ?? []) {
     if (!b.own_key) continue
     if (!b.own_key.startsWith(clipPrefix(userId)) || b.own_key.includes('..')) fail('Clip not found.', 404)
-    const head = await r2.send(new HeadObjectCommand({ Bucket: R2_BUCKET, Key: b.own_key })).catch(() => null)
-    if (!head) fail('A clip did not finish uploading. Add it again.', 409)
+    await uploaded(b.own_key, 'A clip did not finish uploading. Add it again.', 'The clip must be under 300 MB.')
   }
   const rows = await thread(userId, chatId)
   const busy = 'Wait for this edit to finish, then make your changes.'
@@ -677,14 +689,14 @@ async function savedRow(rows: { id?: unknown; status?: unknown; result?: unknown
   return JSON.parse(text!) as SavedRow
 }
 export async function getCards(userId: string, chatId: string, editId: string): Promise<ShotRow> {
-  guard()
+  await guardFor(userId)
   const row = await savedRow(await thread(userId, chatId), editId), shown = (some: SavedRow['cards']) => Promise.all(some.map(async ({ picture, ...s }) => ({ ...s, url: await sign(picture) })))
   return { ...row, edit_id: editId, cards: await shown(row.cards), spare: await shown(row.spare) }
 }
 /** The row as the creator set it: a new version, by the same job and from the same record as a message's change. The worker checks it again
  *  and has the last word (a row that makes no reel leaves the reel as it was, and says why) */
 export async function sendCards(userId: string, chatId: string, editId: string, cards: unknown): Promise<{ id: string }> {
-  guard()
+  await guardFor(userId)
   const rows = await thread(userId, chatId), busy = 'Wait for this edit to finish, then change its shots.'
   const last = [...rows].reverse().find(r => r.status === 'done')
   if (last && last.id !== editId && rows.some(r => r.id === editId)) fail('The reel has changed since. Here is the newest one: change its shots.', 409)
@@ -706,7 +718,7 @@ export function friendly(error: string | null): string {
   const e = String(error ?? '')
   // (the worker's own words when they are meant for the person: a video with no one speaking — retrying cannot help)
   if (/anyone speaking in it|no one speaking in it/i.test(e)) return e.replace(/^Error:\s*/, '')
-  if (/^(?:Error:\s*)?(?:Your voiceover (?:is \d|could not be opened)|You sent only (?:a voice|voices):|There are no words in your voiceover)/.test(e)) return e.replace(/^Error:\s*/, '')
+  if (/^(?:Error:\s*)?(?:Your footage is \d|Your voiceover (?:is \d|could not be opened)|You sent only (?:a voice|voices):|There are no words in your voiceover)/.test(e)) return e.replace(/^Error:\s*/, '')
   if (/^(?:Error:\s*)?(?:These clips (?:do not have enough different moments|could not be put together)|There is no song called)/.test(e)) return e.replace(/^Error:\s*/, '')
   if (/None of the clips could be read|A clip was deleted while/i.test(e)) return 'Your clips could not be opened. Check that they play on your phone, then upload them again.'
   if (/^(?:Error:\s*)?We could not finish this edit\./.test(e)) return e.replace(/^Error:\s*/, '')

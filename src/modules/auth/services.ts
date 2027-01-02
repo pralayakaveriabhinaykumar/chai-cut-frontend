@@ -4,7 +4,7 @@ import sql from '@/lib/db'
 import { accountLock } from '@/server/services/accountDeletion'
 import { blockedBefore } from '@/server/services/deletedAccounts'
 import { AUTH } from '@/components/auth/strings'
-import { hashPassword, validatePassword } from './password'
+import { hashPassword, validatePassword, verifyPassword } from './password'
 import { generateOtp, hashOtp, verifyOtpHash } from './otp'
 import { sendOtpEmail } from './mailer'
 import { allowCodeSend, clearLoginFailures } from './limits'
@@ -27,24 +27,26 @@ export async function signupUser(email: string, password: string, ip = 'unknown'
     SELECT id, "emailVerified", password_hash FROM users WHERE email = ${norm}
   `
 
-  if (existing?.emailVerified) {
+  const taken = (hasPassword: boolean) => {
     // (made with Google: no password)
-    const msg = existing.password_hash ? 'An account with this email already exists' : 'This email already has an account — use Continue with Google'
-    throw Object.assign(new Error(msg), { status: 409 })
+    const msg = hasPassword ? 'An account with this email already exists' : 'This email already has an account — use Continue with Google'
+    return Object.assign(new Error(msg), { status: 409 })
   }
+  if (existing?.emailVerified) throw taken(!!existing.password_hash)
 
   // (a code is about to be sent: at most once a minute to an email, and a few a day: limits.ts)
   await allowCodeSend(norm, ip)
   const passwordHash = await hashPassword(password)
 
-  if (existing) {
-    // Unverified account — update password and resend OTP
-    await sql`UPDATE users SET password_hash = ${passwordHash} WHERE email = ${norm}`
-  } else {
-    await sql`
-      INSERT INTO users (id, email, password_hash)
-      VALUES (${crypto.randomUUID()}, ${norm}, ${passwordHash})
-    `
+  // Signed up before, its code never entered: with the same password, just a new code. With another one it may be someone
+  // else, and the code goes to the email's owner whoever asked: no password is kept, the one sent with the code counts
+  // (verifyOtp). Never on an account confirmed in the meantime.
+  if (!(existing?.password_hash && await verifyPassword(password, existing.password_hash as string))) {
+    const [kept] = await sql`
+      INSERT INTO users (id, email, password_hash) VALUES (${crypto.randomUUID()}, ${norm}, ${passwordHash})
+      ON CONFLICT (email) DO UPDATE SET password_hash = NULL WHERE users."emailVerified" IS NULL
+      RETURNING id`
+    if (!kept) throw taken(true)
   }
 
   await issueOtp(norm, 'signup')
@@ -88,12 +90,20 @@ export async function issueOtp(
   await sendOtpEmail(email, otp, purpose)
 }
 
+/**
+ * The emailed code is right, or it throws. A sign-up's is sent with the password its person chose: that one opens the
+ * account, whatever anyone else signed up with in the meantime. Without it (an app from before 2 Jan 2027) the sign-up's
+ * own password stays, unless two different ones were given for the email: then none (Forgot password sets one).
+ */
 export async function verifyOtp(
   email: string,
   otp: string,
   purpose: 'signup' | 'password_reset',
+  password?: string,
 ): Promise<void> {
   const norm = email.toLowerCase().trim()
+  const own = purpose === 'signup' && password ? password : null, pwErr = own && validatePassword(own)
+  if (pwErr) throw Object.assign(new Error(pwErr), { status: 400 })
 
   const [row] = await sql`
     SELECT id, otp_hash, attempts, expires_at
@@ -130,7 +140,8 @@ export async function verifyOtp(
   if (!used.length) throw Object.assign(new Error('This code was already used. Please request a new one.'), { status: 400 })
 
   if (purpose === 'signup') {
-    await sql`UPDATE users SET "emailVerified" = NOW() WHERE email = ${norm}`
+    const hash = own && await hashPassword(own)
+    await sql`UPDATE users SET "emailVerified" = NOW(), password_hash = COALESCE(${hash}, password_hash) WHERE email = ${norm} AND "emailVerified" IS NULL`
   }
 }
 

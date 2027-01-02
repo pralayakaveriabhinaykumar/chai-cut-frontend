@@ -31,7 +31,7 @@ test('every app route has its answer in the contract, and every contract entry h
 test('every method a route exports is in the contract', () => {
   for (const r of routes()) {
     const src = readFileSync(join(ROOT, r, 'route.ts'), 'utf8')
-    const methods = [...src.matchAll(/export async function (GET|POST|PUT|PATCH|DELETE)\b/g)].map(m => m[1]).sort()
+    const methods = [...src.matchAll(/export (?:async function|const) (GET|POST|PUT|PATCH|DELETE)\b/g)].map(m => m[1]).sort()
     assert.deepEqual(methods, Object.keys(CONTRACT[r as keyof typeof CONTRACT]).sort(), `${r}: methods and contract differ`)
   }
 })

@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic'
 export async function POST(req: NextRequest) {
   try {
     const b = await body(req, VerifyOtpBody)
-    await verifyOtp(b.email, b.code, 'signup')
+    await verifyOtp(b.email, b.code, 'signup', b.password)
     const [u] = await sql`SELECT id FROM users WHERE email = ${b.email.toLowerCase().trim()}`
     if (!u) throw Object.assign(new Error('No account for this email'), { status: 404, code: 'not_found' })
     await checkLock(u.id as string)

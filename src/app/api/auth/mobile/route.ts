@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { auth, signIn, googleOn } from '@/auth'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -10,9 +9,13 @@ export const dynamic = 'force-dynamic'
 //   2. Google sends the browser back here signed in — the session goes back to the app through its own link,
 //      shortcutpro://auth?cookie=…, which only that app opens; the app then sends it with its requests.
 // Nothing else is accepted: the app link is fixed here, never taken from the request.
+// Off (not found) unless PRO_EDIT_APP_GOOGLE=on: any app on a phone may claim that link's name and would get the whole
+// sign-in. Only for a test server; the Shortcut app signs in with Google by api/app/v1/auth/google, which has no such link.
 const APP = 'shortcutpro://auth'
 
 export async function GET(req: NextRequest) {
+  if (process.env.PRO_EDIT_APP_GOOGLE !== 'on') return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  const { auth, signIn, googleOn } = await import('@/auth')
   if (req.nextUrl.searchParams.get('start') === 'google') {
     if (!googleOn()) return NextResponse.redirect(`${APP}?error=google_off`)
     // (signIn throws Next's redirect to Google; Google returns to the second step below)

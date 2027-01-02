@@ -12,7 +12,7 @@ const BRIEF = { understood: 'A day out.', says: [{ label: 'Length', text: '30 se
 
 before(async () => {
   if (!LOCAL) return
-  Object.assign(process.env, { PRO_EDIT: 'on', PRO_BRIEF: 'on', CHAT_MORE: 'on' })
+  Object.assign(process.env, { PRO_EDIT: 'on', PRO_EDIT_USERS: 'all', PRO_BRIEF: 'on', CHAT_MORE: 'on' })
   const sql = await q(), { issueSession } = await import('./tokens')
   // (the worker makes this table: its jobs/pro_brief.ts)
   await sql`CREATE TABLE IF NOT EXISTS pro_edit_briefs (edit_id uuid PRIMARY KEY REFERENCES pro_edit_jobs(id) ON DELETE CASCADE, user_id uuid NOT NULL, status text NOT NULL DEFAULT 'reading', start jsonb NOT NULL, graph_id uuid, brief jsonb, media jsonb, answers jsonb, decided jsonb, error text, created_at timestamptz NOT NULL DEFAULT now(), answered_at timestamptz)`

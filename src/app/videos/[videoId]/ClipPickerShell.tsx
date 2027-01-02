@@ -291,6 +291,8 @@ interface Props {
   savedClips: SavedClip[]
   /** Pro edit is switched on here (PRO_EDIT=on, QA): its button in the top bar */
   proEdit?: boolean
+  /** false: no Thumbnail buttons (server/switches.ts) */
+  thumbnails?: boolean
   /** Agentic B-roll may be chosen by this creator (lib/aiBrollAccess.ts: the site's switch and AI_BROLL_USERS) */
   aiBroll?: boolean
 }
@@ -374,7 +376,7 @@ const stageLabel = (pct: number) =>
 
 // ── main component ─────────────────────────────────────────────────────────────
 
-export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, videoKey, needsProxy, sizeUrl = null, startWith, savedClips, proEdit, aiBroll = false }: Props) {
+export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, videoKey, needsProxy, sizeUrl = null, startWith, savedClips, proEdit, thumbnails = true, aiBroll = false }: Props) {
   const AI_BROLL_SHOWN = aiBroll
   // (the loader shown when a clip is opened has the mascot: its picture is fetched now)
   preloadMascot()
@@ -3041,7 +3043,7 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
                 onClose={() => { setPreviewId(null); setViewMode('video') }}
                 onDownload={() => exportOrDownload([clip.id])}
                 onStopDownload={() => stopDownload(clip.id)}
-                onThumbnail={() => setThumbs([{ id: clip.id, title: clip.title ?? `Clip ${clip.index}` }])}
+                onThumbnail={!thumbnails ? undefined : () => setThumbs([{ id: clip.id, title: clip.title ?? `Clip ${clip.index}` }])}
                 manual={manualOnly}
                 edited={manualOnly && isEdited(clip)}
                 changed={!!clip.changed}
@@ -3072,10 +3074,10 @@ export function ClipPickerShell({ video: initialVideo, videoUrl: signedUrl, vide
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" /></svg>
                     Delete{selected.size > 0 ? ` ${selected.size}` : ''}
                   </button>
-                  <button type="button" disabled={selected.size === 0 || selected.size > 30} title={selected.size > 30 ? 'Up to 30 clips at a time' : undefined} onClick={thumbnailSelected} className="cb-bulk" style={{ color: 'rgb(var(--cb-fg) / 0.85)', boxShadow: 'inset 0 0 0 1px rgb(var(--cb-fg) / 0.18)' }}>
+                  {thumbnails && <button type="button" disabled={selected.size === 0 || selected.size > 30} title={selected.size > 30 ? 'Up to 30 clips at a time' : undefined} onClick={thumbnailSelected} className="cb-bulk" style={{ color: 'rgb(var(--cb-fg) / 0.85)', boxShadow: 'inset 0 0 0 1px rgb(var(--cb-fg) / 0.18)' }}>
                     <ThumbnailIcon size={12} />
                     Thumbnail{selected.size > 0 ? ` ${selected.size}` : ''}
-                  </button>
+                  </button>}
                   {/* (Export N while any ticked clip still needs an export — one ask with the total, the exported
                       ones just download; Download N when all are exported. Their cards show it, so select mode closes) */}
                   {(() => {
@@ -3971,7 +3973,7 @@ function ClipCard({ id, focused, origin, title, startMs, endMs, status, outputUr
   /** Stop, in the Download button's place while it exports */
   onStopDownload: () => void
   /** Its covers (components/thumbnail) */
-  onThumbnail: () => void
+  onThumbnail?: () => void
   /** preparing: exporting, saves by itself when ready (the button is Stop) · failed: the last try didn't work */
   download: 'ready' | 'preparing' | 'stopping' | 'failed'
   /** Why the last download didn't work (e.g. not enough credits to export): shown on the card */
@@ -4153,10 +4155,10 @@ function ClipCard({ id, focused, origin, title, startMs, endMs, status, outputUr
                   {actIcon(12)}
                   {downloadLabel}
                 </button>
-                <button type="button" onClick={e => { e.stopPropagation(); onThumbnail() }} className="cb-act justify-center">
+                {onThumbnail && <button type="button" onClick={e => { e.stopPropagation(); onThumbnail() }} className="cb-act justify-center">
                   <ThumbnailIcon size={12} />
                   Thumbnail
-                </button>
+                </button>}
                 {onRename && (
                   <button type="button" onClick={startRename} className="cb-act justify-center" data-on={renaming ? '' : undefined}>
                     {renameIcon(12)}
@@ -4268,12 +4270,12 @@ function ClipCard({ id, focused, origin, title, startMs, endMs, status, outputUr
             {actIcon(13)}
             {downloadLabel}
           </button>
-          <button onClick={e => { e.stopPropagation(); onThumbnail() }}
+          {onThumbnail && <button onClick={e => { e.stopPropagation(); onThumbnail() }}
             className="h-8 flex items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition-colors hover:bg-white/10"
             style={{ color: 'rgb(var(--cb-fg) / 0.85)', border: '1px solid rgb(var(--cb-fg) / 0.14)' }}>
             <ThumbnailIcon />
             Thumbnail
-          </button>
+          </button>}
           {onRename && (
             <button onClick={startRename}
               className="h-8 flex items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition-colors hover:bg-white/10"

@@ -39,13 +39,13 @@ const nextConfig: NextConfig = {
       ] },
     ]
   },
-experimental: {
-    serverActions: {
-      bodySizeLimit: '2gb',
-    },
-    // Raise the 10 MB default cap on incoming request bodies for route handlers.
-    // Without this, uploads > 10 MB are silently truncated before busboy reads them.
-    middlewareClientMaxBodySize: 2 * 1024 * 1024 * 1024,
+  experimental: {
+    // The most of a request the site takes. The middleware keeps a copy of it in memory BEFORE anyone is asked to sign
+    // in, so it is kept small (it was 2 GB until 2 Jan 2027: a few requests from anyone could fill the memory). The
+    // biggest real one is a photo put on a clip: 25 MB and its form. Videos, songs for Pro edit and reference reels go
+    // straight to storage, never through here. Over the limit Next hands on only the first 32 MB, so each route that
+    // takes a file also refuses by its own, smaller limit (server/formUnder.ts). server/bodyLimit.test.ts holds both.
+    middlewareClientMaxBodySize: 32 * 1024 * 1024,
     // Next.js's upgrade agent keeps this app on security releases (next upgrade --agent=security, 2026-11-22)
     agentUpgrade: 'security',
   },

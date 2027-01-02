@@ -1,5 +1,6 @@
 import { test, before, after, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
+process.env.PRO_EDIT_USERS = 'all'
 
 // SONG_PICKS: the plan card's Music part, and a song put into the plan without a new one. A throwaway database with the site's own tables
 // in it, as proEditMore.test.ts:  DATABASE_URL=postgres://…@127.0.0.1:5432/x DB_SSL=off npx tsx --test src/server/services/proEditSong.test.ts

@@ -1,5 +1,6 @@
 import { test, before, after, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
+process.env.PRO_EDIT_USERS = 'all'
 
 // CHAT_MORE: written at any time in a Pro edit chat. A throwaway database with the site's own tables in it (schema only):
 //   createdb cm_x && psql -q -d cm_x -f site.sql && DATABASE_URL=postgres://…@127.0.0.1:5432/cm_x DB_SSL=off npx tsx --test src/server/services/proEditMore.test.ts

@@ -27,6 +27,7 @@ import './talk-cards.css'
 import './plan-more.css'
 import './wide.css'
 import { ShapeChoice } from './ShapeChoice'
+import { useFootage } from './useFootage'
 import { RefSong } from './RefSong'
 import { VideoAsSong } from './AddReel'
 import { hasSound } from './refSays'
@@ -41,7 +42,7 @@ import './who.css'
 import { MOST, NEAR, count, lengthOf, phoneIn, tooLong } from './message'
 
 type Chat = { id: string; title: string; created_at: string; status: string; edits: number }
-type Video = { id: string; title: string | null; duration_ms: number | null; created_at: string; status: string; words_ready: boolean; thumb_url: string | null }
+type Video = { id: string; title: string | null; duration_ms: number | null; created_at: string; status: string; words_ready: boolean; thumb_url: string | null; sound?: true }
 type Message = {
   talk_cards?: ChatMessage['talk_cards']; clash?: ChatMessage['clash'];
   id: string; parent_id: string | null; prompt: string | null; takes: { id: string; title: string | null }[]
@@ -102,6 +103,8 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
   const [voiceover, setVoiceover] = useState<{ most: number } | null>(null)
   // (the server's CLIPS_60 on: up to so many clips for any edit, uploaded as one round)
   const [clips, setClips] = useState<{ most: number } | null>(null)
+  // (the server's PRO_EDIT_MAX_MINUTES: how much footage a new edit takes; null = no limit)
+  const [maxMin, setMaxMin] = useState<number | null>(null)
   const aheadRef = useRef(false)
   // (the server's TALK_SONG on: they may add their own song)
   // (null: not known yet, and nothing pasted meanwhile is cut)
@@ -147,7 +150,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
 
   const loadList = useCallback(async () => {
     const r = await fetch('/api/pro-edit').then(x => (x.ok ? x.json() : null)).catch(() => null)
-    if (r) { setChats(r.chats); setVideos(r.videos); setVoiceover(r.voiceover ?? null); setClips(r.clips ?? null); aheadRef.current = !!r.ahead; setSongOn(!!r.song); setReelSong(!!r.reel_song); setLong(!!r.long); setRefAsks(!!r.ref_song); setShape(s => (r.wide ? s ?? 'upright' : null)); if (!r.long) setText(t => t.slice(0, 800)) }
+    if (r) { setChats(r.chats); setVideos(r.videos); setVoiceover(r.voiceover ?? null); setClips(r.clips ?? null); setMaxMin(r.max_minutes ?? null); aheadRef.current = !!r.ahead; setSongOn(!!r.song); setReelSong(!!r.reel_song); setLong(!!r.long); setRefAsks(!!r.ref_song); setShape(s => (r.wide ? s ?? 'upright' : null)); if (!r.long) setText(t => t.slice(0, 800)) }
   }, [])
   const loadChat = useCallback(async () => {
     if (!chatId) return
@@ -199,6 +202,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
     if (next) setTimeout(() => upload.start(next), 50)
   }, { voice: !!voiceover })
   const queue = useUploadQueue(upload)
+  const footage = useFootage(maxMin, attached, videos, f => clips ? queue.q.items.some(i => i.file === f) : queueRef.current.includes(f) || (upload.state.fileName === f.name && (upload.state.phase === 'uploading' || upload.state.phase === 'finishing')))
   function pickFiles(files: FileList | null) {
     if (!files?.length) return
     const { take: list, skipped } = sortPicked([...files], !!voiceover)
@@ -209,7 +213,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
       if (over) { setError(`${over} Nothing was added: pick fewer.`); return }
       setError(skipped.length ? `Left out, not a video${voiceover ? ' or a sound file' : ''}: ${skipped.slice(0, 5).join(', ')}${skipped.length > 5 ? ` and ${skipped.length - 5} more` : ''}.` : null)
       setPicker(false)
-      queue.add(list)
+      queue.add(list); void footage.measure(list)
       return
     }
     if (voiceover) {
@@ -217,7 +221,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
       if (over) { setError(over); return }
       setError(skipped.length ? `Left out, not a video or a sound file: ${skipped.join(', ')}.` : null)
     }
-    setPicker(false)
+    setPicker(false); void footage.measure(list)
     if (upload.state.phase === 'uploading' || upload.state.phase === 'finishing') { queueRef.current.push(...list); return }
     queueRef.current.push(...list.slice(1))
     upload.start(list[0])
@@ -236,7 +240,11 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
   const onCard = !!messages?.some(m => m.brief?.music)
   const songHere = songOn && !onCard && (isNew || planning || (canChange && (!lastDone?.kind || reelSong))), songBusy = songHere && song?.phase === 'uploading', songReady = songHere && song?.phase === 'ready'
 
+  // (said above the box for as long as it is so)
+  const tooMuch = isNew ? footage.says : null
+
   async function send(prompt = text) {
+    if (tooMuch) return
     setError(null); setHandNote(null)
     if (isNew && !attached.length) { setError('Add a video first: upload one, or pick from your videos.'); return }
     const over = isNew && (clips ?? voiceover) ? tooMany(attached.length, (clips ?? voiceover)!.most) : null
@@ -329,7 +337,8 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
         </div>
 
         <div className="pe-compose-wrap">
-          {error && <div className="pe-error">{error}</div>}
+          {tooMuch && <div className="pe-error" role="alert" data-too-much-footage>{tooMuch}</div>}
+          {error && error !== tooMuch && <div className="pe-error">{error}</div>}
           {handNote && <div className="pe-note" role="status" data-hand-note>{handNote}</div>}
           {isNew && !text && !attached.length && (
             <div className="pe-examples">{START_EXAMPLES.map(e => <button key={e} type="button" onClick={() => setText(e)}>{e}</button>)}</div>
@@ -405,7 +414,7 @@ export function ProEditChat({ chatId, preselect }: { chatId: string | null; pres
                 onChange={e => { setText(e.target.value); e.target.style.height = 'auto'; e.target.style.height = `${Math.min(200, e.target.scrollHeight)}px` }}
                 onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!sending && !uploading && !refBusy && !songBusy) send() } }}
               />
-              <button type="button" className="pe-send" disabled={sending || uploading || refBusy || songBusy || (isNew ? !attached.length : !open || (!text.trim() && !songReady))} onClick={() => send()} aria-label="Send">↑</button>
+              <button type="button" className="pe-send" disabled={sending || uploading || refBusy || songBusy || !!tooMuch || (isNew ? !attached.length : !open || (!text.trim() && !songReady))} onClick={() => send()} aria-label="Send">↑</button>
             </div>
             {long && lengthOf(text) >= NEAR && <p className={`pm-count${lengthOf(text) > MOST ? ' pm-count--over' : ''}`} role="status">{count(lengthOf(text))} of {count(MOST)} characters{lengthOf(text) > MOST ? `: make it ${count(lengthOf(text) - MOST)} shorter` : ''}</p>}
             {isNew && asSong && <VideoAsSong name={asSong.name} locked={sending} onCancel={() => setAsSong(null)} onSong={() => { void songUp.pick(asSong); setAsSong(null) }} onCopy={() => { void pickReference(asSong, true); setAsSong(null) }} />}

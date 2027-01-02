@@ -4,11 +4,11 @@
  */
 import sql from '@/lib/db'
 import { refFollowOn } from './proEdit'
-import { checkedReference, fail, guard } from './proEditChat'
+import { checkedReference, fail, guardFor } from './proEditChat'
 import { MOST_PLANS } from './proEditMore'
 
 export async function addReel(userId: string, chatId: string, refIn: unknown, roundIn: unknown): Promise<{ id: string; planning: true }> {
-  guard()
+  await guardFor(userId)
   if (!refFollowOn() || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(chatId)) fail('Not found', 404)
   const ref = await checkedReference(userId, refIn)
   if (!ref) return fail('The reference video was not found. Add it again.', 400)

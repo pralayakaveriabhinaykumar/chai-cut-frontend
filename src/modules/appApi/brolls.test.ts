@@ -56,6 +56,7 @@ test('an AI picture of theirs is a file for the clip; somebody else’s is not',
 })
 
 test('a new AI picture: one at a time for a shot, then how it is going; a real place is never made up', db, async () => {
+  process.env.NEXT_PUBLIC_AI_BROLL = 'on'
   const sql = await q(), ask = { part: 's-12000', shot: { said: 'I was alone at night', length_ms: 2500 }, note: 'older' }
   const a = await send(await remake(), 'POST', ask)
   assert.equal(a.status, 200, JSON.stringify(a.body))
