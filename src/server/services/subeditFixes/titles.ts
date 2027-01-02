@@ -1,6 +1,6 @@
 import { readPeople, shotStarts, shotsOf } from '@/server/subedit/presence'
 import { shotKey } from '@/server/subedit/shots'
-import type { Cast, SubEditOptions } from '@/server/subedit/types'
+import type { Cast, FBox, SubEditOptions } from '@/server/subedit/types'
 import { wholeOf } from '@/server/subedit/whole'
 import { wordsOf } from './graphics'
 
@@ -22,11 +22,26 @@ function level(cast: Cast): Cast {
   }) }) }
 }
 
+/** Words along the bottom are what is being said, or who says it; a name in a top corner, or one there all clip long, is the channel's */
+const LOW = 0.75, TOP = 0.15, SIDE = 0.2, ALWAYS = 0.8
+/** The words that may be a title. (wordsOf alone knows subtitles and logos only once they are in three shots) */
+function titlesOf(cast: Cast, shotOf: number[]): Map<number, FBox[]> {
+  const words = wordsOf(level(cast), shotOf), seen = new Map<string, [number, number]>()
+  const key = (b: FBox) => `${Math.round((b.x + b.w / 2) * 30)},${Math.round((b.y + b.h / 2) * 30)}`
+  for (const [i, lines] of words) for (const b of lines) seen.set(key(b), [seen.get(key(b))?.[0] ?? i, i])
+  const always = (b: FBox) => { const [from, to] = seen.get(key(b))!; return to - from >= cast.frames.length * ALWAYS }
+  return new Map([...words].map(([i, lines]) => [i, lines.filter(b => {
+    const x = b.x + b.w / 2, y = b.y + b.h / 2
+    return y <= LOW && !(y < TOP && Math.abs(x - 0.5) > SIDE) && !always(b)
+  })]))
+}
+
 /** The shots (by their keys) that show a title wider than a vertical crop */
 export function titleShots(cast: Cast, opts: SubEditOptions, canvasAR: number): string[] {
   if (canvasAR > 1 || !cast.frames.some(f => f.tx?.length)) return []
   const { shotOf, shots } = shotsOf(cast), starts = shotStarts(cast, shots)
-  const people = readPeople(cast, opts), text = wordsOf(level(cast), shotOf)
-  const cropW = Math.min(1, canvasAR / (cast.width / Math.max(1, cast.height / (cast.picture?.[3] ?? 1))))
+  const people = readPeople(cast, opts), text = titlesOf(cast, shotOf)
+  // (of the whole frame, black bars and all, as the words' places are)
+  const cropW = Math.min(1, canvasAR / (cast.width / Math.max(1, cast.height)))
   return shots.flatMap(([a, b], k) => wholeOf(a, b, cast, people, text, cropW)?.why === 'title' ? [shotKey(starts[k])] : [])
 }
