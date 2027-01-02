@@ -133,8 +133,16 @@ test('subtitles and a channel’s name are not titles, however few shots they ar
     assert.deepEqual(wideShots(clip(8, () => words, [4000])), [], 'one cut, all through')
     assert.deepEqual(wideShots(clip(8, () => words)), [], 'no cut')
   }
+  // (subtitles placed higher: a new line every second; and two lines, the first of them over the bottom band)
+  const line = (t: number) => { const w = 0.35 + 0.07 * (Math.floor(t / 1000) % 6); return { tx: [[0.5 - w / 2, 0.67, w, 0.06, 0.99]], ts: [`this is line ${Math.floor(t / 1000)}`] } }
+  assert.deepEqual(wideShots(clip(12, line, [6000])).filter(s => !s.film), [], 'higher subtitles')
+  assert.deepEqual(wideShots(clip(8, t => (t >= 3000 && t < 5000 ? { tx: [[0.2, 0.69, 0.6, 0.06, 0.99], [0.25, 0.77, 0.5, 0.06, 0.99]], ts: ['and then we all', 'went home again'] } : talk), [3000, 5000])), [], 'two lines')
   // (a name in the middle of the picture all clip long)
   assert.deepEqual(wideShots(clip(8, () => ({ tx: [[0.3, 0.3, 0.4, 0.06, 0.99]], ts: ['Galatta Plus'] }))), [])
+})
+test('an opening and a closing card are both shown whole', () => {
+  const cast = clip(20, t => (t < 2000 ? { tx: [[0.25, 0.45, 0.5, 0.1, 0.99]], ts: ['THE BEGINNING'] } : t >= 18000 ? { tx: [[0.2, 0.45, 0.6, 0.1, 0.99]], ts: ['Thanks for watching'] } : { s: [face(0, 0.45)] }), [2000, 18000])
+  for (const style of ['auto', 'podcast', 'film'] as const) assert.deepEqual(planFixed(cast, { ...DEFAULT_OPTIONS, style }, CANVAS_AR, new Set()).sections.filter(s => s.layout === 'wide').map(s => s.startMs), [0, 18000])
 })
 test('a title is found in a picture with black bars, and not asked for where it would not help', () => {
   const card = slide([[0.35, 0.4, 0.3, 0.1, 0.99]], ['Chapter two']), opts = { ...DEFAULT_OPTIONS, style: 'podcast' as const }, bars = { ...card, picture: [0, 0.13, 1, 0.74] }

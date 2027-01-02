@@ -24,14 +24,18 @@ function level(cast: Cast): Cast {
 
 /** Words along the bottom are what is being said, or who says it; a name in a top corner, or one there all clip long, is the channel's */
 const LOW = 0.75, TOP = 0.15, SIDE = 0.2, ALWAYS = 0.8
+/** Under the middle, this many different lines at one height are subtitles placed higher; a line this close over a bottom one is its first half */
+const UNDER = 0.55, LINES = 4, NEXT = 1.8
 /** The words that may be a title. (wordsOf alone knows subtitles and logos only once they are in three shots) */
 function titlesOf(cast: Cast, shotOf: number[]): Map<number, FBox[]> {
-  const words = wordsOf(level(cast), shotOf), seen = new Map<string, [number, number]>()
-  const key = (b: FBox) => `${Math.round((b.x + b.w / 2) * 30)},${Math.round((b.y + b.h / 2) * 30)}`
-  for (const [i, lines] of words) for (const b of lines) seen.set(key(b), [seen.get(key(b))?.[0] ?? i, i])
+  const words = wordsOf(level(cast), shotOf), seen = new Map<string, [number, number]>(), rows = new Map<number, Set<string>>()
+  // (its width too: an opening and a closing card in the middle are two)
+  const mid = (b: FBox) => b.y + b.h / 2, row = (b: FBox) => Math.round(mid(b) * 15), key = (b: FBox) => `${Math.round((b.x + b.w / 2) * 30)},${Math.round(mid(b) * 30)},${Math.round(b.w * 30)}`
+  for (const [i, lines] of words) for (const b of lines) { seen.set(key(b), [seen.get(key(b))?.[0] ?? i, i]); rows.set(row(b), (rows.get(row(b)) ?? new Set()).add(key(b))) }
   const always = (b: FBox) => { const [from, to] = seen.get(key(b))!; return to - from >= cast.frames.length * ALWAYS }
   return new Map([...words].map(([i, lines]) => [i, lines.filter(b => {
-    const x = b.x + b.w / 2, y = b.y + b.h / 2
+    const x = b.x + b.w / 2, y = mid(b)
+    if (y > UNDER && (rows.get(row(b))!.size >= LINES || lines.some(l => mid(l) > LOW && mid(l) - y < NEXT * Math.max(l.h, b.h)))) return false
     return y <= LOW && !(y < TOP && Math.abs(x - 0.5) > SIDE) && !always(b)
   })]))
 }
