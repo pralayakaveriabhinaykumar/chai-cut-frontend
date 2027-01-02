@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 // PRO_EDIT_MAX_MINUTES where an edit starts. Wants a throwaway Postgres, as clips60.test.ts
 const LOCAL = /127\.0\.0\.1|localhost/.test(process.env.DATABASE_URL ?? ''), opts = { skip: LOCAL ? false : 'needs a local throwaway DATABASE_URL' }
 process.env.DATABASE_URL ??= 'postgres://x:x@127.0.0.1:1/x'
+process.env.PRO_EDIT_USERS = 'all'
 for (const k of ['R2_ENDPOINT', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY']) process.env[k] ??= 'http://127.0.0.1:1'
 let pro: typeof import('./proEdit'), chat: typeof import('./proEditChat'), sql: typeof import('@/lib/db').default
 const set = (v: Record<string, string>) => { for (const k of ['PRO_EDIT', 'PRO_BRIEF', 'VOICEOVER', 'CLIPS_60', 'READ_AHEAD', 'PRO_EDIT_MAX_MINUTES']) delete process.env[k]; Object.assign(process.env, { PRO_EDIT: 'on', ...v }) }
