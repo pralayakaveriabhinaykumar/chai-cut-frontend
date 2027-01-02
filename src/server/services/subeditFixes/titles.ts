@@ -10,18 +10,14 @@ import { wordsOf } from './graphics'
 // line of text. Always on, unlike the fixes of SUBEDIT_FIXES. What a shot needs to be a title is still the planner's own
 // rule (whole.ts): words wider than the crop, in most of its readings, nobody large in it.
 
-/** The narrowest letters, width over height (condensed capitals) */
-const NARROW = 0.35
 /** Surely read: a film's name fills the picture, and is no texture */
 const SURE = 0.9, TALL = 0.2
 
-/** A reading with each line as tall as its letters can be: the box of a tilted line is taller than the line */
+/** A reading where surely read words are never too tall for a line: a tilted line's box is taller than the line */
 function level(cast: Cast): Cast {
-  const shape = cast.width / Math.max(1, cast.height)
   return { ...cast, frames: cast.frames.map(f => !f.tx ? f : { ...f, tx: f.tx.map(([x, y, w, h, sure], k) => {
     const n = (f.ts?.[k]?.trim().match(/[\p{L}\p{N} ]/gu) ?? []).length
-    let t = n >= 6 ? Math.min(h, (w * shape) / (n * NARROW)) : h
-    if (t > TALL && n >= 3 && sure >= SURE) t = TALL
+    const t = h > TALL && n >= 3 && sure >= SURE ? TALL : h
     return [x, y + (h - t) / 2, w, t, sure]
   }) }) }
 }
