@@ -496,7 +496,9 @@ const email = z.string().trim().min(3).max(254).email()
 
 export const PasswordSignIn = DeviceInfo.extend({ email, password: z.string().min(1).max(200) })
 export const SignupBody = z.object({ email, password: z.string().min(1).max(200) })
-export const VerifyOtpBody = DeviceInfo.extend({ email, code: z.string().trim().min(4).max(12) })
+// (password: the one chosen at sign-up, sent again with the code — it opens the account even if someone else signed up with the email
+// in between; an app that does not send it works as before)
+export const VerifyOtpBody = DeviceInfo.extend({ email, code: z.string().trim().min(4).max(12), password: z.string().min(1).max(200).optional() })
 export const ResendBody = z.object({ email, purpose: z.enum(['signup', 'password_reset']) })
 export const ForgotBody = z.object({ email })
 export const ResetBody = z.object({ email, code: z.string().trim().min(4).max(12), password: z.string().min(1).max(200) })

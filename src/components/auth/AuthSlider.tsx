@@ -227,7 +227,7 @@ function AuthFlow({ mode, setMode, flip, google }: {
 
   // The emailed code: right, and they're in
   const onVerify = (e: React.FormEvent) => run(e, async () => {
-    const r = await fetch('/api/auth/verify-otp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: norm(), otp: code, purpose: 'signup' }) })
+    const r = await fetch('/api/auth/verify-otp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: norm(), otp: code, purpose: 'signup', password }) })
     const d = await r.json()
     if (!r.ok) { setError(d.error ?? AUTH.errors.badCode, 'code'); return }
     if ((await signInNow()) === true) return

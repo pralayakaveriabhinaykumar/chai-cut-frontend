@@ -6,11 +6,11 @@ import { queueServerEvent } from '@/server/analytics'
 
 export async function POST(req: NextRequest) {
   try {
-    const { email, otp, purpose } = await req.json()
+    const { email, otp, purpose, password } = await req.json()
     if (!email || !otp || !purpose) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 })
     }
-    await verifyOtp(email, otp, purpose)
+    await verifyOtp(email, otp, purpose, typeof password === 'string' ? password : undefined)
     // A new account confirmed: Google Analytics' sign_up (by its id, never the email; never throws)
     if (purpose === 'signup') {
       const [u] = await sql<{ id: string }[]>`SELECT id FROM users WHERE email = ${String(email).toLowerCase().trim()}`
