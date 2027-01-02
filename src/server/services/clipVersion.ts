@@ -15,7 +15,7 @@ export async function clipVersion(clipId: string, db: Sql | TransactionSql = sql
           to_jsonb(c)->'trim_ranges', to_jsonb(c)->'brand', to_jsonb(c)->'look', to_jsonb(c)->'remove_fillers',
           to_jsonb(c)->'original_volume', to_jsonb(c)->'original_muted', to_jsonb(c)->'subedit'->'options',
           CASE WHEN jsonb_typeof(to_jsonb(c)->'layers') = 'object'
-            THEN (to_jsonb(c)->'layers') - ARRAY['opened', 'editedSinceExport', 'staleBeforeExport'] END)::text
+            THEN (to_jsonb(c)->'layers') - ARRAY['opened', 'editedSinceExport', 'staleBeforeExport', 'end'] END)::text
         FROM clips c WHERE c.id = ${clipId}),
       (SELECT jsonb_agg(to_jsonb(s) - 'created_at' ORDER BY s.id)::text FROM s),
       (SELECT jsonb_agg(to_jsonb(b) - 'created_at' ORDER BY b.id)::text FROM b),

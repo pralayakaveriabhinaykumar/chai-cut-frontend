@@ -14,6 +14,17 @@ export function withExportMark<L extends object>(layers: L | null, edited: boole
   return { ...(layers ?? { v: 1 as const, rows: [], cut: [], parts: [] }), editedSinceExport: true } as L & { editedSinceExport: true }
 }
 
+/**
+ * Where the saved rows end (clips.layers.end). An editor's save says it, so the clip is exactly as long as its parts when it
+ * is opened again; rows written by anything else since end elsewhere, and it says nothing.
+ */
+export const withEnd = <L extends object>(layers: L | null, rows: { end_ms: number }[]) =>
+  ({ ...(layers ?? { v: 1 as const, rows: [], cut: [], parts: [] }), end: Math.max(0, ...rows.map(r => r.end_ms)) })
+export function endSaved(layers: unknown, rows: { end_ms: number }[]): number | null {
+  const end = (layers as { end?: unknown } | null)?.end
+  return typeof end === 'number' && rows.length && end === Math.max(...rows.map(r => r.end_ms)) ? end : null
+}
+
 /** The timeline's groups saved beside the rows (clips.layers.groups: groups.ts); none: left out */
 export function withGroupsSaved<L extends object>(layers: L | null, groups: Groups): L | { v: 1; rows: string[]; cut: never[]; parts: string[]; groups: Groups } | null {
   if (!groups.length) return layers

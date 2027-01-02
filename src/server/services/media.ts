@@ -31,7 +31,7 @@ export function nameFromKey(key: string, fallback: string): string {
 
 /** A file name made safe for a storage key (letters, digits, - _ . and spaces as -) */
 export function safeName(name: string): string {
-  return name.normalize('NFKD').replace(/[^\w.\- ]+/g, '').trim().replace(/\s+/g, '-').slice(0, 80)
+  return name.normalize('NFKD').replace(/[^\w.\- ]+/g, '').trim().replace(/\s+/g, '-').replace(/\.{2,}/g, '.').slice(0, 80).replace(/\.+$/, '')
 }
 
 async function listFolder(prefix: string, kind: 'image' | 'audio'): Promise<MediaItem[]> {

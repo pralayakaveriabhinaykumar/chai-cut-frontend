@@ -11,6 +11,7 @@ import { rowsToLocal, normalizeCoverage, defaultCropForSlot } from './utils'
 import { isShot, restoreLayers } from './shots'
 import { freeTrackIn, settleTracks, savedLanes, type TrackItem } from './tracks'
 import { inFramePicture } from './framePicture'
+import { endSaved } from './savedLayers'
 import type { LayoutType } from '@chai-cut/shared'
 
 export interface SegmentRow extends Omit<Segment, never> {
@@ -34,7 +35,10 @@ export function stateFromRows(src: {
   // sections are whole again and the videos lie over them (shots.ts)
   const restored = restoreLayers(rowsToLocal(src.rows), src.layers, ownVideoId)
   // (videos put in between make the clip longer than its stretch of the video)
-  const lenMs = Math.max(src.endMs - src.startMs + insertedMs(insertsOf(restored.segments, ownVideoId)), ...restored.segments.map(s => s.end_ms))
+  const trims = cleanTrims(src.trimRanges, src.startMs, src.endMs)
+  // (saved by an editor: as long as its parts, or a part deleted at its end came back)
+  const whole = trims.length ? null : endSaved(src.layers, src.rows)
+  const lenMs = Math.max(whole ?? src.endMs - src.startMs + insertedMs(insertsOf(restored.segments, ownVideoId)), ...restored.segments.map(s => s.end_ms))
   const localSegments = [
     // (time no part covers gets a Vertical part of its own: no "default framing" anywhere)
     ...fillUncovered(normalizeCoverage(restored.segments.filter(s => !isShot(s, ownVideoId)), lenMs), lenMs, ownVideoId),
@@ -52,7 +56,6 @@ export function stateFromRows(src: {
     .map(t => (restored.renamed[t.after_segment_id] ? { ...t, after_segment_id: restored.renamed[t.after_segment_id] } : t))
     .filter((t, i, all) => all.findIndex(x => x.after_segment_id === t.after_segment_id) === i)
   // Saved in source clip time; shown with the removed parts closed up
-  const trims = cleanTrims(src.trimRanges, src.startMs, src.endMs)
   let loaded: TimedState = {
     segments: localSegments, keyframes,
     overlays: src.overlays, textOverlays: src.textOverlays, audioTracks: src.audioTracks, transitions,

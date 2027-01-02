@@ -7,6 +7,7 @@ import { brandCaptionWords } from '@/lib/brandWords'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import { cleanBrandOn } from '@/lib/shared/brandOn'
 import { repeatedVideoMs } from '@/modules/editor/duplicate'
+import { endSaved } from '@/modules/editor/savedLayers'
 import { withSavedStyle } from '@/modules/editor/textStyle'
 import { transcriptWindow } from '@/modules/editor/transcriptWindow'
 
@@ -103,6 +104,7 @@ export async function openClip(userId: string, clip: ClipRow, { initialLayout = 
 
   // Heal segments with accidental absolute timestamps. Videos put in between make the clip longer
   // than its stretch of the video (modules/editor/inserts.ts): that time is the clip's too.
+  // (never what an editor saved: its times are right however long the clip is)
   const insertedMs = segments
     .filter(s => s.video_offset_ms != null && !String(s.layout).startsWith('frame_')
       && s.crop_boxes?.[0]?.source_video_id && s.crop_boxes[0].source_video_id !== clip.video_id)
@@ -120,7 +122,7 @@ export async function openClip(userId: string, clip: ClipRow, { initialLayout = 
     }))
   const clipDuration = clip.end_ms - clip.start_ms + insertedMs + Math.max(0, speedMs) + repeatedMs
   const healPromises: Promise<unknown>[] = []
-  for (const seg of segments) {
+  if (endSaved(clip.layers, segments) == null) for (const seg of segments) {
     if (seg.start_ms >= clipDuration || seg.end_ms > clipDuration) {
       const corrStart = Math.max(0, Math.min(seg.start_ms - clip.start_ms, clipDuration))
       const corrEnd = Math.max(corrStart + 1000, Math.min(seg.end_ms - clip.start_ms, clipDuration))

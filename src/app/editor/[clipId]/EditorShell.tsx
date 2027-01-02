@@ -113,7 +113,7 @@ import { CAPTION_TEMPLATES } from '@/modules/captions/templates'
 import { useMediaStore } from '@/modules/media/store'
 import { rowsToLocal, normalizeCoverage, uncoveredRanges, defaultCropForSlot, msToLabel } from '@/modules/editor/utils'
 import { isShot, flattenShots, toSaved, asMainPart } from '@/modules/editor/shots'
-import { withCaptionParts, withExportMark, withGroupsSaved, withLanes } from '@/modules/editor/savedLayers'
+import { withCaptionParts, withExportMark, withGroupsSaved, withLanes, withEnd } from '@/modules/editor/savedLayers'
 import { endCut, startCut, pinToEdges } from '@/modules/editor/endCut'
 import { stateFromRows, type SegmentRow } from '@/modules/editor/loadRows'
 import { applyGroupShots, applyFormatSpans } from '@/modules/editor/groupShots'
@@ -1989,12 +1989,12 @@ export function EditorShell({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           segments: saved.rows,
-          layers: withHookSounds(withAiBrolls(withExportMark(withGroupsSaved(withCaptionParts(withLanes(saved.layers, [...overlays, ...textOverlays, ...audioTracks], belowRowsRef.current), useCaptionStore.getState().captionParts),
+          layers: withEnd(withHookSounds(withAiBrolls(withExportMark(withGroupsSaved(withCaptionParts(withLanes(saved.layers, [...overlays, ...textOverlays, ...audioTracks], belowRowsRef.current), useCaptionStore.getState().captionParts),
             cleanGroups(useGroupStore.getState().groups, id => editor.segments.some(s => s.id === id) || [...overlays, ...textOverlays, ...audioTracks].some(x => x.id === id))),
             editedSinceExportRef.current),
             // (only those still in the clip: a B-roll part or a photo)
             aiBrollsRef.current, id => segments.some(s => s.id === id && isShot(s, mainVideoId)) || overlays.some(o => o.id === id)),
-            hookSoundTagsRef.current, audioTracks),
+            hookSoundTagsRef.current, audioTracks), saved.rows),
           captionStyle, textOverlays, audioTracks, transitions, filters,
           ...(lookTools.enhance || lookTools.colour ? { look: useLookStore.getState().look } : {}),
           // A photo on a higher track is drawn over one on a lower track (the export orders photos by z_index)

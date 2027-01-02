@@ -2,6 +2,7 @@ import type { z } from 'zod'
 import sql from '@/lib/db'
 import { cleanBrandOn } from '@/lib/shared/brandOn'
 import { colourGradeOn, videoEnhanceOn } from '@/server/services/look'
+import { withEnd } from '@/modules/editor/savedLayers'
 import { openClip, type ClipRow } from '@/server/services/clipEdit'
 import { clipVersion } from '@/server/services/clipVersion'
 import { saveClip } from '@/server/services/clips'
@@ -55,18 +56,31 @@ export async function readEdit(userId: string, clipId: string): Promise<z.infer<
   }
 }
 
-/** The stored files a clip's rows name (a `…_path` with a folder in it) */
+/** The stored files a clip's rows name: a `…_path` with a folder in it, and a graphic's pictures (`r2`) */
 function files(x: unknown, out: string[] = []): string[] {
   if (Array.isArray(x)) for (const v of x) files(v, out)
-  else if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) { if (typeof v === 'string') { if (/_path$/.test(k) && v.includes('/')) out.push(v) } else files(v, out) }
+  else if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) { if (typeof v === 'string') { if ((/_path$/.test(k) && v.includes('/')) || k === 'r2') out.push(v) } else files(v, out) }
   return out
 }
-/** Opening a clip signs links to the files it names: a new one must be the person's own */
+/** Opening a clip signs links to the files it names: a new one must be the person's own, one of their clips', or of a brand kit they use */
 async function onlyTheirFiles(userId: string, clipId: string, edit: unknown) {
-  const own = new RegExp(`^[a-z-]+/${userId}/`), other = files(edit).filter(p => !own.test(p) || p.includes('..'))
+  const up = (p: string) => p.split('/').includes('..'), own = new RegExp(`^[a-z-]+/${userId}/`)
+  let other = files(edit).filter(p => !own.test(p) || up(p))
   if (!other.length) return
   const has = new Set(files(await readEdit(userId, clipId)))
-  if (other.some(p => !has.has(p))) throw Object.assign(new Error('A file in this clip isn’t yours. Add it again.'), { status: 400, code: 'bad_request' })
+  other = other.filter(p => !has.has(p))
+  // (taken out, saved, and put back with Undo: a picture drawn for a clip of theirs, a shared kit's logo)
+  const clips = [...new Set(other.map(p => p.split('/')[1]).filter(x => ID.test(x ?? '')))]
+  if (clips.length) {
+    const theirs = new Set((await sql<{ id: string }[]>`SELECT c.id FROM clips c JOIN videos v ON v.id = c.video_id WHERE c.id = ANY(${clips}) AND v.user_id = ${userId}`).map(c => c.id))
+    other = other.filter(p => up(p) || !/^graphics\//.test(p) || !theirs.has(p.split('/')[1]))
+  }
+  if (other.some(p => p.startsWith('brand/') && !up(p))) {
+    const { listBrandKits } = await import('@/server/services/brandKits')
+    const kits = JSON.stringify((await listBrandKits(userId)).kits)
+    other = other.filter(p => up(p) || !p.startsWith('brand/') || !kits.includes(JSON.stringify(p)))
+  }
+  if (other.length) throw Object.assign(new Error('A file in this clip isn’t yours. Add it again.'), { status: 400, code: 'bad_request' })
 }
 
 /** Saves the phone's edit, only over the version it was made from */
@@ -79,7 +93,7 @@ export async function saveEdit(userId: string, clipId: string, b: z.infer<typeof
   const captionStyle: Record<string, unknown> = { ...edit.captionStyle }
   if (!keyWords) { delete captionStyle.emphasis; delete captionStyle.line_keys }
   // (any save from an editor: opened, and newer than its last export)
-  const layers = { ...(edit.layers ?? { v: 1, rows: [], cut: [], parts: [] }), opened: true, editedSinceExport: true }
+  const layers = { ...withEnd(edit.layers ?? null, edit.segments as { end_ms: number }[]), opened: true, editedSinceExport: true }
   const saved = await saveClip(userId, clipId, { ...edit, captionStyle, layers, filters: { brightness: 100, contrast: 100, saturation: 100 } } as never, base)
   return { version: saved.version! }
 }

@@ -38,7 +38,7 @@ type Colours = (body: Buffer) => Promise<{ main: string; accent: string | null; 
 const fail = (message: string, status: number): never => { throw Object.assign(new Error(message), { status }) }
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 /** As media.ts safeName (the name stays in the key: the editor's Media library shows it) */
-const safeName = (name: string) => name.normalize('NFKD').replace(/[^\w.\- ]+/g, '').trim().replace(/\s+/g, '-').slice(0, 80)
+const safeName = (name: string) => name.normalize('NFKD').replace(/[^\w.\- ]+/g, '').trim().replace(/\s+/g, '-').replace(/\.{2,}/g, '.').slice(0, 80).replace(/\.+$/, '')
 const baseOf = (name: string) => safeName(name.replace(/\.[^.]+$/, ''))
 const extOf = (name: string) => (name.includes('.') ? name.split('.').pop()! : '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8)
 

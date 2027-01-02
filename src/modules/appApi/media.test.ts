@@ -80,3 +80,27 @@ test('a clip can’t be saved with somebody else’s file in it; one it already 
   const [t] = await sql<{ id: string }[]>`UPDATE audio_tracks SET storage_path = 'sounds/old.mp3' WHERE clip_id = ${clip} RETURNING id`
   assert.equal((await save('sounds/old.mp3', t.id)).status, 200)
 })
+
+test('Undo after a save: a shared kit’s logo, and a picture drawn for a clip of theirs, can come back; nobody else’s can', db, async () => {
+  const edit = await import('@/app/api/app/v1/clips/[clipId]/edit/route'), sql = await q(), { createBrandKit } = await import('@/server/services/brandKits')
+  const save = async (o: object) => {
+    const now = (await send(edit, 'GET', undefined, { clipId: clip })).body
+    return (await send(edit, 'POST', { base: now.version, segments: now.segments, textOverlays: [], audioTracks: [], transitions: [], captionStyle: {}, layers: null, overlays: [{ id: id(), type: 'image', x: 0, y: 0, w: .2, h: .2, start_ms: 0, end_ms: 1000, z_index: 1, ...o }] }, { clipId: clip })).status
+  }
+  await sql`UPDATE users SET plan = 'creator' WHERE id = ${other}`
+  const logo = `brand/${other}/logo.png`, kit = await createBrandKit(other, { name: 'K', data: { logo: { path: logo } } })
+  assert.equal(await save({ storage_path: logo }), 400)
+  await (await import('@/server/services/brandKits')).listKitShares(other, kit.id)
+  await sql`INSERT INTO brand_kit_shares (kit_id, user_id) VALUES (${kit.id}, ${user})`
+  const shared = (await (await import('@/server/services/brandKits')).listBrandKits(user)).kits.length
+  assert.equal(shared, 1)
+  assert.deepEqual([await save({ storage_path: logo }), await save({ storage_path: `brand/${other}/private.png` })], [200, 400])
+  const drawn = (key: string) => save({ storage_path: null, graphic: { spec: { bg_image: { r2: key } } } })
+  assert.deepEqual([await drawn(`graphics/${clip}/a.png`), await drawn(`graphics/${id()}/a.png`), await drawn(`overlays/${other}/a.png`), await drawn(`graphics/${clip}/../${other}/a.png`)], [200, 400, 400, 400])
+})
+
+test('a song with dots in its name is a song like any other', db, async () => {
+  const song = (await send(await media(), 'POST', form('audio', new Uint8Array([1, 2, 3]), 'Wait for it....mp3', 'audio/mpeg'))).body.item.id
+  assert.match(song, /Wait-for-it\.mp3$/)
+  assert.equal((await send(await media(), 'DELETE', { kind: 'audio', id: song })).status, 200)
+})

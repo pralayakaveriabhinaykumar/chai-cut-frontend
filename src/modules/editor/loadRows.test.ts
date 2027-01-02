@@ -5,6 +5,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Overlay, TextOverlay } from '@chai-cut/shared'
 import { stateFromRows, type SegmentRow } from './loadRows'
+import { withEnd } from './savedLayers'
 
 const VIDEO = 'main-video'
 const kf = (box: string, t: number, x: number) => ({ id: `${box}-${t}`, box_id: box, t_ms: t, x, y: 0, w: 0.3, h: 1 })
@@ -54,4 +55,15 @@ test('the copy is left as it was: Reset can run again after Undo', () => {
   const before = JSON.stringify(m)
   stateFromRows({ rows: m.segments, layers: null, mainVideoId: VIDEO, startMs: 60000, endMs: 90000, trimRanges: [[65000, 66000]], overlays: m.overlays, textOverlays: m.text_overlays, audioTracks: [], transitions: [] })
   assert.equal(JSON.stringify(m), before)
+})
+
+test('saved by an editor shorter than its stretch of the video: what was deleted at the end stays deleted', () => {
+  const open = (layers: unknown) => {
+    const m = made(); m.segments[1].end_ms = 20000
+    return stateFromRows({ rows: m.segments, layers, mainVideoId: VIDEO, startMs: 60000, endMs: 90000, trimRanges: null, overlays: [], textOverlays: [], audioTracks: [], transitions: [] })
+  }
+  const mine = open(withEnd(null, [{ end_ms: 10000 }, { end_ms: 20000 }]))
+  assert.deepEqual([mine.lenMs, mine.loaded.segments.map(s => s.end_ms)], [20000, [10000, 20000]])
+  // (the rows were written by something else since, or no editor ever saved them: all of the stretch, as before)
+  for (const layers of [null, { opened: true }, withEnd(null, [{ end_ms: 25000 }])]) assert.equal(open(layers).lenMs, 30000)
 })

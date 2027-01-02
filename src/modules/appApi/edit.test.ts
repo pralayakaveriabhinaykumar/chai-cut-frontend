@@ -54,7 +54,7 @@ const same = (r: any) => ({
   captionStyle: r.captionStyle, textOverlays: r.textOverlays, audioTracks: r.audioTracks, transitions: r.transitions, overlays: r.overlays,
   layers: r.clip.layers, trims: r.clip.trims, range: r.clip.range, removeFillers: r.clip.removeFillers, originalSound: r.clip.originalSound, brand: r.clip.brand,
 })
-const plain = (r: any) => { const { version: _, ...x } = structuredClone(r); return JSON.parse(JSON.stringify(x, (k, v) => (/url$/i.test(k) || k === 'musicUrls' || k === 'editedSinceExport' || k === 'opened' || (k === 'id' && false) ? undefined : v))) }
+const plain = (r: any) => { const { version: _, ...x } = structuredClone(r); return JSON.parse(JSON.stringify(x, (k, v) => (/url$/i.test(k) || k === 'musicUrls' || k === 'editedSinceExport' || k === 'opened' || k === 'end' || (k === 'id' && false) ? undefined : v))) }
 
 test('read and saved back with no change: everything as it was, nothing lost, the same version', db, async () => {
   const a = await call('GET'); assert.equal(a.status, 200, JSON.stringify(a.body))
@@ -189,4 +189,12 @@ test('another person’s clip, and shapes that fit nothing', db, async () => {
     assert.equal((await call('POST', bad)).status, 400)
   }
   assert.equal((await call('GET')).body.version, a.version)
+})
+
+test('longer than its stretch of the video (a part copied under a video on top): opened again with the times it was saved with', db, async () => {
+  const e = same((await call('GET')).body), one = (from: number, to: number, o: object = {}) => ({ id: id(), start_ms: from, end_ms: to, layout: 'vertical', sort_order: from, crop_boxes: [{ id: id(), slot_index: 0, source_offset_ms: from, keyframes: [], ...o }] })
+  const s = await call('POST', { ...e, layers: null, transitions: [], segments: [one(0, 28000), one(28000, 31000, { source_video_id: broll }), one(31000, 56000)] })
+  assert.equal(s.status, 200, JSON.stringify(s.body))
+  const r = (await call('GET')).body
+  assert.deepEqual([r.segments.map((x: any) => [x.start_ms, x.end_ms]), r.version, r.clip.layers.end], [[[0, 28000], [28000, 31000], [31000, 56000]], s.body.version, 56000])
 })
