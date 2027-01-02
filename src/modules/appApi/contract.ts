@@ -387,6 +387,8 @@ export const CONTRACT = {
   'jobs': { GET: RunningJobs },
   'activity': { GET: z.object({ running: z.number(), items: z.array(ActivityItem) }) },
   'notices': { GET: Notices },
+  /** A stream (text/event-stream), not JSON: event `job` { id, kind, status, videoId?, clipId?, pct? }; 204: off, keep asking */
+  'events': { GET: z.object({ id: z.string(), kind: z.string(), status: z.string(), videoId: z.string().optional(), clipId: z.string().optional(), pct: z.number().optional() }) },
   'me/devices': { GET: z.object({ devices: z.array(Device), most: z.number() }), DELETE: Ok },
   'me/photo': { GET: z.object({ url: z.string().nullable() }), POST: z.object({ url: z.string().nullable() }), DELETE: Ok },
   'me/people': { GET: z.object({ on: z.boolean() }), DELETE: Ok },

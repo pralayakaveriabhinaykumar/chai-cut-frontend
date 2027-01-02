@@ -45,6 +45,8 @@ after(async () => {
   // (the wrong-password tries above: forgotten, so repeated runs never lock the test address out)
   await sql`DELETE FROM auth_events WHERE ip = '203.0.113.9' OR email LIKE 'app-route-%@example.com' OR email LIKE 'nobody-%@example.com'`.catch(() => {})
   await sql.end({ timeout: 2 })
+  // (the live stream's own listening connection stays open)
+  setTimeout(() => process.exit(process.exitCode ?? 0), 500)
 })
 
 async function answer(res: Response, schema: { parse: (x: unknown) => unknown }, status = 200) {
@@ -189,4 +191,28 @@ test('delete my account: needs DELETE and the password; then everything is gone 
   const [left] = await sql`SELECT (SELECT COUNT(*)::int FROM users WHERE id = ${u.id as string}) AS users, (SELECT COUNT(*)::int FROM videos WHERE user_id = ${u.id as string}) AS videos`
   assert.deepEqual({ users: left.users, videos: left.videos }, { users: 0, videos: 0 })
   assert.equal((await answer(await meGet(get('me', t)), AppError, 401)).code, 'signed_out')
+})
+
+test('the live stream: off is 204; on, a phone hears its own jobs and nobody else\'s; signed out is refused', db, async () => {
+  const { GET } = await import('@/app/api/app/v1/events/route'), sql = (await import('@/lib/db')).default
+  const s = await signIn(alice.email)
+  delete process.env.LIVE_UPDATES
+  assert.equal((await GET(get('events', s.accessToken))).status, 204)
+  process.env.LIVE_UPDATES = 'on'
+  try {
+    assert.equal((await GET(get('events'))).status, 401)
+    const res = await GET(get('events', s.accessToken))
+    assert.equal(res.status, 200)
+    const r = res.body!.getReader(), text = new TextDecoder()
+    let heard = ''
+    const until = async (what: string) => { for (const end = Date.now() + 8000; !heard.includes(what);) { if (Date.now() > end) assert.fail(`not heard: ${what}; heard ${heard}`); const { value } = await r.read(); heard += text.decode(value) } }
+    await until('event: hello')
+    await sql`INSERT INTO jobs (type, payload, status) VALUES ('transcribe', ${sql.json({ video_id: bobVideo })}, 'processing')`
+    await sql`INSERT INTO jobs (type, payload, status) VALUES ('transcribe', ${sql.json({ video_id: aliceVideo })}, 'processing')`
+    await sql`UPDATE jobs SET status = 'done' WHERE payload->>'video_id' = ${bobVideo}`
+    await sql`UPDATE jobs SET status = 'done' WHERE payload->>'video_id' = ${aliceVideo}`
+    await until(aliceVideo)
+    assert.ok(!heard.includes(bobVideo))
+    await r.cancel()
+  } finally { delete process.env.LIVE_UPDATES; await sql`DELETE FROM jobs WHERE payload->>'video_id' IN (${aliceVideo}, ${bobVideo})` }
 })
