@@ -69,7 +69,7 @@ function files(x: unknown, out: string[] = []): string[] {
  * ours, and a save wrongly refused loses work).
  */
 export async function onlyTheirFiles(userId: string, clipId: string, edit: unknown, known = false) {
-  const up = (p: string) => p.split('/').includes('..'), own = new RegExp(`^[a-z-]+/${userId}/`)
+  const up = (p: string) => p.split('/').some(x => !x || x === '.' || x === '..'), own = new RegExp(`^[a-z_-]+/${userId}/`)
   // (the platforms' icons on templates are ours, the same for everyone)
   let other = files(edit).filter(p => !/^templates\/icons\/[a-z]+-v\d+\.png$/.test(p) && (!own.test(p) || up(p)))
   if (!other.length) return
@@ -84,7 +84,7 @@ export async function onlyTheirFiles(userId: string, clipId: string, edit: unkno
     UNION ALL SELECT id::text, user_id FROM pro_edit_jobs WHERE id = ANY(${ids})
     UNION ALL SELECT id::text, id FROM users WHERE id = ANY(${ids})`).map(r => [r.k, r.owner]) : [])
   const owner = (p: string) => owners.get(p.split('/')[1]?.toLowerCase() ?? '')
-  other = other.filter(p => up(p) || owner(p) !== userId || !/^(graphics|pro_edits)\//.test(p))
+  other = other.filter(p => up(p) || owner(p) !== userId || !/^(graphics|pro_edits|clips)\//.test(p))
   if (other.some(p => p.startsWith('brand/') && !up(p))) {
     const { listBrandKits } = await import('@/server/services/brandKits')
     const logos = new Set((await listBrandKits(userId)).kits.flatMap(k => [k.data.logo.path, k.data.logo.source?.path]))

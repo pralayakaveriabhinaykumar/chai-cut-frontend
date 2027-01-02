@@ -213,11 +213,12 @@ test('files a save may name: their own Pro edit’s always; on the website only 
       const out: Record<string, boolean> = {}
       for (const [name, path] of Object.entries({
         mine: `overlays/${user}/a.png`, myPro: `pro_edits/${own}/edit/1_jazz.mp3`, ours: 'templates/icons/instagram-v1.png', oursUp: 'templates/icons/../../raw/x.png',
-        other: `overlays/${o.id}/secret.png`, otherCase: `overlays/${o.id.toUpperCase()}/secret.png`, otherPro: `pro_edits/${theirs}/edit/1_jazz.mp3`, otherLogo: `brand/${o.id}/x.png`, otherExport: `clips/${c2.id}/output.mp4`, otherFrames: `device/${v2.id}/thumbs/1.jpg`, logoUp: `brand/${o.id}/../../raw/${o.id}/x.mp4`, up: `overlays/${user}/../${o.id}/secret.png`,
+        other: `overlays/${o.id}/secret.png`, otherCase: `overlays/${o.id.toUpperCase()}/secret.png`, otherPro: `pro_edits/${theirs}/edit/1_jazz.mp3`, otherLogo: `brand/${o.id}/x.png`, otherExport: `clips/${c2.id}/output.mp4`, otherFrames: `device/${v2.id}/thumbs/1.jpg`, logoUp: `brand/${o.id}/../../raw/${o.id}/x.mp4`, up: `overlays/${user}/../${o.id}/secret.png`, dot: `overlays/./${o.id}/secret.png`, slash: `/overlays/${o.id}/secret.png`, twice: `overlays//${o.id}/secret.png`,
+        mySong: `pro_edit_songs/${user}/a.mp3`, myClean: `clips/${clip}/clean/a.m4a`,
       })) out[name] = await ok(path, known)
       return out
     }))
-    const no = { other: false, otherCase: false, otherPro: false, otherLogo: false, otherExport: false, otherFrames: false, logoUp: false, up: false }
+    const no = { other: false, otherCase: false, otherPro: false, otherLogo: false, otherExport: false, otherFrames: false, logoUp: false, up: false, dot: false, slash: false, twice: false, mySong: true, myClean: true }
     assert.deepEqual(phone, { mine: true, myPro: true, ours: true, oursUp: false, ...no })
     assert.deepEqual(site, { mine: true, myPro: true, ours: true, oursUp: false, ...no, otherLogo: true })
   } finally { await sql`DELETE FROM users WHERE id = ${o.id}`; await sql`DELETE FROM pro_edit_jobs WHERE id = ANY(${[own, theirs]})` }
