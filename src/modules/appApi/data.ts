@@ -22,6 +22,31 @@ const iso = (d: unknown): string => new Date(d as string | Date).toISOString()
 const isoOrNull = (d: unknown): string | null => (d == null || d === '' ? null : iso(d))
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+const HOUR = 3_600_000
+/** A file's signed link, the same for a whole hour (signed as at the hour's start): phones and the CDN keep a picture instead of fetching it at every look */
+export const steadyLink = (key: string, now = Date.now()): Promise<string | null> =>
+  getSignedUrl(r2, new GetObjectCommand({ Bucket: R2_BUCKET, Key: key }), { expiresIn: 43200, signingDate: new Date(Math.floor(now / HOUR) * HOUR) }).catch(() => null)
+
+/** Part of a list, newest first: `limit` of them, after the one `after` stands for (the last answer's `next`) */
+export interface Page { limit: number; after: { at: string; id: string } | null }
+/** ?limit=30&after=… . No limit: null, the whole list as before (app versions before pages) */
+export function pageOf(req: Request): Page | null {
+  const q = new URL(req.url).searchParams, limit = q.get('limit'), after = q.get('after')
+  if (limit == null) return null
+  const bad = Object.assign(new Error('That part of the list doesn’t exist.'), { status: 400, code: 'bad_request' })
+  const n = Number(limit), [at, id] = (after ?? '').split('~')
+  if (!Number.isInteger(n) || n < 1 || n > 100) throw bad
+  if (after == null) return { limit: n, after: null }
+  if (!/^\d{1,15}\.\d{6}$/.test(at) || !UUID.test(id ?? '')) throw bad
+  return { limit: n, after: { at, id } }
+}
+/** One more row was asked for than the page holds: it tells that there is a next page */
+function cut(rows: readonly Record<string, unknown>[], page: Page | null): { rows: readonly Record<string, unknown>[]; next: string | null } {
+  if (!page || rows.length <= page.limit) return { rows, next: null }
+  const kept = rows.slice(0, page.limit), last = kept[page.limit - 1]
+  return { rows: kept, next: `${last.at}~${last.id}` }
+}
+
 /** A malformed id is just not found (it would make Postgres error) */
 export function checkId(value: string): string {
   if (!UUID.test(value)) throw notFound()
@@ -84,9 +109,7 @@ const VIDEO_COLUMNS = sql`
      AND COALESCE(j.payload->>'clip_id', '') = '' ORDER BY j.created_at DESC LIMIT 1) AS reading_status`
 
 async function videoOut(v: Record<string, unknown>): Promise<z.infer<typeof Video>> {
-  const poster = v.poster_path
-    ? await getSignedUrl(r2, new GetObjectCommand({ Bucket: R2_BUCKET, Key: v.poster_path as string }), { expiresIn: 43200 }).catch(() => null)
-    : null
+  const poster = v.poster_path ? await steadyLink(v.poster_path as string) : null
   return {
     id: v.id as string,
     title: (v.title as string | null) ?? null,
@@ -103,13 +126,15 @@ async function videoOut(v: Record<string, unknown>): Promise<z.infer<typeof Vide
   }
 }
 
-export async function videos(userId: string): Promise<z.infer<typeof Video>[]> {
-  await refreshExpiry(userId, { soon: true }).catch(() => {})
+export async function videos(userId: string, page: Page | null = null): Promise<{ videos: z.infer<typeof Video>[]; next: string | null }> {
+  if (!page?.after) await refreshExpiry(userId, { soon: true }).catch(() => {})
   const rows = await sql`
-    SELECT ${VIDEO_COLUMNS} FROM videos
+    SELECT ${VIDEO_COLUMNS}, extract(epoch FROM created_at)::numeric(21, 6)::text AS at FROM videos
     WHERE user_id = ${userId} AND role <> 'asset' AND to_jsonb(videos)->>'hook_for_clip' IS NULL
-    ORDER BY created_at DESC`
-  return Promise.all(rows.map(videoOut))
+      ${page?.after ? sql`AND (extract(epoch FROM created_at)::numeric(21, 6), id) < (${page.after.at}::numeric, ${page.after.id}::uuid)` : sql``}
+    ORDER BY created_at DESC, id DESC ${page ? sql`LIMIT ${page.limit + 1}` : sql``}`
+  const part = cut(rows, page)
+  return { videos: await Promise.all(part.rows.map(videoOut)), next: part.next }
 }
 
 export async function video(userId: string, videoId: string): Promise<z.infer<typeof Video>> {
@@ -132,9 +157,7 @@ const CLIP_COLUMNS = sql`
 
 async function clipOut(c: Record<string, unknown>): Promise<z.infer<typeof ClipSummary>> {
   const exported = c.status === 'done' && !!c.output_storage_path
-  const videoUrl = exported
-    ? await getSignedUrl(r2, new GetObjectCommand({ Bucket: R2_BUCKET, Key: c.output_storage_path as string }), { expiresIn: 43200 }).catch(() => null)
-    : null
+  const videoUrl = exported ? await steadyLink(c.output_storage_path as string) : null
   return {
     id: c.id as string,
     videoId: c.video_id as string,
@@ -178,12 +201,14 @@ export async function clipsOf(userId: string, videoId: string): Promise<z.infer<
 }
 
 /** Every clip of the account, newest first (the app's Clips tab) */
-export async function allClips(userId: string, limit = 100): Promise<z.infer<typeof ClipSummary>[]> {
+export async function allClips(userId: string, page: Page | null = null): Promise<{ clips: z.infer<typeof ClipSummary>[]; next: string | null }> {
   const rows = await sql`
-    SELECT ${CLIP_COLUMNS} FROM clips c JOIN videos v ON v.id = c.video_id
+    SELECT ${CLIP_COLUMNS}, extract(epoch FROM c.created_at)::numeric(21, 6)::text AS at FROM clips c JOIN videos v ON v.id = c.video_id
     WHERE v.user_id = ${userId} AND v.role IS DISTINCT FROM 'asset'
-    ORDER BY c.created_at DESC LIMIT ${limit}`
-  return listOut(rows)
+      ${page?.after ? sql`AND (extract(epoch FROM c.created_at)::numeric(21, 6), c.id) < (${page.after.at}::numeric, ${page.after.id}::uuid)` : sql``}
+    ORDER BY c.created_at DESC, c.id DESC LIMIT ${page ? page.limit + 1 : 100}`
+  const part = cut(rows, page)
+  return { clips: await listOut(part.rows), next: part.next }
 }
 
 export async function clip(userId: string, clipId: string): Promise<z.infer<typeof ClipSummary>> {

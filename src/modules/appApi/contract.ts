@@ -366,14 +366,16 @@ export const CONTRACT = {
   'me/password': { POST: Ok },
   'me/delete': { POST: Ok },
   'credits/history': { GET: z.object({ rows: z.array(CreditRow) }) },
-  'videos': { GET: z.object({ videos: z.array(Video) }) },
+  /** ?limit=1..100&after=<next>: a page, newest first; `next` null: that was the last. Without limit: all of them */
+  'videos': { GET: z.object({ videos: z.array(Video), next: z.string().nullable() }) },
   'videos/[videoId]': { GET: z.object({ video: Video }), PATCH: z.object({ video: Video }), DELETE: Ok },
   'videos/delete': { POST: z.object({ deleted: z.number() }) },
   /** The video itself, to pick a moment in it (its light copy when there is one) */
   'videos/[videoId]/play': { GET: z.object({ url: z.string() }) },
   'videos/[videoId]/clips': { GET: z.object({ clips: z.array(ClipSummary) }), POST: z.object({ clip: ClipSummary }) },
   'clips/delete': { POST: z.object({ deleted: z.number() }) },
-  'clips': { GET: z.object({ clips: z.array(ClipSummary) }) },
+  /** Pages as 'videos'. Without limit: the newest 100 */
+  'clips': { GET: z.object({ clips: z.array(ClipSummary), next: z.string().nullable() }) },
   'clips/[clipId]': { GET: z.object({ clip: ClipDetail }), PATCH: z.object({ clip: ClipDetail }) },
   'clips/[clipId]/edit': { GET: ClipEdit, POST: z.object({ version: z.string() }) },
   'clips/[clipId]/export': { POST: z.object({ clip: ClipDetail }) },

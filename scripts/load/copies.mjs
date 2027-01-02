@@ -2,7 +2,7 @@
  * Several copies of the built site behind a balancer that picks one at random, as Railway does, with one killed in the middle
  * (plan task 3.2). Nobody may be signed out, nothing may be lost or made twice. Only against a throwaway local database.
  *   npm run build, then DATABASE_URL=postgresql://postgres@127.0.0.1:5439/rp DB_SSL=off AUTH_SECRET=… node scripts/load/copies.mjs
- *   COPIES=3 PEOPLE=40 SECONDS=40; BREAK=1 gives one copy another secret: it must then FAIL
+ *   COPIES=3 PEOPLE=40 SECONDS=40; BREAK=1 (one copy has another secret) or BREAK=lose (what is saved goes) must FAIL
  */
 import { spawn, execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -16,7 +16,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
 const tag = `load-${Date.now()}`, FROM = 'new@x.test', PASSWORD = 'Good-Pass-123!'
 
 const start = i => {
-  const p = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-p', String(FIRST + i)], { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, ...(process.env.BREAK && i === 2 ? { AUTH_SECRET: 'another-copy-another-secret-000000' } : {}), AUTH_TRUST_HOST: 'true', AUTH_URL: `http://127.0.0.1:${FIRST + i}`, FILE_SWEEP: 'off', VIDEO_EXPIRY: 'off', PUSH_SWEEP: 'off' } })
+  const p = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-p', String(FIRST + i)], { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, ...(process.env.BREAK === '1' && i === 2 ? { AUTH_SECRET: 'another-copy-another-secret-000000' } : {}), AUTH_TRUST_HOST: 'true', AUTH_URL: `http://127.0.0.1:${FIRST + i}`, FILE_SWEEP: 'off', VIDEO_EXPIRY: 'off', PUSH_SWEEP: 'off' } })
   p.errors = ''; p.stderr.on('data', d => { p.errors = (p.errors + d).slice(-4000) })
   p.on('exit', () => { p.gone = true })
   return p
@@ -26,7 +26,7 @@ const up = async i => { for (let n = 0; n < 150; n++) { try { if ((await fetch(`
 
 const copies = Array.from({ length: COPIES }, (_, i) => start(i))
 const live = new Set(copies.keys())   // (what the balancer believes: it learns of a dead copy 2 s late)
-const n = { asked: 0, cut: 0, signedOut: 0, failed: 0, kits: 0, unsure: 0, renewed: 0 }, times = [], why = new Map(), byCopy = Array(COPIES).fill(0)
+const n = { asked: 0, cut: 0, signedOut: 0, failed: 0, kits: 0, lost: 0, unsure: 0, renewed: 0 }, times = [], why = new Map(), byCopy = Array(COPIES).fill(0)
 let peak = 0
 
 async function ask(path, o = {}) {
@@ -52,7 +52,14 @@ async function person(k, end) {
     const auth = { authorization: `Bearer ${accessToken}` }
     for (const path of ['me', 'videos', 'clips']) { const r = await sure(path, { headers: auth }); if (r.status === 401) n.signedOut++; else if (r.status !== 200) bad(path, r); await sleep(200 + Math.random() * 500) }
     const made = await sure('brand-kits', { method: 'POST', headers: { ...auth, 'idempotency-key': randomUUID() }, body: JSON.stringify({ name: `${tag} ${round}` }) })
-    if (made.status === 200) { n.kits++; const d = await sure(`brand-kits/${made.body.kit.id}`, { method: 'DELETE', headers: auth }); if (![200, 404].includes(d.status)) bad('delete kit', d) }
+    if (made.status === 200) {
+      n.kits++
+      // (what was answered as saved is there, whichever copy is asked)
+      const path = `brand-kits/${made.body.kit.id}`, back = await sure('brand-kits', { headers: auth })
+      if (!back.body?.kits?.some(k => k.id === made.body.kit.id)) { n.lost++; bad('kit gone', back) }
+      const cuts = n.cut, d = await sure(path, { method: 'DELETE', headers: auth })
+      if (d.status !== 200 && !(d.status === 404 && n.cut > cuts)) bad('delete kit', d)   // (404: deleted by the try whose answer was cut)
+    }
     else if (made.body?.code === 'still_working') n.unsure++   // (its copy died half-way: never run again with this key)
     else bad('new kit', made)
     if (round % 3 === 2) {
@@ -66,6 +73,7 @@ let code = 1
 try {
   await sql`INSERT INTO users (email, password_hash, name, "emailVerified") SELECT ${tag} || '-' || i || '@x.test', password_hash, 'Load', now() FROM users, generate_series(0, ${PEOPLE - 1}::int) i WHERE email = ${FROM}`
   await Promise.all(copies.map((_, i) => up(i)))
+  if (process.env.BREAK === 'lose') setInterval(() => { sql`DELETE FROM brand_kits WHERE user_id IN (SELECT id FROM users WHERE email LIKE ${tag + '%'})`.catch(() => {}) }, 2).unref()
   const watch = setInterval(async () => { const [r] = await sql`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()`.catch(() => [{ n: 0 }]); peak = Math.max(peak, r.n) }, 500)
   const end = performance.now() + SECONDS * 1000
   const all = Promise.all(Array.from({ length: PEOPLE }, (_, k) => sleep(k * 30).then(() => person(k, end))))
