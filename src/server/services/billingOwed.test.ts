@@ -37,7 +37,7 @@ async function changing() {
   users.push(u.id as string)
   await (await import('./billingSchema')).ensureBillingSchema()
   await sql`INSERT INTO subscriptions (user_id, plan, status, razorpay_subscription_id) VALUES (${u.id}, 'starter', 'active', ${old}), (${u.id}, 'creator', 'created', ${next})`
-  const on = (subscriptionId: string, plan: string, ev: string) => billing.activate({ kind: 'active', userId: u.id as string, subscriptionId, plan: plan as never, expiresAt: new Date(Date.now() + 30 * 86_400_000) }, { id: `owed-${k}-${ev}`, type: 'subscription.charged' })
+  const on = (subscriptionId: string, plan: string, ev: string, paid?: Date) => billing.activate({ kind: 'active', userId: u.id as string, subscriptionId, plan: plan as never, expiresAt: new Date(Date.now() + 30 * 86_400_000), ...(paid ? { payment: { id: `pay_${k}${ev}`, amountPaise: 50000, currency: 'INR' as const, paidAt: paid } } : {}) }, { id: `owed-${k}-${ev}`, type: 'subscription.charged' })
   const row = async (id: string) => (await sql`SELECT status, cancel_owed_at IS NOT NULL AS owed FROM subscriptions WHERE razorpay_subscription_id = ${id}`)[0]
   return { user: u.id as string, k, old, next, on, row, plan: async () => (await sql`SELECT plan FROM users WHERE id = ${u.id}`)[0].plan }
 }
@@ -90,7 +90,7 @@ test('two checkouts, the first one’s payment told last: the later choice stays
   const c = await changing()
   await sql`UPDATE subscriptions SET status = 'created', created_at = now() - interval '5 minutes' WHERE razorpay_subscription_id = ${c.old}`
   await c.on(c.next, 'creator', '1')
-  assert.equal(await c.on(c.old, 'starter', '2'), false)
+  assert.equal(await c.on(c.old, 'starter', '2', new Date(Date.now() - 4 * 60_000)), false)
   assert.deepEqual([await c.plan(), { ...await c.row(c.old) }, asked], ['creator', { status: 'replaced', owed: false }, [`POST ${c.old}/cancel`]])
 })
 
@@ -134,5 +134,38 @@ test('deleting an account stops what it pays first; not stopped: nothing is dele
     cancel = look = () => json({ error: 'The id provided does not exist' }, 400)
     await purgeAccount(d.user)
     assert.equal(await there(d.user), false)
+  } finally { r2.send = send }
+})
+
+test('an older checkout paid last is the later choice: it is turned on, the other stopped', opts, async () => {
+  const c = await changing()
+  await sql`UPDATE subscriptions SET status = 'created', created_at = now() - interval '5 minutes' WHERE razorpay_subscription_id = ${c.old}`
+  await c.on(c.next, 'creator', '1', new Date(Date.now() - 60_000))
+  const page = await billing.activateAfterCheckout(c.user, c.old, `pay_${c.k}z`)
+  assert.deepEqual([page.plan, await c.plan(), { ...await c.row(c.next) }], ['starter', 'starter', { status: 'replaced', owed: false }])
+})
+
+test('deleting an account: an unpaid checkout Razorpay won’t cancel holds nothing up; one being paid does, and the plan in use is not touched', opts, async () => {
+  const { purgeAccount } = await import('./account'), { r2 } = await import('@/lib/r2'), send = r2.send
+  r2.send = (async () => ({})) as never
+  try {
+    const c = await changing(), no = (state: string) => { cancel = id => (id === c.next ? json({}, 400) : json({ id, status: 'cancelled' })); look = id => json({ id, status: state }); asked = [] }
+    no('authenticated')
+    await assert.rejects(purgeAccount(c.user), { status: 503 })
+    assert.ok(!asked.includes(`POST ${c.old}/cancel`))
+    no('created')
+    await purgeAccount(c.user)
+    assert.equal((await sql`SELECT 1 FROM users WHERE id = ${c.user}`).length, 0)
+    // it is paid after all: stopped; not stopped: an error, so it is told again
+    cancel = () => json({}, 500); look = cancel
+    await assert.rejects(c.on(c.next, 'creator', '8'))
+    cancel = id => json({ id, status: 'cancelled' }); asked = []
+    assert.equal(await c.on(c.next, 'creator', '8'), false)
+    assert.deepEqual(asked, [`POST ${c.next}/cancel`])
+    // one this site never knew is somebody else's
+    asked = []
+    assert.equal(await c.on(`sub_other${c.k}`, 'creator', '9').catch(() => false), false)
+    assert.deepEqual(asked, [])
+    await sql`DELETE FROM billing_gone WHERE razorpay_subscription_id LIKE ${'%' + c.k}`
   } finally { r2.send = send }
 })

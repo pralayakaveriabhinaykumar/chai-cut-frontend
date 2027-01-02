@@ -18,6 +18,8 @@ export function ensureBillingSchema(): Promise<void> {
         END IF;
       END $$`
     await sql`ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS cancel_tried_at TIMESTAMPTZ`
+    // The subscriptions of accounts deleted for good (Razorpay's ids, nothing of the person): a payment for one of them is stopped
+    await sql`CREATE TABLE IF NOT EXISTS billing_gone (razorpay_subscription_id TEXT PRIMARY KEY, at TIMESTAMPTZ NOT NULL DEFAULT now())`
     await sql`CREATE UNIQUE INDEX IF NOT EXISTS subscriptions_razorpay_sub_uq ON subscriptions (razorpay_subscription_id) WHERE razorpay_subscription_id IS NOT NULL`
     await sql`
       CREATE TABLE IF NOT EXISTS billing_plans (

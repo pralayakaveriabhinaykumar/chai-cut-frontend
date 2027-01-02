@@ -167,21 +167,24 @@ export async function sweepDeletedAccounts(deps: {
   let cancelled = 0, purged = 0
   const [subs] = await sql<{ ok: boolean }[]>`SELECT to_regclass('public.subscriptions') IS NOT NULL AS ok`
   if (subs.ok) {
+    await (await import('./billingSchema')).ensureBillingSchema()
     const live = await sql<{ razorpay_subscription_id: string }[]>`
       SELECT s.razorpay_subscription_id FROM subscriptions s JOIN users u ON u.id = s.user_id
-      WHERE u.deleted_at IS NOT NULL AND s.razorpay_subscription_id IS NOT NULL AND s.status IN ('active', 'created', 'authenticated', 'pending')`
+      WHERE u.deleted_at IS NOT NULL AND s.razorpay_subscription_id IS NOT NULL 
+        AND (s.status IN ('active', 'created', 'authenticated', 'pending') OR s.status = 'ended' AND s.ended_reason = 'renewal_failed')`
     for (const s of live) {
       try {
         // (Razorpay says it was already cancelled or never started: ended here all the same)
         await deps.cancel(s.razorpay_subscription_id).catch(e => { if (!/cancel|not.*(active|allowed)|completed|expired/i.test(String((e as Error)?.message))) throw e })
-        await sql`UPDATE subscriptions SET status = 'ended', expires_at = now() WHERE razorpay_subscription_id = ${s.razorpay_subscription_id}`
+        await sql`UPDATE subscriptions SET status = 'ended', expires_at = now(), ended_reason = NULL WHERE razorpay_subscription_id = ${s.razorpay_subscription_id}`
         cancelled++
       } catch (e) {
         console.warn('[account] could not cancel the subscription of a deleted account:', e instanceof Error ? e.message : e)
       }
     }
   }
-  const due = await sql<{ id: string }[]>`SELECT id FROM users WHERE deleted_at IS NOT NULL AND purge_at <= now() ORDER BY purge_at LIMIT 20`
+  // (in any order: some that can't be deleted never keep the others waiting)
+  const due = await sql<{ id: string }[]>`SELECT id FROM users WHERE deleted_at IS NOT NULL AND purge_at <= now() ORDER BY random() LIMIT 20`
   for (const u of due) {
     try { await deps.purge(u.id); purged++ } catch (e) { console.warn('[account] could not delete an account for good:', e instanceof Error ? e.message : e) }
   }

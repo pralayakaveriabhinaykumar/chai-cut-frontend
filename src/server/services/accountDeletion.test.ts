@@ -184,3 +184,15 @@ test('the emails: the user’s has the restore button and the date, never the re
   const a = accountRestoredAdminEmail({ email: 'a@b.test', feedback: 'Too <slow>', deletedAt: null, base: 'https://s.test' })
   assert.match(a.html, /Too &lt;slow&gt;/)
 })
+
+test('the sweep: a failed renewal is stopped too, once; twenty that can\'t be deleted don\'t keep another one waiting', opts, async () => {
+  const a = await user({ deletedDaysAgo: 2 }), sub = `sub_halted${Date.now()}`, cancelled: string[] = []
+  await (await import('./billingSchema')).ensureBillingSchema()
+  await sql`INSERT INTO subscriptions (user_id, plan, status, ended_reason, razorpay_subscription_id) VALUES (${a.id}, 'starter', 'ended', 'renewal_failed', ${sub})`
+  const stuck = new Set<string>()
+  for (let i = 0; i < 20; i++) stuck.add((await user({ deletedDaysAgo: 40, purgeInDays: -10 })).id)
+  const last = await user({ deletedDaysAgo: 31, purgeInDays: -1 }), tried = new Set<string>()
+  // (by chance: 20 of 21 each round, so missing one 8 rounds running is 1 in 10 billion)
+  for (let i = 0; i < 8; i++) await del.sweepDeletedAccounts({ force: true, cancel: async id => { cancelled.push(id) }, purge: async id => { tried.add(id); if (stuck.has(id)) throw new Error('stuck') } })
+  assert.deepEqual([cancelled.filter(c => c === sub).length, tried.has(last.id)], [1, true])
+})

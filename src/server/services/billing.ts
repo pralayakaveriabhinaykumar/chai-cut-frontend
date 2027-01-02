@@ -73,6 +73,13 @@ export async function startSubscription(userId: string, planKey: unknown, askedC
 /** Turns a plan on (after a payment or an activation/charge event), and ends the user's other subscriptions */
 export async function activate(c: Extract<SubscriptionChange, { kind: 'active' }>, eventId?: { id: string; type: string }, paymentId?: string): Promise<boolean> {
   await ensureBillingSchema()
+  // (its account was deleted, and this one was paid or charged all the same. Not stopped: an error, so Razorpay tells us again.
+  //  Only ours: one nobody here knows may be another copy of the site's)
+  if ((await sql`SELECT 1 FROM billing_gone WHERE razorpay_subscription_id = ${c.subscriptionId}`).length) {
+    await stopNow(c.subscriptionId)
+    logError(`billing: ${c.subscriptionId} was paid after its account was deleted; stopped, to be refunded`, c.payment?.id ?? '')
+    return false
+  }
   const expiresAt = c.expiresAt ?? new Date(Date.now() + 31 * 24 * 3600 * 1000)
   const applied = await sql.begin(async tx => {
     if (eventId) {
@@ -85,12 +92,15 @@ export async function activate(c: Extract<SubscriptionChange, { kind: 'active' }
     const [own] = await tx<{ id: string; status: string }[]>`SELECT id, status FROM subscriptions WHERE razorpay_subscription_id = ${c.subscriptionId} AND user_id = ${c.userId} FOR UPDATE`
     if (!own) return false
     // One they changed from, charged once more or told late: it must not take the plan back and end the one they chose
-    // (told late: one started later is paid for and on)
+    // (told late: one chosen later is on. Chosen = paid for, whichever checkout was opened first; a failed renewal was chosen when it began)
+    const paid = own.status === 'created' ? c.payment?.paidAt ?? new Date() : null
     const [newer] = own.status === 'active' ? [] : await tx`
       SELECT 1 FROM subscriptions n JOIN subscriptions o ON o.id = ${own.id}
-      WHERE n.user_id = ${c.userId} AND n.razorpay_subscription_id IS NOT NULL AND n.status = 'active' AND n.expires_at > now() AND n.created_at > o.created_at LIMIT 1`
+      WHERE n.user_id = ${c.userId} AND n.razorpay_subscription_id IS NOT NULL AND n.status = 'active' AND n.expires_at > now()
+        AND COALESCE((SELECT min(p.paid_at) FROM payments p WHERE p.razorpay_subscription_id = n.razorpay_subscription_id), n.created_at) > COALESCE(${paid}::timestamptz, o.created_at) LIMIT 1`
     if (own.status === 'replaced' || newer) {
       await tx`UPDATE subscriptions SET status = 'replaced', cancel_owed_at = COALESCE(cancel_owed_at, now()) WHERE id = ${own.id}`
+      if (paid) logError(`billing: ${c.subscriptionId} was paid before the plan that is on and told after it: not turned on, to be refunded`, c.payment?.id ?? '')
       return false
     }
     await tx`UPDATE subscriptions SET status = 'active', plan = ${c.plan}, expires_at = ${expiresAt} WHERE id = ${own.id}`
@@ -122,6 +132,12 @@ export async function activate(c: Extract<SubscriptionChange, { kind: 'active' }
 
 /** Razorpay's words for a subscription that charges no more */
 const OVER = ['cancelled', 'completed', 'expired']
+/** Stopped at Razorpay, or an error. `also`: states that do when it refuses */
+async function stopNow(id: string, also: string[] = []): Promise<void> {
+  // (refused: over already, or not reached? Its own record says)
+  const r = await cancelRazorpaySubscription(id, false).catch(() => fetchRazorpaySubscription(id))
+  if (![...OVER, ...also].includes(r.status)) throw new Error(`still ${r.status}`)
+}
 /**
  * Stops the subscriptions people changed from. Owed since the change itself, in its transaction, until Razorpay says
  * they are over: a copy of the site that dies in between, or a refused call, leaves nobody paying twice.
@@ -137,9 +153,7 @@ export async function stopOwed(userId?: string): Promise<number> {
     try {
       // (the longest untried first: some that can't be stopped never keep the others waiting)
       await sql`UPDATE subscriptions SET cancel_tried_at = now() WHERE razorpay_subscription_id = ${id}`
-      // (refused: over already, or not reached? Its own record says)
-      const r = await cancelRazorpaySubscription(id, false).catch(() => fetchRazorpaySubscription(id))
-      if (!OVER.includes(r.status)) throw new Error(`still ${r.status}`)
+      await stopNow(id)
       await sql`UPDATE subscriptions SET cancel_owed_at = NULL WHERE razorpay_subscription_id = ${id}`
       stopped++
     } catch (e) { logError(`billing: replaced subscription ${id} not stopped yet`, e) }
@@ -153,13 +167,13 @@ export async function stopOwed(userId?: string): Promise<number> {
 export async function stopAllBefore(userId: string): Promise<void> {
   await ensureBillingSchema()
   // ('created': paid a moment ago, and not told yet)
-  const subs = await sql<{ id: string }[]>`
-    SELECT razorpay_subscription_id AS id FROM subscriptions WHERE user_id = ${userId} AND razorpay_subscription_id IS NOT NULL
+  const subs = await sql<{ id: string; on: boolean }[]>`
+    SELECT razorpay_subscription_id AS id, status = 'active' AS on FROM subscriptions WHERE user_id = ${userId} AND razorpay_subscription_id IS NOT NULL
       AND (status IN ('active', 'ended') OR cancel_owed_at IS NOT NULL OR (status = 'created' AND created_at > now() - interval '1 day'))`
-  await Promise.all(subs.map(async ({ id }) => {
+  // ('created', never paid, and 'halted', given up on: no charge is coming. One that comes after all is stopped then: billing_gone)
+  const stop = (some: { id: string }[]) => Promise.all(some.map(async ({ id }) => {
     try {
-      const r = await cancelRazorpaySubscription(id, false).catch(() => fetchRazorpaySubscription(id))
-      if (!OVER.includes(r.status)) throw new Error(`still ${r.status}`)
+      await stopNow(id, ['created', 'halted'])
     } catch (e) {
       const said = (e as { razorpayStatus?: number }).razorpayStatus
       if (said === 400 || said === 404) return
@@ -167,6 +181,9 @@ export async function stopAllBefore(userId: string): Promise<void> {
       throw Object.assign(new Error('We couldn’t stop your plan’s payments just now, so nothing was deleted. Please try again in a few minutes.'), { status: 503, expose: true })
     }
   }))
+  // (the plan they use last: when another one can't be stopped, it is still theirs)
+  await stop(subs.filter(s => !s.on))
+  await stop(subs.filter(s => s.on))
 }
 /** Once per copy of the site (instrumentation.ts). Stopping one twice is harmless. Not on a computer: its keys may be others */
 export function startOwedSweep(): void {
@@ -263,11 +280,13 @@ export async function activateAfterCheckout(userId: string, subscriptionId: stri
   if (!own) throw Object.assign(new Error('Unknown subscription'), { status: 404, expose: true })
   const remote = await fetchRazorpaySubscription(subscriptionId)
   const plan = paidPlan(own.plan)
-  await activate({
+  const on = await activate({
     kind: 'active', subscriptionId, userId, plan,
     expiresAt: typeof remote.current_end === 'number' ? new Date(remote.current_end * 1000) : null,
   }, undefined, paymentId)
   // The invoice for this payment (the webhook brings the same payment later: it is recorded once)
   await recordCheckoutPayment(userId, subscriptionId, plan, paymentId).catch(e => console.error('[billing] could not record the checkout payment:', e instanceof Error ? e.message : e))
-  return { plan, planName: PLANS[plan].name }
+  // (the page says the plan that is on)
+  const now = on ? plan : paidPlan((await sql<{ plan: string }[]>`SELECT plan FROM users WHERE id = ${userId}`)[0]?.plan)
+  return { plan: now, planName: PLANS[now].name }
 }

@@ -229,6 +229,8 @@ export async function purgeAccount(userId: string): Promise<void> {
       JOIN pg_attribute att ON att.attrelid = c.conrelid AND att.attnum = ANY(c.conkey)
       WHERE c.contype = 'f' AND c.confrelid = 'users'::regclass
     `
+    // (a checkout paid, or a renewal, after this: billing.ts activate stops it)
+    await tx`INSERT INTO billing_gone (razorpay_subscription_id) SELECT razorpay_subscription_id FROM subscriptions WHERE user_id = ${userId} AND razorpay_subscription_id IS NOT NULL ON CONFLICT DO NOTHING`
     // Videos first: their clips, formats, captions… go with them (cascade)
     refs.sort((a, b) => (a.tbl === 'videos' ? -1 : b.tbl === 'videos' ? 1 : 0))
     for (const r of refs) {
