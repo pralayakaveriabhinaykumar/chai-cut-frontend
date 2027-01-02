@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireUser } from '@/server/auth'
 import { addThumbnailPhoto, saveThumbnail } from '@/server/services/thumbnails'
+import { bytesUnder } from '@/server/formUnder'
 import { apiError } from '@/lib/api-error'
 
 export const runtime = 'nodejs'
@@ -11,7 +12,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ cli
   const user = await requireUser()
   const { clipId } = await params
   try {
-    return NextResponse.json(await addThumbnailPhoto(user.id, clipId, req.headers.get('content-type') ?? '', await req.arrayBuffer()))
+    const photo = await bytesUnder(req, 4 * 1024 * 1024, 'This photo is too big.', 413)
+    if (!photo) return NextResponse.json({ error: 'The photo did not arrive. Try again.' }, { status: 400 })
+    return NextResponse.json(await addThumbnailPhoto(user.id, clipId, req.headers.get('content-type') ?? '', photo.buffer))
   } catch (err) {
     return apiError(err)
   }
