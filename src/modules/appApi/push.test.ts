@@ -43,7 +43,7 @@ test('sending: Expo’s answers counted; a token Expo says is gone is removed (D
     { to: TOKEN, title: 't', body: 'b', data: { url: '/', jobId: 'j' }, sound: 'default' },
     { to: gone, title: 't', body: 'b', data: { url: '/', jobId: 'j' }, sound: 'default' },
   ], fake)
-  assert.deepEqual(out, { sent: 1, gone: [gone] })
+  assert.deepEqual(out, { sent: 1, gone: [gone], again: [] })
   const [left] = await sql`SELECT COUNT(*)::int AS n FROM push_tokens WHERE token = ${gone}`
   assert.equal(left.n, 0)
 })
@@ -52,10 +52,8 @@ const users: string[] = []
 after(async () => {
   if (!HAS_DB) return
   const sql = (await import('@/lib/db')).default
-  for (const id of users) {
-    await sql`DELETE FROM jobs WHERE payload->>'video_id' IN (SELECT id::text FROM videos WHERE user_id = ${id})`
-    await sql`DELETE FROM users WHERE id = ${id}`
-  }
+  await sql`DELETE FROM jobs WHERE payload->>'video_id' IN (SELECT id::text FROM videos WHERE user_id = ANY(${users}))`
+  await sql`DELETE FROM users WHERE id = ANY(${users})`
   await sql.end({ timeout: 2 })
 })
 
@@ -88,4 +86,37 @@ test('the sweep tells a phone that’s signed in about a finished reading, once;
   await sql`INSERT INTO jobs (type, payload, status) VALUES ('transcribe', ${sql.json({ video_id: v.id })}, 'done')`
   await pushSweep(fake)
   assert.equal(sent.filter(m => m.to === token).length, 1)
+})
+
+test('1,000 phones: a look with nothing to tell is 2 questions; a notice Expo did not take is sent again, and only to the phone that missed it (DB)', db, async () => {
+  const sql = (await import('@/lib/db')).default, { pushSweep, looksLikeExpoToken } = await import('./push'), k = Date.now()
+  const people = await sql`INSERT INTO users (email, "emailVerified") SELECT ${`app-push-k${k}-`} || i || '@example.com', now() FROM generate_series(1, 1000) i RETURNING id`
+  users.push(...people.map(p => p.id as string))
+  const ids = people.map(p => p.id as string)
+  await sql`INSERT INTO user_sessions (id, user_id) SELECT ${`k${k}-`} || u, u::uuid FROM unnest(${ids}::text[]) u`
+  await sql`INSERT INTO push_tokens (token, user_id, sid) SELECT 'ExponentPushToken[k' || replace(u, '-', '') || ']', u::uuid, ${`k${k}-`} || u FROM unnest(${ids}::text[]) u`
+  const me = ids[0], one = `ExponentPushToken[k${me.replace(/-/g, '')}]`, two = `ExponentPushToken[second${k}]`
+  assert.ok(looksLikeExpoToken(one))
+  await sql`INSERT INTO push_tokens (token, user_id, sid) VALUES (${two}, ${me}, ${`k${k}-${me}`})`
+  const got: string[] = []
+  let busy = new Set<string>(), down = false
+  const expo = async (_u: string, init: { body: string }) => {
+    if (down) throw new Error('not reached')
+    const b = JSON.parse(init.body) as { to: string }[]
+    return { ok: true, status: 200, json: async () => ({ data: b.map(m => busy.has(m.to) ? { status: 'error', details: { error: 'MessageRateExceeded' } } : (got.push(m.to), { status: 'ok' })) }) }
+  }
+  await pushSweep(expo); got.length = 0
+  const asked: string[] = [], debug = sql.options.debug
+  sql.options.debug = (_c: number, q: string) => { asked.push(q) }
+  await pushSweep(expo)
+  sql.options.debug = debug
+  assert.ok(asked.length > 0 && asked.length <= 3, `${asked.length} questions`)
+  const [v] = await sql`INSERT INTO videos (user_id, source_type, title, status) VALUES (${me}, 'upload', 'Thousand', 'ready') RETURNING id`
+  await sql`INSERT INTO jobs (type, payload, status) VALUES ('transcribe', ${sql.json({ video_id: v.id })}, 'done')`
+  down = true; await pushSweep(expo); down = false
+  assert.deepEqual(got, [])
+  busy = new Set([two]); await pushSweep(expo); busy = new Set()
+  assert.deepEqual(got, [one])
+  await Promise.all([pushSweep(expo), pushSweep(expo), pushSweep(expo)])
+  assert.deepEqual(got, [one, two])
 })

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import sql from '@/lib/db'
 import { finishedNote, type FinishedJob } from '@/lib/notices'
 import { activity } from '@/server/services/notices'
@@ -8,7 +9,8 @@ import { activity } from '@/server/services/notices'
  *
  * The app registers its Expo push token for its sign-in (POST /api/app/v1/push/register). A sweep (instrumentation.ts)
  * looks every 30 s for jobs that finished in the last minutes for accounts with a phone registered, and sends each one
- * once: the job id is written to push_sent BEFORE sending, so several copies of the website never send it twice.
+ * once to each phone: it is written to push_sent BEFORE sending, so several copies of the website never send it twice.
+ * One Expo did not take (not reached, busy) is given back, and the next look sends it again, for LOOKBACK_MS.
  * Delivery goes through Expo's push service (Apple's APNs and Google's FCM behind it). A token Expo says is gone is
  * removed. Signing out removes the phone's tokens.
  */
@@ -69,58 +71,75 @@ export function messageFor(j: FinishedJob, to: string): PushMessage {
 
 type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body: string }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>
 
-/** Sends to Expo (up to 100 at a time); tokens Expo says no longer exist are removed */
-export async function sendExpo(messages: PushMessage[], send: Fetch = fetch as unknown as Fetch): Promise<{ sent: number; gone: string[] }> {
+const expo = ((url: string, init: RequestInit) => fetch(url, { ...init, signal: AbortSignal.timeout(15_000) })) as unknown as Fetch
+/** Sends to Expo (up to 100 at a time); tokens Expo says no longer exist are removed; `again`: not taken, worth another try */
+export async function sendExpo(messages: PushMessage[], send: Fetch = expo): Promise<{ sent: number; gone: string[]; again: PushMessage[] }> {
   let sent = 0
+  const again: PushMessage[] = []
   const gone: string[] = []
   for (let i = 0; i < messages.length; i += 100) {
     const batch = messages.slice(i, i + 100)
-    const res = await send(EXPO_PUSH, {
-      method: 'POST',
-      headers: {
-        Accept: 'application/json', 'Content-Type': 'application/json',
-        ...(process.env.EXPO_ACCESS_TOKEN ? { Authorization: `Bearer ${process.env.EXPO_ACCESS_TOKEN}` } : {}),
-      },
-      body: JSON.stringify(batch),
-    })
-    if (!res.ok) { console.warn('[push] Expo answered', res.status); continue }
-    const out = await res.json() as { data?: { status: string; details?: { error?: string } }[] }
-    out.data?.forEach((t, k) => {
-      if (t.status === 'ok') sent++
-      else if (t.details?.error === 'DeviceNotRegistered') gone.push(batch[k].to)
-    })
+    try {
+      const res = await send(EXPO_PUSH, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json', 'Content-Type': 'application/json',
+          ...(process.env.EXPO_ACCESS_TOKEN ? { Authorization: `Bearer ${process.env.EXPO_ACCESS_TOKEN}` } : {}),
+        },
+        body: JSON.stringify(batch),
+      })
+      if (!res.ok) throw new Error(`Expo answered ${res.status}`)
+      const out = await res.json() as { data?: { status: string; message?: string; details?: { error?: string } }[] }
+      out.data?.forEach((t, k) => {
+        if (t.status === 'ok') sent++
+        else if (t.details?.error === 'DeviceNotRegistered') gone.push(batch[k].to)
+        else if (t.details?.error === 'MessageRateExceeded') again.push(batch[k])
+        else console.warn('[push] Expo refused a notice:', t.details?.error ?? t.message)
+      })
+    } catch (e) {
+      console.warn('[push] not sent, tried again shortly:', e instanceof Error ? e.message : e)
+      again.push(...batch)
+    }
   }
   for (const token of gone) await forgetTokens({ token })
-  return { sent, gone }
+  return { sent, gone, again }
 }
 
-/** One pass: every account with a phone registered, its jobs finished lately and not told yet */
+/** A job told to a phone (a claim of before has the job alone) */
+const claimOf = (jobId: string, token: string) => `${jobId}|${createHash('md5').update(token).digest('hex')}`
+
+/** One pass: the jobs finished lately, told to every phone of their person that was not told yet */
 export async function pushSweep(send?: Fetch): Promise<number> {
   await ensurePushSchema()
-  // (only phones still signed in: a sign-in ended by sign-out, the device limit or the admin gets nothing)
-  const users = await sql<{ user_id: string }[]>`
-    SELECT DISTINCT t.user_id FROM push_tokens t JOIN user_sessions s ON s.id = t.sid WHERE s.ended_at IS NULL`
   const since = new Date(Date.now() - LOOKBACK_MS)
-  let total = 0
-  for (const { user_id } of users) {
+  // Only the people with something to tell, in one question however many phones there are
+  // (only phones still signed in: a sign-in ended by sign-out, the device limit or the admin gets nothing)
+  const people = await sql<{ user_id: string; tokens: string[] }[]>`
+    SELECT t.user_id, array_agg(DISTINCT t.token) AS tokens
+    FROM (
+      SELECT j.id::text AS id, v.user_id FROM jobs j
+        LEFT JOIN clips c ON j.type = 'render' AND c.id::text = j.payload->>'clip_id'
+        JOIN videos v ON v.id::text = COALESCE(c.video_id::text, j.payload->>'video_id')
+      WHERE j.type IN ('transcribe', 'ai_edit', 'render') AND j.status IN ('done', 'failed') AND j.updated_at > ${since}
+    ) d JOIN push_tokens t ON t.user_id = d.user_id JOIN user_sessions s ON s.id = t.sid AND s.ended_at IS NULL
+    WHERE NOT EXISTS (SELECT 1 FROM push_sent p WHERE p.job_id IN (d.id, d.id || '|' || md5(t.token)))
+    GROUP BY t.user_id`
+  const messages: PushMessage[] = []
+  for (const { user_id, tokens } of people) {
     const { finished } = await activity(user_id, since).catch(() => ({ finished: [] as FinishedJob[] }))
-    if (!finished.length) continue
-    const tokens = (await sql<{ token: string }[]>`
-      SELECT t.token FROM push_tokens t JOIN user_sessions s ON s.id = t.sid
-      WHERE t.user_id = ${user_id} AND s.ended_at IS NULL`).map(r => r.token)
-    if (!tokens.length) continue
-    const messages: PushMessage[] = []
-    for (const j of finished) {
-      // (claimed first: the first copy of the website to write it sends it; the others skip it)
-      const [claimed] = await sql`INSERT INTO push_sent (job_id, user_id) VALUES (${j.id}, ${user_id}) ON CONFLICT (job_id) DO NOTHING RETURNING job_id`
-      if (!claimed) continue
-      for (const t of tokens) messages.push(messageFor(j, t))
-    }
-    if (messages.length) total += (await sendExpo(messages, send)).sent
+    const mine = new Map(finished.flatMap(j => tokens.map(t => [claimOf(j.id, t), messageFor(j, t)] as const)))
+    if (!mine.size) continue
+    // (claimed first: the first copy of the website to write it sends it; the others skip it)
+    const claimed = await sql<{ job_id: string }[]>`
+      INSERT INTO push_sent (job_id, user_id) SELECT k, ${user_id} FROM unnest(${[...mine.keys()]}::text[]) k
+      WHERE NOT EXISTS (SELECT 1 FROM push_sent p WHERE p.job_id = split_part(k, '|', 1)) ON CONFLICT (job_id) DO NOTHING RETURNING job_id`
+    for (const c of claimed) messages.push(mine.get(c.job_id)!)
   }
+  const { sent, again } = messages.length ? await sendExpo(messages, send) : { sent: 0, again: [] }
+  if (again.length) await sql`DELETE FROM push_sent WHERE job_id = ANY(${again.map(m => claimOf(m.data.jobId, m.to))})`
   // (old claims are kept a day: long past the look-back)
   await sql`DELETE FROM push_sent WHERE sent_at < now() - interval '1 day'`
-  return total
+  return sent
 }
 
 let timer: ReturnType<typeof setInterval> | null = null
