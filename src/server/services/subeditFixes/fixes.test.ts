@@ -144,6 +144,18 @@ test('an opening and a closing card are both shown whole', () => {
   const cast = clip(20, t => (t < 2000 ? { tx: [[0.25, 0.45, 0.5, 0.1, 0.99]], ts: ['THE BEGINNING'] } : t >= 18000 ? { tx: [[0.2, 0.45, 0.6, 0.1, 0.99]], ts: ['Thanks for watching'] } : { s: [face(0, 0.45)] }), [2000, 18000])
   for (const style of ['auto', 'podcast', 'film'] as const) assert.deepEqual(planFixed(cast, { ...DEFAULT_OPTIONS, style }, CANVAS_AR, new Set()).sections.filter(s => s.layout === 'wide').map(s => s.startMs), [0, 18000])
 })
+test('the same card at both ends, a title that moves or is typed on, and one read in pieces are titles; a name or lines that shift are not', () => {
+  const wide = (cast: Cast) => planFixed(cast, { ...DEFAULT_OPTIONS, style: 'podcast' }, CANVAS_AR, new Set()).sections.filter(s => s.layout === 'wide').map(s => s.startMs)
+  const talk = { s: [face(0, 0.45)] }, name = (t: string) => ({ tx: [[0.25, 0.45, 0.5, 0.1, 0.99]], ts: [t] })
+  assert.deepEqual(wide(clip(20, t => (t < 2000 || t >= 18000 ? name('KALKI THE FILM') : talk), [2000, 18000])), [0, 18000], 'the film’s name at both ends')
+  const at3 = (f: (k: number) => object) => wide(clip(8, t => (t >= 3000 && t < 5000 ? f((t - 3000) / 2000) : talk) as never, [3000, 5000]))
+  for (const y of [0.53, 0.57, 0.63]) {
+    assert.deepEqual(at3(k => ({ tx: [[0.3 - 0.06 * k, y, 0.4 + 0.12 * k, 0.1, 0.99]], ts: ['BIGGEST FUN RIDE'] })), [3000], `grows at ${y}`)
+    assert.deepEqual(at3(k => ({ tx: [[0.2, y, 0.38 + 0.2 * k, 0.1, 0.99]], ts: ['BIGGEST FUN RIDE'.slice(0, 7 + Math.floor(k * 9))] })), [3000], `typed on at ${y}`)
+    assert.deepEqual(at3(() => ({ tx: [0.1, 0.3, 0.5, 0.7].map(x => [x, y, 0.19, 0.1, 0.99]), ts: ['THE', 'BIGGEST', 'FUN', 'RIDE'] })), [3000], `in pieces at ${y}`)
+  }
+  assert.deepEqual(wide(clip(8, t => ({ tx: [[0.3, 0.3, t < 4000 ? 0.41 : 0.42, 0.06, 0.99]], ts: ['Galatta Plus'] }), [4000])), [], 'a name whose width shifts')
+})
 test('a title is found in a picture with black bars, and not asked for where it would not help', () => {
   const card = slide([[0.35, 0.4, 0.3, 0.1, 0.99]], ['Chapter two']), opts = { ...DEFAULT_OPTIONS, style: 'podcast' as const }, bars = { ...card, picture: [0, 0.13, 1, 0.74] }
   for (const cast of [card, bars]) assert.deepEqual(titleShots(cast, opts, CANVAS_AR), ['3000'])

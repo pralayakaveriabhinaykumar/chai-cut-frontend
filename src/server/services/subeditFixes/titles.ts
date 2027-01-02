@@ -28,14 +28,27 @@ const LOW = 0.75, TOP = 0.15, SIDE = 0.2, ALWAYS = 0.8
 const UNDER = 0.55, LINES = 4, NEXT = 1.8
 /** The words that may be a title. (wordsOf alone knows subtitles and logos only once they are in three shots) */
 function titlesOf(cast: Cast, shotOf: number[]): Map<number, FBox[]> {
-  const words = wordsOf(level(cast), shotOf), seen = new Map<string, [number, number]>(), rows = new Map<number, Set<string>>()
-  // (its width too: an opening and a closing card in the middle are two)
-  const mid = (b: FBox) => b.y + b.h / 2, row = (b: FBox) => Math.round(mid(b) * 15), key = (b: FBox) => `${Math.round((b.x + b.w / 2) * 30)},${Math.round(mid(b) * 30)},${Math.round(b.w * 30)}`
-  for (const [i, lines] of words) for (const b of lines) { seen.set(key(b), [seen.get(key(b))?.[0] ?? i, i]); rows.set(row(b), (rows.get(row(b)) ?? new Set()).add(key(b))) }
-  const always = (b: FBox) => { const [from, to] = seen.get(key(b))!; return to - from >= cast.frames.length * ALWAYS }
+  const flat = level(cast), words = wordsOf(flat, shotOf), seen = new Map<string, number[]>(), rows = new Map<number, string[]>()
+  const mid = (b: FBox) => b.y + b.h / 2, row = (b: FBox) => Math.round(mid(b) * 15), key = (b: FBox) => `${Math.round((b.x + b.w / 2) * 30)},${Math.round(mid(b) * 30)}`
+  for (const [i, lines] of words) {
+    const f = flat.frames[i], said = new Map<number, string>()
+    for (const b of lines) {
+      const k = key(b), at = seen.get(k) ?? []
+      if (at.at(-1) !== i) seen.set(k, [...at, i])
+      const n = f.tx!.findIndex(t => t[0] === b.x && t[1] === b.y && t[2] === b.w)
+      said.set(row(b), (said.get(row(b)) ?? '') + (f.ts?.[n] ?? '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, ''))
+    }
+    // (what is said on a row, as new lines: a title that moves, is typed on, or is read in pieces stays one)
+    for (const [r, line] of said) {
+      const all = rows.get(r) ?? []
+      if (!all.some(l => l.includes(line) || line.includes(l))) rows.set(r, [...all, line])
+    }
+  }
+  // (there all clip long, and never gone for half of it: an opening and a closing card are two)
+  const always = (b: FBox) => { const at = seen.get(key(b))!, n = cast.frames.length; return at.at(-1)! - at[0] >= n * ALWAYS && at.every((v, k) => !k || v - at[k - 1] < n / 2) }
   return new Map([...words].map(([i, lines]) => [i, lines.filter(b => {
     const x = b.x + b.w / 2, y = mid(b)
-    if (y > UNDER && (rows.get(row(b))!.size >= LINES || lines.some(l => mid(l) > LOW && mid(l) - y < NEXT * Math.max(l.h, b.h)))) return false
+    if (y > UNDER && ((rows.get(row(b))?.length ?? 0) >= LINES || lines.some(l => mid(l) > LOW && mid(l) - y < NEXT * Math.max(l.h, b.h)))) return false
     return y <= LOW && !(y < TOP && Math.abs(x - 0.5) > SIDE) && !always(b)
   })]))
 }
