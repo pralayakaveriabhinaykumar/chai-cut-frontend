@@ -1,0 +1,82 @@
+import { test, after, before } from 'node:test'
+import assert from 'node:assert/strict'
+import { NextRequest } from 'next/server'
+
+// Photos, songs and the sound library from the phone (plan 7.2, 7.3). Needs a LOCAL Postgres, as security.test.ts. Storage is a stand-in
+const LOCAL = /@(127\.0\.0\.1|localhost)[:/]/.test(process.env.DATABASE_URL ?? '') && !!process.env.AUTH_SECRET
+const db = { skip: LOCAL ? false : 'needs a local database' }
+/* eslint-disable @typescript-eslint/no-explicit-any */
+const id = () => crypto.randomUUID()
+let user = '', other = '', token = '', video = '', clip = ''
+const kept: string[] = [], gone: string[] = []
+const q = async () => (await import('@/lib/db')).default
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3])
+
+before(async () => {
+  if (!LOCAL) return
+  const { r2 } = await import('@/lib/r2')
+  ;(r2 as any).send = async (c: any) => {
+    const name = c.constructor.name
+    if (name === 'PutObjectCommand' || name === 'CopyObjectCommand') kept.push(c.input.Key)
+    if (name.startsWith('DeleteObject')) gone.push(...(c.input.Delete?.Objects?.map((o: any) => o.Key) ?? [c.input.Key]))
+    return name === 'ListObjectsV2Command' ? { Contents: kept.filter(k => k.startsWith(c.input.Prefix)).map(Key => ({ Key, LastModified: new Date() })) } : {}
+  }
+  const sql = await q(), { issueSession } = await import('./tokens')
+  const mk = async () => (await sql<{ id: string }[]>`INSERT INTO users (email, plan, "emailVerified") VALUES (${`med-${id()}@x.test`}, 'creator', now()) RETURNING id`)[0].id
+  user = await mk(); other = await mk(); token = (await issueSession(user, { platform: 'android' })).accessToken
+  ;[{ id: video }] = await sql<{ id: string }[]>`INSERT INTO videos (user_id, source_type, storage_path, status, duration_ms, title) VALUES (${user}, 'upload', 'raw/a.mp4', 'ready', 600000, 'V') RETURNING id`
+  ;[{ id: clip }] = await sql<{ id: string }[]>`INSERT INTO clips (video_id, title, start_ms, end_ms, status) VALUES (${video}, 'C', 10000, 40000, 'done') RETURNING id`
+})
+after(async () => { if (!LOCAL) return; const sql = await q(); await sql`DELETE FROM users WHERE id IN (${user}, ${other})`; await sql.end({ timeout: 2 }) })
+
+const send = async (r: any, method: string, b?: unknown, params: object = {}): Promise<{ status: number; body: any }> => {
+  const res = await r[method](new NextRequest('http://localhost/x', { method, ...(b !== undefined && { body: b instanceof FormData ? b : JSON.stringify(b) }), headers: { authorization: `Bearer ${token}` } }), { params: Promise.resolve(params) })
+  return { status: res.status, body: await res.json() }
+}
+const media = () => import('@/app/api/app/v1/media/route'), library = () => import('@/app/api/app/v1/media/sounds/route')
+const form = (kind: string, bytes: Uint8Array, name: string, type: string) => { const f = new FormData(); f.append('kind', kind); f.append('file', new File([bytes as never], name, { type })); return f }
+
+test('a photo and a song go into their own folders, are listed, and can be deleted', db, async () => {
+  const photo = await send(await media(), 'POST', form('image', PNG, 'Shop front.heic', 'image/heic'))
+  assert.equal(photo.status, 200, JSON.stringify(photo.body))
+  assert.match(photo.body.item.id, new RegExp(`^overlays/${user}/.*Shop-front\\.png$`)) // (named for what it is, not for what it was called)
+  const song = await send(await media(), 'POST', form('audio', new Uint8Array([1, 2, 3]), 'Song.mp3', 'audio/mpeg'))
+  assert.match(song.body.item.id, new RegExp(`^audio/${user}/.*Song\\.mp3$`))
+  assert.deepEqual((await send(await media(), 'GET')).body.items.map((i: any) => i.kind).sort(), ['audio', 'image'])
+  assert.equal((await send(await media(), 'DELETE', { kind: 'image', id: photo.body.item.id })).status, 200)
+  assert.deepEqual(gone, [photo.body.item.id])
+})
+
+test('what the export can’t draw, no kind, nothing in it, somebody else’s file: refused, nothing stored or deleted', db, async () => {
+  const n = kept.length, d = gone.length
+  for (const f of [form('image', new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 104, 101, 105, 99]), 'a.jpg', 'image/jpeg'), form('video', PNG, 'a.png', 'image/png'), form('image', new Uint8Array(), 'a.png', 'image/png'), new FormData()]) assert.equal((await send(await media(), 'POST', f)).status, 400)
+  for (const p of [`overlays/${other}/a.png`, `overlays/${user}/../${other}/a.png`]) assert.equal((await send(await media(), 'DELETE', { kind: 'image', id: p })).status, 404)
+  assert.deepEqual([kept.length, gone.length], [n, d])
+})
+
+test('the sound library: each can be listened to; one picked twice is one file of theirs', db, async () => {
+  const { sounds } = (await send(await library(), 'GET')).body
+  assert.ok(sounds.length > 10 && sounds.every((s: any) => /^https?:\/\//.test(s.url)))
+  const a = await send(await library(), 'POST', { id: sounds[0].id }), b = await send(await library(), 'POST', { id: sounds[0].id })
+  assert.deepEqual([a.status, a.body.item.id.startsWith(`audio/${user}/`), b.body.item.id], [200, true, a.body.item.id])
+  assert.equal((await send(await library(), 'POST', { id: '../secret' })).status, 404)
+})
+
+test('a clip can’t be saved with somebody else’s file in it; one it already had is fine', db, async () => {
+  const edit = await import('@/app/api/app/v1/clips/[clipId]/edit/route'), sql = await q()
+  const open = async () => (await send(edit, 'GET', undefined, { clipId: clip })).body
+  const save = async (path: string, tid: string) => {
+    const o = await open()
+    return send(edit, 'POST', {
+      base: o.version, segments: o.segments, textOverlays: [], transitions: [], overlays: [], captionStyle: {}, layers: null,
+      audioTracks: [{ id: tid, start_ms: 0, storage_path: path, volume: 0.5, duck_under_speech: true }],
+    }, { clipId: clip })
+  }
+  const bad = await save(`audio/${other}/x.mp3`, id())
+  assert.deepEqual([bad.status, /isn’t yours/.test(bad.body.error)], [400, true], JSON.stringify(bad.body))
+  assert.equal((await sql`SELECT 1 FROM audio_tracks WHERE clip_id = ${clip}`).length, 0)
+  const good = await save(`audio/${user}/x.mp3`, id())
+  assert.equal(good.status, 200, JSON.stringify(good.body))
+  const [t] = await sql<{ id: string }[]>`UPDATE audio_tracks SET storage_path = 'sounds/old.mp3' WHERE clip_id = ${clip} RETURNING id`
+  assert.equal((await save('sounds/old.mp3', t.id)).status, 200)
+})

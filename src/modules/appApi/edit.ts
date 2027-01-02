@@ -55,11 +55,26 @@ export async function readEdit(userId: string, clipId: string): Promise<z.infer<
   }
 }
 
+/** The stored files a clip's rows name (a `…_path` with a folder in it) */
+function files(x: unknown, out: string[] = []): string[] {
+  if (Array.isArray(x)) for (const v of x) files(v, out)
+  else if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) { if (typeof v === 'string') { if (/_path$/.test(k) && v.includes('/')) out.push(v) } else files(v, out) }
+  return out
+}
+/** Opening a clip signs links to the files it names: a new one must be the person's own */
+async function onlyTheirFiles(userId: string, clipId: string, edit: unknown) {
+  const own = new RegExp(`^[a-z-]+/${userId}/`), other = files(edit).filter(p => !own.test(p) || p.includes('..'))
+  if (!other.length) return
+  const has = new Set(files(await readEdit(userId, clipId)))
+  if (other.some(p => !has.has(p))) throw Object.assign(new Error('A file in this clip isn’t yours. Add it again.'), { status: 400, code: 'bad_request' })
+}
+
 /** Saves the phone's edit, only over the version it was made from */
 export async function saveEdit(userId: string, clipId: string, b: z.infer<typeof SaveEditBody>): Promise<{ version: string }> {
   if (!ID.test(clipId)) throw notFound()
   await mine(userId, clipId)
   const { base, keyWords, ...edit } = b
+  await onlyTheirFiles(userId, clipId, edit)
   // (the key words are also picked by an export or on the website, which is no new version: the stored ones stay, unless changed here)
   const captionStyle: Record<string, unknown> = { ...edit.captionStyle }
   if (!keyWords) { delete captionStyle.emphasis; delete captionStyle.line_keys }

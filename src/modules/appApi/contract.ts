@@ -330,6 +330,11 @@ export const Notices = z.object({
 })
 
 /** Route (as its folder under src/app/api/app/v1) → method → the answer's schema */
+/** A file of theirs that can go on a clip. `id`: a video's id, else where the file is kept (what a clip names) */
+export const MediaFile = z.object({ kind: z.enum(['video', 'image', 'audio']), id: z.string(), name: z.string(), url: z.string().nullable(), durationMs: z.number().nullable() })
+export const Sounds = z.object({ sounds: z.array(z.object({
+  id: z.string(), name: z.string(), kind: z.enum(['music', 'sfx']), group: z.string().nullable(), seconds: z.number(), words: z.string().nullable(), url: z.string(),
+})) })
 const Loose = z.looseObject({})
 export const ClipEdit = z.object({
   version: z.string(),
@@ -388,6 +393,8 @@ export const CONTRACT = {
   'clips/[clipId]/edit': { GET: ClipEdit, POST: z.object({ version: z.string() }) },
   /** ?job=: that reading, else the one on its way. `words`: when none is. POST: read (only what has no words; `fresh`: all of it again), charged as on the website. PATCH: a word put right */
   'clips/[clipId]/captions': { GET: Captions, POST: z.object({ job: z.string().nullable() }), PATCH: Ok, DELETE: z.object({ stopped: z.boolean() }) },
+  'media': { GET: z.object({ items: z.array(MediaFile) }), POST: z.object({ item: MediaFile }), DELETE: Ok },
+  'media/sounds': { GET: Sounds, POST: z.object({ item: MediaFile }) },
   'clips/[clipId]/export': { POST: z.object({ clip: ClipDetail }) },
   'clips/[clipId]/export/cancel': { POST: z.object({ clip: ClipDetail }) },
   'clips/[clipId]/download': { GET: z.object({ url: z.string(), fileName: z.string(), expiresAt: iso }) },
@@ -500,6 +507,8 @@ export const NewClipBody = z.object({ startMs: z.number().int().min(0).max(2_147
   /** Found by Ask AI: the words searched for and why it was picked (the clip board tells such a clip by it) */
   ask: z.object({ query: words.pipe(z.string().max(200)), reason: z.string().max(5000).nullish(), score: z.number().min(0).max(100).nullish() }).optional() })
 /** A row of a clip as it is stored: what an app doesn't know of it is kept and sent back */
+export const RemoveMediaBody = z.object({ kind: z.enum(['video', 'image', 'audio']), id: z.string().min(1).max(500) })
+export const SoundBody = z.object({ id: z.string().min(1).max(200) })
 const EditRow = z.looseObject({ id: z.uuid() })
 const Ms = z.number().min(-1e9).max(1e9)
 const Timed = EditRow.extend({ start_ms: Ms, end_ms: Ms })
