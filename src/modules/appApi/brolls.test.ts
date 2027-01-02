@@ -43,6 +43,9 @@ test('more pictures for a moment: never from Pixabay or Pexels, though the websi
   assert.ok(searched.some(h => /coverr/.test(h)), searched.join())
   assert.deepEqual(searched.filter(h => /pixabay|pexels/.test(h)), [])
   for (const ref of ['pixabay:12', 'pexels:12']) assert.equal((await send(await file(), 'POST', { ref, url: 'https://cdn.pixabay.com/a.mp4' })).status, 400)
+  // (nor under another library's name)
+  for (const url of ['https://cdn.pixabay.com/a.mp4', 'https://coverr.co.pixabay.com/a.mp4']) assert.equal((await send(await file(), 'POST', { ref: 'coverr:abc', url })).status, 400)
+  assert.deepEqual(searched.filter(h => /pixabay|pexels/.test(h)), [])
 })
 
 test('an AI picture of theirs is a file for the clip; somebody else’s is not', db, async () => {
@@ -61,6 +64,7 @@ test('a new AI picture: one at a time for a shot, then how it is going; a real p
   await sql`UPDATE ai_broll_remakes SET status = 'done', video_id = ${picture}, prompt = 'a man' WHERE id = ${a.body.id}`
   assert.deepEqual((await send(await remake(), 'GET', undefined, { at: `?id=${a.body.id}` })).body, { status: 'done', videoId: picture, prompt: 'a man', message: null })
   assert.equal((await send(await remake(), 'POST', { ...ask, part: 'x', shot: { said: 'Charminar', shot_kind: 'named_place' } })).status, 400)
+  assert.equal((await send(await remake(), 'POST', { ...ask, part: 'y', shot: { said: 'the city at night', photo: 'Charminar' } })).status, 400)
 })
 
 test('why one was taken out is kept; what was left out is listed; nobody else gets in', db, async () => {

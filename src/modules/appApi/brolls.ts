@@ -43,11 +43,14 @@ export async function brollFile(userId: string, clipId: string, b: z.infer<typeo
     return { kind: 'image', id: p.storage_path, name: b.title || 'Photo', url: p.preview_url, durationMs: null }
   }
   if (!b.ref.startsWith('coverr:')) throw no('This picture can’t be used in the app. Choose another.', 400)
+  // (importStock takes Pixabay's and Pexels' addresses too)
+  if (!/^https:\/\/([\w-]+\.)*coverr\.co\//.test(b.url)) throw no('This picture can’t be used in the app. Choose another.', 400)
   const v = await importStock(userId, b)
   return { kind: 'video', id: v.video_id, name: v.title, url: v.url, durationMs: null }
 }
 export async function remake(userId: string, clipId: string, b: z.infer<typeof BrollRemakeBody>) {
   await own(userId, clipId)
+  if (b.shot.photo) throw no('A real place is shown only in a real photo: use Find more.', 400)
   return startRemake(userId, clipId, b.part, b.shot, b.note)
 }
 export async function remade(userId: string, clipId: string, id: string) {
