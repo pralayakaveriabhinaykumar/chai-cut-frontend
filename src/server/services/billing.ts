@@ -1,3 +1,4 @@
+import { logError } from '@/server/log'
 import sql from '@/lib/db'
 import { ensureBillingSchema } from '@/server/services/billingSchema'
 import { recordPayment, recordCheckoutPayment } from '@/server/services/invoices'
@@ -73,22 +74,24 @@ export async function startSubscription(userId: string, planKey: unknown, askedC
 export async function activate(c: Extract<SubscriptionChange, { kind: 'active' }>, eventId?: { id: string; type: string }, paymentId?: string): Promise<boolean> {
   await ensureBillingSchema()
   const expiresAt = c.expiresAt ?? new Date(Date.now() + 31 * 24 * 3600 * 1000)
-  let others: string[] = []
   const applied = await sql.begin(async tx => {
     if (eventId) {
       const [seen] = await tx`INSERT INTO billing_events (id, type) VALUES (${eventId.id}, ${eventId.type}) ON CONFLICT DO NOTHING RETURNING id`
       if (!seen) return false
     }
     // The subscription must be one we started for this very user: notes alone are not trusted
-    const [own] = await tx<{ id: string }[]>`SELECT id FROM subscriptions WHERE razorpay_subscription_id = ${c.subscriptionId} AND user_id = ${c.userId}`
+    const [own] = await tx<{ id: string; status: string }[]>`SELECT id, status FROM subscriptions WHERE razorpay_subscription_id = ${c.subscriptionId} AND user_id = ${c.userId} FOR UPDATE`
     if (!own) return false
+    // One they changed from, charged once more or told late: it must not take the plan back and end the one they chose
+    if (own.status === 'replaced') {
+      await tx`UPDATE subscriptions SET cancel_owed_at = COALESCE(cancel_owed_at, now()) WHERE id = ${own.id}`
+      return false
+    }
     await tx`UPDATE subscriptions SET status = 'active', plan = ${c.plan}, expires_at = ${expiresAt} WHERE id = ${own.id}`
     await tx`UPDATE users SET plan = ${c.plan} WHERE id = ${c.userId}`
-    const rows = await tx<{ razorpay_subscription_id: string }[]>`
-      UPDATE subscriptions SET status = 'replaced'
-      WHERE user_id = ${c.userId} AND razorpay_subscription_id IS NOT NULL AND razorpay_subscription_id <> ${c.subscriptionId} AND status IN ('active', 'cancelled')
-      RETURNING razorpay_subscription_id`
-    others = rows.map(r => r.razorpay_subscription_id)
+    await tx`
+      UPDATE subscriptions SET status = 'replaced', cancel_owed_at = now()
+      WHERE user_id = ${c.userId} AND razorpay_subscription_id IS NOT NULL AND razorpay_subscription_id <> ${c.subscriptionId} AND status IN ('active', 'cancelled')`
     return true
   })
   // The month's credits, once per payment (a repeat of the same payment changes nothing). Only for a
@@ -105,11 +108,40 @@ export async function activate(c: Extract<SubscriptionChange, { kind: 'active' }
   // The payment and its invoice, on every delivery: it is recorded once whatever the number of tries,
   // and a failure here answers an error so Razorpay sends the event again
   if (c.payment) await recordPayment(c.userId, c.subscriptionId, c.plan, c.payment)
-  // A change of plan: the old subscription stops billing now (best effort; it is already replaced here)
-  for (const id of others) {
-    await cancelRazorpaySubscription(id, false).catch(e => console.error(`[billing] could not stop replaced subscription ${id}:`, e instanceof Error ? e.message : e))
-  }
+  // A change of plan: the old subscription stops billing now (not now: startOwedSweep does)
+  await stopOwed(c.userId)
   return applied
+}
+
+/** Razorpay's words for a subscription that charges no more */
+const OVER = ['cancelled', 'completed', 'expired']
+/**
+ * Stops the subscriptions people changed from. Owed since the change itself, in its transaction, until Razorpay says
+ * they are over: a copy of the site that dies in between, or a refused call, leaves nobody paying twice.
+ */
+export async function stopOwed(userId?: string): Promise<number> {
+  await ensureBillingSchema()
+  const owed = await sql<{ id: string }[]>`
+    SELECT razorpay_subscription_id AS id FROM subscriptions
+    WHERE cancel_owed_at IS NOT NULL AND status = 'replaced' ${userId ? sql`AND user_id = ${userId}` : sql``} ORDER BY cancel_owed_at LIMIT 50`
+  let stopped = 0
+  for (const { id } of owed) {
+    try {
+      // (refused: over already, or not reached? Its own record says)
+      const r = await cancelRazorpaySubscription(id, false).catch(() => fetchRazorpaySubscription(id))
+      if (!OVER.includes(r.status)) throw new Error(`still ${r.status}`)
+      await sql`UPDATE subscriptions SET cancel_owed_at = NULL WHERE razorpay_subscription_id = ${id}`
+      stopped++
+    } catch (e) { logError(`billing: replaced subscription ${id} not stopped yet`, e) }
+  }
+  return stopped
+}
+/** Once per copy of the site (instrumentation.ts). Stopping one twice is harmless. Not on a computer: its keys may be others */
+export function startOwedSweep(): void {
+  if (process.env.NODE_ENV !== 'production') return
+  const run = () => { stopOwed().catch(e => logError('billing: owed cancels not looked at', e)) }
+  setTimeout(run, 45_000).unref?.()
+  setInterval(run, 5 * 60_000).unref?.()
 }
 
 /** A subscription is over. Paid time that is left stays: access ends when it runs out (see getUserPlan) */

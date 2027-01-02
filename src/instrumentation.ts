@@ -35,6 +35,13 @@ export async function register() {
   } catch (e) {
     console.warn('[account] deleted-accounts sweep not set up:', e instanceof Error ? e.message : e)
   }
+  // A subscription someone changed from, still to be stopped at Razorpay (server/services/billing.ts)
+  try {
+    const { startOwedSweep } = await import('@/server/services/billing')
+    startOwedSweep()
+  } catch (e) {
+    console.warn('[billing] owed cancels: sweep not set up:', e instanceof Error ? e.message : e)
+  }
   // Stored files whose rows are gone and that could not be deleted at once (server/services/fileDeletions.ts)
   try {
     const { startFileSweep } = await import('@/server/services/fileDeletions')
