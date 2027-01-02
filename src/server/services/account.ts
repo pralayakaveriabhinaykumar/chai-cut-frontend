@@ -1,3 +1,4 @@
+import { deleteIntegrationsAccount } from './integrationsAccount'
 import { GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
 import { REEL_FOLDER } from '@/lib/reelTemplateRules'
 import sql from '@/lib/db'
@@ -176,6 +177,9 @@ export async function purgeAccount(userId: string): Promise<void> {
   const [row] = await sql<{ email: string }[]>`SELECT email FROM users WHERE id = ${userId}`
   if (!row) return
   await (await import('./billing')).stopAllBefore(userId)
+
+  // The YouTube and Instagram data on the integrations site, before anything here goes (it throws if it can't be done)
+  await deleteIntegrationsAccount(row.email)
 
   // Its files, written down with the deletion of the rows and deleted after it (fileDeletions.ts: tried again when storage is down)
   const videos = await sql<{ storage_path: string | null }[]>`SELECT storage_path FROM videos WHERE user_id = ${userId}`
