@@ -214,6 +214,8 @@ interface Props {
   aiMade?: AiMade | null
   /** The tool it opens on (the clip board's Thumbnail ▸ Customize) */
   openTool?: 'thumbnail'
+  /** false: this account has no Pro edit (any more): the way back is the dashboard, not its chat */
+  proEditOpen?: boolean
   /** false: no Thumbnail tool and no Cover view (server/switches.ts) */
   thumbnails?: boolean
 }
@@ -407,7 +409,7 @@ const NO_LOOK_TOOLS = { enhance: false, colour: false }
 export function EditorShell({
   clip: savedClip, aiMade = null, videoUrl, words: initialWords, initialSegments,
   initialCaptionStyles, initialTextOverlays, initialAudioTracks, initialTransitions, initialOverlays,
-  initialMusicUrls, initialOriginalSound, cleanSound = null, initialBrand, initialCredits, initialBrandKits, backStart, toolGuideLoops = true, toolGuideWho, exportIncluded = false, openTool, thumbnails = true, hooksEnabled = false, initialHooks, proChat = null, lookTools = NO_LOOK_TOOLS,
+  initialMusicUrls, initialOriginalSound, cleanSound = null, initialBrand, initialCredits, initialBrandKits, backStart, toolGuideLoops = true, toolGuideWho, exportIncluded = false, openTool, thumbnails = true, proEditOpen = true, hooksEnabled = false, initialHooks, proChat = null, lookTools = NO_LOOK_TOOLS,
 }: Props) {
   // The picture inside the video's black bars (none: the whole frame): the views the editor makes keep inside it
   setFramePicture(pictureOrWhole((savedClip as { picture_box?: Parameters<typeof pictureOrWhole>[0] }).picture_box))
@@ -633,6 +635,7 @@ export function EditorShell({
   // rest back (remembered) — user, 14 Dec 2026: "so many we don't use"
   const isProEdit = useMemo(() => isProEditTitle((savedClip as { title?: string | null }).title) || !!proChat
     || initialOverlays.some(o => o.graphic) || initialSegments.some(s => (s.crop_boxes ?? []).some(b => (b as { graphic?: unknown }).graphic)), []) // eslint-disable-line react-hooks/exhaustive-deps
+  const chatHref = !proEditOpen ? '/dashboard' : proChat ? `/pro-edit/${proChat.chatId}` : '/pro-edit'
   const [proMode, setProModeState] = useState(() => isProEdit && (typeof window === 'undefined' || window.localStorage.getItem('shortcut:pro-editor') !== 'off'))
   const setProMode = (on: boolean) => {
     setProModeState(on)
@@ -9087,10 +9090,10 @@ export function EditorShell({
 
         {simple ? (
           // (Simple Pro mode: one way back — to the chat the edit came from)
-          <a href={proChat ? `/pro-edit/${proChat.chatId}` : '/pro-edit'} onClick={e => leaveTo(e, proChat ? `/pro-edit/${proChat.chatId}` : '/pro-edit')}
+          <a href={chatHref} onClick={e => leaveTo(e, chatHref)}
             data-back-to-chat className="shrink-0 flex items-center gap-1.5 text-sm font-semibold rounded-full px-3 py-1.5 transition-colors hover:bg-[rgb(var(--ed-fg)/0.08)]"
             style={{ color: 'var(--ed-text)' }}>
-            <span aria-hidden="true">←</span> Back to chat
+            <span aria-hidden="true">←</span> {proEditOpen ? 'Back to chat' : 'Dashboard'}
           </a>
         ) : (
         <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 min-w-0 text-sm">

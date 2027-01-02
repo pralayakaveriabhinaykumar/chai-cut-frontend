@@ -5,8 +5,9 @@
  * A chat is its first edit (the root) and the changes after it. Every finished edit is also a clip the editor opens
  * (result.clip_id), to change any bit by hand.
  *
- * Only where PRO_EDIT=on (QA while it is being built).
+ * Only where PRO_EDIT=on, for the accounts in PRO_EDIT_USERS (proEditAccess.ts).
  */
+import { mayProEdit } from './proEditAccess'
 import { mustBeOn } from '@/server/switches'
 import sql from '@/lib/db'
 import { r2, R2_BUCKET } from '@/lib/r2'
@@ -127,12 +128,16 @@ export interface BriefAnswers { choices: Record<string, Tapped>; fixes: { shot: 
 
 export const fail = (message: string, status: number): never => { throw Object.assign(new Error(message), { status }) }
 export const guard = () => { if (!proEditOn()) fail('Not found', 404) }
+/** Every call of the chat begins with it: Pro edit is on here, and this account has it (proEditAccess.ts) */
+export const guardFor = async (userId: string) => { if (!await mayProEdit(userId)) fail('Not found', 404) }
 const clean = (s: unknown) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, PROMPT_MAX)
 
 export const sign = (key?: string | null) => key
   ? getSignedUrl(r2, new GetObjectCommand({ Bucket: R2_BUCKET, Key: key }), { expiresIn: 43200 }).catch(() => null)
   : Promise.resolve(null)
 
+/** The chat's page: listChats, for who has Pro edit */
+export async function chatsOf(userId: string) { await guardFor(userId); return listChats(userId) }
 /** The chats (newest first) and the account's videos to send (its projects, newest first) */
 export async function listChats(userId: string): Promise<{ chats: ChatSummary[]; videos: ChatVideo[]; /** VOICEOVER on: a sound file may be sent, and so many clips */ voiceover?: { most: number }; /** CLIPS_60 on: any edit takes so many, with a list and one count for all uploads */ clips?: { most: number }; /** Each upload is handed over as it comes in (api/pro-edit/ahead) */ ahead?: boolean; /** TALK_SONG on: they may add their own song */ song?: boolean; /** …and a reel takes it too, a finished one as well */ reel_song?: boolean; /** PLAN_MORE on: a message may be as long as a script */ long?: boolean; /** REF_FOLLOW on: with a reference reel they are asked about its song */ ref_song?: boolean }> {
   guard()
@@ -200,7 +205,7 @@ async function readWords(ids: string[]) {
 
 /** An upload of a chat still being written: watched, and what is said in it read, while the others come in (READ_AHEAD=on) */
 export async function uploadIn(userId: string, videoId: string): Promise<boolean> {
-  if (!await readAhead(userId, videoId)) return false
+  if (!await mayProEdit(userId) || !await readAhead(userId, videoId)) return false
   await readWords([videoId])
   return true
 }
@@ -234,7 +239,7 @@ const refPrefix = (userId: string) => `pro_edit_refs/${userId}/`
 
 /** Where the browser puts a style reference reel (a signed upload straight to storage: no reading, no credits) */
 export async function referenceUpload(userId: string, name: string, type: string, size: number): Promise<{ key: string; url: string }> {
-  guard()
+  await guardFor(userId)
   if (!/^video\//.test(type)) fail('Choose a video for the reference.', 400)
   if (!(size > 0) || size > REF_MAX_BYTES) fail('The reference video must be under 300 MB.', 400)
   const ext = (String(name).match(/\.(mp4|mov|m4v|webm)$/i)?.[1] ?? 'mp4').toLowerCase()
@@ -246,7 +251,7 @@ export async function referenceUpload(userId: string, name: string, type: string
 const clipPrefix = (userId: string) => `pro_edit_clips/${userId}/`
 /** Where the browser puts the creator's own clip for a B-roll shot (Edit video: "Use my clip"; a signed upload) */
 export async function clipUpload(userId: string, name: string, type: string, size: number): Promise<{ key: string; url: string }> {
-  guard()
+  await guardFor(userId)
   if (!/^video\//.test(type)) fail('Choose a video clip.', 400)
   if (!(size > 0) || size > REF_MAX_BYTES) fail('The clip must be under 300 MB.', 400)
   const ext = (String(name).match(/\.(mp4|mov|m4v|webm)$/i)?.[1] ?? 'mp4').toLowerCase()
@@ -267,7 +272,7 @@ export async function checkedReference(userId: string, ref: unknown): Promise<{ 
 
 /** A new chat: these videos (in order: several are edited into one) and what to make of them */
 export async function startChat(userId: string, takeIds: string[], prompt: string, contactIn?: unknown, referenceIn?: unknown, songIn?: unknown, shapeIn?: unknown): Promise<{ id: string }> {
-  guard()
+  await guardFor(userId)
   const style = messageOf(prompt, clean), takes = await ownedTakes(userId, takeIds)
   await readWords(takes.map(t => t.id))
   const language = await languageOf(takes[0].id)
@@ -308,7 +313,7 @@ export function cleanAnswers(b: SavedBrief | null, input: unknown): BriefAnswers
 
 /** The brief answered, or "Go with your plan" (nothing in it): now, and only once, the edit starts */
 export async function answerBrief(userId: string, chatId: string, input: unknown): Promise<{ id: string }> {
-  guard()
+  await guardFor(userId)
   if (!UUID.test(chatId)) fail('Not found', 404)
   // (one that never had a brief at all is not found, whatever else is wrong)
   const [row] = await sql`SELECT status, brief, coalesce((start->>'round')::int, 0) AS round FROM pro_edit_briefs WHERE edit_id = ${chatId} AND user_id = ${userId}`.catch(e => { if (e?.code === '42P01') return []; throw e })
@@ -394,7 +399,7 @@ export function stillSaving(result: unknown, createdAt: unknown, now = Date.now(
 
 /** A chat's messages: each edit with what was asked, how far it is, and when done the video and the answer */
 export async function getChat(userId: string, chatId: string): Promise<{ id: string; messages: ChatMessage[]; /** CHAT_MORE on: they can write at any time; and what waits for the video being made */ more?: true; next?: NextUp[] }> {
-  guard()
+  await guardFor(userId)
   const rows = await thread(userId, chatId)
   const allIds = [...new Set(rows.flatMap(r => (Array.isArray(r.video_ids) && r.video_ids.length ? r.video_ids : [r.video_id]) as string[]))]
   const vids = await sql`SELECT id, title, duration_ms FROM videos WHERE id = ANY(${allIds})`
@@ -523,7 +528,7 @@ export async function handEditsOf(userId: string, edit: { id: string; result: un
 
 /** The next message: a change to the chat's latest finished edit */
 export async function sendChange(userId: string, chatId: string, prompt: string, songIn?: unknown, also?: Also): Promise<{ id: string; kept: boolean; notKept: string[]; older: boolean }> {
-  guard()
+  await guardFor(userId)
   const song = await checkedSong(userId, songIn)
   // (a song may be the whole message)
   const change = messageOf(prompt, clean) || (song ? 'Use my song.' : '')
@@ -575,7 +580,7 @@ export interface ManualEdits {
 
 /** What is in one finished edit of this chat, for the edit screen, with its video */
 export async function getElements(userId: string, chatId: string, editId: string): Promise<{ edit_id: string; video_url: string | null; wide?: true; elements: Elements }> {
-  guard()
+  await guardFor(userId)
   const rows = await thread(userId, chatId)
   const edit = rows.find(r => r.id === editId)
   if (!edit || edit.status !== 'done') fail('Not found', 404)
@@ -634,7 +639,7 @@ function cleanManual(m: unknown): ManualEdits {
 
 /** The creator's edits from the edit screen: a new edit made from that one, exactly as typed (no AI in between) */
 export async function sendManual(userId: string, chatId: string, editId: string, manualIn: unknown): Promise<{ id: string }> {
-  guard()
+  await guardFor(userId)
   const manual = cleanManual(manualIn)
   if (!Object.keys(manual).length) fail('Nothing was changed.', 400)
   // the creator's own clips: this account's uploads, finished
@@ -677,14 +682,14 @@ async function savedRow(rows: { id?: unknown; status?: unknown; result?: unknown
   return JSON.parse(text!) as SavedRow
 }
 export async function getCards(userId: string, chatId: string, editId: string): Promise<ShotRow> {
-  guard()
+  await guardFor(userId)
   const row = await savedRow(await thread(userId, chatId), editId), shown = (some: SavedRow['cards']) => Promise.all(some.map(async ({ picture, ...s }) => ({ ...s, url: await sign(picture) })))
   return { ...row, edit_id: editId, cards: await shown(row.cards), spare: await shown(row.spare) }
 }
 /** The row as the creator set it: a new version, by the same job and from the same record as a message's change. The worker checks it again
  *  and has the last word (a row that makes no reel leaves the reel as it was, and says why) */
 export async function sendCards(userId: string, chatId: string, editId: string, cards: unknown): Promise<{ id: string }> {
-  guard()
+  await guardFor(userId)
   const rows = await thread(userId, chatId), busy = 'Wait for this edit to finish, then change its shots.'
   const last = [...rows].reverse().find(r => r.status === 'done')
   if (last && last.id !== editId && rows.some(r => r.id === editId)) fail('The reel has changed since. Here is the newest one: change its shots.', 409)

@@ -1,5 +1,6 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
+process.env.PRO_EDIT_USERS = 'all'
 
 // A sound file and tens of clips in the Pro edit chat (VOICEOVER, off). The chat's own tests want a throwaway Postgres:
 //   DATABASE_URL=postgres://postgres@127.0.0.1:55482/web DB_SSL=off npx tsx --test src/server/services/voiceoverUpload.test.ts

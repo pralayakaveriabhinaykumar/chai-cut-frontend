@@ -4,6 +4,7 @@ import { NextRequest } from 'next/server'
 import sql from '@/lib/db'
 import { CONTRACT } from '@/modules/appApi/contract'
 import { forgetSwitches, mustBeOn, switches } from './switches'
+process.env.PRO_EDIT_USERS = 'all'
 
 // Needs a local Postgres: DATABASE_URL=postgresql://postgres@127.0.0.1:5439/x DB_SSL=off
 const db = { skip: /@(127\.0\.0\.1|localhost)[:/]/.test(process.env.DATABASE_URL ?? '') ? false : 'needs a local database' }

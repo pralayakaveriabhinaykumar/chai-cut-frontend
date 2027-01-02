@@ -1,5 +1,6 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
+process.env.PRO_EDIT_USERS = 'all'
 
 // Up to 60 clips for any Pro edit (CLIPS_60, off). The chat's own tests want a throwaway Postgres, as voiceoverUpload.test.ts
 const LOCAL = /127\.0\.0\.1|localhost/.test(process.env.DATABASE_URL ?? ''), opts = { skip: LOCAL ? false : 'needs a local throwaway DATABASE_URL' }

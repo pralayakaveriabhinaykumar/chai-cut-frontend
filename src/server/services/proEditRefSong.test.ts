@@ -1,5 +1,6 @@
 import { test, before, after, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
+process.env.PRO_EDIT_USERS = 'all'
 
 // REF_FOLLOW: the answer about a reference reel's song goes with the edit, and the plan card's question is shown. A throwaway database with
 // the site's own tables, as proEditSong.test.ts:  DATABASE_URL=postgres://…@127.0.0.1:5432/x DB_SSL=off npx tsx --test src/server/services/proEditRefSong.test.ts

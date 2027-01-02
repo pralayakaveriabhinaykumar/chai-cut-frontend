@@ -11,6 +11,7 @@ import sql from '@/lib/db'
 import { r2, R2_BUCKET } from '@/lib/r2'
 import { checkSongFile, SONG_MAX_BYTES } from '@/lib/songRules'
 import { r2UploadStore } from './directUploadsR2'
+import { mayProEdit } from './proEditAccess'
 import { songFor, talkSongOn } from './proEdit'
 import type { ManualEdits } from './proEditChat'
 
@@ -22,7 +23,7 @@ const isTheirs = (userId: string, key: unknown): key is string => typeof key ===
 
 /** Where the browser puts the song (a signed upload: this type, this size, nothing else) */
 export async function songUpload(userId: string, name: string, size: number, type = ''): Promise<{ key: string; url: string; headers: Record<string, string> }> {
-  if (!talkSongOn()) fail('Not found', 404)
+  if (!talkSongOn() || !await mayProEdit(userId)) fail('Not found', 404)
   const f = checkSongFile({ name, type, size })
   if (!f.ok) return fail(f.error, f.status)
   void sweepSongs(userId)
@@ -80,7 +81,7 @@ async function needed(keys: string[]): Promise<Set<string>> {
 
 /** Taken off before it was sent, or the page left */
 export async function dropSong(userId: string, key: unknown): Promise<void> {
-  if (!talkSongOn() || !isTheirs(userId, key)) return fail('Not found', 404)
+  if (!talkSongOn() || !isTheirs(userId, key) || !await mayProEdit(userId)) return fail('Not found', 404)
   if (!(await needed([key])).has(key)) await r2UploadStore.remove(key)
 }
 

@@ -4,6 +4,7 @@ import { createServer, type Server } from 'node:http'
 import { firstDraft, swap, type Draft, type ReelPanel } from '@/app/pro-edit/reelCuts'
 import { bringStep, cover, takeStep, uncover } from '@/app/pro-edit/reelKinds'
 import { dance, steps, vlog, voice } from '@/app/pro-edit/reelKinds.fixture'
+process.env.PRO_EDIT_USERS = 'all'
 
 // "Edit video" for a reel, the site's side. A throwaway Postgres (it makes its own stand-in tables, so never the site's):
 //   DATABASE_URL=postgres://postgres@127.0.0.1:55482/web DB_SSL=off npx tsx --test src/server/services/proEditPanel.test.ts

@@ -4,7 +4,7 @@
  * card whether it suits (its jobs/pro_brief.ts songOnCard; a worker without that finds a plan that is there already, and does nothing).
  */
 import sql from '@/lib/db'
-import { fail, guard } from './proEditChat'
+import { fail, guardFor } from './proEditChat'
 import { EARLIER } from './proEditMore'
 import { judged, planMusic, playsIn, songPicksOn, withUse, type SongFit } from './planMusic'
 import { checkedSong, dropSong } from './talkSong'
@@ -13,7 +13,7 @@ const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i, BETWEEN = `\n\n${
 
 /** songIn null: taken out */
 export async function setPlanSong(userId: string, chatId: string, songIn: unknown, roundIn: unknown): Promise<{ id: string }> {
-  guard()
+  await guardFor(userId)
   if (!songPicksOn() || !UUID.test(chatId)) fail('Not found', 404)
   const song = songIn === null ? null : await checkedSong(userId, songIn)
   if (songIn !== null && !song) fail('Your song was not found. Add it again.', 400)
@@ -47,7 +47,7 @@ export async function setPlanSong(userId: string, chatId: string, songIn: unknow
 
 /** How the song on the card fits, once the worker has heard it. Asked beside the plan, whose pictures would be loaded again */
 export async function planSongFit(userId: string, chatId: string): Promise<{ fit: SongFit | null; hearing: boolean }> {
-  guard()
+  await guardFor(userId)
   if (!songPicksOn() || !UUID.test(chatId)) fail('Not found', 404)
   const [b] = await sql`SELECT status, start, brief FROM pro_edit_briefs WHERE edit_id = ${chatId} AND user_id = ${userId}`.catch(e => { if (e?.code === '42P01') return []; throw e })
   if (!b) return fail('Not found', 404)

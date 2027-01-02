@@ -3,8 +3,9 @@
  * jobs/pro_edit.ts: Gemma decides, our models make the visuals, B-roll and music, the export renders). The page
  * (/videos/<id>/pro-edit) starts it with an optional prompt and shows its progress and the finished video.
  *
- * Only where PRO_EDIT=on (QA while it is being built): everywhere else it does not exist.
+ * Only where PRO_EDIT=on, for the accounts in PRO_EDIT_USERS (proEditAccess.ts): for everyone else it does not exist.
  */
+import { mayProEdit } from './proEditAccess'
 import { switches } from '@/server/switches'
 import sql from '@/lib/db'
 import { r2, R2_BUCKET } from '@/lib/r2'
@@ -97,7 +98,7 @@ async function ownedVideo(userId: string, videoId: string) {
 
 /** Starts a Pro edit of the video. Needs its whole transcript (the page reads it first). */
 export async function startProEdit(userId: string, videoId: string, prompt?: string, moreTakes: string[] = []): Promise<ProEditState> {
-  if (!proEditOn()) notFound()
+  if (!await mayProEdit(userId)) notFound()
   const video = await ownedVideo(userId, videoId)
   if (video.status !== 'ready') throw Object.assign(new Error('The video is still being prepared. Try again in a moment.'), { status: 409 })
   if (!(await wordsReady(videoId))) throw Object.assign(new Error("The video's words aren't read yet. Wait for them, then start."), { status: 409 })
@@ -137,7 +138,7 @@ export async function startProEdit(userId: string, videoId: string, prompt?: str
 
 /** The video's latest Pro edit: how far it is, and when done the finished video */
 export async function getProEdit(userId: string, videoId: string): Promise<ProEditState> {
-  if (!proEditOn()) notFound()
+  if (!await mayProEdit(userId)) notFound()
   await ownedVideo(userId, videoId)
   const [j] = await sql`
     SELECT p.id, p.status, p.progress, p.stage->>'text' AS stage, p.error, p.result, p.created_at,
