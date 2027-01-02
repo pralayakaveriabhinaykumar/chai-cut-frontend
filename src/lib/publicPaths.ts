@@ -11,8 +11,11 @@ export const AUTH_PAGES = ['/login', '/signup', '/verify-otp', '/forgot-password
 // The parts of the site that need an account: a signed-out visitor is sent to sign in from these
 // only. Any other address that isn't a page (/abc, an old link) shows "Page not found", not the
 // sign-in page (F2 bug 9). A new signed-in page needs its first folder here: publicPaths.test.ts
-// fails until every page folder in src/app is in one of these three lists.
-export const SIGNED_IN_AREAS = ['/dashboard', '/upload', '/videos', '/editor', '/brand', '/billing', '/settings', '/guide']
+// fails until every page folder in src/app is in one of these lists.
+export const SIGNED_IN_AREAS = ['/dashboard', '/upload', '/videos', '/editor', '/brand', '/billing', '/settings', '/guide', '/pro-edit']
+
+// Pages that are only there on a dev server (not found anywhere else, so nobody is sent to sign in for them): the page asks for itself
+export const DEV_PAGES = ['/ready-templates']
 
 const under = (pathname: string, area: string) => pathname === area || pathname.startsWith(`${area}/`)
 

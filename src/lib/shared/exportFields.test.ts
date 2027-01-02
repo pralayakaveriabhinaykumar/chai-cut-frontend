@@ -30,6 +30,9 @@ const FIELDS: Record<string, Record<string, How>> = {
     opacity: 'saved', hidden: 'saved', muted: 'saved', locked: 'editor',
     // (shown mirrored: overlays.mirror, drawn by the worker's render.py _mirror_filter — 2026-11-12 Mirror)
     mirror: 'saved',
+    // (a pro edit's graphic as data: overlays.graphic, saved by services/clips.ts and drawn again at export by the worker's
+    // lib/graphics.ts when its words or colours were changed — 2026-12-14)
+    graphic: 'saved',
     // (a signed link to show it; when it was added; its track: saved as z_index for photos, and layers.lanes)
     preview_url: 'editor', created_at: 'editor', track: 'layers',
   },

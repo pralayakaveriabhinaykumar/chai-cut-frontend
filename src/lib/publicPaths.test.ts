@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { PUBLIC_PATHS, AUTH_PAGES, SIGNED_IN_AREAS, needsSignIn, isAuthPage } from './publicPaths'
+import { PUBLIC_PATHS, AUTH_PAGES, SIGNED_IN_AREAS, DEV_PAGES, needsSignIn, isAuthPage } from './publicPaths'
 
 test('Razorpay reviews the site signed out (user, 2026-11-12: payment blocked): prices and the refund policy open without login', () => {
   for (const p of ['/', '/pricing', '/refunds', '/terms', '/privacy', '/support']) assert.ok(PUBLIC_PATHS.includes(p), p)
@@ -25,16 +25,16 @@ function pageAreas(dir = APP, base = ''): string[] {
 }
 
 test('every page folder is public, a sign-in page or a signed-in area', () => {
-  const known = new Set([...PUBLIC_PATHS, ...AUTH_PAGES, ...SIGNED_IN_AREAS])
+  const known = new Set([...PUBLIC_PATHS, ...AUTH_PAGES, ...SIGNED_IN_AREAS, ...DEV_PAGES])
   const missing = pageAreas().filter(a => !known.has(a))
   assert.deepEqual(missing, [], `add these to a list in publicPaths.ts: ${missing.join(', ')}`)
 })
 
 test('signed-in areas ask to sign in, other addresses do not', () => {
-  for (const p of ['/dashboard', '/editor/abc', '/videos/1/clips', '/upload', '/settings', '/billing/invoice/9', '/brand']) {
+  for (const p of ['/dashboard', '/editor/abc', '/videos/1/clips', '/upload', '/settings', '/billing/invoice/9', '/brand', '/pro-edit', '/pro-edit/5e0c']) {
     assert.equal(needsSignIn(p), true, p)
   }
-  for (const p of ['/', '/abc', '/pricing', '/terms', '/login', '/verify-otp', '/dashboards', '/editorial', '/api/clips']) {
+  for (const p of ['/', '/abc', '/pricing', '/terms', '/login', '/verify-otp', '/dashboards', '/editorial', '/pro-editing', '/ready-templates', '/api/clips']) {
     assert.equal(needsSignIn(p), false, p)
   }
 })
