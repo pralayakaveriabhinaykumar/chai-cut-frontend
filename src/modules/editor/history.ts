@@ -73,7 +73,8 @@ function same(a: Snapshot, b: Snapshot) {
   return (Object.keys(a) as (keyof Snapshot)[]).every(k => a[k] === b[k])
 }
 
-function restore(s: Snapshot) {
+/** Puts a kept state back (also the phone app's draft of an edit that wasn't saved yet) */
+export function restore(s: Snapshot) {
   useEditorStore.setState({ segments: s.segments, keyframes: s.keyframes, trims: s.trims, clipRange: s.clipRange })
   useMediaStore.setState({ overlays: s.overlays, textOverlays: s.textOverlays, audioTracks: s.audioTracks, transitions: s.transitions, filters: s.filters })
   useCaptionStore.getState().setCaptionParts(s.captionParts)
