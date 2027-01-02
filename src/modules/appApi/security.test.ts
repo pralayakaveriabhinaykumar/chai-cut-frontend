@@ -41,6 +41,8 @@ async function each(f: (route: string, method: string, call: (o?: { token?: stri
   }
 }
 
+// (on, so that its routes are tried too: switched off they all say `off`, whoever asks)
+if (LOCAL) Object.assign(process.env, { PRO_EDIT: 'on', PRO_EDIT_USERS: 'all' })
 const users: string[] = []
 const file = () => { const f = new FormData(); f.append('file', new File(['x'], 'a.png', { type: 'image/png' })); return f }
 let videoA: string, clipA: string, kitA: string
