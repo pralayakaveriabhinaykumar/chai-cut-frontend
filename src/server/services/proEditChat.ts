@@ -11,9 +11,10 @@ import { mayProEdit } from './proEditAccess'
 import { mustBeOn } from '@/server/switches'
 import sql from '@/lib/db'
 import { r2, R2_BUCKET } from '@/lib/r2'
-import { GetObjectCommand, HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
+import { GetObjectCommand } from '@aws-sdk/client-s3'
 import { randomUUID } from 'node:crypto'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
+import { r2UploadStore } from './directUploadsR2'
 import { clips60On, mostTakes, overFootage, overTakes, proBriefOn, proEditOn, proMaxMinutes, proVoiceoverOn, proWideOn, readAhead, readAheadOn, reelPanelOn, refFollowOn } from './proEdit'
 import { checkedSong, songFor, songShown, talkSongOn, withoutMute, type SongShown } from './talkSong'
 import { messageOf, moreAnswers, planMoreOn, shownMore, type SavedMore, type ShownMore } from './planMore'
@@ -239,17 +240,22 @@ export function cleanContact(c: unknown): Contact | undefined {
 }
 
 const REF_MAX_BYTES = 300 * 1024 * 1024
+/** It is there in storage, and not over the limit: one that is (a link from before sizes were signed) is thrown away, so the worker never fetches it */
+async function uploaded(key: string, missing: string, tooBig: string): Promise<void> {
+  const there = await r2UploadStore.head(key)
+  if (!there) return fail(missing, 409)
+  if (there.size > REF_MAX_BYTES) { await r2UploadStore.remove(key).catch(() => {}); fail(tooBig, 413) }
+}
 const refPrefix = (userId: string) => `pro_edit_refs/${userId}/`
 
 /** Where the browser puts a style reference reel (a signed upload straight to storage: no reading, no credits) */
 export async function referenceUpload(userId: string, name: string, type: string, size: number): Promise<{ key: string; url: string }> {
   await guardFor(userId)
   if (!/^video\//.test(type)) fail('Choose a video for the reference.', 400)
-  if (!(size > 0) || size > REF_MAX_BYTES) fail('The reference video must be under 300 MB.', 400)
+  if (!Number.isSafeInteger(size) || size < 1 || size > REF_MAX_BYTES) fail('The reference video must be under 300 MB.', 400)
   const ext = (String(name).match(/\.(mp4|mov|m4v|webm)$/i)?.[1] ?? 'mp4').toLowerCase()
   const key = `${refPrefix(userId)}${randomUUID()}.${ext}`
-  const url = await getSignedUrl(r2, new PutObjectCommand({ Bucket: R2_BUCKET, Key: key, ContentType: type }), { expiresIn: 3600 })
-  return { key, url }
+  return { key, url: await r2UploadStore.signPut(key, type, size, 3600) }
 }
 
 const clipPrefix = (userId: string) => `pro_edit_clips/${userId}/`
@@ -257,11 +263,10 @@ const clipPrefix = (userId: string) => `pro_edit_clips/${userId}/`
 export async function clipUpload(userId: string, name: string, type: string, size: number): Promise<{ key: string; url: string }> {
   await guardFor(userId)
   if (!/^video\//.test(type)) fail('Choose a video clip.', 400)
-  if (!(size > 0) || size > REF_MAX_BYTES) fail('The clip must be under 300 MB.', 400)
+  if (!Number.isSafeInteger(size) || size < 1 || size > REF_MAX_BYTES) fail('The clip must be under 300 MB.', 400)
   const ext = (String(name).match(/\.(mp4|mov|m4v|webm)$/i)?.[1] ?? 'mp4').toLowerCase()
   const key = `${clipPrefix(userId)}${randomUUID()}.${ext}`
-  const url = await getSignedUrl(r2, new PutObjectCommand({ Bucket: R2_BUCKET, Key: key, ContentType: type }), { expiresIn: 3600 })
-  return { key, url }
+  return { key, url: await r2UploadStore.signPut(key, type, size, 3600) }
 }
 
 /** A reference sent with a new edit: this account's own upload, there in storage */
@@ -269,8 +274,7 @@ export async function checkedReference(userId: string, ref: unknown): Promise<{ 
   const r = (ref && typeof ref === 'object' ? ref : null) as { key?: unknown; name?: unknown; song?: unknown } | null
   if (!r || typeof r.key !== 'string') return null
   if (!r.key.startsWith(refPrefix(userId)) || r.key.includes('..')) fail('Reference not found.', 404)
-  const head = await r2.send(new HeadObjectCommand({ Bucket: R2_BUCKET, Key: r.key })).catch(() => null)
-  if (!head) fail('The reference video did not finish uploading. Add it again.', 409)
+  await uploaded(r.key, 'The reference video did not finish uploading. Add it again.', 'The reference video must be under 300 MB.')
   return { key: r.key, name: clean(r.name).slice(0, 80) || 'Reference reel', ...(typeof r.song === 'boolean' && refFollowOn() ? { song: r.song } : {}) }
 }
 
@@ -650,8 +654,7 @@ export async function sendManual(userId: string, chatId: string, editId: string,
   for (const b of manual.broll ?? []) {
     if (!b.own_key) continue
     if (!b.own_key.startsWith(clipPrefix(userId)) || b.own_key.includes('..')) fail('Clip not found.', 404)
-    const head = await r2.send(new HeadObjectCommand({ Bucket: R2_BUCKET, Key: b.own_key })).catch(() => null)
-    if (!head) fail('A clip did not finish uploading. Add it again.', 409)
+    await uploaded(b.own_key, 'A clip did not finish uploading. Add it again.', 'The clip must be under 300 MB.')
   }
   const rows = await thread(userId, chatId)
   const busy = 'Wait for this edit to finish, then make your changes.'
