@@ -40,7 +40,9 @@ test('silences: looked for once at a time, then listed', db, async () => {
 })
 
 test('clean sound: listened to, two presses are one job, another version, stop; the open edit can still be saved', db, async () => {
-  const sql = await q(), { clipVersion } = await import('@/server/services/clipVersion'), version = await clipVersion(clip)
+  const sql = await q(), { clipVersion } = await import('@/server/services/clipVersion'), edit = await import('@/app/api/app/v1/clips/[clipId]/edit/route')
+  // (opened the first time, a clip gets its first part)
+  const version = (await send(edit, 'GET')).body.version
   const heard = await send(await sound(), 'POST', { ...CUT, measure: true })
   assert.deepEqual([heard.status, heard.body.measure?.status], [200, 'queued'], JSON.stringify(heard.body))
   const press = { ...CUT, steps: ['noise'], strength: 'normal' }
@@ -52,6 +54,8 @@ test('clean sound: listened to, two presses are one job, another version, stop; 
   assert.ok(on.body.sound.url.startsWith('http') && !('key' in on.body.sound), JSON.stringify(on.body))
   assert.deepEqual([(await send(await sound(), 'PATCH', { id: null })).body.sound, (await send(await sound(), 'PATCH', { id })).body.sound?.id], [null, id])
   assert.equal((await send(await sound(), 'PATCH', { at: 7 })).status, 409)
+  // (the editor opens with it: learnt later, it would be a step of undo)
+  assert.equal((await send(edit, 'GET')).body.cleanSound?.sound?.id, id)
   await send(await sound(), 'POST', { ...press, steps: ['echo'] }, { key: 'clean-key-2' })
   assert.deepEqual([(await send(await sound(), 'DELETE')).body.run, (await jobs('clean_sound')).filter(p => !p.measure && p.steps[0] === 'echo').length], [null, 0])
   assert.equal(await clipVersion(clip), version)
