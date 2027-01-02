@@ -62,24 +62,31 @@ function files(x: unknown, out: string[] = []): string[] {
   else if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) { if (typeof v === 'string') { if ((/_path$/.test(k) && v.includes('/')) || k === 'r2') out.push(v) } else files(v, out) }
   return out
 }
-/** Opening a clip signs links to the files it names: a new one must be the person's own, one of their clips', or of a brand kit they use */
-async function onlyTheirFiles(userId: string, clipId: string, edit: unknown) {
+/**
+ * Opening a clip signs links to the files it names: a new one must be the person's own, one of their clips' or Pro edits', or
+ * of a brand kit they use. `known`: refuses only what is known to be someone else's (the website's editor also uses files of
+ * ours, and a save wrongly refused loses work).
+ */
+export async function onlyTheirFiles(userId: string, clipId: string, edit: unknown, known = false) {
   const up = (p: string) => p.split('/').includes('..'), own = new RegExp(`^[a-z-]+/${userId}/`)
   let other = files(edit).filter(p => !own.test(p) || up(p))
   if (!other.length) return
   const has = new Set(files(await readEdit(userId, clipId)))
   other = other.filter(p => !has.has(p))
   // (taken out, saved, and put back with Undo: a picture drawn for a clip of theirs, a shared kit's logo)
-  const clips = [...new Set(other.map(p => p.split('/')[1]).filter(x => ID.test(x ?? '')))]
-  if (clips.length) {
-    const theirs = new Set((await sql<{ id: string }[]>`SELECT c.id FROM clips c JOIN videos v ON v.id = c.video_id WHERE c.id = ANY(${clips}) AND v.user_id = ${userId}`).map(c => c.id))
-    other = other.filter(p => up(p) || !/^graphics\//.test(p) || !theirs.has(p.split('/')[1]))
-  }
+  const ids = [...new Set(other.map(p => p.split('/')[1]?.toLowerCase()).filter(x => ID.test(x ?? '')))]
+  const owners = new Map(ids.length ? (await sql<{ k: string; owner: string }[]>`
+    SELECT 'graphics/' || c.id AS k, v.user_id AS owner FROM clips c JOIN videos v ON v.id = c.video_id WHERE c.id = ANY(${ids})
+    UNION ALL SELECT 'pro_edits/' || id, user_id FROM pro_edit_jobs WHERE id = ANY(${ids})
+    UNION ALL SELECT id::text, id FROM users WHERE id = ANY(${ids})`).map(r => [r.k, r.owner]) : [])
+  const owner = (p: string) => { const [folder, id = ''] = p.split('/'); return owners.get(`${folder}/${id.toLowerCase()}`) ?? owners.get(id.toLowerCase()) }
+  other = other.filter(p => up(p) || owner(p) !== userId || !/^(graphics|pro_edits)\//.test(p))
   if (other.some(p => p.startsWith('brand/') && !up(p))) {
     const { listBrandKits } = await import('@/server/services/brandKits')
-    const kits = JSON.stringify((await listBrandKits(userId)).kits)
-    other = other.filter(p => up(p) || !p.startsWith('brand/') || !kits.includes(JSON.stringify(p)))
+    const logos = new Set((await listBrandKits(userId)).kits.flatMap(k => [k.data.logo.path, k.data.logo.source?.path]))
+    other = other.filter(p => up(p) || !logos.has(p))
   }
+  if (known) other = other.filter(p => up(p) || (owner(p) ?? userId) !== userId)
   if (other.length) throw Object.assign(new Error('A file in this clip isn’t yours. Add it again.'), { status: 400, code: 'bad_request' })
 }
 

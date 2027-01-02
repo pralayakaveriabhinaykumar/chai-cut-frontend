@@ -198,3 +198,25 @@ test('longer than its stretch of the video (a part copied under a video on top):
   const r = (await call('GET')).body
   assert.deepEqual([r.segments.map((x: any) => [x.start_ms, x.end_ms]), r.version, r.clip.layers.end], [[[0, 28000], [28000, 31000], [31000, 56000]], s.body.version, 56000])
 })
+
+test('files a save may name: their own Pro edit’s always; on the website only what is known to be someone else’s is refused', db, async () => {
+  const { onlyTheirFiles } = await import('./edit'), sql = (await import('@/lib/db')).default
+  const [o] = await sql<{ id: string }[]>`INSERT INTO users (email, "emailVerified") VALUES (${`edit-${id()}@x.test`}, now()) RETURNING id`
+  const [video] = await sql<{ video_id: string }[]>`SELECT video_id FROM clips WHERE id = ${clip}`
+  const pro = async (who: string) => (await sql<{ id: string }[]>`INSERT INTO pro_edit_jobs (video_id, user_id, video_ids, status) VALUES (${video.video_id}, ${who}, ${sql.json([video.video_id])}, 'done') RETURNING id`)[0].id
+  const own = await pro(user), theirs = await pro(o.id)
+  const ok = (path: string, known: boolean) => onlyTheirFiles(user, clip, { overlays: [{ storage_path: path }] }, known).then(() => true, () => false)
+  try {
+    const [phone, site] = await Promise.all([false, true].map(async known => {
+      const out: Record<string, boolean> = {}
+      for (const [name, path] of Object.entries({
+        mine: `overlays/${user}/a.png`, myPro: `pro_edits/${own}/edit/1_jazz.mp3`, ours: 'templates/icons/instagram-v1.png',
+        other: `overlays/${o.id}/secret.png`, otherCase: `overlays/${o.id.toUpperCase()}/secret.png`, otherPro: `pro_edits/${theirs}/edit/1_jazz.mp3`, otherLogo: `brand/${o.id}/x.png`, up: `overlays/${user}/../${o.id}/secret.png`,
+      })) out[name] = await ok(path, known)
+      return out
+    }))
+    const no = { other: false, otherCase: false, otherPro: false, otherLogo: false, up: false }
+    assert.deepEqual(phone, { mine: true, myPro: true, ours: false, ...no })
+    assert.deepEqual(site, { mine: true, myPro: true, ours: true, ...no })
+  } finally { await sql`DELETE FROM users WHERE id = ${o.id}`; await sql`DELETE FROM pro_edit_jobs WHERE id = ANY(${[own, theirs]})` }
+})
