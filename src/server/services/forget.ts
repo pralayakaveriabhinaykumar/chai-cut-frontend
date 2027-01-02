@@ -157,9 +157,13 @@ export async function sweepForgotten({ batch = BATCH, rounds = ROUNDS } = {}): P
   return n
 }
 
-/** Once per copy of the site (instrumentation.ts); one copy at a time sweeps, every 6 hours. On where files are deleted (FILE_SWEEP: on the live site) */
+/** FORGET_SWEEP=on: the sweep runs. Not set: it does not, for its first round takes what years left behind, and nobody should be surprised by that.
+ *  Deleting an account, a video or a clip clears its own rows either way */
+export const forgetSweepOn = () => (process.env.FORGET_SWEEP ?? '').trim().toLowerCase() === 'on' && fileSweepOn()
+
+/** Once per copy of the site (instrumentation.ts); one copy at a time sweeps, every 6 hours. On with FORGET_SWEEP=on, where files are deleted (FILE_SWEEP) */
 export function startForgetSweep(): void {
-  if (!fileSweepOn()) return
+  if (!forgetSweepOn()) return
   const run = async () => {
     await sql`CREATE TABLE IF NOT EXISTS app_flags (key TEXT PRIMARY KEY, at TIMESTAMPTZ NOT NULL DEFAULT now())`
     await sql`INSERT INTO app_flags (key, at) VALUES ('forget_sweep', now() - interval '1 day') ON CONFLICT (key) DO NOTHING`

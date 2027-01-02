@@ -163,3 +163,12 @@ check('a server where these tables, or a column of them, are not there yet: acco
   await purgeAccount(b.u); assert.deepEqual(await forget.sweepForgotten(), {})
   assert.equal((await sql`SELECT 1 FROM users WHERE id IN (${a.u}, ${b.u})`).length, 0)
 })
+
+test('the sweep runs only where it was switched on', async () => {
+  const { forgetSweepOn } = await import('./forget'), was = { f: process.env.FORGET_SWEEP, s: process.env.FILE_SWEEP }
+  try {
+    process.env.FILE_SWEEP = 'on'; delete process.env.FORGET_SWEEP; assert.equal(forgetSweepOn(), false)
+    process.env.FORGET_SWEEP = 'on'; assert.equal(forgetSweepOn(), true)
+    process.env.FILE_SWEEP = 'off'; assert.equal(forgetSweepOn(), false)
+  } finally { for (const [k, v] of [['FORGET_SWEEP', was.f], ['FILE_SWEEP', was.s]] as const) if (v === undefined) delete process.env[k]; else process.env[k] = v }
+})
