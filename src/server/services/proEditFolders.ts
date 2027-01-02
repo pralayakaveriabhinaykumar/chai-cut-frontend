@@ -2,6 +2,7 @@ import sql from '@/lib/db'
 import { titleOf } from '@/app/pro-edit/message'
 import { UPLOADS_FOLDER, folderOnly, type FolderState, type ProFolder } from '@/lib/proFolders'
 import { proEditOn } from './proEdit'
+import { mayProEdit } from './proEditAccess'
 import { fail, sign } from './proEditChat'
 
 /**
@@ -10,6 +11,8 @@ import { fail, sign } from './proEditChat'
  * (videos.pro_edit_upload, storage.ts).
  */
 export const proFoldersOn = () => proEditOn() && (process.env.PRO_FOLDERS ?? '').trim().toLowerCase() === 'on'
+/** For this account: one without Pro edit (PRO_EDIT_USERS) has its clips as cards of their own, not behind a page it can't open */
+export const proFoldersFor = async (userId: string) => proFoldersOn() && await mayProEdit(userId)
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const none = (e: unknown) => { if ((e as { code?: string })?.code === '42P01') return []; throw e }
@@ -79,7 +82,7 @@ async function editsOf(userId: string): Promise<Edit[]> {
 
 /** The newest finished video of a folder */
 export async function folderVideo(userId: string, id: string): Promise<{ video_url: string | null; wide: boolean }> {
-  if (!proFoldersOn() || !UUID.test(id)) fail('Not found', 404)
+  if (!UUID.test(id) || !await proFoldersFor(userId)) fail('Not found', 404)
   const rows = await sql<{ key: string | null; shape: string | null }[]>`
     WITH RECURSIVE thread AS (
       SELECT id FROM pro_edit_jobs WHERE id = ${id} AND user_id = ${userId} AND parent_id IS NULL
@@ -92,7 +95,7 @@ export async function folderVideo(userId: string, id: string): Promise<{ video_u
 }
 
 export async function renameFolder(userId: string, id: string, name: unknown): Promise<{ name: string }> {
-  if (!proFoldersOn() || !UUID.test(id)) fail('Not found', 404)
+  if (!UUID.test(id) || !await proFoldersFor(userId)) fail('Not found', 404)
   const said = typeof name === 'string' ? name.replace(/\s+/g, ' ').trim().slice(0, 120) : ''
   if (!said) fail('Write a name.', 400)
   await ensureFolderSchema()

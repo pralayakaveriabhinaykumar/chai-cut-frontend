@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireUser } from '@/server/auth'
+import { formUnder } from '@/server/formUnder'
 import { apiError } from '@/lib/api-error'
 import { isTemplateIcon, roundPhoto, storedPicture, templateIcon } from '@/server/services/templateAssets'
 
@@ -21,11 +22,11 @@ export async function POST(req: NextRequest) {
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   try {
     if ((req.headers.get('content-type') ?? '').includes('multipart/form-data')) {
-      const form = await req.formData()
-      const file = form.get('file') as File | null
-      if (!file) return NextResponse.json({ error: 'No file' }, { status: 400 })
+      const form = await formUnder(req, 16 * 1024 * 1024, 'That photo is too big (15 MB at most)', 413)
+      const file = form?.get('file')
+      if (!(file instanceof File)) return NextResponse.json({ error: 'No file' }, { status: 400 })
       if (file.size > MAX_BYTES) return NextResponse.json({ error: 'That photo is too big (15 MB at most)' }, { status: 413 })
-      const fit = form.get('fit') === 'contain' ? 'contain' : 'cover'
+      const fit = form?.get('fit') === 'contain' ? 'contain' : 'cover'
       return NextResponse.json(await roundPhoto(user.id, Buffer.from(await file.arrayBuffer()), fit))
     }
     const body = await req.json().catch(() => ({})) as { icon?: unknown; from?: unknown; fit?: unknown }

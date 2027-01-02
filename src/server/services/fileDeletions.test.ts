@@ -89,9 +89,9 @@ test('an edit the video was one clip of, storage down: the finished reel stays, 
 })
 test('B-roll only a deleted clip used, and its song: they go later when storage refused; a song still used stays', opts, async () => {
   const { deleteClips } = await import('./clips'), u = await user(), v = await video(u), c = await clip(v.id), k = await clip(v.id), b = await video(u, undefined, 'asset')
-  await sql`INSERT INTO overlays (clip_id, source_video_id, start_ms, end_ms) VALUES (${c.id}, ${b.id}, 0, 500)`
+  await sql`INSERT INTO overlays (clip_id, type, source_video_id, start_ms, end_ms) VALUES (${c.id}, 'video', ${b.id}, 0, 500)`
   const [mine, both, kit] = ['a', 'b', 'c'].map(n => `audio/${u}/${n}.mp3`), songs = put(mine, both, kit)
-  for (const [id, s] of [[c.id, mine], [c.id, both], [k.id, both], [c.id, kit]]) await sql`INSERT INTO audio_tracks (clip_id, storage_path) VALUES (${id}, ${s})`
+  for (const [id, s] of [[c.id, mine], [c.id, both], [k.id, both], [c.id, kit]]) await sql`INSERT INTO audio_tracks (clip_id, storage_path, start_ms) VALUES (${id}, ${s}, 0)`
   await sql`INSERT INTO brand_kits (user_id, name, data) VALUES (${u}, 'k', ${sql.json({ music: { path: kit } })})`
   down(/^Delete/); await deleteClips(u, [c.id]); up()
   assert.equal((await sql`SELECT 1 FROM videos WHERE id = ${b.id}`).length, 0); await files.deleteNoted()

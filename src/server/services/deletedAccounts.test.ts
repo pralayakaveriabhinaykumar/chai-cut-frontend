@@ -23,6 +23,8 @@ before(async () => {
   if (!HAS_DB) return
   // (never a real order: no Razorpay keys inside this test)
   delete process.env.RAZORPAY_KEY_ID; delete process.env.RAZORPAY_KEY_SECRET
+  // (no secret, no notes: deletedAccounts.ts. A site always has one)
+  if (!process.env.AUTH_SECRET && !process.env.NEXTAUTH_SECRET) process.env.AUTH_SECRET = 'only-for-this-test'
   sql = (await import('@/lib/db')).default
   account = await import('./account')
   notes = await import('./deletedAccounts')

@@ -1,5 +1,6 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
+process.env.PRO_EDIT_USERS = 'all'
 
 // The brief in the Pro edit chat. A throwaway Postgres (it makes its own stand-in tables, so never the site's):
 //   DATABASE_URL=postgres://postgres@127.0.0.1:55482/web DB_SSL=off npx tsx --test src/server/services/proEditBrief.test.ts

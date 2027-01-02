@@ -585,6 +585,7 @@ export async function deleteClips(userId: string, clipIds: unknown) {
     if (gone.length !== ids.length && (await tx`SELECT 1 FROM clips WHERE id = ANY(${ids}) LIMIT 1`).length) {
       throw Object.assign(new Error('One of these clips is still rendering. Wait for it to finish, then delete it.'), { status: 409 })
     }
+    await (await import('./forget')).forgetClips(tx, ids as string[])
     await record(tx, userId, 'clips_deleted', ids as string[])
   })
   await deleteUploads(uploads)

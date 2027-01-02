@@ -12,7 +12,7 @@ let sql: typeof import('@/lib/db').default, r2: FakeR2, svc: typeof import('./pr
 const users: string[] = []
 before(async () => {
   if (!LOCAL) return
-  r2 = await startFakeR2(); useLocalTestSettings(r2); Object.assign(process.env, { PRO_EDIT: 'on', PRO_FOLDERS: 'on' })
+  r2 = await startFakeR2(); useLocalTestSettings(r2); Object.assign(process.env, { PRO_EDIT: 'on', PRO_FOLDERS: 'on', PRO_EDIT_USERS: 'all' })
   sql = (await import('@/lib/db')).default; svc = await import('./proEditFolders')
   await (await import('./storage')).ensureStorageSchema()
   await sql`CREATE TABLE IF NOT EXISTS pro_edit_briefs (edit_id uuid PRIMARY KEY REFERENCES pro_edit_jobs(id) ON DELETE CASCADE, user_id uuid NOT NULL, status text NOT NULL DEFAULT 'reading', start jsonb NOT NULL, graph_id uuid, brief jsonb, media jsonb, answers jsonb, answered_at timestamptz, created_at timestamptz NOT NULL DEFAULT now())`
@@ -88,6 +88,8 @@ test('the folder\'s video is the newest finished one; a name is kept and is the 
   assert.equal((await look(u)).folders.find(f => f.id === id)!.name, 'My reel'); assert.equal((await listChats(u)).chats.find(c => c.id === id)!.title, 'My reel')
   await assert.rejects(svc.renameFolder(u, id, ' '), status(400)); await assert.rejects(svc.folderVideo(u, 'uploads'), status(404))
   await assert.rejects(svc.folderVideo(o, id), status(404)); await assert.rejects(svc.renameFolder(o, id, 'x'), status(404)); assert.deepEqual((await look(o)).folders, [])
+  // (only who has Pro edit)
+  process.env.PRO_EDIT_USERS = 'someone@example.test'; try { assert.equal(await svc.proFoldersFor(u), false); await assert.rejects(svc.folderVideo(u, id), status(404)); await assert.rejects(svc.renameFolder(u, id, 'x'), status(404)) } finally { process.env.PRO_EDIT_USERS = 'all' }
   process.env.PRO_FOLDERS = ''; try { assert.equal(svc.proFoldersOn(), false); await assert.rejects(svc.folderVideo(u, id), status(404)) } finally { process.env.PRO_FOLDERS = 'on' }
 })
 test('an upload says where it was made: the file, and the sound that comes before it; anything else says no', opts, async () => {

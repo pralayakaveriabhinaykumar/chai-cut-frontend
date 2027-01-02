@@ -256,10 +256,13 @@ export async function uploadsOnlyUsedBy(userId: string, clipIds: string[]): Prom
 /** Deletes the uploads found by uploadsOnlyUsedBy: their rows, and their files with them (fileDeletions.ts) */
 export async function deleteUploads(uploads: Array<{ id: string; storage_path: string | null }>) {
   if (!uploads.length) return
-  const { deleteWithFiles } = await import('./fileDeletions')
-  await deleteWithFiles(uploads.flatMap(u => u.storage_path
-    ? [u.storage_path, u.storage_path.replace(/\.[^.]+$/, '_audio.flac'), u.storage_path.replace(/\.[^.]+$/, '_reading.json'), proxyKeyFor(u.storage_path), posterKeyFor(u.storage_path)] : []),
-    tx => tx`DELETE FROM videos WHERE id = ANY(${uploads.map(u => u.id)}) AND role = 'asset' AND stock_ref IS NULL`)
+  const { deleteWithFiles } = await import('./fileDeletions'), { forgetVideos, pieceKeys } = await import('./forget'), ids = uploads.map(u => u.id)
+  await deleteWithFiles([...await pieceKeys(ids), ...uploads.flatMap(u => u.storage_path
+    ? [u.storage_path, u.storage_path.replace(/\.[^.]+$/, '_audio.flac'), u.storage_path.replace(/\.[^.]+$/, '_reading.json'), proxyKeyFor(u.storage_path), posterKeyFor(u.storage_path)] : [])],
+    async tx => {
+      const gone = await tx<{ id: string }[]>`DELETE FROM videos WHERE id = ANY(${ids}) AND role = 'asset' AND stock_ref IS NULL RETURNING id`
+      await forgetVideos(tx, gone.map(v => v.id))
+    })
 }
 
 /**
@@ -301,6 +304,8 @@ export async function deleteVideos(userId: string, videoIds: string[], { idle = 
   keysToDelete.push(...await thumbnailKeys(clipIds))
   const { deleteWithFiles, clipFolders } = await import('./fileDeletions')
   keysToDelete.push(...await clipFolders(clipIds, ids as string[]))
+  const { forgetClips, forgetVideos, pieceKeys } = await import('./forget')
+  keysToDelete.push(...await pieceKeys(ids as string[]))
 
   // The creator's own songs in the Pro edits made from them
   const { songKeysOfVideos } = await import('./talkSong')
@@ -324,7 +329,11 @@ export async function deleteVideos(userId: string, videoIds: string[], { idle = 
       }
     }
     await tx`DELETE FROM videos WHERE id = ANY(${ids}) AND user_id = ${userId}`
+    await forgetVideos(tx, ids as string[])
+    await forgetClips(tx, clipIds)
     await record(tx, userId, 'videos_deleted', ids as string[])
+    // (written down too: jobs that name only the clip are found by it when the account goes, forget.ts deletedBefore)
+    if (clipIds.length) await record(tx, userId, 'clips_deleted', clipIds)
   })
   await deleteUploads(uploads)
   return { deleted: ids.length }

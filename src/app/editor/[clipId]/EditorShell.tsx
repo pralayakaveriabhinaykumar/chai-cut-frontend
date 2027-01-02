@@ -214,6 +214,10 @@ interface Props {
   aiMade?: AiMade | null
   /** The tool it opens on (the clip board's Thumbnail ▸ Customize) */
   openTool?: 'thumbnail'
+  /** false: this account has no Pro edit (any more): the way back is the dashboard, not its chat */
+  proEditOpen?: boolean
+  /** false: no Thumbnail tool and no Cover view (server/switches.ts) */
+  thumbnails?: boolean
 }
 
 const LAYOUTS: { id: LayoutType; label: string }[] = [
@@ -405,7 +409,7 @@ const NO_LOOK_TOOLS = { enhance: false, colour: false }
 export function EditorShell({
   clip: savedClip, aiMade = null, videoUrl, words: initialWords, initialSegments,
   initialCaptionStyles, initialTextOverlays, initialAudioTracks, initialTransitions, initialOverlays,
-  initialMusicUrls, initialOriginalSound, cleanSound = null, initialBrand, initialCredits, initialBrandKits, backStart, toolGuideLoops = true, toolGuideWho, exportIncluded = false, openTool, hooksEnabled = false, initialHooks, proChat = null, lookTools = NO_LOOK_TOOLS,
+  initialMusicUrls, initialOriginalSound, cleanSound = null, initialBrand, initialCredits, initialBrandKits, backStart, toolGuideLoops = true, toolGuideWho, exportIncluded = false, openTool, thumbnails = true, proEditOpen = true, hooksEnabled = false, initialHooks, proChat = null, lookTools = NO_LOOK_TOOLS,
 }: Props) {
   // The picture inside the video's black bars (none: the whole frame): the views the editor makes keep inside it
   setFramePicture(pictureOrWhole((savedClip as { picture_box?: Parameters<typeof pictureOrWhole>[0] }).picture_box))
@@ -631,6 +635,7 @@ export function EditorShell({
   // rest back (remembered) — user, 14 Dec 2026: "so many we don't use"
   const isProEdit = useMemo(() => isProEditTitle((savedClip as { title?: string | null }).title) || !!proChat
     || initialOverlays.some(o => o.graphic) || initialSegments.some(s => (s.crop_boxes ?? []).some(b => (b as { graphic?: unknown }).graphic)), []) // eslint-disable-line react-hooks/exhaustive-deps
+  const chatHref = !proEditOpen ? '/dashboard' : proChat ? `/pro-edit/${proChat.chatId}` : '/pro-edit'
   const [proMode, setProModeState] = useState(() => isProEdit && (typeof window === 'undefined' || window.localStorage.getItem('shortcut:pro-editor') !== 'off'))
   const setProMode = (on: boolean) => {
     setProModeState(on)
@@ -9085,10 +9090,10 @@ export function EditorShell({
 
         {simple ? (
           // (Simple Pro mode: one way back — to the chat the edit came from)
-          <a href={proChat ? `/pro-edit/${proChat.chatId}` : '/pro-edit'} onClick={e => leaveTo(e, proChat ? `/pro-edit/${proChat.chatId}` : '/pro-edit')}
+          <a href={chatHref} onClick={e => leaveTo(e, chatHref)}
             data-back-to-chat className="shrink-0 flex items-center gap-1.5 text-sm font-semibold rounded-full px-3 py-1.5 transition-colors hover:bg-[rgb(var(--ed-fg)/0.08)]"
             style={{ color: 'var(--ed-text)' }}>
-            <span aria-hidden="true">←</span> Back to chat
+            <span aria-hidden="true">←</span> {proEditOpen ? 'Back to chat' : 'Dashboard'}
           </a>
         ) : (
         <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 min-w-0 text-sm">
@@ -9198,7 +9203,7 @@ export function EditorShell({
       <div className="ed-top flex flex-1 min-h-0 overflow-hidden">
 
         {/* Tool rail: always there, down the left (open or closed, the options panel sits beside it) */}
-        <ToolRail tool={simple && tool === 'graphic' ? 'effects' : tool} open={optionsOpen} hide={simple ? SIMPLE_HIDE : [...(proMode ? PRO_HIDE : hooksOn ? [] : HIDE_HOOK), ...(soundClean.view ? [] : HIDE_SOUND), ...(lookTools.enhance ? [] : ['enhance' as const]), ...(lookTools.colour ? [] : ['colour' as const])]}
+        <ToolRail tool={simple && tool === 'graphic' ? 'effects' : tool} open={optionsOpen} hide={simple ? SIMPLE_HIDE : [...(proMode ? PRO_HIDE : hooksOn ? [] : HIDE_HOOK), ...(soundClean.view ? [] : HIDE_SOUND), ...(thumbnails ? [] : ['thumbnail' as const]), ...(lookTools.enhance ? [] : ['enhance' as const]), ...(lookTools.colour ? [] : ['colour' as const])]}
           labels={simple ? SIMPLE_LABELS : undefined}
           onPick={id => {
             // (Brand kit pressed again while open: its workshop closes too, back to what was open before it)
@@ -10170,7 +10175,7 @@ export function EditorShell({
               <span className="sr-only">Preview</span>
             </span>
             {/* (short names — Off, Reels, Shorts; only their icons when the column is narrow) */}
-          <div role="radiogroup" aria-label="Show preview as" className="ed-pv-views flex-1 min-w-0 grid grid-cols-4 gap-0.5 p-[3px] rounded-full">
+          <div role="radiogroup" aria-label="Show preview as" className="ed-pv-views flex-1 min-w-0 grid grid-cols-4 gap-0.5 p-[3px] rounded-full" style={thumbnails ? undefined : { gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
             {PLATFORM_OPTIONS.map(({ id, label, icon }) => {
               const on = !coverInPreview && platform === id
               return (
@@ -10186,12 +10191,12 @@ export function EditorShell({
               )
             })}
             {/* The fourth: the clip's cover, to adjust (the Thumbnail tool opens with it) */}
-            <button role="radio" aria-checked={coverInPreview} aria-label="Thumbnail" title="Thumbnail: see and adjust the clip's cover"
+            {thumbnails && <button role="radio" aria-checked={coverInPreview} aria-label="Thumbnail" title="Thumbnail: see and adjust the clip's cover"
               onClick={() => { setTool('thumbnail'); setEditingTranscript(false); toggleOptions(true); coverStudio.setShown(true) }}
               className="ed-pv-view flex items-center justify-center gap-1.5 h-7 min-w-0 px-1.5 rounded-full text-xs font-medium" data-on={coverInPreview || undefined}>
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="5" y="2.5" width="14" height="19" rx="2.5" /><circle cx="12" cy="9.5" r="2.6" /><path d="M8.5 17.5h7" /></svg>
               <span className="truncate">Cover</span>
-            </button>
+            </button>}
           </div>
           </div>}
 

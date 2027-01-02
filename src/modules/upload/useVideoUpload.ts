@@ -93,7 +93,7 @@ export function uploadPace(s: UploadState): string | null {
   return `${(s.bytesPerSec / (1024 * 1024)).toFixed(1)} MB/s · ${time} left`
 }
 
-async function readDurationMs(file: File): Promise<number | undefined> {
+export async function readDurationMs(file: File): Promise<number | undefined> {
   try {
     return await new Promise<number>((resolve, reject) => {
       const v = document.createElement('video')

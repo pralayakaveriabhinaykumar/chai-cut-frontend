@@ -2,6 +2,7 @@ import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { startFakeR2, useLocalTestSettings, type FakeR2 } from './reelTestStorage'
+process.env.PRO_EDIT_USERS = 'all'
 
 // The creator's own song with a talking head Pro edit (TALK_SONG, off). Wants an empty throwaway Postgres (its tables are made here);
 // storage is pretended:

@@ -1,5 +1,6 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
+process.env.PRO_EDIT_USERS = 'all'
 
 // Runs against a throwaway Postgres (D:\shortcut\e2e-pg-notices\pg.mjs), never QA or production:
 //   DATABASE_URL=postgres://postgres:pw@127.0.0.1:55471/postgres DB_SSL=off npx tsx --test src/server/services/notices.test.ts

@@ -22,7 +22,7 @@ Plan: `SHORTCUT_APP_PLAN.md` (stage 1 builds sign-in and the first routes).
 | `GET config?platform=ios` | What is turned off now (name → words to show), `minAppVersion`, `updateUrl`; no sign-in (server/switches.ts) |
 | `GET health` | Is the API there; `minAppVersion` (older apps are asked to update) |
 | `POST auth/password` | Email + password → session (the website's checks and lockout) |
-| `POST auth/signup` → `POST auth/verify-otp` | Create an account, then the emailed code → session |
+| `POST auth/signup` → `POST auth/verify-otp` | Create an account, then the emailed code (with the same `password`, please: auth/verify-otp takes it, optional) → session |
 | `POST auth/resend-code` | Send the code again (signup or password_reset) |
 | `POST auth/forgot-password` → `POST auth/reset-password` | Reset code by email, then the new password |
 | `POST auth/apple` | Sign in with Apple: `identityToken` + the raw `nonce` (iOS gets its SHA-256) → session |

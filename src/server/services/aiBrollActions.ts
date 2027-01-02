@@ -10,6 +10,7 @@
 import sql from '@/lib/db'
 import { searchCandidates, brollPhotosOn, type StockCandidate } from './brollPick'
 import { brollSharedOn } from '@/lib/aiBrolls'
+import { aiBrollAllowed } from '@/lib/aiBrollAccess'
 
 const fail = (message: string, status: number) => Object.assign(new Error(message), { status, expose: true })
 
@@ -62,6 +63,9 @@ export const CHATS_A_MINUTE = 10
 
 export async function startRemake(userId: string, clipId: string, partId: string, shot: Record<string, unknown>, note: string, kind: 'remake' | 'chat' = 'remake'): Promise<{ id: string }> {
   const clip = await ownClip(userId, clipId)
+  // (a picture costs us: only for those AI B-roll is on for, by either button, on the website and the phone)
+  const [who] = await sql<{ email: string | null }[]>`SELECT email FROM users WHERE id = ${userId}`
+  if (!aiBrollAllowed(process.env, { id: userId, email: who?.email })) throw fail('New AI pictures are not on for this account yet', 404)
   if (!/^[\w-]{1,64}$/.test(partId)) throw fail('Which shot?', 400)
   const s = remakeShot(shot)
   if (!s.said && !s.idea) throw fail('This shot has nothing to make a picture of', 400)
@@ -69,8 +73,6 @@ export async function startRemake(userId: string, clipId: string, partId: string
   if (kind === 'chat') {
     if (process.env.AI_BROLL_CHAT !== 'on') throw fail('Changing a shot by typing is not on yet', 404)
     if (!text(note, 300)) throw fail('Type what to change', 400)
-    const [{ m }] = await sql<{ m: number }[]>`SELECT count(*)::int AS m FROM ai_broll_remakes WHERE user_id = ${userId} AND kind = 'chat' AND created_at > now() - interval '1 minute'`.catch(() => [{ m: 0 }])
-    if (m >= CHATS_A_MINUTE) throw fail('That is a lot of changes at once: wait a minute and try again.', 429)
   } else {
     if (s.kind === 'named_place') throw fail('A real place is shown only in a real photo: use Find stock.', 400)
     if (s.kind === 'real_moment') throw fail('A real person, place or event is shown only in a real photo: use Find stock.', 400)
@@ -78,12 +80,18 @@ export async function startRemake(userId: string, clipId: string, partId: string
   }
   const [{ ok }] = await sql<{ ok: boolean }[]>`SELECT to_regclass('ai_broll_remakes') IS NOT NULL AS ok`
   if (!ok) throw fail('Make again needs the latest worker. Try again after it restarts.', 503)
-  const [{ n }] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM ai_broll_remakes WHERE user_id = ${userId} AND created_at > now() - interval '24 hours'`
-  if (n >= REMAKES_A_DAY) throw fail(`You can make ${REMAKES_A_DAY} new pictures a day. Try again tomorrow.`, 429)
-  const [busy] = await sql`SELECT 1 FROM ai_broll_remakes WHERE clip_id = ${clipId} AND part_id = ${partId} AND status IN ('queued', 'running')`
-  if (busy) throw fail('A new picture for this shot is already being made', 409)
   try {
     return await sql.begin(async tx => {
+      // (one press at a time per person: the counts hold however many are pressed at the same moment)
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`ai-remake:${userId}`}))`
+      if (kind === 'chat') {
+        const [{ m }] = await tx<{ m: number }[]>`SELECT count(*)::int AS m FROM ai_broll_remakes WHERE user_id = ${userId} AND kind = 'chat' AND created_at > now() - interval '1 minute'`
+        if (m >= CHATS_A_MINUTE) throw fail('That is a lot of changes at once: wait a minute and try again.', 429)
+      }
+      const [{ n }] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM ai_broll_remakes WHERE user_id = ${userId} AND created_at > now() - interval '24 hours'`
+      if (n >= REMAKES_A_DAY) throw fail(`You can make ${REMAKES_A_DAY} new pictures a day. Try again tomorrow.`, 429)
+      const [busy] = await tx`SELECT 1 FROM ai_broll_remakes WHERE clip_id = ${clipId} AND part_id = ${partId} AND status IN ('queued', 'running')`
+      if (busy) throw fail('A new picture for this shot is already being made', 409)
       const [row] = await tx<{ id: string }[]>`
         INSERT INTO ai_broll_remakes ${tx({ clip_id: clipId, user_id: userId, part_id: partId, shot: tx.json(s as never), note: text(note, 300) || null, ...(kind === 'chat' ? { kind } : {}) })} RETURNING id`
       await tx`INSERT INTO jobs (type, payload, status) VALUES ('ai_broll_shot', ${tx.json({ remake_id: row.id, user_id: userId, clip_id: clipId, video_id: clip.video_id } as never)}, 'queued')`

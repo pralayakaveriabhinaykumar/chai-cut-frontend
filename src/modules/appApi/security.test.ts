@@ -41,6 +41,8 @@ async function each(f: (route: string, method: string, call: (o?: { token?: stri
   }
 }
 
+// (on, so that its routes are tried too: switched off they all say `off`, whoever asks)
+if (LOCAL) Object.assign(process.env, { PRO_EDIT: 'on', PRO_EDIT_USERS: 'all' })
 const users: string[] = []
 const file = () => { const f = new FormData(); f.append('file', new File(['x'], 'a.png', { type: 'image/png' })); return f }
 let videoA: string, clipA: string, kitA: string
@@ -98,7 +100,7 @@ test('account B gets nothing of account A on any address with an id, and changes
     if (!route.includes('[')) return
     tried++
     // (a body each of these accepts, so it is the owner check that answers)
-    const r = await call({ token: b.token, ids: { videoId: videoA, clipId: clipA, kitId: kitA }, raw: /(logo|font|photo)$/.test(route) ? file() : route.endsWith('/edit') ? JSON.stringify(EDIT) : route.endsWith('/captions') ? JSON.stringify({ id: clipA, field: 'word', text: 'Mine now', job: clipA }) : route.startsWith('brand-kits/') ? JSON.stringify({ handle: 'mine', url: 'https://example.com' }) : JSON.stringify({ title: method === 'PATCH' || route.endsWith('/brolls/file') ? 'Mine now' : route === 'videos/[videoId]/clips' ? 'x' : true, favorite: true, count: 3, startMs: 0, endMs: 5000, kit: null, query: 'funny', pay: route.endsWith('/clean-sound') ? 1 : true, ...FITS }) })
+    const r = await call({ token: b.token, ids: { videoId: videoA, clipId: clipA, kitId: kitA, chatId: clipA }, raw: /(logo|font|photo)$/.test(route) ? file() : route.startsWith('pro-edit/') ? JSON.stringify({ prompt: 'Mine now', id: clipA }) : route.endsWith('/edit') ? JSON.stringify(EDIT) : route.endsWith('/captions') ? JSON.stringify({ id: clipA, field: 'word', text: 'Mine now', job: clipA }) : route.startsWith('brand-kits/') ? JSON.stringify({ handle: 'mine', url: 'https://example.com' }) : JSON.stringify({ title: method === 'PATCH' || route.endsWith('/brolls/file') ? 'Mine now' : route === 'videos/[videoId]/clips' ? 'x' : true, favorite: true, count: 3, startMs: 0, endMs: 5000, kit: null, query: 'funny', pay: route.endsWith('/clean-sound') ? 1 : true, ...FITS }) })
     assert.deepEqual([r.status, AppError.parse(r.body).code], [404, 'not_found'], `${method} ${route}: ${JSON.stringify(r.body)}`)
     assert.ok(!JSON.stringify(r.body).includes('Secret'), `${method} ${route}`)
   })
