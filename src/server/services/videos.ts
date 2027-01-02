@@ -330,6 +330,8 @@ export async function deleteVideos(userId: string, videoIds: string[], { idle = 
     await forgetVideos(tx, ids as string[])
     await forgetClips(tx, clipIds)
     await record(tx, userId, 'videos_deleted', ids as string[])
+    // (written down too: jobs that name only the clip are found by it when the account goes, forget.ts deletedBefore)
+    if (clipIds.length) await record(tx, userId, 'clips_deleted', clipIds)
   })
   await deleteUploads(uploads)
   return { deleted: ids.length }
