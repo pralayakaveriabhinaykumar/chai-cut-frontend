@@ -17,6 +17,7 @@ import { colourGradeOn, videoEnhanceOn } from '@/server/services/look'
 import { cleanBrandOn } from '@/lib/shared/brandOn'
 import { copyRangeOn } from '@/server/services/copyPieces'
 import { cleanSoundOn, cleanSoundView, NO_CLEAN_SOUND } from '@/server/services/cleanSound'
+import { thumbnailsOn } from '@/server/switches'
 import { copyMode } from '@/modules/editor/copyPieces'
 
 export const dynamic = 'force-dynamic'
@@ -118,7 +119,7 @@ export default async function EditorPage({
   }
 
   const [initialCredits, initialBrandKits, toolGuideLoops, exportIncluded, initialHooks] = await headStart
-  const proChat = await proChatStart
-  return isMobile ? <EditorShellMobile {...shellProps} cleanSound={cleanSound} addedPlay={burstOn()} />
-    : <EditorShell {...shellProps} cleanSound={cleanSound} backStart={backStart} aiMade={aiMade} initialCredits={initialCredits} initialBrandKits={initialBrandKits} toolGuideLoops={toolGuideLoops} toolGuideWho={user.id} exportIncluded={exportIncluded} openTool={tool === 'thumbnail' ? 'thumbnail' : undefined} hooksEnabled={hooksOn()} initialHooks={initialHooks} proChat={proChat} />
+  const proChat = await proChatStart, thumbnails = await thumbnailsOn()
+  return isMobile ? <EditorShellMobile {...shellProps} thumbnails={thumbnails} cleanSound={cleanSound} addedPlay={burstOn()} />
+    : <EditorShell {...shellProps} cleanSound={cleanSound} backStart={backStart} aiMade={aiMade} initialCredits={initialCredits} initialBrandKits={initialBrandKits} toolGuideLoops={toolGuideLoops} toolGuideWho={user.id} exportIncluded={exportIncluded} thumbnails={thumbnails} openTool={thumbnails && tool === 'thumbnail' ? 'thumbnail' : undefined} hooksEnabled={hooksOn()} initialHooks={initialHooks} proChat={proChat} />
 }

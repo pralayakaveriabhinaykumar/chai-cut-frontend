@@ -73,6 +73,8 @@ interface Props {
   addedPlay?: boolean
   /** The clip's cleaned sound (SOUND_ENHANCE=on): heard here as it will be exported; the tool itself is on the desktop */
   cleanSound?: CleanSoundView | null
+  /** false: no Thumbnail button (server/switches.ts) */
+  thumbnails?: boolean
 }
 
 // ── Constants ────────────────────────────────────────────────────────────────
@@ -102,7 +104,7 @@ const SEG_COLORS = ['#22c55e', '#3b82f6', '#a855f7', '#f59e0b', '#ef4444', '#06b
 
 export function EditorShellMobile({
   clip, videoUrl, words: initialWords, initialSegments,
-  initialCaptionStyles, initialTextOverlays, initialAudioTracks, initialTransitions, initialOverlays, addedPlay = false, lookTools, cleanSound = null,
+  initialCaptionStyles, initialTextOverlays, initialAudioTracks, initialTransitions, initialOverlays, addedPlay = false, lookTools, cleanSound = null, thumbnails = true,
 }: Props) {
   // The picture inside the video's black bars (none: the whole frame): the views the editor makes keep inside it
   setFramePicture(pictureOrWhole((clip as { picture_box?: Parameters<typeof pictureOrWhole>[0] }).picture_box))
@@ -1308,8 +1310,8 @@ export function EditorShellMobile({
                 ) : clipStatus !== 'rendering' && !exporting ? (
                   <button onClick={() => handleExport()} style={{ padding: '16px 0', borderRadius: 12, background: '#c8ff00', color: '#000', fontSize: 15, fontWeight: 700, border: 'none', cursor: 'pointer' }}>Process video</button>
                 ) : null}
-                <ThumbnailButton clip={{ id: clip.id, title: (clip as { title?: string | null }).title || 'Clip' }} before={handleSave}
-                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: '12px 0', borderRadius: 10, background: 'rgba(255,255,255,0.06)', color: '#fff', fontSize: 13, fontWeight: 600, border: '1px solid rgba(255,255,255,0.14)', cursor: 'pointer' }} />
+                {thumbnails && <ThumbnailButton clip={{ id: clip.id, title: (clip as { title?: string | null }).title || 'Clip' }} before={handleSave}
+                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: '12px 0', borderRadius: 10, background: 'rgba(255,255,255,0.06)', color: '#fff', fontSize: 13, fontWeight: 600, border: '1px solid rgba(255,255,255,0.14)', cursor: 'pointer' }} />}
               </div>
             )}
 

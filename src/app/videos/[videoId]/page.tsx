@@ -3,6 +3,7 @@ import { requireUser } from '@/server/auth'
 import { ClipPickerShell, type ClipOrigin } from './ClipPickerShell'
 import sql from '@/lib/db'
 import { freeExports } from '@/server/services/export'
+import { thumbnailsOn } from '@/server/switches'
 import { proEditOn } from '@/server/services/proEdit'
 import { aiBrollAllowed } from '@/lib/aiBrollAccess'
 import { playLengths } from '@/server/services/clipLength'
@@ -156,6 +157,7 @@ export default async function VideoPickerPage({
       // (AI edit and Manual edit are separate boards: switching between them starts the other afresh)
       key={startWith === 'manual' ? 'manual' : 'ai'}
       proEdit={proEditOn()}
+      thumbnails={await thumbnailsOn()}
       // (Agentic B-roll: the site's switch, and only the creators on AI_BROLL_USERS when it lists any)
       aiBroll={aiBrollAllowed(process.env, user)}
       video={video}
