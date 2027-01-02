@@ -41,13 +41,15 @@ const fail = (message: string, status: number) => Object.assign(new Error(messag
  */
 export async function suggestBrolls(userId: string, clipId: string, words: FinderWord[], startMs: number, endMs: number,
   /** How much B-roll: the AI B-rolls slider, 1 Minimal … 5 Max (brollPick.ts) */
-  level: BrollLevel = 3): Promise<AiBrollSuggestion[]> {
+  level: BrollLevel = 3,
+  /** The phone app: nothing from Pixabay or Pexels */
+  noStock = false): Promise<AiBrollSuggestion[]> {
   const [clip] = await sql`SELECT c.video_id, v.user_id FROM clips c JOIN videos v ON v.id = c.video_id WHERE c.id = ${clipId}`
   if (!clip) throw fail('Clip not found', 404)
   if (clip.user_id !== userId) throw fail('Forbidden', 403)
   await mustBeOn('brolls')
   if (!aiProvider()) throw fail('AI is not set up on this server', 503)
-  if (!process.env.PIXABAY_API_KEY && !process.env.PEXELS_API_KEY) throw fail('Stock footage is not set up on this server', 503)
+  if (!noStock && !process.env.PIXABAY_API_KEY && !process.env.PEXELS_API_KEY) throw fail('Stock footage is not set up on this server', 503)
   const wait = await limits.wait('brolls', userId, { max: 1, windowMs: GAP_MS })
   if (wait) throw fail(`Please wait ${Math.ceil(wait / 1000)} s before asking again`, 429)
 
@@ -58,7 +60,7 @@ export async function suggestBrolls(userId: string, clipId: string, words: Finde
   }
   return withGeminiUsage(onUsage, async () => {
     const moments = await pickBrollMoments(words, startMs, endMs, undefined, level)
-    const searched = await Promise.all(moments.map(async m => ({ ...m, candidates: await searchCandidates(m.queries, m) })))
+    const searched = await Promise.all(moments.map(async m => ({ ...m, candidates: await searchCandidates(m.queries, { ...m, noStock }) })))
     const found = searched.filter(m => m.candidates.length)
     // graded, the best checked (a video watched, a look-alike swapped for its backup), placed with the speaker
     // on screen most of the clip, one too close moved later within its words (2026-12-15)

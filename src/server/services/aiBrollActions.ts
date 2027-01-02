@@ -33,13 +33,13 @@ export function stockQueries(b: { queries?: unknown; subject?: unknown }): strin
 }
 
 /** Find stock: candidates for one moment from our libraries (free) */
-export async function stockForShot(userId: string, clipId: string, b: { queries?: unknown; subject?: unknown; indian?: unknown; photo?: unknown }): Promise<StockCandidate[]> {
+export async function stockForShot(userId: string, clipId: string, b: { queries?: unknown; subject?: unknown; indian?: unknown; photo?: unknown }, noStock = false): Promise<StockCandidate[]> {
   await ownClip(userId, clipId)
   const queries = stockQueries(b)
   if (!queries.length) throw fail('Nothing to search for this moment', 400)
-  if (!process.env.PIXABAY_API_KEY && !process.env.PEXELS_API_KEY && !brollPhotosOn()) throw fail('Stock footage is not set up on this server', 503)
+  if (!noStock && !process.env.PIXABAY_API_KEY && !process.env.PEXELS_API_KEY && !brollPhotosOn()) throw fail('Stock footage is not set up on this server', 503)
   const photo = text(b.photo, 60)
-  return searchCandidates(queries, { indian: b.indian === true, ...(photo ? { photo } : {}) })
+  return searchCandidates(queries, { indian: b.indian === true, noStock, ...(photo ? { photo } : {}) })
 }
 
 /** The shot as Make again gets it (what the worker's remakeWindow takes) */

@@ -341,6 +341,13 @@ export const CleanSound = z.object({
   measure: z.object({ status: ScanStatus, strength: z.string(), steps: z.array(z.object({ id: z.string(), suggested: z.boolean(), why: z.string().nullable() })), nothing: z.string(), error: z.string().nullable() }).nullable(),
   price: z.number().nullable(),
 })
+/** AI B-roll (lib/aiBrolls.ts): a picture found for a moment, and the moments where one helps (`at` null: none of them fits) */
+const BrollAlt = z.object({ ref: z.string(), provider: z.string(), kind: z.enum(['video', 'photo']).optional(), title: z.string(), thumb: z.string(), preview: z.string(), url: z.string(), width: z.number(), height: z.number(), duration: z.number(), credit: z.string().optional() })
+export const Brolls = z.object({ suggestions: z.array(z.object({
+  start_ms: z.number(), end_ms: z.number(), said: z.string(), queries: z.array(z.string()), photo: z.string().optional(), alts: z.array(BrollAlt), at: z.number().nullable(), focus_x: z.number().nullish(),
+})) })
+/** What Make my clips thought of and left out, and why */
+export const BrollsLeftOut = z.object({ dropped: z.array(z.object({ id: z.string(), at_ms: z.number().optional(), idea: z.string(), step: z.string(), why: z.string() })) })
 /** Route (as its folder under src/app/api/app/v1) → method → the answer's schema */
 /** A file of theirs that can go on a clip. `id`: a video's id, else where the file is kept (what a clip names) */
 export const MediaFile = z.object({ kind: z.enum(['video', 'image', 'audio']), id: z.string(), name: z.string(), url: z.string().nullable(), durationMs: z.number().nullable() })
@@ -427,6 +434,11 @@ export const CONTRACT = {
     z.object({ tries: z.number() }),
   ]) },
   /** Clean up: the clip's silences. POST: look for them between two moments of the video (free) */
+  'clips/[clipId]/brolls': { GET: BrollsLeftOut, POST: Brolls },
+  'clips/[clipId]/brolls/stock': { POST: z.object({ alts: z.array(BrollAlt) }) },
+  'clips/[clipId]/brolls/file': { POST: z.object({ item: MediaFile }) },
+  'clips/[clipId]/brolls/remake': { GET: z.object({ status: ScanStatus, videoId: z.string().nullable(), prompt: z.string().nullable(), message: z.string().nullable() }), POST: z.object({ id: z.string() }) },
+  'clips/[clipId]/brolls/feedback': { POST: z.object({ ok: z.literal(true) }) },
   'clips/[clipId]/silences': { GET: Silences, POST: Silences },
   /** 404 while the tool is off. POST `measure`: listen to the clip (free); else do the steps, charged as on the website: 402 clean_sound_cost unless `pay` is the price shown. PATCH: another version, or the original. DELETE: stop */
   'clips/[clipId]/clean-sound': { GET: CleanSound, POST: CleanSound, PATCH: CleanSound, DELETE: CleanSound },
@@ -556,6 +568,13 @@ export const CaptionsBody = z.object({ language: z.enum(['unknown', 'te-IN', 'hi
 export const SubEditBody = z.object({ pay: z.boolean().default(false), style: z.enum(['auto', 'film', 'podcast']).default('auto') })
 const Cut = { start_ms: z.number().min(0).max(1e9), end_ms: z.number().min(0).max(1e9) }
 export const SilencesBody = z.object(Cut)
+/** The clip's words as they are heard on its timeline, which starts at `start_ms` */
+export const BrollsBody = z.object({ ...Cut, level: z.number().int().min(1).max(5).default(3), words: z.array(z.object({ word: z.string().transform(w => w.slice(0, 60)), start_ms: Ms, end_ms: Ms })).min(1).max(6000) }).refine(b => b.end_ms > b.start_ms)
+const Shot = z.record(z.string(), z.unknown())
+export const BrollStockBody = z.object({ queries: z.array(z.string().max(200)).max(8), subject: z.string().max(200).optional(), photo: z.string().max(200).optional() })
+export const BrollFileBody = z.object({ ref: z.string().max(80), url: z.string().max(2000).default(''), title: z.string().max(300).default(''), focusX: z.number().min(0).max(1).nullish() })
+export const BrollRemakeBody = z.object({ part: z.string().max(64), shot: Shot, note: z.string().max(300).default('') })
+export const BrollFeedbackBody = z.object({ action: z.enum(['swap', 'remake', 'remove', 'own', 'find_stock']), reason: z.string().max(40).nullish(), note: z.string().max(300).nullish(), shot: Shot })
 export const CleanSoundBody = z.object({ ...Cut, measure: z.boolean().default(false), steps: z.array(z.string().max(20)).max(20).default([]), strength: z.string().max(20).default('normal'), pay: z.number().optional() })
 export const CleanSoundGoBody = z.union([z.object({ at: z.number().int().min(0) }), z.object({ id: z.string().max(100).nullable() })])
 export const StopCaptionsBody = z.object({ job: z.uuid() })

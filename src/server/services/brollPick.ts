@@ -125,11 +125,11 @@ Return ONLY JSON, one entry per line, in order: [{"line": 0, "score": 0}, {"line
  * photos of it, and, when the talk is about India (where stock videos rarely look Indian), up to
  * PHOTO_CANDIDATES Unsplash photos for its first search (UNSPLASH_ACCESS_KEY; 2026-12-15).
  */
-export async function searchCandidates(queries: string[], m: { indian?: boolean; photo?: string } = {}): Promise<StockCandidate[]> {
+export async function searchCandidates(queries: string[], /** (`noStock`: without Pixabay and Pexels — the phone app's rule) */ m: { indian?: boolean; photo?: string; noStock?: boolean } = {}): Promise<StockCandidate[]> {
   const [lists, photos, unsplash] = await Promise.all([
     Promise.all(queries.flatMap((q, qi) => [
-      ...(process.env.PIXABAY_API_KEY ? [searchPixabay(q).catch(() => [])] : []),
-      ...(process.env.PEXELS_API_KEY ? [searchPexels(q).catch(() => [])] : []),
+      ...(process.env.PIXABAY_API_KEY && !m.noStock ? [searchPixabay(q).catch(() => [])] : []),
+      ...(process.env.PEXELS_API_KEY && !m.noStock ? [searchPexels(q).catch(() => [])] : []),
       ...(process.env.COVERR_API_KEY && qi === 0 ? [searchCoverr(q).catch(() => [])] : []),
     ])),
     m.photo && brollPhotosOn() ? searchCommonsPhotos(m.photo).catch(() => []) : Promise.resolve([]),
