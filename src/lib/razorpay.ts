@@ -78,7 +78,7 @@ export function verifyWebhookSignature(rawBody: string, signature: string | null
   return safeEqual(hmacHex(secret, rawBody), signature)
 }
 
-type SubEntity = { id?: string; status?: string; current_end?: number | null; notes?: Record<string, unknown> | unknown[] }
+type SubEntity = { id?: string; status?: string; current_start?: number | null; current_end?: number | null; notes?: Record<string, unknown> | unknown[] }
 /**
  * A payment that went through, as the invoice needs it. amountPaise is in the smallest unit of `currency` (cents for
  * dollars); a payment in dollars also carries what Razorpay settled in rupees (`baseAmountPaise`), when it says.
@@ -90,7 +90,8 @@ export interface PaidPayment {
 }
 type PaymentEntity = { id?: string; amount?: number; currency?: string; status?: string; created_at?: number; base_amount?: number; base_currency?: string; international?: boolean }
 export type SubscriptionChange =
-  | { kind: 'active'; subscriptionId: string; userId: string; plan: PaidPlanKey; expiresAt: Date | null; payment?: PaidPayment }
+  | { kind: 'active'; subscriptionId: string; userId: string; plan: PaidPlanKey; expiresAt: Date | null; payment?: PaidPayment
+      /** When its month began: when it was paid, for an event that holds no payment */ startedAt?: Date }
   | { kind: 'ended'; subscriptionId: string; userId: string | null; plan: string | null; expiresAt: Date | null }
 
 /**
@@ -119,7 +120,7 @@ export function subscriptionChange(event: { event?: string; payload?: { subscrip
   if (name === 'subscription.activated' || name === 'subscription.charged') {
     if (!userId || !plan || !(PAID_PLAN_KEYS as readonly string[]).includes(plan)) return null
     const payment = paidPayment(event?.payload?.payment?.entity)
-    return { kind: 'active', subscriptionId: sub.id, userId, plan: plan as PaidPlanKey, expiresAt, ...(payment ? { payment } : {}) }
+    return { kind: 'active', subscriptionId: sub.id, userId, plan: plan as PaidPlanKey, expiresAt, ...(payment ? { payment } : {}), ...(typeof sub.current_start === 'number' ? { startedAt: new Date(sub.current_start * 1000) } : {}) }
   }
   if (['subscription.cancelled', 'subscription.completed', 'subscription.expired', 'subscription.halted'].includes(name)) {
     return { kind: 'ended', subscriptionId: sub.id, userId, plan, expiresAt }
@@ -184,7 +185,7 @@ export const cancelRazorpaySubscription = (subscriptionId: string, atCycleEnd: b
   call<{ id: string; status: string; current_end?: number | null }>('POST', `/subscriptions/${subscriptionId}/cancel`, { cancel_at_cycle_end: atCycleEnd ? 1 : 0 })
 
 export const fetchRazorpaySubscription = (subscriptionId: string) =>
-  call<{ id: string; status: string; current_end?: number | null; notes?: Record<string, unknown> }>('GET', `/subscriptions/${subscriptionId}`)
+  call<{ id: string; status: string; current_start?: number | null; current_end?: number | null; notes?: Record<string, unknown> }>('GET', `/subscriptions/${subscriptionId}`)
 
 export const fetchRazorpayPayment = (paymentId: string) =>
   call<PaymentEntity & { order_id?: string }>('GET', `/payments/${paymentId}`)

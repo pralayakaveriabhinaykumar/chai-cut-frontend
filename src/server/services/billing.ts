@@ -93,7 +93,7 @@ export async function activate(c: Extract<SubscriptionChange, { kind: 'active' }
     if (!own) return false
     // One they changed from, charged once more or told late: it must not take the plan back and end the one they chose
     // (told late: one chosen later is on. Chosen = paid for, whichever checkout was opened first; a failed renewal was chosen when it began)
-    const paid = own.status === 'created' ? c.payment?.paidAt ?? new Date() : null
+    const paid = own.status === 'created' ? c.payment?.paidAt ?? c.startedAt ?? new Date() : null
     const [newer] = own.status === 'active' ? [] : await tx`
       SELECT 1 FROM subscriptions n JOIN subscriptions o ON o.id = ${own.id}
       WHERE n.user_id = ${c.userId} AND n.razorpay_subscription_id IS NOT NULL AND n.status = 'active' AND n.expires_at > now()
@@ -283,6 +283,7 @@ export async function activateAfterCheckout(userId: string, subscriptionId: stri
   const on = await activate({
     kind: 'active', subscriptionId, userId, plan,
     expiresAt: typeof remote.current_end === 'number' ? new Date(remote.current_end * 1000) : null,
+    ...(typeof remote.current_start === 'number' ? { startedAt: new Date(remote.current_start * 1000) } : {}),
   }, undefined, paymentId)
   // The invoice for this payment (the webhook brings the same payment later: it is recorded once)
   await recordCheckoutPayment(userId, subscriptionId, plan, paymentId).catch(e => console.error('[billing] could not record the checkout payment:', e instanceof Error ? e.message : e))

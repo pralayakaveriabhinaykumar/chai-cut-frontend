@@ -94,6 +94,16 @@ test('two checkouts, the first one’s payment told last: the later choice stays
   assert.deepEqual([await c.plan(), { ...await c.row(c.old) }, asked], ['creator', { status: 'replaced', owed: false }, [`POST ${c.old}/cancel`]])
 })
 
+test('the first checkout’s "activated", told last and without its payment: when its month began counts, not now', opts, async () => {
+  const c = await changing(), { subscriptionChange } = await import('@/lib/razorpay')
+  await sql`UPDATE subscriptions SET status = 'created', created_at = now() - interval '5 minutes' WHERE razorpay_subscription_id = ${c.old}`
+  await c.on(c.next, 'creator', '1')
+  const began = Math.floor(Date.now() / 1000) - 240
+  const told = subscriptionChange({ event: 'subscription.activated', payload: { subscription: { entity: { id: c.old, status: 'active', current_start: began, current_end: began + 30 * 86_400, notes: { user_id: c.user, plan: 'starter', currency: 'INR' } } } } } as never)
+  assert.equal(told?.kind, 'active')
+  assert.equal(await billing.activate(told as never), false)
+  assert.deepEqual([await c.plan(), { ...await c.row(c.old) }, asked], ['creator', { status: 'replaced', owed: false }, [`POST ${c.old}/cancel`]])
+})
 test('sixty that can’t be stopped don’t keep one that can waiting', opts, async () => {
   const c = await changing(), stuck = Array.from({ length: 60 }, (_, i) => `sub_stuck${c.k}${i}`)
   await sql`INSERT INTO subscriptions (user_id, plan, status, razorpay_subscription_id, cancel_owed_at) SELECT ${c.user}, 'starter', 'replaced', s, now() - interval '1 day' FROM unnest(${stuck}::text[]) s`
