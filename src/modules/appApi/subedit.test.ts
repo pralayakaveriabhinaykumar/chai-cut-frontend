@@ -72,11 +72,14 @@ test('a reading by a reader this server doesn’t know, or not a reading: refuse
 })
 
 test('the phone can’t read it: our server does, once for two presses, only reading; stopped when asked', db, async () => {
+  const { clipVersion } = await import('@/server/services/clipVersion'), version = await clipVersion(second)
   const a = await send(await state(), 'POST', { style: 'podcast' }, { key: 'subedit-key-1', on: second }), b = await send(await state(), 'POST', { style: 'podcast' }, { key: 'subedit-key-1', on: second }), c = await send(await state(), 'POST', {}, { key: 'subedit-key-2', on: second })
   assert.deepEqual([a.status, a.body.job?.status, b.body.job?.status, c.body.job?.status], [200, 'queued', 'queued', 'queued'], JSON.stringify(a.body))
   const made = await jobs(second)
   assert.deepEqual([made.length, made[0].payload.read_only, a.body.options?.style], [1, true, 'podcast'])
   assert.equal((await send(await state(), 'DELETE', undefined, { on: second })).body.job.status, 'stopped')
+  // (the editor open on the phone meanwhile can still save: a reading changes nothing of the edit)
+  assert.equal(await clipVersion(second), version)
 })
 
 test('somebody else’s clip: not found, on every address', db, async () => {
