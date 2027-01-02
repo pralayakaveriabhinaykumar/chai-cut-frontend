@@ -26,7 +26,7 @@ const LOGO_SHOTS = 3, SUBTITLE_SHOTS = 3, LOW = 0.75
  * The words of each reading that belong to its shot. (whole.ts textOf counts readings, for films: in a conversation text
  * is read only in the few shots without a face, where a slide that stays up would count as a logo.)
  */
-function wordsOf(cast: Cast, shotOf: number[]): Map<number, FBox[]> {
+export function wordsOf(cast: Cast, shotOf: number[]): Map<number, FBox[]> {
   const read = new Map<number, FBox[]>(), at = new Map<string, Set<number>>(), low = new Set<number>()
   const key = (b: FBox) => `${Math.round((b.x + b.w / 2) * 30)},${Math.round((b.y + b.h / 2) * 30)}`
   cast.frames.forEach((f, i) => {
