@@ -9,7 +9,7 @@ import { givenPlan, higherPlan } from '@/server/services/givenPlan'
 import { freeStartPlan } from '@/server/services/freeStart'
 import {
   PAID_PLAN_KEYS, type PaidPlanKey, type SubscriptionChange, razorpayMode,
-  createRazorpayPlan, createRazorpaySubscription, cancelRazorpaySubscription, fetchRazorpaySubscription,
+  createRazorpayPlan, createRazorpaySubscription, cancelRazorpaySubscription, fetchRazorpayPayment, fetchRazorpaySubscription,
 } from '@/lib/razorpay'
 import { chooseCurrency, formatMoney, isCurrency, planPriceMinor, type Currency } from '@/lib/currency'
 
@@ -280,8 +280,10 @@ export async function activateAfterCheckout(userId: string, subscriptionId: stri
   if (!own) throw Object.assign(new Error('Unknown subscription'), { status: 404, expose: true })
   const remote = await fetchRazorpaySubscription(subscriptionId)
   const plan = paidPlan(own.plan)
+  // (when it was paid, not when the page told us: a plan paid for since stays on)
+  const paidAt = await fetchRazorpayPayment(paymentId).then(p => (p.created_at ? new Date(p.created_at * 1000) : undefined), () => undefined)
   const on = await activate({
-    kind: 'active', subscriptionId, userId, plan,
+    kind: 'active', subscriptionId, userId, plan, startedAt: paidAt,
     expiresAt: typeof remote.current_end === 'number' ? new Date(remote.current_end * 1000) : null,
   }, undefined, paymentId)
   // The invoice for this payment (the webhook brings the same payment later: it is recorded once)

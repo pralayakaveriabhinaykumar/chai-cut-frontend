@@ -20,12 +20,12 @@ async function price(clip: Awaited<ReturnType<typeof own>>) {
   return { missing: captionCredits(span.end_ms - span.start_ms), fresh }
 }
 
-/** How the clip's captions are coming along: `job`, else one on its way (the editor was closed meanwhile) */
+/** How the clip's captions are coming along: `job`, else one on its way (the editor was closed meanwhile; not an export's own reading) */
 export async function readCaptions(userId: string, clipId: string, job: string | null): Promise<z.infer<typeof Captions>> {
   const clip = await own(userId, clipId)
   const [j] = await sql<{ id: string; status: string; error: string | null }[]>`
     SELECT id, status, error FROM jobs WHERE type = 'transcribe' AND payload->>'video_id' = ${clip.video_id} AND payload->>'clip_id' = ${clipId}
-      AND ${job && ID.test(job) ? sql`id = ${job}` : sql`status IN ('queued', 'processing')`}
+      AND ${job && ID.test(job) ? sql`id = ${job}` : sql`status IN ('queued', 'processing') AND payload->>'render_after' IS NULL`}
     ORDER BY created_at DESC LIMIT 1`
   const state = !j || (j.status === 'failed' && j.error === READING_STOPPED) ? 'none' : j.status === 'queued' ? 'waiting' : j.status === 'processing' ? 'reading' : j.status === 'failed' ? 'failed' : 'done'
   const busy = state === 'waiting' || state === 'reading'
@@ -42,6 +42,8 @@ export async function askCaptions(userId: string, clipId: string, b: z.infer<typ
 
 export async function stopCaptions(userId: string, clipId: string, job: string) {
   await own(userId, clipId)
+  // (an export is waiting for this one: stopped with the export, or its clip would stay exporting for ever)
+  if (ID.test(job) && (await sql`SELECT 1 FROM jobs WHERE id = ${job} AND payload->>'render_after' IS NOT NULL`).length) return { stopped: false }
   return { stopped: await stopClipCaptions(userId, job) }
 }
 

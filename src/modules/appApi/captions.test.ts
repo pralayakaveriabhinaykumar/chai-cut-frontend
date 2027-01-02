@@ -64,3 +64,13 @@ test('asked for twice: one reading; watched, stopped, failed', db, async () => {
   const f = await call('GET', undefined, { query: `?job=${a.body.job}` })
   assert.deepEqual([f.body.state, f.body.reason, f.body.words.length], ['failed', 'The video file could not be read.', 1])
 })
+
+test('an export’s own reading: not shown as theirs, and not stopped from here', db, async () => {
+  const sql = await q()
+  const [{ id: j }] = await sql<{ id: string }[]>`INSERT INTO jobs (type, payload, status) VALUES ('transcribe', ${sql.json({ video_id: video, clip_id: clip, render_after: { clip_id: clip } })}, 'queued') RETURNING id`
+  try {
+    assert.equal((await call('GET')).body.state, 'none')
+    assert.deepEqual((await call('DELETE', { job: j })).body, { stopped: false })
+    assert.equal((await sql`SELECT status FROM jobs WHERE id = ${j}`)[0].status, 'queued')
+  } finally { await sql`DELETE FROM jobs WHERE id = ${j}` }
+})

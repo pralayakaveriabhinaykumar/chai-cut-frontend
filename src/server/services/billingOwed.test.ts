@@ -7,6 +7,7 @@ const local = ['127.0.0.1', 'localhost'].includes(URL.parse(process.env.DATABASE
 const opts = { skip: local ? false : 'DATABASE_URL is not a local database' }
 let sql: typeof import('@/lib/db').default, billing: typeof import('./billing')
 const users: string[] = [], real = globalThis.fetch
+let paidAgo: number | null = null
 let cancel: (id: string) => Response, status = 'active', asked: string[] = [], look: (id: string) => Response
 const json = (b: object, s = 200) => new Response(JSON.stringify(b), { status: s })
 
@@ -15,13 +16,14 @@ before(async () => {
   Object.assign(process.env, { RAZORPAY_KEY_ID: 'k', RAZORPAY_KEY_SECRET: 's' })
   sql = (await import('@/lib/db')).default; billing = await import('./billing')
   globalThis.fetch = (async (u: string, i?: RequestInit) => {
+    if (paidAgo != null && /\/payments\/[^/]+$/.test(String(u))) return json({ id: 'p', amount: 1, currency: 'INR', status: 'authorized', created_at: Math.floor(Date.now() / 1000) - paidAgo })
     const m = String(u).match(/\/subscriptions\/([^/]+)(\/cancel)?$/)
     if (!m) throw new Error(`not expected: ${u}`)
     asked.push(`${i?.method} ${m[1]}${m[2] ?? ''}`)
     return m[2] ? cancel(m[1]) : look(m[1])
   }) as typeof fetch
 })
-beforeEach(() => { asked = []; status = 'active'; look = id => json({ id, status }); cancel = id => json({ id, status: 'cancelled' }) })
+beforeEach(() => { asked = []; paidAgo = null; status = 'active'; look = id => json({ id, status }); cancel = id => json({ id, status: 'cancelled' }) })
 after(async () => {
   if (!local) return
   globalThis.fetch = real
@@ -161,6 +163,14 @@ test('paid in the browser just now: on, whatever start Razorpay gives its month'
   await c.on(c.next, 'creator', '1', new Date(Date.now() - 110 * 60_000))
   look = id => json({ id, status: 'active', current_start: Math.floor(Date.now() / 1000) - 36_000 })
   assert.equal((await billing.activateAfterCheckout(c.user, c.old, `pay_${c.k}y`)).plan, 'starter')
+})
+
+test('told by the browser long after it was paid: a plan paid for since stays on', opts, async () => {
+  const c = await changing()
+  await sql`UPDATE subscriptions SET status = 'created' WHERE razorpay_subscription_id = ${c.old}`
+  await c.on(c.next, 'creator', '1', new Date(Date.now() - 5 * 60_000))
+  paidAgo = 15 * 60
+  assert.deepEqual([(await billing.activateAfterCheckout(c.user, c.old, `pay_${c.k}x`)).plan, { ...await c.row(c.next) }], ['creator', { status: 'active', owed: false }])
 })
 
 test('deleting an account: an unpaid checkout Razorpay won’t cancel holds nothing up; one being paid does, and the plan in use is not touched', opts, async () => {
