@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { getChat, listChats } from '@/server/services/proEditChat'
 import type { ThumbChoice, ThumbState } from '@/modules/thumbnail/types'
 
 /**
@@ -357,6 +358,9 @@ export const Hooks = z.object({
   captions: z.enum(['ok', 'none', 'no_speech']).optional(), min_ms: z.number().optional(), silent_ok: z.boolean().optional(),
 })
 /** A clip's covers, as the website's own drawing takes them (modules/thumbnail): the phone draws them with the same code */
+type Chats = Awaited<ReturnType<typeof listChats>>; type Chat = Awaited<ReturnType<typeof getChat>>
+export const ProEdits = z.custom<Chats>(v => Array.isArray((v as Chats)?.chats) && Array.isArray((v as Chats).videos))
+export const ProEdit = z.custom<Chat & { note?: string }>(v => !!v && typeof (v as Chat).id === 'string' && Array.isArray((v as Chat).messages))
 export const Cover = z.object({ cover: z.custom<ThumbState>(v => !!v && typeof (v as ThumbState).clip_id === 'string' && typeof (v as ThumbState).status === 'string') })
 /** AI B-roll (lib/aiBrolls.ts): a picture found for a moment, and the moments where one helps (`at` null: none of them fits) */
 const BrollAlt = z.object({ ref: z.string(), provider: z.string(), kind: z.enum(['video', 'photo']).optional(), title: z.string(), thumb: z.string(), preview: z.string(), url: z.string(), width: z.number(), height: z.number(), duration: z.number(), credit: z.string().optional() })
@@ -461,6 +465,14 @@ export const CONTRACT = {
   'clips/[clipId]/hook': { GET: Hooks, POST: Hooks },
   'clips/[clipId]/cover': { GET: Cover, POST: Cover, PATCH: z.object({ ok: z.literal(true), kept: z.boolean(), choice: z.custom<ThumbChoice>() }) },
   'clips/[clipId]/cover/photo': { POST: z.object({ key: z.string(), url: z.string() }) },
+  /** Pro edit: 404 `off` while it is switched off. POST: a new one; `waits`: they wrote only "wait", nothing was started */
+  'pro-edit': { GET: ProEdits, POST: z.object({ id: z.string().optional(), waits: z.string().optional() }) },
+  /** POST: the next message, with what was tapped on a plan. Answers the chat as it is then */
+  'pro-edit/[chatId]': { GET: ProEdit, POST: ProEdit },
+  /** The plan answered (an empty one: "Go with your plan"): the edit starts, once. 409: there is a newer plan */
+  'pro-edit/[chatId]/brief': { POST: ProEdit },
+  /** A message that waits for the video being made. POST: send one that was held back; DELETE: take it back */
+  'pro-edit/[chatId]/next': { POST: ProEdit, DELETE: ProEdit },
   'clips/[clipId]/clean-sound': { GET: CleanSound, POST: CleanSound, PATCH: CleanSound, DELETE: CleanSound },
   'media': { GET: z.object({ items: z.array(MediaFile) }), POST: z.object({ item: MediaFile }), DELETE: Ok },
   'media/sounds': { GET: Sounds, POST: z.object({ item: MediaFile }) },
@@ -599,6 +611,17 @@ export const BrollRemakeBody = z.object({ part: z.string().max(64), shot: Shot, 
 export const BrollFeedbackBody = z.object({ action: z.enum(['swap', 'remake', 'remove', 'own', 'find_stock']), reason: z.string().max(40).nullish(), note: z.string().max(300).nullish(), shot: Shot })
 export const CleanSoundBody = z.object({ ...Cut, measure: z.boolean().default(false), steps: z.array(z.string().max(20)).max(20).default([]), strength: z.string().max(20).default('normal'), pay: z.number().optional() })
 const HookPress = { pay: z.boolean().default(false), /** false: without sound effects */ sfx: z.boolean().default(true) }
+// Pro edit (the website's own cleaning does the rest: services/proEditChat.ts)
+const typed = z.string().max(20_000)
+const Answers = z.object({
+  round: z.number().int().min(0).optional(), choices: z.record(z.string().max(60), z.union([z.number().int(), z.array(z.number().int()).max(60)])).optional(),
+  names: z.record(z.string().max(80), z.string().max(80)).optional(), fixes: z.array(z.object({ shot: z.string().max(80), field: z.string().max(40).optional(), value: z.string().max(200) })).max(200).optional(),
+  highlight: z.array(z.string().max(80)).max(200).optional(), parts: z.array(z.string().max(80)).max(200).optional(),
+})
+export const ProStartBody = z.object({ takes: z.array(z.uuid()).min(1).max(200), prompt: typed.default(''), shape: z.literal('wide').optional() })
+export const ProMessageBody = z.object({ prompt: typed.min(1), answers: Answers.optional() })
+export const ProAnswerBody = Answers
+export const ProNextBody = z.object({ id: z.uuid() })
 export const HookBody = z.discriminatedUnion('do', [
   z.object({ do: z.literal('make'), ...HookPress, anyway: z.boolean().default(false) }), z.object({ do: z.literal('another'), ...HookPress }),
   z.object({ do: z.literal('style'), ...HookPress, mood: z.string().max(20).optional(), look: z.string().max(20).optional() }),
